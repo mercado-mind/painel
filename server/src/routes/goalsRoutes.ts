@@ -1,12 +1,13 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { requireAdmin } from "../middlewares/requireAdmin";
+import { requireAdmin, requireGoalsViewer } from "../middlewares/requireAdmin";
 import { GoalsService, GoalsTablesMissingError } from "../services/goalsService";
 
-/** Aba Meta e Configurações › Meta (somente admin). */
+/** Aba Meta (admin e meta_operacional, só leitura + Atualizar) e Configurações › Meta (só admin). */
 const router = Router();
 router.use(authenticateUser);
-router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, next));
+router.use((req, res, next) => requireGoalsViewer(req as AuthenticatedRequest, res, next));
+const adminOnly = (req: any, res: any, next: any) => requireAdmin(req as AuthenticatedRequest, res, next);
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
 
 const wrap = (label: string, fn: (req: any) => Promise<any>) => async (req: any, res: any) => {
@@ -32,9 +33,9 @@ router.post("/refresh", async (req, res) => {
         return res.status(503).json({ error: "Não foi possível atualizar agora. Os dados já salvos continuam valendo." });
     }
 });
-router.get("/settings", wrap("carregar as metas", () => GoalsService.settings()));
-router.put("/settings/month/:month", wrap("salvar a meta", (req) => GoalsService.saveMonth(String(req.params.month), req.body, req.user?.email || null)));
-router.delete("/settings/month/:month", wrap("excluir a meta", (req) => GoalsService.deleteMonth(String(req.params.month), req.user?.email || null)));
-router.put("/settings/stages", wrap("salvar as etapas", (req) => GoalsService.saveStages(req.body)));
+router.get("/settings", adminOnly, wrap("carregar as metas", () => GoalsService.settings()));
+router.put("/settings/month/:month", adminOnly, wrap("salvar a meta", (req) => GoalsService.saveMonth(String(req.params.month), req.body, req.user?.email || null)));
+router.delete("/settings/month/:month", adminOnly, wrap("excluir a meta", (req) => GoalsService.deleteMonth(String(req.params.month), req.user?.email || null)));
+router.put("/settings/stages", adminOnly, wrap("salvar as etapas", (req) => GoalsService.saveStages(req.body)));
 
 export default router;

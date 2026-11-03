@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import type { User, Session } from "@supabase/supabase-js";
 import { useMe } from "./useMe";
 
-type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | null;
+type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | "meta_operacional" | null;
 type SubscriptionTier = "free" | "pro" | "full" | null;
 
 interface AuthContextType {

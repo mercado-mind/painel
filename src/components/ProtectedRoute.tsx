@@ -5,7 +5,7 @@ import { isActiveAdmin } from "@/lib/routeAccess";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
-  allowedRoles?: ("admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label")[];
+  allowedRoles?: ("admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | "meta_operacional")[];
   /** Só admin ativo (user_roles.role = admin e is_active = true); sem exceções. */
   adminOnly?: boolean;
 }

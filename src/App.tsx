@@ -102,7 +102,7 @@ const App = () => (
                 <Route path="/marketing/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Marketing /></ProtectedRoute>} />
                 <Route path="/comercial/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Comercial /></ProtectedRoute>} />
                 <Route path="/comercial" element={<Navigate to="/comercial/visao-geral" replace />} />
-                <Route path="/meta/visao-geral" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Goals /></ProtectedRoute>} />
+                <Route path="/meta/visao-geral" element={<ProtectedRoute allowedRoles={["admin", "meta_operacional"]}><Goals /></ProtectedRoute>} />
                 <Route path="/meta" element={<Navigate to="/meta/visao-geral" replace />} />
                 <Route path="/configuracoes/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><SettingsCentral /></ProtectedRoute>} />
                 <Route path="/configuracoes" element={<Navigate to="/configuracoes/financeiro" replace />} />

@@ -4,7 +4,7 @@ import { useAuth, isCliente } from "@/hooks/useAuth";
 import { useLocation, useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { OnboardingQualificationModal } from "./OnboardingQualificationModal";
-import { isAdminAllowedPath } from "@/lib/routeAccess";
+import { GOALS_HOME, isAdminAllowedPath, isGoalsOperatorAllowedPath } from "@/lib/routeAccess";
 
 // Lazy loading components that are only used inside the dashboard
 const AppSidebar = lazy(() => import("./AppSidebar").then(module => ({ default: module.AppSidebar })));
@@ -55,6 +55,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     navigate("/admin-dashboard", { replace: true });
                     return;
                 }
+            }
+
+            // 1b. Meta operacional: só a aba Meta.
+            if (role === 'meta_operacional') {
+                if (!isGoalsOperatorAllowedPath(currentPath) && !isNoSidebarPath) navigate(GOALS_HOME, { replace: true });
+                return;
             }
 
             // 2. White Label Aluno (Gestor) redirection logic

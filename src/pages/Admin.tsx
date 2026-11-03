@@ -181,6 +181,8 @@ export default function Admin() {
         return <Badge variant="destructive" className="text-[10px] font-bold uppercase">Admin</Badge>;
       case 'funcionario':
         return <Badge variant="secondary" className="text-[10px] font-bold uppercase">Funcionários</Badge>;
+      case 'meta_operacional':
+        return <Badge className="text-[10px] font-bold uppercase bg-teal-100 text-teal-700 border-teal-200">Meta operacional</Badge>;
       case 'aluno_white_label':
         return <Badge className="text-[10px] font-bold uppercase bg-purple-100 text-purple-700 border-purple-200">Alunos</Badge>;
       case 'cliente_white_label':
@@ -238,6 +240,7 @@ export default function Admin() {
           {[
             { id: "all", label: "Todos" },
             { id: "funcionario", label: "Equipe" },
+            { id: "meta_operacional", label: "Meta" },
             { id: "aluno_white_label", label: "Alunos" },
             { id: "cliente_white_label", label: "Clie | Aluno" },
             { id: "cliente_saas", label: "SaaS" },
@@ -347,7 +350,7 @@ export default function Admin() {
                           <DropdownMenuSeparator />
 
                           <DropdownMenuLabel className="text-[10px] font-bold uppercase text-slate-400 px-3 py-2">Alterar Cargo</DropdownMenuLabel>
-                          {['admin', 'funcionario', 'cliente'].map((r) => (
+                          {['admin', 'funcionario', 'cliente', 'meta_operacional'].map((r) => (
                             <DropdownMenuItem
                               key={r}
                               disabled={user.role === r}
@@ -355,7 +358,7 @@ export default function Admin() {
                               className="text-xs font-medium cursor-pointer"
                             >
                               <Shield className={`h-3.5 w-3.5 mr-2 ${user.role === r ? 'text-blue-500' : 'text-slate-400'}`} />
-                              {r.charAt(0).toUpperCase() + r.slice(1)}
+                              {r === 'meta_operacional' ? 'Meta operacional (só a aba Meta)' : r.charAt(0).toUpperCase() + r.slice(1)}
                             </DropdownMenuItem>
                           ))}
 
@@ -485,6 +488,7 @@ export default function Admin() {
                 >
                   <option value="funcionario">Funcionário</option>
                   <option value="cliente">Cliente</option>
+                  <option value="meta_operacional">Meta operacional (só a aba Meta)</option>
                   <option value="admin">Administrador</option>
                 </select>
               </div>

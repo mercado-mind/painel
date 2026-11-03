@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { MonthPicker } from "@/components/MonthPicker";
 
 type Key = "revenueGoal" | "revenueSuperGoal" | "cplGoal" | "leadsGoal" | "meetingsGoal" | "noShowGoalPct" | "adSpendGoal" | "renewalGoalPct";
 type Goal = Record<Key, number | null> & { month: string; changedBy: string | null; updatedAt: string | null };
@@ -90,7 +91,7 @@ export function GoalsSettingsView() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-end gap-2">
-            <div><Label htmlFor="goal-month">Mês</Label><Input id="goal-month" type="month" className="w-44" value={current} onChange={(e) => e.target.value && setMonth(e.target.value)} /></div>
+            <div><Label htmlFor="goal-month" className="mb-1 block">Mês</Label><MonthPicker id="goal-month" value={current} onChange={setMonth} /></div>
             <Button type="button" variant="outline" onClick={copyPrevious}><Copy className="mr-1 h-4 w-4" />Copiar do mês anterior</Button>
             <span className="text-xs text-slate-500">{existing ? `Meta cadastrada · ${existing.changedBy || "—"} · ${when(existing.updatedAt)}` : "Sem meta neste mês ainda"}</span>
           </div>

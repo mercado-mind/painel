@@ -68,3 +68,22 @@ test("Meta e Configurações (fora do Financeiro) são liberadas por prefixo", (
     assert.equal(isAdminAllowedPath("/configuracoes/meta"), true);
     assert.equal(isAdminAllowedPath("/meta"), false);
 });
+
+test("meta_operacional: só a aba Meta (front) e só leitura da Meta (API)", async () => {
+    const { isGoalsOperatorAllowedPath } = await import("../../src/lib/routeAccess");
+    const { isGoalsViewer, isActiveAdmin } = await import("../src/middlewares/requireAdmin");
+    assert.equal(isGoalsOperatorAllowedPath("/meta/visao-geral"), true);
+    assert.equal(isGoalsOperatorAllowedPath("/configuracoes/meta"), false);
+    assert.equal(isGoalsOperatorAllowedPath("/financeiro/central"), false);
+    assert.equal(isGoalsViewer({ id: "1", role: "meta_operacional", isActive: true } as any), true);
+    assert.equal(isGoalsViewer({ id: "1", role: "meta_operacional", isActive: false } as any), false);
+    assert.equal(isGoalsViewer({ id: "1", role: "funcionario", isActive: true } as any), false);
+    assert.equal(isActiveAdmin({ id: "1", role: "meta_operacional", isActive: true } as any), false);
+});
+
+test("rotas de metas: configurações só para admin", () => {
+    const src = readFileSync(new URL("../src/routes/goalsRoutes.ts", import.meta.url), "utf8");
+    for (const route of ['router.get("/settings", adminOnly', 'router.put("/settings/month/:month", adminOnly', 'router.delete("/settings/month/:month", adminOnly', 'router.put("/settings/stages", adminOnly'])
+        assert.ok(src.includes(route), route);
+    assert.ok(src.includes("requireGoalsViewer"));
+});

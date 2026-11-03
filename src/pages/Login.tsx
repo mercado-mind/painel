@@ -56,7 +56,9 @@ export default function Login() {
         if (response.ok) {
           const data = await response.json();
           const roleData = data.roleData;
-          if (roleData?.role === "admin" || roleData?.role === "funcionario") {
+          if (roleData?.role === "meta_operacional") {
+            navigate("/meta/visao-geral");
+          } else if (roleData?.role === "admin" || roleData?.role === "funcionario") {
             navigate("/anuncios");
           } else if (isCliente(roleData?.role)) {
             // O Layout abre o onboarding somente depois que o painel carregar.
@@ -126,7 +128,9 @@ export default function Login() {
       // O popup de qualificação não pertence à tela de login.
       // Depois da navegação, o Layout verifica onboarding_completed e o exibe sobre o painel.
       await new Promise(resolve => setTimeout(resolve, 800));
-      if (role === "admin") {
+      if (role === "meta_operacional") {
+        navigate("/meta/visao-geral", { replace: true });
+      } else if (role === "admin") {
         navigate("/admin-dashboard", { replace: true });
       } else if (role === "funcionario") {
         navigate("/anuncios", { replace: true });
