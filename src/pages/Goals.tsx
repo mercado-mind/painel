@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { MonthPicker } from "@/components/MonthPicker";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
+import { OperationalDelaysCard, type OperationalData } from "@/components/goals/OperationalDelaysCard";
 
 type Status = "sem_meta" | "batida" | "no_ritmo" | "abaixo" | "ok" | "acima";
 interface Metric { actual: number | null; goal: number | null; pct: number | null; expected: number | null; status: Status }
@@ -18,9 +19,12 @@ interface Overview {
   month: string; day: string; elapsed: number;
   goal: Record<string, number | null> | null;
   revenue: { realized: number | null; projected: number | null; goal: number | null; superGoal: number | null; missingToGoal: number | null; missingToSuper: number | null; pct: number | null; expected: number | null; status: Status };
-  leads: Metric & { withoutUtm?: number; crmPeople?: number }; cpl: Metric; adSpend: Metric & { lastDay: string | null }; meetings: Metric & { stage: string };
-  noShow: { actual: number; pct: number | null; goalPct: number | null; stage: string; status: Status };
-  renewal: {
+  sections: { finance: boolean; operational: boolean; marketing: boolean; comercial: boolean };
+  bonus: { revenue: { goal: number; superGoal: number; extras: string }; renewal: { perPerson: number } };
+  leads?: Metric & { withoutUtm?: number; crmPeople?: number }; cpl?: Metric; adSpend?: Metric & { lastDay: string | null }; meetings?: Metric & { stage: string };
+  noShow?: { actual: number; pct: number | null; goalPct: number | null; stage: string; status: Status };
+  operational?: OperationalData | null;
+  renewal?: {
     count: number; renewedCount: number; dueValue: number; renewedValue: number; openValue: number; rate: number | null; goalPct: number | null; goalValue: number | null; status: Status;
     list: Array<{ storeName: string; contractId: number | string; endDate: string; monthlyValue: number; renewed: boolean; renewedMonthlyValue: number | null; outcome: string | null }>;
   };
@@ -49,7 +53,7 @@ function Chip({ status, final }: { status: Status; final?: boolean }) {
 }
 
 /** Barra com dois limitadores: marca da meta no meio e a super meta no fim. */
-function RevenueHero({ r, month }: { r: Overview["revenue"]; month: string }) {
+function RevenueHero({ r, month, bonus }: { r: Overview["revenue"]; month: string; bonus: Overview["bonus"]["revenue"] }) {
   const realized = r.realized ?? 0;
   const projected = r.projected ?? 0;
   const goal = r.goal;
@@ -68,6 +72,7 @@ function RevenueHero({ r, month }: { r: Overview["revenue"]; month: string }) {
             {brl(realized)} recebido{goal ? ` de ${brl(goal)} · ${pctTxt(r.pct)}` : ""}
           </p>
           {r.projected !== null && <p className="text-xs text-white/60">Projetado no mês: {brl(projected)}</p>}
+          <p className="mt-2 text-xs text-amber-100">Bônus: {brl(bonus.goal, 0)} por pessoa na meta · {brl(bonus.superGoal, 0)} na super meta · {bonus.extras}</p>
         </div>
         <div className="min-w-0 pt-6">
           <div className="relative h-4 rounded-full bg-white/15 ring-1 ring-white/20">
@@ -122,7 +127,7 @@ function GoalCard({ title, help, value, goalText, sub, progress, status, tone, f
 
 const OUTCOME: Record<string, string> = { renovado: "Renovado", em_negociacao: "Em negociação", nao_renovado: "Não renovou" };
 
-/** Aba Meta (somente admin): meta do mês × realizado. As metas se configuram em Configurações › Meta. */
+/** Aba Meta: meta do mês × realizado. Cada pessoa vê só os blocos dela (o servidor filtra). As metas se configuram em Configurações › Meta. */
 export default function Goals() {
   const [month, setMonth] = useState(() => new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 7));
   const query = useQuery<Overview>({ queryKey: ["goals", "overview", month], queryFn: () => apiGet("/api/goals/overview", { month }) as Promise<Overview>, staleTime: 60_000 });
@@ -168,30 +173,34 @@ export default function Goals() {
             </CardContent></Card>
           )}
 
-          <RevenueHero r={d.revenue} month={d.month} />
+          <RevenueHero r={d.revenue} month={d.month} bonus={d.bonus.revenue} />
 
+          {d.sections.operational && d.operational && <OperationalDelaysCard d={d.operational} isAdmin={isAdmin} />}
+
+          {(d.leads || d.meetings || d.renewal) && (
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            <GoalCard title="Leads gerados" help="goal.leads" value={int(d.leads.actual)} status={d.leads.status}
-              goalText={d.leads.goal !== null ? `Meta: ${int(d.leads.goal)} · ${pctTxt(d.leads.pct)}` : null} progress={d.leads.pct} sub={[paceText(d.leads, int), d.leads.crmPeople !== undefined ? `No CRM: ${int(d.leads.crmPeople)} pessoas novas com UTM${d.leads.withoutUtm ? ` (+${int(d.leads.withoutUtm)} sem UTM, quiz não concluído)` : ""}` : null].filter(Boolean).join(" · ") || undefined} />
-            <GoalCard title="Custo por lead" help="goal.cpl" value={brl(d.cpl.actual)} status={d.cpl.status} tone="down"
-              goalText={d.cpl.goal !== null ? `Máximo: ${brl(d.cpl.goal)}` : null} progress={d.cpl.pct} />
-            <GoalCard title="Investimento em tráfego" help="goal.spend" value={brl(d.adSpend.actual)} status={d.adSpend.status}
+            {d.leads && <GoalCard title="Leads gerados" help="goal.leads" value={int(d.leads.actual)} status={d.leads.status}
+              goalText={d.leads.goal !== null ? `Meta: ${int(d.leads.goal)} · ${pctTxt(d.leads.pct)}` : null} progress={d.leads.pct} sub={[paceText(d.leads, int), d.leads.crmPeople !== undefined ? `No CRM: ${int(d.leads.crmPeople)} pessoas novas com UTM${d.leads.withoutUtm ? ` (+${int(d.leads.withoutUtm)} sem UTM, quiz não concluído)` : ""}` : null].filter(Boolean).join(" · ") || undefined} />}
+            {d.cpl && <GoalCard title="Custo por lead" help="goal.cpl" value={brl(d.cpl.actual)} status={d.cpl.status} tone="down"
+              goalText={d.cpl.goal !== null ? `Máximo: ${brl(d.cpl.goal)}` : null} progress={d.cpl.pct} />}
+            {d.adSpend && <GoalCard title="Investimento em tráfego" help="goal.spend" value={brl(d.adSpend.actual)} status={d.adSpend.status}
               goalText={d.adSpend.goal !== null ? `Verba: ${brl(d.adSpend.goal)} · ${pctTxt(d.adSpend.pct)} usado` : null} progress={d.adSpend.pct}
-              sub={[paceText(d.adSpend, (v) => brl(v)), d.adSpend.lastDay ? `Dados da Meta até ${date(d.adSpend.lastDay)}` : null].filter(Boolean).join(" · ") || undefined} />
-            <GoalCard title="Reuniões agendadas" help="goal.meetings" value={int(d.meetings.actual)} status={d.meetings.status}
+              sub={[paceText(d.adSpend, (v) => brl(v)), d.adSpend.lastDay ? `Dados da Meta até ${date(d.adSpend.lastDay)}` : null].filter(Boolean).join(" · ") || undefined} />}
+            {d.meetings && <GoalCard title="Reuniões agendadas" help="goal.meetings" value={int(d.meetings.actual)} status={d.meetings.status}
               goalText={d.meetings.goal !== null ? `Meta: ${int(d.meetings.goal)} · ${pctTxt(d.meetings.pct)}` : null} progress={d.meetings.pct}
-              sub={[paceText(d.meetings, int), `Etapa: ${d.meetings.stage}`].filter(Boolean).join(" · ")} />
-            <GoalCard title="No-show" help="goal.noshow" value={pctTxt(d.noShow.pct)} status={d.noShow.status} tone="down"
+              sub={[paceText(d.meetings, int), `Etapa: ${d.meetings.stage}`].filter(Boolean).join(" · ")} />}
+            {d.noShow && d.meetings && <GoalCard title="No-show" help="goal.noshow" value={pctTxt(d.noShow.pct)} status={d.noShow.status} tone="down"
               goalText={d.noShow.goalPct !== null ? `Máximo: ${pctTxt(d.noShow.goalPct)}` : null}
               progress={d.noShow.goalPct && d.noShow.pct !== null ? Math.round((d.noShow.pct / d.noShow.goalPct) * 1000) / 10 : null}
-              sub={`${int(d.noShow.actual)} de ${int(d.meetings.actual)} agendadas · Etapa: ${d.noShow.stage}`} />
-            <GoalCard title="Renovação do mês" help="goal.renewal" value={pctTxt(d.renewal.rate)} status={d.renewal.status} final
+              sub={`${int(d.noShow.actual)} de ${int(d.meetings.actual)} agendadas · Etapa: ${d.noShow.stage}`} />}
+            {d.renewal && <GoalCard title="Renovação do mês" help="goal.renewal" value={pctTxt(d.renewal.rate)} status={d.renewal.status} final
               goalText={d.renewal.goalPct !== null ? `Meta: ${pctTxt(d.renewal.goalPct)}${d.renewal.goalValue !== null ? ` (${brl(d.renewal.goalValue)}/mês)` : ""}` : null}
               progress={d.renewal.goalPct && d.renewal.rate !== null ? Math.round((d.renewal.rate / d.renewal.goalPct) * 1000) / 10 : null}
-              sub={`${d.renewal.renewedCount} de ${d.renewal.count} contratos · ${brl(d.renewal.renewedValue)} de ${brl(d.renewal.dueValue)}/mês`} />
+              sub={`${d.renewal.renewedCount} de ${d.renewal.count} contratos · ${brl(d.renewal.renewedValue)} de ${brl(d.renewal.dueValue)}/mês · Bônus: ${brl(d.bonus.renewal.perPerson, 0)} por pessoa do operacional ao bater a meta`} />}
           </div>
+          )}
 
-          <Card className="min-w-0 border-slate-200 shadow-sm">
+          {d.renewal && <Card className="min-w-0 border-slate-200 shadow-sm">
             <CardHeader><CardTitle className="text-base">Contratos que vencem em {monthTitle(d.month)}</CardTitle></CardHeader>
             <CardContent className="overflow-x-auto">
               {d.renewal.list.length === 0 ? <p className="text-sm text-slate-500">Nenhum contrato vence neste mês.</p> : (
@@ -215,7 +224,7 @@ export default function Goals() {
                 </table>
               )}
             </CardContent>
-          </Card>
+          </Card>}
 
           <ul className="list-disc space-y-1 pl-5 text-xs text-slate-500">{d.caveats.map((c) => <li key={c}>{c}</li>)}</ul>
         </>

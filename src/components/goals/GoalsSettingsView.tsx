@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MonthPicker } from "@/components/MonthPicker";
+import { OperationalTeamCard } from "./OperationalTeamCard";
 
 type Key = "revenueGoal" | "revenueSuperGoal" | "cplGoal" | "leadsGoal" | "meetingsGoal" | "noShowGoalPct" | "adSpendGoal" | "renewalGoalPct";
 type Goal = Record<Key, number | null> & { month: string; changedBy: string | null; updatedAt: string | null };
@@ -131,6 +132,8 @@ export function GoalsSettingsView() {
           <div className="sm:col-span-2"><Button type="button" variant="outline" disabled={saving || !stages} onClick={async () => { if (await run(() => apiPut("/api/goals/settings/stages", st), "Etapas salvas")) setStages(null); }}>Salvar etapas</Button></div>
         </CardContent>
       </Card>
+
+      <OperationalTeamCard />
 
       <Card className="min-w-0 border-slate-200 shadow-sm">
         <CardHeader><CardTitle className="text-base">Metas cadastradas</CardTitle></CardHeader>
