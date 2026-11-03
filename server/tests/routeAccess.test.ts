@@ -94,3 +94,20 @@ test("rotas de metas: configurações só para admin", () => {
         assert.ok(src.includes(route), route);
     assert.ok(src.includes('requireSection("meta")'));
 });
+
+test("cargo e acessos como caixas: cargo exclusivo, sem cargo = só áreas", async () => {
+    const { toggleAccess, firstSectionHome } = await import("../../src/lib/routeAccess");
+    // Funcionário + Meta → tira Funcionário → fica só com Meta
+    assert.deepEqual(toggleAccess({ role: "funcionario", extra_access: ["meta"] }, "funcionario"), { role: "acessos", extra_access: ["meta"] });
+    // Sem áreas não dá para tirar o cargo
+    assert.ok("error" in toggleAccess({ role: "funcionario", extra_access: [] }, "funcionario"));
+    // Só áreas: marca Marketing (ordem fixa) e não deixa ficar sem nenhuma
+    assert.deepEqual(toggleAccess({ role: "acessos", extra_access: ["meta"] }, "marketing"), { role: "acessos", extra_access: ["marketing", "meta"] });
+    assert.ok("error" in toggleAccess({ role: "acessos", extra_access: ["meta"] }, "meta"));
+    // Marcar outro cargo troca o cargo e mantém as áreas; admin limpa as áreas
+    assert.deepEqual(toggleAccess({ role: "acessos", extra_access: ["comercial"] }, "cliente"), { role: "cliente", extra_access: ["comercial"] });
+    assert.deepEqual(toggleAccess({ role: "funcionario", extra_access: ["meta"] }, "admin"), { role: "admin", extra_access: [] });
+    assert.ok("error" in toggleAccess({ role: "admin", extra_access: [] }, "meta"));
+    assert.equal(firstSectionHome(["comercial", "meta"]), "/comercial/visao-geral");
+    assert.equal(firstSectionHome(["meta"]), "/meta/visao-geral");
+});
