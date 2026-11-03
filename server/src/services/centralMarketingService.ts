@@ -21,6 +21,7 @@ export type Formato = "reel" | "story" | "carrossel" | "estatico";
 export type Card = {
   id: string; name: string; title: string; status: string; state: CardState; tags: string[];
   due: number | null; day: string | null; hour: string | null; formato: Formato; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number; temVideo?: boolean; gravar?: "gravar" | "confirmar" | null; vouGravar?: boolean;
+  igMediaId?: string | null; publicadoEm?: number | null; situacao?: Situacao; // igMediaId undefined = a fonte não informa (modo ClickUp)
 };
 // Vídeo 3D do mini-Kaue (PRJ-TI-009): fluxo próprio, em stand-by, fora de grade, filas e aba Aprovar. Nunca passa pela aprovação comum.
 export const TAG_VIDEO3D = "video-3d";
@@ -28,6 +29,8 @@ export const ehVideo3d = (c: { tags: string[] }) => c.tags.includes(TAG_VIDEO3D)
 function recusarVideo3d(c: { tags: string[] }) {
   if (ehVideo3d(c)) throw new Error("Vídeo 3D tem fluxo próprio: use Produzir > Vídeos 3D.");
 }
+export type ChaveSituacao = "publicado" | "agendado" | "revisao" | "aprovado-sem-data" | "atrasado-pode" | "atrasado-nao" | "falha" | "travado" | "publicando" | "sem-arte" | "fora";
+export type Situacao = { chave: ChaveSituacao; texto: string; nivel: "ok" | "info" | "atencao" | "critico" };
 
 const clickupKey = () => process.env.CHAVE_CLICKUP?.replace(/['"\r\n]+/g, "").trim() || "";
 
@@ -86,19 +89,90 @@ export function toCard(t: any): Card {
   const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
   const due = t.due_date ? Number(t.due_date) : null;
   const name = String(t.name || "");
-  const hour = name.match(/\((\d{1,2})h(\d{2})?\)\s*$/);
   const img = (t.attachments || []).find((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""));
   const vid = (t.attachments || []).find((a: any) => /^(mp4|mov)$/i.test(a.extension || ""));
   const parts = name.split(" — ");
   const midiaTipos: string[] = t.midia_tipos ?? (t.attachments || []).map((a: any) => tipoMidia(String(a.extension || "")));
   const formato = formatoReal(parts[2] || name, midiaTipos);
-  return {
-    id: t.id, name, title: parts.length >= 4 ? parts.slice(3).join(" — ").replace(/\s*\(\d{1,2}h\d{0,2}\)\s*$/, "") : name,
+  const c: Card = {
+    id: t.id, name, title: (parts.length >= 4 ? parts.slice(3).join(" — ") : name).replace(/\s*\(\d{1,2}h\d{0,2}\)\s*$/, ""),
     status: t.status?.status || "", state: estadoDe(t.status?.status || "", tags), tags,
-    due, day: due ? localDay(due) : null, hour: hour ? `${hour[1].padStart(2, "0")}h${hour[2] || ""}` : null,
+    due, day: due ? localDay(due) : null, hour: due ? horaDe(due) : null,
     formato, temVideo: midiaTipos.includes("video"), gravar: tags.includes(TAG_VIDEO3D) ? null : gravarDe(tags, String(t.markdown_description || t.description || "")), vouGravar: tags.includes("vou-gravar"), url: t.url, thumb: img?.thumbnail_large || img?.url || null, corrigido: tags.includes("corrigido"),
     video: vid?.url || null, updated: Number(t.date_updated || 0), tipoStory: formato === "story" ? tipoStory(parts.length >= 4 ? `${parts[2]} ${parts.slice(3).join(" ")}` : name) : null,
+    igMediaId: t.ig_media_id === undefined ? undefined : t.ig_media_id || null,
   };
+  if (caixinhaProvisoria(c)) c.hour = null; // horário de caixinha só existe depois do sorteio do lote
+  c.situacao = situacaoDe(c);
+  return c;
+}
+
+// ---- Situação do card: a mesma frase em todas as telas. O publicador só usa due_date; o sufixo "(18h)" do nome só serve para conferir. ----
+export const JANELA_PUBLICADOR_MIN = 45; // publicador_kaue.py: JANELA_DEPOIS_MIN
+export const TRAVADO_MIN = 15; // publicador_kaue.py: TRAVADO_MIN
+const ATRASO_AVISO_MIN = 5; // publicador_kaue.py: ATRASO_MIN. Antes disso o publicador pode só estar na rodada dele.
+const doisDig = (n: number) => String(n).padStart(2, "0");
+const local = (ms: number) => new Date(ms + TZ_OFFSET);
+const hhmm = (ms: number) => `${doisDig(local(ms).getUTCHours())}:${doisDig(local(ms).getUTCMinutes())}`;
+const ddmm = (ms: number) => `${doisDig(local(ms).getUTCDate())}/${doisDig(local(ms).getUTCMonth() + 1)}`;
+const horaDe = (ms: number) => `${doisDig(local(ms).getUTCHours())}h${local(ms).getUTCMinutes() ? doisDig(local(ms).getUTCMinutes()) : ""}`;
+const ehAprovado = (c: Card) => c.state === "aprovado" || c.state === "programado";
+const jaPublicado = (c: Card) => Boolean(c.igMediaId) || c.tags.includes("publicado-api");
+// Caixinha fica em 04:00 (data sem hora, vinda do ClickUp) ou 12:00 (colocarNoDia) até o sorteio, que usa minutos não redondos.
+export const caixinhaProvisoria = (c: Card) => ehCaixinha(c) && Boolean(c.due) && (hhmm(c.due!) === "04:00" || hhmm(c.due!) === "12:00");
+
+export function situacaoDe(c: Card, now = Date.now()): Situacao {
+  const prov = caixinhaProvisoria(c), quando = c.due ? `${ddmm(c.due)} às ${hhmm(c.due)}` : "";
+  if (c.state === "postado" || jaPublicado(c))
+    return { chave: "publicado", nivel: "ok", texto: c.publicadoEm ? `Publicado às ${hhmm(c.publicadoEm)}` : c.due && !prov ? `Publicado, previsto ${hhmm(c.due)}` : "Publicado" };
+  if (c.gravar) return { chave: "fora", nivel: "info", texto: "Para gravar: não será publicada" };
+  if (c.tags.includes("video-3d")) return { chave: "fora", nivel: "info", texto: "Vídeo 3D: fluxo próprio" };
+  if (c.state === "standby") return { chave: "fora", nivel: "info", texto: "Stand-by" };
+  if (c.state === "fechado") return { chave: "fora", nivel: "info", texto: "Fechado" };
+  if (c.tags.includes("falha-publicacao")) return { chave: "falha", nivel: "critico", texto: "Falha ao publicar" };
+  if (c.tags.includes("publicando"))
+    return c.updated && now - c.updated > TRAVADO_MIN * 60_000 ? { chave: "travado", nivel: "critico", texto: "Travado" } : { chave: "publicando", nivel: "info", texto: "Publicando agora" };
+  if (ehAprovado(c) && c.tags.includes("coringa")) return { chave: "fora", nivel: "info", texto: "Coringa: não sai sozinho" };
+  if (ehAprovado(c) && !c.due) return { chave: "aprovado-sem-data", nivel: "critico", texto: "Aprovado sem data: não será publicado" };
+  if (c.tags.includes("arte-revisar")) return { chave: "sem-arte", nivel: "critico", texto: "Arte a revisar" };
+  if (c.tags.includes("sem-arte")) return { chave: "sem-arte", nivel: "critico", texto: "Sem arte" };
+  if (ehAprovado(c)) {
+    if (prov && c.day! >= localDay(now)) return { chave: "agendado", nivel: "ok", texto: `Agendado para ${ddmm(c.due!)}: horário sai no sorteio` };
+    if (c.due! > now) return { chave: "agendado", nivel: "ok", texto: `Agendado para ${quando}` };
+    return now - c.due! <= JANELA_PUBLICADOR_MIN * 60_000 ? { chave: "atrasado-pode", nivel: "atencao", texto: "Atrasado: ainda pode sair" } : { chave: "atrasado-nao", nivel: "critico", texto: "Atrasado: não sai sozinho" };
+  }
+  if (!c.due) return { chave: "revisao", nivel: ehCaixinha(c) ? "info" : "atencao", texto: ehCaixinha(c) ? "Em revisão: sem data, entra no próximo dia ao aprovar" : "Em revisão: sem data" };
+  if (prov) return { chave: "revisao", nivel: "info", texto: `Em revisão: ${ddmm(c.due)}, só publica se aprovar` };
+  if (c.due < now) return { chave: "revisao", nivel: "atencao", texto: `Em revisão: ${quando} já passou, troque o horário` };
+  return { chave: "revisao", nivel: "info", texto: `Em revisão: ${quando}, só publica se aprovar` };
+}
+// Hora real: o comentário que o publicador grava ao publicar. Só no modo supabase, onde a leitura em lote é uma consulta só.
+const horaPublicada = new Map<string, number>();
+export function publicadoEmDe(comments: any[]): number | null {
+  const c = (comments || []).find((x: any) => /^Publicado pelo publicador/i.test(String(x.comment_text || "")));
+  return c ? Number(c.date) || null : null;
+}
+async function marcarPublicados(cards: Card[], fetcher: any) {
+  const alvo = cards.filter((c) => c.state === "postado" || jaPublicado(c));
+  const lote = alvo.length ? await loteDe(fetcher) : null;
+  if (!lote) return;
+  const falta = alvo.filter((c) => !horaPublicada.has(c.id)).map((c) => c.id);
+  if (falta.length) {
+    const m = await lote.comentariosEmLote(falta).catch(() => new Map<string, any[]>()); // sem a hora real, a tela mostra a prevista
+    for (const [id, cs] of m) { const em = publicadoEmDe(cs); if (em) horaPublicada.set(id, em); }
+  }
+  for (const c of alvo) { c.publicadoEm = horaPublicada.get(c.id) ?? null; c.situacao = situacaoDe(c); }
+}
+// Toda listagem que decide algo lê até a última página (ERR-2026-040).
+async function todasAsPaginas(base: string, fetcher: any, tam = 100): Promise<any[]> {
+  const out = new Map<string, any>();
+  for (let page = 0; page < 100; page++) {
+    const r = await fetcher(`${base}&page=${page}${tam !== 100 ? `&page_size=${tam}` : ""}`);
+    const tasks: any[] = r?.tasks || [], antes = out.size;
+    for (const t of tasks) out.set(t.id, t);
+    if (r?.last_page === true || tasks.length < tam || out.size === antes) break;
+  }
+  return [...out.values()];
 }
 
 // Todas as chamadas da Central passam pelo limitador (≤ 80/min, fila, 429 com espera, leituras iguais deduplicadas).
@@ -140,17 +214,18 @@ const cache = new Map<string, { until: number; cards: Card[] }>();
 export async function listCards(fromDay: string, days: number, fetcher = clickup): Promise<Card[]> {
   const key = `${fromDay}:${days}`;
   const hit = cache.get(key);
-  if (hit && hit.until > Date.now()) return hit.cards;
+  if (hit && hit.until > Date.now()) return hit.cards.map((c) => ({ ...c, situacao: situacaoDe(c) }));
   const gt = dayStart(fromDay) - 1, lt = dayStart(fromDay) + days * DAY;
   const out: Card[] = [];
   const tam = (await loteDe(fetcher)) ? 500 : 100; // Supabase: uma página grande em vez de várias de 100
-  for (let page = 0; page < 5; page++) {
+  for (let page = 0; page < 100; page++) {
     const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?include_closed=true&subtasks=true&page=${page}&due_date_gt=${gt}&due_date_lt=${lt}&order_by=due_date&reverse=true${tam !== 100 ? `&page_size=${tam}` : ""}`);
     const tasks = r?.tasks || [];
     out.push(...tasks.map(toCard).filter((c: Card) => !ehVideo3d(c))); // vídeo 3D nunca entra em grade, filas nem alertas
-    if (tasks.length < tam) break;
+    if (r?.last_page === true || tasks.length < tam) break;
   }
   out.sort((a, b) => (a.due || 0) - (b.due || 0));
+  await marcarPublicados(out, fetcher);
   cache.set(key, { until: Date.now() + 60_000, cards: out });
   return out;
 }
@@ -280,14 +355,16 @@ export type Alerta = { nivel: "critico" | "atencao"; texto: string; detalhe: str
 export function alertas(todos: Card[], ig: IgHoje, now = Date.now()): Alerta[] {
   const hoje = localDay(now), out: Alerta[] = [];
   const cards = todos.filter((c) => !c.gravar); // caixinha para gravar não é publicada: não tem horário a perder
-  for (const c of cards.filter((c) => c.day === hoje && c.state === "revisao" && c.due && c.due > now)) {
+  for (const c of cards.filter((c) => c.day === hoje && c.state === "revisao" && c.due && c.due > now && !caixinhaProvisoria(c))) {
     const h = (c.due! - now) / 3600_000;
     out.push({ nivel: h <= 2 ? "critico" : "atencao", texto: `"${c.title}" aguarda sua aprovação`, detalhe: `Sai às ${c.hour || "hoje"}; faltam ${h < 1 ? Math.round(h * 60) + " min" : h.toFixed(1).replace(".", ",") + " h"}.`, cardId: c.id, url: c.url });
   }
-  for (const c of cards.filter((c) => c.day === hoje && c.due && c.due < now && c.state !== "postado" && c.state !== "fechado"))
-    out.push(c.state === "programado"
-      ? { nivel: "atencao", texto: `"${c.title}" passou do horário e segue como programado`, detalhe: `Era para ${c.hour || "hoje"}; confirme se saiu no Instagram e marque como postado.`, cardId: c.id, url: c.url }
+  for (const c of cards.filter((c) => c.day === hoje && c.due && c.due < now && c.state !== "postado" && c.state !== "fechado" && c.state !== "standby" && !caixinhaProvisoria(c))) {
+    const naJanela = situacaoDe(c, now).chave === "atrasado-pode";
+    out.push(ehAprovado(c)
+      ? { nivel: naJanela ? "atencao" : "critico", texto: `"${c.title}" passou do horário e não saiu`, detalhe: naJanela ? `Era para ${c.hour || "hoje"}; o publicador ainda pode pegar até ${JANELA_PUBLICADOR_MIN} min depois do horário. Se sair, ele mesmo marca como postado.` : `Era para ${c.hour || "hoje"}; passou da janela de ${JANELA_PUBLICADOR_MIN} min e o publicador não pega mais. Troque o horário para publicar.`, cardId: c.id, url: c.url }
       : { nivel: "critico", texto: `"${c.title}" passou do horário e não saiu`, detalhe: `Era para ${c.hour || "hoje"}; status: ${c.status}.`, cardId: c.id, url: c.url });
+  }
   const hora = new Date(now + TZ_OFFSET).getUTCHours();
   const pendentes = cards.filter((c) => c.day === hoje && c.state === "revisao");
   if (hora >= 15 && pendentes.length)
@@ -300,6 +377,91 @@ export function alertas(todos: Card[], ig: IgHoje, now = Date.now()): Alerta[] {
     out.push({ nivel: "atencao", texto: `Limite de publicação perto do fim: ${ig.limite.usado} de ${ig.limite.total}`, detalhe: "Limite da Meta nas últimas 24h." });
   if (ig.erro) out.push({ nivel: "atencao", texto: "Não foi possível ler o Instagram agora", detalhe: ig.erro });
   return out.sort((a, b) => (a.nivel === b.nivel ? 0 : a.nivel === "critico" ? -1 : 1));
+}
+
+// ---- Datas para conferir: o que a tela diz e o que o publicador vai fazer não batem ----
+export type AvisoData = { regra: number; nivel: "critico" | "atencao"; cardId: string; titulo: string; formato: Formato; quando: string; problema: string; acao: string };
+const INICIO_PUBLICADOR = dayStart("2026-10-31"); // antes disso publicava pelo Metricool: post antigo nunca terá ig_media_id
+// Dia e hora escritos no nome. Muito card não tem hora no nome: só confere o que está escrito.
+function nomeDiverge(c: Card): string | null {
+  if (!c.due) return null;
+  const parts = c.name.split(" — ");
+  const d = String(parts[1] || "").match(/^(\d{2})\/(\d{2})$/);
+  if (d && `${d[1]}/${d[2]}` !== ddmm(c.due)) return `O nome diz ${d[1]}/${d[2]}, mas a data de publicação é ${ddmm(c.due)}.`;
+  const h = c.name.match(/\((\d{1,2})h(\d{2})?\)\s*$/);
+  if (!h || ehCaixinha(c)) return null; // caixinha: a hora vem do sorteio e o nome não acompanha
+  const dt = local(c.due);
+  if (Number(h[1]) !== dt.getUTCHours() || (h[2] && Number(h[2]) !== dt.getUTCMinutes())) return `O nome diz ${h[0].trim()}, mas o horário de publicação é ${hhmm(c.due)}.`;
+  return null;
+}
+function regraDoCard(c: Card, now: number): Omit<AvisoData, "cardId" | "titulo" | "formato" | "quando"> | null {
+  const aviso = (regra: number, nivel: AvisoData["nivel"], problema: string, acao: string) => ({ regra, nivel, problema, acao });
+  const pub = jaPublicado(c), ativo = ehAprovado(c) || c.state === "revisao", trocar = "Abra o card e use Trocar horário.";
+  const sit = situacaoDe(c, now), emPublicacao = sit.chave === "falha" || sit.chave === "travado" || sit.chave === "publicando";
+  if (ehAprovado(c) && !c.due && !pub) return aviso(1, "critico", "Aprovado sem data: não será publicado.", "Abra o card e escolha dia e hora.");
+  if (ehAprovado(c) && c.due && !pub && !emPublicacao && now - c.due > ATRASO_AVISO_MIN * 60_000) {
+    if (sit.chave === "atrasado-pode") return aviso(2, "atencao", "Aprovado, passou do horário e ainda não saiu.", `O publicador ainda pode pegar até ${hhmm(c.due + JANELA_PUBLICADOR_MIN * 60_000)}. Se não sair, troque o horário.`);
+    return aviso(2, "critico", "Aprovado, passou do horário e não vai sair sozinho.", `${trocar} Sem nova data ele não publica.`);
+  }
+  if (sit.chave === "falha") return aviso(3, "critico", "O publicador tentou e falhou.", "Veja o motivo no histórico do card, corrija e troque o horário.");
+  if (sit.chave === "travado") return aviso(3, "critico", `Travado em "publicando" há mais de ${TRAVADO_MIN} min.`, "Confira no Instagram se saiu antes de publicar de novo.");
+  if (ehAprovado(c) && !pub && c.due && c.due > now && c.due - now < DAY && motivoArte(c.tags)) return aviso(4, "critico", `Sai em menos de 24 h, mas ${motivoArte(c.tags)}`, 'Abra o card e use "Refazer arte".');
+  if (c.state === "postado") {
+    if (c.due && c.due > now) return aviso(5, "atencao", "Marcado como publicado, com data futura.", "Confira no Instagram. Se não saiu, volte o card para revisão; se saiu, corrija a data.");
+    if (c.igMediaId === null && !pub && (c.due ?? now) >= INICIO_PUBLICADOR) return aviso(5, "atencao", "Marcado como publicado, sem confirmação do Instagram.", "Confira no Instagram se o post saiu.");
+  }
+  if (c.state === "revisao" && !ehCaixinha(c) && !pub) { // caixinha em revisão não tem dia até aprovar: é a fila dela
+    if (!c.due) return aviso(6, "atencao", "Em revisão e sem data.", "Abra o card e escolha dia e hora antes de aprovar.");
+    if (c.due < now) return aviso(6, "atencao", "Em revisão e o horário já passou.", `${trocar} Aprovar sem trocar não publica.`);
+  }
+  if (pub && c.state !== "postado") return aviso(7, "atencao", `Já foi ao Instagram, mas o status é "${c.status}".`, "Confira o post e deixe o card como postado.");
+  const nome = ativo ? nomeDiverge(c) : null;
+  if (nome) return aviso(9, "atencao", nome, `Vale o horário de publicação. ${trocar} Ela acerta o nome junto.`);
+  if (ativo && c.due && !caixinhaProvisoria(c) && local(c.due).getUTCHours() < 6) return aviso(10, "atencao", `Horário fora do padrão: ${hhmm(c.due)}.`, `Confira se é isso mesmo. ${trocar}`);
+  return null;
+}
+export function avisosDeDatas(todos: Card[], now = Date.now()): AvisoData[] {
+  const hoje = localDay(now), out: AvisoData[] = [];
+  const quando = (c: Card) => (c.due ? `${ddmm(c.due)} ${caixinhaProvisoria(c) ? "" : hhmm(c.due)}`.trim() : "sem data");
+  const unicos = [...new Map(todos.map((c) => [c.id, c])).values()];
+  // Fora de tudo: stand-by, caixinha para gravar, vídeo 3D, coringa e caixinha que ainda espera o sorteio do lote.
+  const cards = unicos.filter((c) => c.state !== "standby" && !c.gravar && !c.tags.includes("video-3d") && !c.tags.includes("coringa") && !(caixinhaProvisoria(c) && c.day! >= hoje));
+  for (const c of cards) {
+    if (c.state === "fechado" && !jaPublicado(c)) continue;
+    const r = regraDoCard(c, now);
+    if (r) out.push({ ...r, cardId: c.id, titulo: c.title, formato: c.formato, quando: quando(c) });
+  }
+  // Dois cards no mesmo horário: story não disputa com post do feed; caixinha sai em lotes.
+  const grupos = new Map<string, Card[]>();
+  for (const c of cards) {
+    if (!c.due || ehCaixinha(c) || c.state === "fechado" || jaPublicado(c)) continue;
+    const k = `${c.formato === "story" ? "s" : "f"}:${Math.floor(c.due / 60_000)}`;
+    grupos.set(k, [...(grupos.get(k) || []), c]);
+  }
+  for (const g of grupos.values()) {
+    const ativos = g.filter((c) => c.state !== "postado");
+    if (g.length < 2 || !ativos.length) continue;
+    const c = ativos[0], outros = g.filter((x) => x !== c).map((x) => `"${x.title}"`).join(", ");
+    out.push({ regra: 8, nivel: "atencao", cardId: c.id, titulo: c.title, formato: c.formato, quando: quando(c), problema: `Mesmo horário de ${outros}.`, acao: "Abra o card e use Trocar horário em um deles." });
+  }
+  return out.sort((a, b) => a.regra - b.regra || a.quando.localeCompare(b.quando));
+}
+const CACHE_AVISOS = "avisos-datas";
+// Janela de -7 a +15 dias, mais o que a janela não pega: aprovado de qualquer data e revisão sem data, com todas as páginas.
+export async function cardsDosAvisos(fetcher = clickup, now = Date.now()): Promise<Card[]> {
+  const hit = fetcher === clickup ? cache.get(CACHE_AVISOS) : undefined;
+  if (hit && hit.until > Date.now()) return hit.cards;
+  const lote = await loteDe(fetcher), tam = lote ? 500 : 100;
+  const [janela, aprovados, revisao] = await Promise.all([listCards(localDay(now - 7 * DAY), 23, fetcher),
+    todasAsPaginas(`/list/${CENTRAL_LIST_ID}/task?statuses[]=aprovado&include_closed=false`, fetcher, tam),
+    todasAsPaginas(`/list/${CENTRAL_LIST_ID}/task?statuses[]=${encodeURIComponent("revisão")}&include_closed=false${lote ? "&sem_data=true" : ""}`, fetcher, tam)]);
+  const extras = [...aprovados, ...revisao.filter((t: any) => !t.due_date)].map(toCard);
+  const cards = [...new Map([...extras, ...janela].map((c) => [c.id, c])).values()];
+  if (fetcher === clickup) cache.set(CACHE_AVISOS, { until: Date.now() + 60_000, cards });
+  return cards;
+}
+export async function avisosDatas(fetcher = clickup, now = Date.now()): Promise<AvisoData[]> {
+  return avisosDeDatas(await cardsDosAvisos(fetcher, now), now);
 }
 
 // ---- Métricas, formatos e orgânico → pago (Instagram, últimos 28 dias) ----
@@ -641,7 +803,9 @@ export async function cardDetalhe(id: string, fetcher = clickup): Promise<CardDe
   if (!idCardValido(id)) throw new Error("Card inválido.");
   const t = await fetcher(`/task/${id}?include_markdown_description=true`);
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
-  return detalhar(t);
+  const d = detalhar(t);
+  await marcarPublicados([d], fetcher);
+  return d;
 }
 
 export async function pedirCorrecao(id: string, texto: string, quem: string, fetcher = clickup) {
@@ -653,14 +817,14 @@ export async function pedirCorrecao(id: string, texto: string, quem: string, fet
   cache.clear(); cacheFila = null; thumbCache.delete(id);
 }
 
-export async function trocarHorario(id: string, dia: string, hora: number, fetcher = clickup) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || !Number.isInteger(hora) || hora < 6 || hora > 23) throw new Error("Data ou hora inválida.");
+export async function trocarHorario(id: string, dia: string, hora: number, fetcher = clickup, minuto = 0) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || !Number.isInteger(hora) || hora < 6 || hora > 23 || !Number.isInteger(minuto) || minuto < 0 || minuto > 59) throw new Error("Data ou hora inválida.");
   const d = await cardDetalhe(id, fetcher);
   recusarVideo3d(d);
-  const due = dayStart(dia) + hora * 3600_000;
-  const dd = `${dia.slice(8)}/${dia.slice(5, 7)}`;
-  let name = d.name.replace(/\(\d{1,2}h\d{0,2}\)\s*$/, `(${hora}h)`);
-  if (!/\(\d{1,2}h\)\s*$/.test(name)) name = `${name} (${hora}h)`;
+  const due = dayStart(dia) + hora * 3600_000 + minuto * 60_000;
+  const dd = `${dia.slice(8)}/${dia.slice(5, 7)}`, sufixo = `(${hora}h${minuto ? doisDig(minuto) : ""})`;
+  let name = d.name.replace(/\(\d{1,2}h\d{0,2}\)\s*$/, sufixo);
+  if (!/\(\d{1,2}h\d{0,2}\)\s*$/.test(name)) name = `${name} ${sufixo}`;
   name = name.replace(/^(@[\w.]+ — )\d{2}\/\d{2}( — )/, `$1${dd}$2`);
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ due_date: due, due_date_time: true, name }) });
   cache.clear(); cacheFila = null;
@@ -781,8 +945,8 @@ export function proximoHorario(c: Card, ocupados: Set<string>, hoje: string): { 
   return null;
 }
 export async function definirHorarios(fetcher = clickup, now = Date.now()) {
-  const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?statuses[]=aprovado&include_closed=false`);
-  const semData = (r?.tasks || []).filter((t: any) => !t.due_date).map(toCard).filter((c: Card) => !ehVideo3d(c));
+  const lidos = await todasAsPaginas(`/list/${CENTRAL_LIST_ID}/task?statuses[]=aprovado&include_closed=false`, fetcher, (await loteDe(fetcher)) ? 500 : 100);
+  const semData = lidos.filter((t: any) => !t.due_date).map(toCard).filter((c: Card) => !ehVideo3d(c));
   const hoje = localDay(now);
   const ocupados = new Set((await listCards(hoje, 15, fetcher)).filter((c) => c.state !== "standby" && c.state !== "fechado" && c.due)
     .map((c) => `${c.day}:${new Date(c.due! + TZ_OFFSET).getUTCHours()}`));
@@ -979,7 +1143,7 @@ export function semaforoHoje(ig: IgHoje, cards: Card[], now = Date.now()): Semaf
 }
 
 export function proximoPost(cards: Card[], now = Date.now()) {
-  const c = cards.filter((c) => !c.gravar && c.due && c.due > now && c.state !== "standby" && c.state !== "fechado" && c.state !== "postado").sort((a, b) => a.due! - b.due!)[0];
+  const c = cards.filter((c) => !c.gravar && c.due && c.due > now && c.state !== "standby" && c.state !== "fechado" && c.state !== "postado" && !caixinhaProvisoria(c)).sort((a, b) => a.due! - b.due!)[0];
   if (!c) return null;
   const minutos = Math.round((c.due! - now) / 60_000);
   return { ...c, minutos, alerta: minutos < 120 && c.state === "revisao" };
@@ -1129,7 +1293,6 @@ export async function salvarCaixinha(acao: string, frase: unknown, quem: string,
   await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Caixinha] ${ddmmDe(dia)}`, description: JSON.stringify(st), tags: [TAG_CAIXINHA_ESTADO] }) });
   return st;
 }
-const hhmm = (ms: number) => new Date(ms + TZ_OFFSET).toISOString().slice(11, 16);
 export function resumoCaixinha(dia: string, st: EstadoCaixinha | null, cards: Card[], now = Date.now()) {
   const cx = cards.filter((c) => c.day === dia && ehCaixinha(c) && !c.gravar);
   const postadas = cx.filter((c) => c.state === "postado").length;

@@ -163,10 +163,11 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
   async function listarPosts(q: URLSearchParams) {
     // Listagem sem include_markdown_description não leva a descrição (a Central só usa nome, status, etiquetas e data aqui).
     const leve = q.get("include_markdown_description") !== "true";
-    let s = db.from("central_posts").select(leve ? "id,clickup_id,nome,status,tags,due_at,url_legado,criado_por,criado_em,atualizado_em,versao" : "*");
+    let s = db.from("central_posts").select(leve ? "id,clickup_id,nome,status,tags,due_at,ig_media_id,url_legado,criado_por,criado_em,atualizado_em,versao" : "*");
     const gt = q.get("due_date_gt"), lt = q.get("due_date_lt");
     if (gt) s = s.gt("due_at", new Date(Number(gt)).toISOString());
     if (lt) s = s.lt("due_at", new Date(Number(lt)).toISOString());
+    if (q.get("sem_data") === "true") s = s.is("due_at", null); // card sem data: os avisos não precisam ler a lista inteira
     const tags = q.getAll("tags[]"); if (tags.length) s = s.contains("tags", tags);
     const sts = q.getAll("statuses[]"); if (sts.length) s = s.in("status", sts);
     if (q.get("include_closed") === "false") s = s.neq("status", "fechado");

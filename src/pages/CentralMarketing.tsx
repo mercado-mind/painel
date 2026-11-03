@@ -9,7 +9,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
 type State = "revisao" | "standby" | "aprovado" | "programado" | "postado" | "fechado";
-type CardMkt = { tags?: string[]; id: string; name: string; title: string; status: string; state: State; due: number | null; day: string | null; hour: string | null; formato: "reel" | "story" | "carrossel" | "estatico"; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number; temVideo?: boolean; gravar?: "gravar" | "confirmar" | null; vouGravar?: boolean };
+type CardMkt = { tags?: string[]; id: string; name: string; title: string; status: string; state: State; due: number | null; day: string | null; hour: string | null; formato: "reel" | "story" | "carrossel" | "estatico"; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number; temVideo?: boolean; gravar?: "gravar" | "confirmar" | null; vouGravar?: boolean; igMediaId?: string | null; publicadoEm?: number | null; situacao?: Situacao };
+type ChaveSituacao = "publicado" | "agendado" | "revisao" | "aprovado-sem-data" | "atrasado-pode" | "atrasado-nao" | "falha" | "travado" | "publicando" | "sem-arte" | "fora";
+type Situacao = { chave: ChaveSituacao; texto: string; nivel: "ok" | "info" | "atencao" | "critico" };
+type AvisoData = { regra: number; nivel: "critico" | "atencao"; cardId: string; titulo: string; formato: CardMkt["formato"]; quando: string; problema: string; acao: string };
 type Ig = { feed: number; reels: number; stories: number; limite: { usado: number; total: number } | null; erro: string | null };
 type Alerta = { nivel: "critico" | "atencao"; texto: string; detalhe: string; cardId?: string; url?: string };
 type Hoje = { dia: string; metas: { feed: number; reels: number; stories: number; caixinhas?: number }; cards: CardMkt[]; aguardando: CardMkt[]; instagram: Ig; alertas: Alerta[]; resumo: string[];
@@ -92,6 +95,31 @@ function SeloArte({ tags }: { tags?: string[] }) {
   const texto = t.includes("refazer-arte-pedido") ? "Refazendo a arte: não publica" : t.includes("arte-revisar") ? "Arte a revisar: não publica" : "Sem arte: não publica";
   return <span className="whitespace-nowrap rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700">{texto}</span>;
 }
+// Situação do card: a frase vem pronta do servidor (situacaoDe), igual em todas as telas.
+const COR_SITUACAO: Record<ChaveSituacao, string> = { publicado: "bg-emerald-100 text-emerald-800", agendado: "bg-blue-100 text-blue-800", publicando: "bg-blue-100 text-blue-800", revisao: "bg-amber-100 text-amber-800", fora: "bg-slate-100 text-slate-600", "atrasado-pode": "bg-orange-100 text-orange-800", "atrasado-nao": "bg-red-100 text-red-700", "aprovado-sem-data": "bg-red-100 text-red-700", falha: "bg-red-100 text-red-700", travado: "bg-red-100 text-red-700", "sem-arte": "bg-red-100 text-red-700" };
+function SeloSituacao({ c }: { c: Pick<CardMkt, "situacao" | "state" | "tags"> }) {
+  if (!c.situacao) return <Pill state={c.state} />;
+  const texto = c.situacao.chave === "sem-arte" && (c.tags || []).includes("refazer-arte-pedido") ? "Refazendo a arte: não publica" : c.situacao.texto;
+  return <span className={`inline-block max-w-full rounded-full px-2 py-0.5 text-[11px] font-semibold leading-tight [overflow-wrap:anywhere] ${COR_SITUACAO[c.situacao.chave]}`}>{texto}</span>;
+}
+// Faixa "Datas para conferir": some sozinha quando está tudo certo. Cada caso abre o card para corrigir ali mesmo.
+function FaixaDatas() {
+  const q = useQuery<{ avisos: AvisoData[] }>({ queryKey: ["central-marketing", "avisos-datas"], queryFn: () => apiRequest("/api/central-marketing/avisos-datas", { noCache: true }) as Promise<{ avisos: AvisoData[] }>, refetchInterval: 120_000, retry: tentarSeOcupado, retryDelay: esperaOcupado });
+  const [aberto, setAberto] = useState<string | null>(null);
+  if (q.isError) return <p className="rounded-lg bg-amber-50 p-2.5 text-sm text-amber-800">Não foi possível conferir as datas agora.</p>;
+  const avisos = q.data?.avisos || [];
+  if (!avisos.length) return null;
+  return <section aria-label="Datas para conferir" className="min-w-0 rounded-xl border-2 border-red-600 bg-red-50 p-3">
+    <b className="text-base text-red-800">Datas para conferir ({avisos.length})</b>
+    <ul className="mt-2 flex max-h-72 flex-col gap-1.5 overflow-y-auto overflow-x-hidden">{avisos.map((a) => <li key={`${a.regra}-${a.cardId}`} className="min-w-0">
+      <button type="button" onClick={() => setAberto(a.cardId)} className={`w-full min-w-0 rounded-lg border-l-4 bg-white p-2 text-left text-sm [overflow-wrap:anywhere] hover:bg-slate-50 ${a.nivel === "critico" ? "border-red-600" : "border-orange-500"}`}>
+        <span className="block font-semibold leading-tight text-slate-900">{a.titulo} <span className="whitespace-nowrap font-normal text-slate-500">· {FORMATO[a.formato]} · {a.quando}</span></span>
+        <span className="block text-slate-800">{a.problema}</span>
+        <span className="block text-xs text-slate-600">{a.acao}</span>
+      </button></li>)}</ul>
+    {aberto && <CardModal id={aberto} onClose={() => setAberto(null)} />}
+  </section>;
+}
 function VouGravarBtn({ id, feito, onDone }: { id: string; feito?: boolean; onDone?: () => void }) {
   const qc = useQueryClient();
   const m = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/gravar/${id}`, { method: "POST" }),
@@ -112,9 +140,9 @@ function Row({ c, semAcao }: { c: CardMkt; semAcao?: boolean }) {
     <div className="min-w-0">
       <a href={c.url} target="_blank" rel="noreferrer" className="font-medium text-slate-900 hover:text-blue-700">{c.title}</a>
       <p className="text-xs text-slate-500">{FORMATO[c.formato]}{c.corrigido ? " · corrigido" : ""}</p>
-      <SeloArte tags={c.tags} />
+      <SeloSituacao c={c} />
     </div>
-    <div className="flex items-center gap-2"><Pill state={c.state} />{semAcao ? null : c.gravar ? <VouGravarBtn id={c.id} feito={c.vouGravar} /> : c.state === "revisao" && !arteTravada(c) && <AprovarBtn id={c.id} />}</div>
+    <div className="flex items-center gap-2">{semAcao ? null : c.gravar ? <VouGravarBtn id={c.id} feito={c.vouGravar} /> : c.state === "revisao" && !arteTravada(c) && <AprovarBtn id={c.id} />}</div>
   </div>;
 }
 
@@ -162,7 +190,7 @@ function HojeView() {
         <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Aguardando você <span className="text-sm font-normal text-slate-500">próximos 4 dias</span></CardTitle></CardHeader><CardContent>
           {aguardando.length ? ([["Stories", (c: CardMkt) => c.formato === "story"], ["Reels", (c: CardMkt) => c.formato === "reel"], ["Carrossel/Feed", (c: CardMkt) => c.formato !== "story" && c.formato !== "reel"]] as Array<[string, (c: CardMkt) => boolean]>).filter(([, f]) => aguardando.some(f)).map(([rot, f]) => <div key={rot}><p className="mt-2 text-xs font-bold uppercase text-slate-500">{rot} · {aguardando.filter(f).length}</p>{aguardando.filter(f).map((c) => <div key={c.id} className="grid grid-cols-[60px_44px_1fr_auto] items-center gap-3 border-t border-slate-100 py-3 first:border-t-0">
             <span className="text-sm font-semibold text-slate-500">{c.day ? ddmm(c.day) : ""} {c.hour}</span><Miniatura c={c} />
-            <div className="min-w-0"><p className="truncate font-medium">{c.title}</p><p className="text-xs text-slate-500">{FORMATO[c.formato]}</p><SeloArte tags={c.tags} /></div>
+            <div className="min-w-0"><p className="truncate font-medium">{c.title}</p><p className="text-xs text-slate-500">{FORMATO[c.formato]}</p><SeloSituacao c={c} /></div>
             <div className="flex gap-2"><Button size="sm" variant="outline" asChild><NavLink to={abrirCard(c)}>Abrir</NavLink></Button>{!arteTravada(c) && <AprovarBtn id={c.id} />}</div>
           </div>)}</div>) : <p className="text-sm text-slate-500">Nada aguardando sua aprovação.</p>}
         </CardContent></Card>
@@ -208,7 +236,7 @@ function DezSegundos({ h }: { h: Hoje }) {
         {p ? <><Miniatura c={p} className="h-20 w-16" />
           <div className="min-w-0"><p className="text-xs font-semibold uppercase text-slate-500">Próximo post · {p.day ? ddmm(p.day) : ""} {p.hour} ({quando(p.minutos)})</p>
             <a href={p.url} target="_blank" rel="noreferrer" className="block truncate font-semibold hover:text-blue-700">{p.title}</a>
-            <div className="mt-1 flex flex-wrap items-center gap-2"><Pill state={p.state} /><SeloArte tags={p.tags} />{p.alerta && <b className="text-sm text-red-700">Sai em menos de 2 h e não está aprovado</b>}</div></div></>
+            <div className="mt-1 flex flex-wrap items-center gap-2"><SeloSituacao c={p} />{p.alerta && <b className="text-sm text-red-700">Sai em menos de 2 h e não está aprovado</b>}</div></div></>
           : <p className="text-sm text-slate-500">Nenhum post agendado nos próximos 14 dias.</p>}
       </div>
       <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-slate-500">Semana (grade cumprida)</p>
@@ -543,11 +571,13 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
   const corrRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (correcao) corrRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [correcao]);
   const [dia, setDia] = useState(d.day || "");
-  const [hora, setHora] = useState(Number((d.hour || "10h").replace(/h.*/, "")));
+  // Abre na hora do due; sem due (ou caixinha sem sorteio), nada pré-selecionado. Mudar só o dia mantém os minutos.
+  const horaAtual = d.hour ? Number(d.hour.replace(/h.*/, "")) : null, minutoAtual = Number(d.hour?.split("h")[1] || 0);
+  const [hora, setHora] = useState<number | null>(horaAtual !== null && horaAtual >= 6 ? horaAtual : null);
   const done = (msg: string) => { toast.success(msg); setModo(""); setTexto(""); qc.invalidateQueries({ queryKey: ["central-marketing"] }); onDone(); };
   const aprovar = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/aprovar/${d.id}`, { method: "POST" }), onSuccess: () => done("Aprovado"), onError: (e: Error) => toast.error(msgErro(e)) });
   const corrigir = useMutation({ mutationFn: (t?: string) => apiRequest(`/api/central-marketing/corrigir/${d.id}`, { method: "POST", body: JSON.stringify({ texto: t ?? texto }) }), onSuccess: () => done("Correção enviada"), onError: (e: Error) => toast.error(msgErro(e)) });
-  const horario = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/horario/${d.id}`, { method: "POST", body: JSON.stringify({ dia, hora }) }), onSuccess: () => done("Horário trocado"), onError: (e: Error) => toast.error(msgErro(e)) });
+  const horario = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/horario/${d.id}`, { method: "POST", body: JSON.stringify({ dia, hora, minuto: hora === horaAtual ? minutoAtual : 0 }) }), onSuccess: () => done("Horário trocado"), onError: (e: Error) => toast.error(msgErro(e)) });
   const refazer = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/arte/${d.id}/refazer`, { method: "POST" }), onSuccess: () => { toast.success("Pedido enviado ao Mac. O selo sai quando a arte passar."); qc.invalidateQueries({ queryKey: ["central-marketing"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const refazendo = (d.tags || []).includes("refazer-arte-pedido");
   const reprovado = d.checagens.filter((c) => !c.ok);
@@ -557,6 +587,7 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
   const estadoCard = correcoes[d.id];
   const mostraCorrigir = hist.data?.pendente || (estadoCard && !d.capaCorrecao) || (d.capaCorrecao && d.formato !== "reel");
   return <div className="flex min-w-0 flex-col gap-3 break-words [overflow-wrap:anywhere]">
+    <SeloSituacao c={d} />
     {mostraCorrigir && <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
       {hist.data?.pendente && <p className="text-slate-700">Você já pediu uma correção neste post. Ela sai sem esperar a revisão geral.</p>}
       <CorrigirAgora id={d.id} pedidoEm={ultPedido} largo />
@@ -589,8 +620,8 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
     </div>}
     {modo === "horario" && <div className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 p-3">
       <label className="flex flex-col text-sm">Dia<input type="date" value={dia} onChange={(e) => setDia(e.target.value)} className="rounded-md border border-slate-300 p-1.5" /></label>
-      <label className="flex flex-col text-sm">Hora<select value={hora} onChange={(e) => setHora(Number(e.target.value))} className="rounded-md border border-slate-300 p-1.5">{Array.from({ length: 18 }, (_, k) => k + 6).map((h) => <option key={h} value={h}>{h}h</option>)}</select></label>
-      <Button disabled={horario.isPending || !dia} onClick={() => horario.mutate()}>Salvar horário</Button>
+      <label className="flex flex-col text-sm">Hora<select value={hora ?? ""} onChange={(e) => setHora(Number(e.target.value))} className="rounded-md border border-slate-300 p-1.5"><option value="" disabled>Escolha</option>{Array.from({ length: 18 }, (_, k) => k + 6).map((h) => <option key={h} value={h}>{h}h{h === horaAtual && minutoAtual ? String(minutoAtual).padStart(2, "0") : ""}</option>)}</select></label>
+      <Button disabled={horario.isPending || !dia || hora === null} onClick={() => horario.mutate()}>Salvar horário</Button>
     </div>}
     <LegendaENotas d={d} />
     <HistoricoCard id={d.id} />
@@ -619,7 +650,7 @@ const TIPOS: Array<[TipoFila, string]> = [["feed", "Feed/Carrossel"], ["reels", 
 const TIPOS_PADRAO: TipoFila[] = ["feed", "reels"];
 const URG: Record<ItemFila["urgencia"], string> = { atrasado: "bg-red-600 text-white", vermelho: "bg-red-100 text-red-800", amarelo: "bg-amber-100 text-amber-800", normal: "bg-slate-100 text-slate-600" };
 function quandoSai(i: ItemFila) {
-  if (i.fila === "publicados") return i.day ? `saiu ${ddmm(i.day)} ${i.hour || ""}` : "publicado";
+  if (i.fila === "publicados") return i.day ? ddmm(i.day) : "publicado"; // a hora real está no selo
   if (i.minutos === null) return "sem data";
   const m = i.minutos;
   if (m < 0) return m > -60 ? `atrasado ${-m} min` : m > -1440 ? `atrasado ${Math.round(-m / 60)}h` : `atrasado ${Math.round(-m / 1440)}d`;
@@ -646,13 +677,13 @@ function ItemLinha({ i, ativo, marcado, onMarcar, onOpen }: { i: ItemFila; ativo
         <div className="flex flex-wrap items-center gap-1 text-[11px]">
           <span className={`rounded-full px-2 py-0.5 font-semibold ${URG[i.urgencia]}`}>{quandoSai(i)}</span>
           <span className="rounded bg-slate-900 px-1.5 py-0.5 font-semibold text-white">{FORMATO[i.formato]}</span>
-          <Pill state={i.state} /><SeloArte tags={i.tags} /><SeloPortao tags={i.tags} />
+          <SeloSituacao c={i} /><SeloPortao tags={i.tags} />
           {(i.tags || []).includes("capa-correcao") && <span className="rounded-full bg-red-100 px-2 py-0.5 font-semibold text-red-700">Capa: correção em aberto</span>}
           {i.semHistorico ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-500">{i.semHistorico === "carregando" ? "correções: carregando…" : "correções: ?"}</span> : i.correcoes > 0 && <span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{i.correcoes} {i.correcoes === 1 ? "correção" : "correções"}</span>}
           {i.fila === "corrigidos" && <span className="rounded-full bg-emerald-600 px-2 py-0.5 font-semibold text-white">acabou de ser corrigido</span>}
         </div>
         <p className="mt-1 line-clamp-2 text-sm font-semibold leading-tight text-slate-900">{i.title}</p>
-        <p className="text-[11px] text-slate-500">{i.day ? ddmm(i.day) : "—"} {i.hour || ""}</p>
+        <p className="text-[11px] text-slate-500">{i.fila === "publicados" ? "previsto " : ""}{i.day ? ddmm(i.day) : "—"} {i.hour || ""}</p>
         {i.fila === "corrigidos" && <div className="mt-1 grid gap-1 text-[11px]"><span className="line-clamp-2 rounded bg-amber-50 px-1.5 py-1"><b>Pedido:</b> {i.ultimoPedido}</span><span className="line-clamp-2 rounded bg-emerald-50 px-1.5 py-1"><b>Feito:</b> {i.ultimaResposta}</span></div>}
         {i.fila === "aguardando" && i.ultimoPedido && <span className="mt-1 line-clamp-2 block rounded bg-amber-50 px-1.5 py-1 text-[11px]"><b>Você pediu:</b> {i.ultimoPedido}</span>}
       </div>
@@ -771,7 +802,7 @@ function StoryThumb({ c, n, onOpen }: { c: CardMkt; n: number; onOpen: () => voi
       <MidiaStory img={det.data?.imagens[0] || c.thumb} video={null} titulo={c.title} />
       <span className="absolute left-1.5 top-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-semibold text-white">{n} · {c.hour || "—"}</span>
     </div>
-    <span className="flex flex-wrap items-center gap-1 text-[11px]"><b className="rounded bg-slate-900 px-1.5 py-0.5 text-white">{c.tipoStory || "Story"}</b>{c.gravar ? <SeloGravar c={c} /> : <span className={`rounded border-l-4 px-1.5 py-0.5 ${COR[c.state][1]}`}>{COR[c.state][0]}</span>}<SeloArte tags={c.tags} /></span>
+    <span className="flex flex-wrap items-center gap-1 text-[11px]"><b className="rounded bg-slate-900 px-1.5 py-0.5 text-white">{c.tipoStory || "Story"}</b>{c.gravar ? <SeloGravar c={c} /> : <SeloSituacao c={c} />}</span>
     <span className="text-xs font-semibold leading-tight text-slate-800">{c.title}</span>
     {texto && <span className="line-clamp-3 text-[11px] leading-snug text-slate-500">{texto}</span>}
   </button>;
@@ -887,13 +918,16 @@ const COR: Record<State, [string, string]> = {
   standby: ["Stand-by", "border-slate-400 bg-slate-100"], fechado: ["Fechado", "border-slate-300 bg-slate-50"],
 };
 const GRADE = [10, 12, 18];
+// Calendário: o que não vai sair não pode ficar verde. Problema de data manda na cor; o resto segue o status.
+const corCard = (c: CardMkt) => c.situacao?.nivel === "critico" ? "border-red-600 bg-red-50" : c.situacao?.nivel === "atencao" ? "border-orange-500 bg-orange-50" : COR[c.state][1];
+const temProblema = (c: CardMkt) => c.situacao?.nivel === "critico" || c.situacao?.nivel === "atencao";
 const horaDe = (c: CardMkt) => (c.due ? new Date(c.due - 3 * 3600_000).getUTCHours() : null);
 
 function CardCal({ c }: { c: CardMkt }) {
   const [, setParams] = useSearchParams();
-  return <button type="button" onClick={() => setParams((p) => { const n = new URLSearchParams(p); n.set("card", c.id); return n; })} className={`flex w-full gap-2 rounded-md border-l-4 p-2 text-left text-xs hover:opacity-80 ${COR[c.state][1]}`}>
+  return <button type="button" onClick={() => setParams((p) => { const n = new URLSearchParams(p); n.set("card", c.id); return n; })} className={`flex w-full gap-2 rounded-md border-l-4 p-2 text-left text-xs hover:opacity-80 ${corCard(c)}`}>
     <Miniatura c={c} className="h-12 w-10" />
-    <span className="min-w-0"><b className="block">{c.hour} {FORMATO[c.formato]} · {COR[c.state][0]}</b><span className="block text-slate-700">{c.title}</span><SeloArte tags={c.tags} /></span></button>;
+    <span className="min-w-0"><b className="block">{c.hour} {FORMATO[c.formato]}</b><span className="block text-slate-700">{c.title}</span><SeloSituacao c={c} /></span></button>;
 }
 // Card ampliado do Calendário: prévia, ações (aprovar / corrigir / horário) e histórico de correções.
 function CardModal({ id, onClose, correcao }: { id: string; onClose: () => void; correcao?: string }) {
@@ -936,7 +970,7 @@ function CalendarioView() {
   const days = Array.from({ length: n }, (_, i) => new Date(Date.parse(de) + i * 86400000).toISOString().slice(0, 10));
   const cards = (q.data?.cards || []).filter((c) => c.formato !== "story" && (!mesAlvo || (c.day || "").startsWith(mesAlvo))); // stories ficam só na aba Stories
   const previstos = cards.filter((c) => c.state !== "standby" && c.state !== "fechado");
-  const ok = previstos.filter((c) => c.state !== "revisao").length;
+  const ok = previstos.filter((c) => c.state !== "revisao" && !temProblema(c)).length;
   const buracos = days.filter((d) => d >= hoje && (!mesAlvo || d.startsWith(mesAlvo))).reduce((s, d) => s + GRADE.filter((h) => !previstos.some((c) => c.day === d && horaDe(c) === h)).length, 0);
   const label = (d: string) => `${WEEKDAY[new Date(d + "T12:00:00Z").getUTCDay()]} ${d.slice(8)}/${d.slice(5, 7)}`;
   return <div className="flex flex-col gap-3">
@@ -947,7 +981,7 @@ function CalendarioView() {
     </div>
     {!q.isLoading && !q.isError && <div className="rounded-lg border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2"><b className={ok === previstos.length && !buracos ? "text-emerald-700" : "text-slate-900"}>{ok} de {previstos.length} aprovados{buracos ? ` · ${buracos} horário(s) sem post` : ""}</b>
-        <span className="flex flex-wrap gap-3 text-xs text-slate-600">{[["bg-emerald-600", "Aprovado"], ["bg-amber-500", "Em revisão"], ["bg-blue-600", "Postado"], ["bg-slate-400", "Stand-by"], ["bg-red-600", "Falta post"]].map(([c, l]) => <span key={l} className="flex items-center gap-1"><i className={`inline-block h-2.5 w-2.5 rounded-sm ${c}`} />{l}</span>)}</span></div>
+        <span className="flex flex-wrap gap-3 text-xs text-slate-600">{[["bg-emerald-600", "Aprovado"], ["bg-amber-500", "Em revisão"], ["bg-blue-600", "Postado"], ["bg-slate-400", "Stand-by"], ["bg-orange-500", "Conferir"], ["bg-red-600", "Falta post ou não sai"]].map(([c, l]) => <span key={l} className="flex items-center gap-1"><i className={`inline-block h-2.5 w-2.5 rounded-sm ${c}`} />{l}</span>)}</span></div>
       <div className="mt-2 h-2 overflow-hidden rounded bg-slate-100"><div className="h-full bg-emerald-600" style={{ width: `${previstos.length ? (ok / (previstos.length + buracos)) * 100 : 0}%` }} /></div>
     </div>}
     {modo === "mes" && <b className="text-lg capitalize">{new Date(mesAlvo + "-15T12:00:00Z").toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</b>}
@@ -962,7 +996,7 @@ function CalendarioView() {
           return <button key={d} disabled={fora} onClick={() => { setModo("dia"); setOffset(Math.round((Date.parse(d) - Date.parse(hoje)) / 86400000)); }}
             className={`flex min-h-[96px] flex-col gap-1 rounded-md border p-1.5 text-left ${fora ? "border-transparent bg-slate-50 opacity-40" : d === hoje ? "border-blue-600 bg-white" : "border-slate-200 bg-white hover:border-blue-300"}`}>
             <span className="text-xs font-bold text-slate-700">{Number(d.slice(8))}</span>
-            {!fora && doDia.map((c) => <span key={c.id} title={`${c.hour || ""} ${c.title}`} className={`truncate rounded border-l-4 px-1 text-[10px] ${COR[c.state][1]}`}>{c.hour} {FORMATO[c.formato]}{arteTravada(c) ? " · não publica" : ""}</span>)}
+            {!fora && doDia.map((c) => <span key={c.id} title={`${c.hour || ""} ${c.title} · ${c.situacao?.texto || ""}`} className={`truncate rounded border-l-4 px-1 text-[10px] ${corCard(c)}`}>{c.hour} {FORMATO[c.formato]}{temProblema(c) ? ` · ${c.situacao!.texto}` : ""}</span>)}
             {faltam > 0 && <span className="rounded border-l-4 border-red-600 bg-red-50 px-1 text-[10px] font-semibold text-red-700">{faltam} falta(m)</span>}
           </button>;
         })}
@@ -1060,6 +1094,7 @@ export default function CentralMarketing() {
       <nav className="flex gap-1 overflow-x-auto">{(GROUPS.find(([, t]) => t.some(([v]) => v === view))?.[1] || GROUPS[0][1]).map(([v, l]) =>
         <NavLink key={v} to={`/marketing/central/${v}`} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-1.5 text-sm font-semibold ${isActive ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-900"}`}>{l}</NavLink>)}</nav>
     </div>
+    {(view === "hoje" || view === "aprovar" || view === "calendario") && <FaixaDatas />}
     {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <div className="flex flex-col gap-4"><GerarPauta /><ReorganizarSemana /><CalendarioView /></div>, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView />, videos3d: <Videos3dView /> }[view] || <HojeView />}
   </div>;
 }
@@ -1292,7 +1327,7 @@ function CaixinhaFilaCard({ c, vencida, hojeEncerrado, onOpen }: { c: CardMkt; v
       <Miniatura c={c} className="aspect-[9/16] w-full rounded-xl" />
       <span className="text-xs font-semibold leading-tight text-slate-800">{c.title}</span>
       {vencida && c.day ? <span className="w-fit rounded bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800">dia {ddmm(c.day)} passou</span> : null}
-      <SeloArte tags={c.tags} />
+      <SeloSituacao c={c} />
     </button>
     {!arteTravada(c) && <div className="grid grid-cols-2 gap-1"><Button size="sm" className="h-auto whitespace-normal px-1 py-1.5 text-xs" disabled={m.isPending || hojeEncerrado} title={hojeEncerrado ? "A caixinha de hoje já foi encerrada" : undefined} onClick={() => m.mutate(true)}>Para hoje</Button><Button size="sm" variant="outline" className="h-auto whitespace-normal px-1 py-1.5 text-xs" disabled={m.isPending} onClick={() => m.mutate(false)}>Próximo dia</Button></div>}
   </div>;

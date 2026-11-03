@@ -21,7 +21,7 @@ function supabaseSimulado() {
       select: () => b, order: (c: string, o: any) => ((ordem = [c, o?.ascending !== false]), b), range: (a: number, z: number) => ((faixa = [a, z]), b),
       eq: (c: string, v: any) => (filtros.push((r) => r[c] === v), b), neq: (c: string, v: any) => (filtros.push((r) => r[c] !== v), b),
       gt: (c: string, v: any) => (filtros.push((r) => r[c] != null && r[c] > v), b), lt: (c: string, v: any) => (filtros.push((r) => r[c] != null && r[c] < v), b),
-      in: (c: string, v: any[]) => (filtros.push((r) => v.includes(r[c])), b), contains: (c: string, v: any[]) => (filtros.push((r) => v.every((x) => (r[c] || []).includes(x))), b),
+      is: (c: string, v: any) => (filtros.push((r) => (r[c] ?? null) === v), b), in: (c: string, v: any[]) => (filtros.push((r) => v.includes(r[c])), b), contains: (c: string, v: any[]) => (filtros.push((r) => v.every((x) => (r[c] || []).includes(x))), b),
       insert: (r: any) => ((op = "insert"), (payload = r), b), update: (r: any) => ((op = "update"), (payload = r), b),
       upsert: (r: any, o: any) => ((op = "upsert"), (payload = r), (conflito = o.onConflict), b),
       single: () => ((modo = "um"), b), maybeSingle: () => ((modo = "talvez"), b),
