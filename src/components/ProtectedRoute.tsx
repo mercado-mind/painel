@@ -5,7 +5,7 @@ import { hasSection, isActiveAdmin, type ExtraSection } from "@/lib/routeAccess"
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
-  allowedRoles?: ("admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label")[];
+  allowedRoles?: ("admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | "acessos")[];
   /** Só admin ativo (user_roles.role = admin e is_active = true); sem exceções. */
   adminOnly?: boolean;
   /** Área com acesso extra (Marketing, Comercial, Meta): admin ativo ou usuário com o acesso liberado. */

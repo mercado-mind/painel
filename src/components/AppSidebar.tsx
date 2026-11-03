@@ -44,7 +44,7 @@ import { Button } from "./ui/button";
 import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
 import { hasSection, isActiveAdmin, type ExtraSection } from "@/lib/routeAccess";
 
-type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | null;
+type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | "acessos" | null;
 
 const allItems = [
   // Admin Exclusive Items

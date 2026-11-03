@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { Fragment, useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { apiPost, apiRequest, apiGet, apiPut, apiDelete } from "@/lib/api";
@@ -12,7 +12,6 @@ import {
   UserPlus,
   Search,
   MoreVertical,
-  Shield,
   UserCheck,
   UserX,
   Trash2,
@@ -22,7 +21,7 @@ import {
   Check,
   Copy,
 } from "lucide-react";
-import { EXTRA_SECTIONS } from "@/lib/routeAccess";
+import { ACCESS_ONLY_ROLE, BASE_ROLES, EXTRA_SECTIONS, toggleAccess } from "@/lib/routeAccess";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -157,6 +156,12 @@ export default function Admin() {
     }
   };
 
+  const changeAccess = async (user: any, key: string) => {
+    const next = toggleAccess({ role: user.role, extra_access: user.extra_access || [] }, key);
+    if ("error" in next) { toast({ title: "Não dá para mudar assim", description: next.error, variant: "destructive" }); return; }
+    await handleUpdateUser(user, next);
+  };
+
   const handleDeleteUser = async (user: any) => {
     if (!confirm(`Tem certeza que deseja excluir permanentemente o usuário ${user.name}? Esta ação não pode ser desfeita.`)) return;
     try {
@@ -191,6 +196,8 @@ export default function Admin() {
         return <Badge className="text-[10px] font-bold uppercase bg-indigo-100 text-indigo-700 border-indigo-200">Clientes | Aluno</Badge>;
       case 'cliente_saas':
         return <Badge className="text-[10px] font-bold uppercase bg-blue-100 text-blue-700 border-blue-200">Clientes SaaS</Badge>;
+      case ACCESS_ONLY_ROLE:
+        return <Badge variant="outline" className="text-[10px] font-bold uppercase border-teal-200 text-teal-700 bg-teal-50">Só áreas</Badge>;
       case 'cliente':
         return <Badge className="text-[10px] font-bold uppercase bg-emerald-100 text-emerald-700 border-emerald-200">Clientes Gestão</Badge>;
       default:
@@ -357,39 +364,25 @@ export default function Admin() {
 
                           <DropdownMenuSeparator />
 
-                          <DropdownMenuLabel className="text-[10px] font-bold uppercase text-slate-400 px-3 py-2">Alterar Cargo</DropdownMenuLabel>
-                          {['admin', 'funcionario', 'cliente'].map((r) => (
-                            <DropdownMenuItem
-                              key={r}
-                              disabled={user.role === r}
-                              onClick={() => handleUpdateUser(user, { role: r })}
-                              className="text-xs font-medium cursor-pointer"
-                            >
-                              <Shield className={`h-3.5 w-3.5 mr-2 ${user.role === r ? 'text-blue-500' : 'text-slate-400'}`} />
-                              {r.charAt(0).toUpperCase() + r.slice(1)}
-                            </DropdownMenuItem>
-                          ))}
-
-                          {user.role !== 'admin' && (
-                            <>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuLabel className="text-[10px] font-bold uppercase text-slate-400 px-3 py-2">Acessos extras</DropdownMenuLabel>
-                              {EXTRA_SECTIONS.map((s) => {
-                                const on = (user.extra_access || []).includes(s.key);
-                                return (
-                                  <DropdownMenuCheckboxItem
-                                    key={s.key}
-                                    checked={on}
-                                    onSelect={(e) => e.preventDefault()}
-                                    onCheckedChange={() => handleUpdateUser(user, { extra_access: on ? user.extra_access.filter((k: string) => k !== s.key) : [...(user.extra_access || []), s.key] })}
-                                    className="text-xs font-medium cursor-pointer"
-                                  >
-                                    {s.label}
-                                  </DropdownMenuCheckboxItem>
-                                );
-                              })}
-                            </>
-                          )}
+                          <DropdownMenuLabel className="text-[10px] font-bold uppercase text-slate-400 px-3 py-2">Cargo e acessos</DropdownMenuLabel>
+                          {[...BASE_ROLES, ...EXTRA_SECTIONS].map((item) => {
+                            const isBase = BASE_ROLES.some((b) => b.key === item.key);
+                            const checked = isBase ? user.role === item.key : user.role === 'admin' || (user.extra_access || []).includes(item.key);
+                            return (
+                              <Fragment key={item.key}>
+                                {item.key === EXTRA_SECTIONS[0].key && <DropdownMenuSeparator />}
+                                <DropdownMenuCheckboxItem
+                                  checked={checked}
+                                  disabled={!isBase && user.role === 'admin'}
+                                  onSelect={(e) => e.preventDefault()}
+                                  onCheckedChange={() => changeAccess(user, item.key)}
+                                  className="text-xs font-medium cursor-pointer"
+                                >
+                                  {item.label}
+                                </DropdownMenuCheckboxItem>
+                              </Fragment>
+                            );
+                          })}
 
                           <DropdownMenuSeparator />
 
@@ -508,33 +501,27 @@ export default function Admin() {
                   />
                 </div>
               </div>
-              <div className="space-y-2">
-                <Label>Cargo</Label>
-                <select
-                  value={formData.role}
-                  onChange={e => setFormData({ ...formData, role: e.target.value })}
-                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                >
-                  <option value="funcionario">Funcionário</option>
-                  <option value="cliente">Cliente</option>
-                  <option value="admin">Administrador</option>
-                </select>
-              </div>
-              {formData.role !== "admin" && (
-                <div className="space-y-2 sm:col-span-2">
-                  <Label>Acessos extras</Label>
-                  <p className="text-[11px] text-slate-500">Somam às abas do cargo. O usuário passa a ver estas abas também.</p>
-                  <div className="flex flex-wrap gap-4">
-                    {EXTRA_SECTIONS.map((s) => (
-                      <label key={s.key} className="flex items-center gap-2 text-sm">
-                        <input type="checkbox" className="h-4 w-4 accent-[#124675]" checked={formData.extra_access.includes(s.key)}
-                          onChange={(e) => setFormData({ ...formData, extra_access: e.target.checked ? [...formData.extra_access, s.key] : formData.extra_access.filter((k) => k !== s.key) })} />
-                        {s.label}
+              <div className="space-y-2 sm:col-span-2">
+                <Label>Cargo e acessos</Label>
+                <p className="text-[11px] text-slate-500">Marque um cargo (Admin, Funcionário ou Cliente) e/ou as áreas. Sem cargo, o usuário vê só as áreas marcadas.</p>
+                <div className="flex flex-wrap gap-x-5 gap-y-2">
+                  {[...BASE_ROLES, ...EXTRA_SECTIONS].map((item) => {
+                    const isBase = BASE_ROLES.some((b) => b.key === item.key);
+                    const checked = isBase ? formData.role === item.key : formData.role === "admin" || formData.extra_access.includes(item.key);
+                    return (
+                      <label key={item.key} className={`flex items-center gap-2 text-sm ${!isBase && formData.role === "admin" ? "opacity-50" : ""}`}>
+                        <input type="checkbox" className="h-4 w-4 accent-[#124675]" checked={checked} disabled={!isBase && formData.role === "admin"}
+                          onChange={() => {
+                            const next = toggleAccess({ role: formData.role, extra_access: formData.extra_access }, item.key);
+                            if ("error" in next) { toast({ title: "Não dá para mudar assim", description: next.error, variant: "destructive" }); return; }
+                            setFormData({ ...formData, role: next.role, extra_access: next.extra_access });
+                          }} />
+                        {item.label}
                       </label>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
-              )}
+              </div>
             </div>
 
             {/* O campo de 'Vincular Conta ML' foi removido permanentemente. 
