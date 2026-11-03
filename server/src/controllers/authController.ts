@@ -7,6 +7,13 @@ import { EmailService } from "../services/emailService";
 import { MLTokenService } from "../services/mlTokenService";
 import { logSystemEvent } from "../utils/logger";
 import { createHash } from "crypto";
+import { cleanExtraAccess } from "../middlewares/requireAdmin";
+
+/** Acessos extras do usuário (marketing, comercial, meta). Banco sem a coluna = nenhum. */
+async function extraAccessOf(userId: string): Promise<string[]> {
+    const { data, error } = await (supabase.from('user_roles') as any).select('extra_access').eq('user_id', userId).maybeSingle();
+    return !error && Array.isArray(data?.extra_access) ? data.extra_access : [];
+}
 import { MLApiClient } from "../services/mlApiClient";
 import { dispatchCommerceInitialBackfill } from "../commerceDailyDispatcher";
 
@@ -390,6 +397,7 @@ export class AuthController {
                     user_name: roleData?.user_name || null,
                     is_active: roleData?.is_active ?? true,
                     linked_owner_id: roleData?.linked_owner_id || null,
+                    extra_access: await extraAccessOf(userId),
                     onboarding_completed: onboardingData?.onboarding_completed ?? true,
                     onboarding_answers: onboardingData?.onboarding_answers || null,
                     plano: planData?.plano || null,
@@ -708,6 +716,7 @@ export class AuthController {
                     user_name: userName,
                     is_active: isActive,
                     linked_owner_id: linkedOwnerId,
+                    extra_access: await extraAccessOf(data.user.id),
                     onboarding_completed: onboardingCompleted,
                     onboarding_answers: onboardingData?.onboarding_answers || null,
                     tier: currentTier
@@ -1012,6 +1021,9 @@ export class AuthController {
                 role: normalizedRole,
                 user_name: userName || email.split('@')[0], // Fallback para prefixo do email
             };
+            // Acessos extras (Marketing, Comercial, Meta): só o admin libera.
+            const extraAccess = userRoleData.role === 'admin' ? cleanExtraAccess(requestBody.extra_access) : [];
+            if (extraAccess.length) roleInsertData.extra_access = extraAccess;
 
             if ((normalizedRole === 'cliente' || normalizedRole === 'cliente_white_label') && linkedOwnerId) {
                 roleInsertData.linked_owner_id = linkedOwnerId;
@@ -1596,7 +1608,7 @@ export class AuthController {
             const { data: executorRole } = await supabase.from('user_roles').select('role').eq('user_id', executor.id).single();
             if (executorRole?.role !== 'admin') return res.status(403).json({ error: 'Forbidden: Admin access required' });
 
-            const { user_id, role, is_active, tier, name } = req.body;
+            const { user_id, role, is_active, tier, name, extra_access } = req.body;
             if (!user_id) return res.status(400).json({ error: 'user_id é obrigatório' });
 
             console.log(`[UpdateUser] Updating user ${user_id} by admin ${executor.id}`);
@@ -1606,6 +1618,7 @@ export class AuthController {
             if (role !== undefined) roleUpdates.role = role;
             if (is_active !== undefined) roleUpdates.is_active = is_active;
             if (name !== undefined) roleUpdates.user_name = name;
+            if (extra_access !== undefined) roleUpdates.extra_access = cleanExtraAccess(extra_access);
 
             if (Object.keys(roleUpdates).length > 0) {
                 const { error: roleError } = await supabase

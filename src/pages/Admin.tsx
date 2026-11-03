@@ -22,8 +22,10 @@ import {
   Check,
   Copy,
 } from "lucide-react";
+import { EXTRA_SECTIONS } from "@/lib/routeAccess";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -76,7 +78,8 @@ export default function Admin() {
     password: "",
     name: "",
     role: "funcionario",
-    linked_owner_id: ""
+    linked_owner_id: "",
+    extra_access: [] as string[]
   });
 
   const [accounts, setAccounts] = useState<any[]>([]);
@@ -107,6 +110,7 @@ export default function Admin() {
           role: u.role,
           phone: u.phone || u.whatsapp || "---",
           is_active: u.is_active !== false,
+          extra_access: Array.isArray(u.extra_access) ? u.extra_access : [],
           created_at: u.created_at,
           tier: u.tier || 'free',
           onboarding_answers: u.onboarding_answers || null
@@ -130,7 +134,7 @@ export default function Admin() {
       if (data.error) throw new Error(data.error);
       toast({ title: "Sucesso", description: "Usuário cadastrado com sucesso!" });
       setCreatedCredentials({ email: formData.email, password: formData.password });
-      setFormData({ email: "", password: "", name: "", role: "funcionario", linked_owner_id: "" });
+      setFormData({ email: "", password: "", name: "", role: "funcionario", linked_owner_id: "", extra_access: [] });
       loadData();
     } catch (err: any) {
       toast({ title: "Erro", description: err.message, variant: "destructive" });
@@ -307,7 +311,14 @@ export default function Admin() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4">{getRoleBadge(user.role)}</td>
+                    <td className="px-6 py-4">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {getRoleBadge(user.role)}
+                        {user.role !== 'admin' && EXTRA_SECTIONS.filter((s) => (user.extra_access || []).includes(s.key)).map((s) => (
+                          <Badge key={s.key} className="text-[10px] font-bold uppercase bg-teal-50 text-teal-700 border-teal-200">+ {s.label}</Badge>
+                        ))}
+                      </div>
+                    </td>
                     <td className="px-6 py-4">{getTierBadge(user.tier)}</td>
                     <td className="px-6 py-4 max-w-[190px] text-xs text-slate-600 whitespace-normal break-words">
                       {user.onboarding_answers?.business || '--'}
@@ -358,6 +369,27 @@ export default function Admin() {
                               {r.charAt(0).toUpperCase() + r.slice(1)}
                             </DropdownMenuItem>
                           ))}
+
+                          {user.role !== 'admin' && (
+                            <>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuLabel className="text-[10px] font-bold uppercase text-slate-400 px-3 py-2">Acessos extras</DropdownMenuLabel>
+                              {EXTRA_SECTIONS.map((s) => {
+                                const on = (user.extra_access || []).includes(s.key);
+                                return (
+                                  <DropdownMenuCheckboxItem
+                                    key={s.key}
+                                    checked={on}
+                                    onSelect={(e) => e.preventDefault()}
+                                    onCheckedChange={() => handleUpdateUser(user, { extra_access: on ? user.extra_access.filter((k: string) => k !== s.key) : [...(user.extra_access || []), s.key] })}
+                                    className="text-xs font-medium cursor-pointer"
+                                  >
+                                    {s.label}
+                                  </DropdownMenuCheckboxItem>
+                                );
+                              })}
+                            </>
+                          )}
 
                           <DropdownMenuSeparator />
 
@@ -488,6 +520,21 @@ export default function Admin() {
                   <option value="admin">Administrador</option>
                 </select>
               </div>
+              {formData.role !== "admin" && (
+                <div className="space-y-2 sm:col-span-2">
+                  <Label>Acessos extras</Label>
+                  <p className="text-[11px] text-slate-500">Somam às abas do cargo. O usuário passa a ver estas abas também.</p>
+                  <div className="flex flex-wrap gap-4">
+                    {EXTRA_SECTIONS.map((s) => (
+                      <label key={s.key} className="flex items-center gap-2 text-sm">
+                        <input type="checkbox" className="h-4 w-4 accent-[#124675]" checked={formData.extra_access.includes(s.key)}
+                          onChange={(e) => setFormData({ ...formData, extra_access: e.target.checked ? [...formData.extra_access, s.key] : formData.extra_access.filter((k) => k !== s.key) })} />
+                        {s.label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* O campo de 'Vincular Conta ML' foi removido permanentemente. 

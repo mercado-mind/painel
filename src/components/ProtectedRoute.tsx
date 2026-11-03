@@ -1,16 +1,18 @@
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { Loader2 } from "lucide-react";
-import { isActiveAdmin } from "@/lib/routeAccess";
+import { hasSection, isActiveAdmin, type ExtraSection } from "@/lib/routeAccess";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
   allowedRoles?: ("admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label")[];
   /** Só admin ativo (user_roles.role = admin e is_active = true); sem exceções. */
   adminOnly?: boolean;
+  /** Área com acesso extra (Marketing, Comercial, Meta): admin ativo ou usuário com o acesso liberado. */
+  section?: ExtraSection;
 }
 
-const ProtectedRoute = ({ children, allowedRoles, adminOnly }: ProtectedRouteProps) => {
+const ProtectedRoute = ({ children, allowedRoles, adminOnly, section }: ProtectedRouteProps) => {
   const { user, role, roleData, loading } = useAuth();
   const location = useLocation();
 
@@ -29,6 +31,9 @@ const ProtectedRoute = ({ children, allowedRoles, adminOnly }: ProtectedRoutePro
   if (!user) {
     return <Navigate to="/" replace />;
   }
+
+  // Área com acesso extra: quem tem o acesso entra, sem passar pelas outras regras de cargo.
+  if (section) return hasSection(role, roleData, section) ? <>{children}</> : <Navigate to="/anuncios" replace />;
 
   // Guard só de admin (não é o de staff): qualquer outro role, sem role ou admin inativo é negado.
   if (adminOnly && !isActiveAdmin(role, roleData)) {

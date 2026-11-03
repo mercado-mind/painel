@@ -37,6 +37,8 @@ export interface AuthenticatedRequest extends Request {
         role?: string;
         /** user_roles.is_active !== false (coluna nullable, default true); false sem linha em user_roles. */
         isActive?: boolean;
+        /** Acessos extras liberados pelo admin (marketing, comercial, meta). */
+        extraAccess?: string[];
     };
     token?: string;
     files?: any;
@@ -63,11 +65,15 @@ export const authenticateUser = async (req: AuthenticatedRequest, res: Response,
         }
 
         // Check if user is active in user_roles
-        const { data: roleData } = await (supabase
+        let { data: roleData, error: roleError } = await (supabase
             .from('user_roles') as any)
-            .select('role, is_active')
+            .select('role, is_active, extra_access')
             .eq('user_id', user.id)
             .maybeSingle();
+        if (roleError) {
+            // Banco sem a coluna extra_access (migração ainda não rodou): segue sem acessos extras.
+            ({ data: roleData } = await (supabase.from('user_roles') as any).select('role, is_active').eq('user_id', user.id).maybeSingle());
+        }
 
         if (roleData && roleData.is_active === false && roleData.role !== 'admin' && roleData.role !== 'funcionario') {
             console.warn(`❌ Bloqueando acesso API de usuário inativo: ${user.email}`);
@@ -80,6 +86,7 @@ export const authenticateUser = async (req: AuthenticatedRequest, res: Response,
             email: user.email,
             role: roleData?.role || user.role,
             isActive: roleData ? roleData.is_active !== false : false,
+            extraAccess: Array.isArray(roleData?.extra_access) ? roleData.extra_access : [],
         };
         req.token = token;
 

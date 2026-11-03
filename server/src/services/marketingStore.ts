@@ -1,6 +1,6 @@
 import { supabase } from "../config/supabase";
 import { DEVELOPMENT_SUPABASE_REF, detectSupabaseProject } from "../config/supabaseProject";
-import { leadCommercialProfile, type CommercialLead, type CrmSnapshot, type MetaSnapshot, type Period } from "./marketingLeadsService";
+import { leadCommercialProfile, periodBoundsUtc, type CommercialLead, type CrmSnapshot, type MetaSnapshot, type Period } from "./marketingLeadsService";
 
 type Database = Pick<typeof supabase, "from" | "rpc">;
 /**
@@ -71,7 +71,7 @@ export function createMarketingStore(db: Database, assertDatabase = assertMarket
       const warnings: string[] = [];
       for (let offset = 0; offset < 50000; offset += 1000) {
         const { data, error } = await db.from("marketing_leads").select("lead_id,created_at,name,source_channel,utm_source,utm_medium,utm_campaign,utm_term,utm_content,tags,commercial")
-          .eq("active", true).gte("created_at", `${period.since}T00:00:00.000Z`).lte("created_at", `${period.until}T23:59:59.999Z`)
+          .eq("active", true).gte("created_at", periodBoundsUtc(period).from).lte("created_at", periodBoundsUtc(period).to)
           .order("created_at", { ascending: false }).order("lead_id", { ascending: true }).range(offset, offset + 999);
         check(error);
         for (const row of data || []) leads.push({ id: row.lead_id, name: row.name, createdAt: row.created_at, source: row.source_channel,

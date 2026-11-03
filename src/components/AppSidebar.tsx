@@ -20,7 +20,8 @@ import {
   Terminal,
   BriefcaseBusiness,
   Gauge,
-  ChevronDown
+  ChevronDown,
+  Target
 } from "lucide-react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -41,7 +42,7 @@ import { AccountSwitcher } from "./AccountSwitcher";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { Button } from "./ui/button";
 import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
-import { isActiveAdmin } from "@/lib/routeAccess";
+import { hasSection, isActiveAdmin, type ExtraSection } from "@/lib/routeAccess";
 
 type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | null;
 
@@ -62,7 +63,8 @@ const allItems = [
       { title: "Configurações", url: "/gestao-operacional/configuracoes", value: "operational_management_settings" },
     ],
   },
-  // Central (somente admin): uma seção por área. Próximas: Comercial, Tráfego.
+  // Central (somente admin): uma seção por área.
+  { title: "Meta", url: "/meta/visao-geral", icon: Target, value: "goals", roles: ["admin"] },
   {
     title: "Financeiro",
     url: "/financeiro/central",
@@ -77,7 +79,6 @@ const allItems = [
       { title: "Custos", url: "/financeiro/custos", value: "finance_costs" },
       { title: "Pagamentos", url: "/financeiro/pagamentos", value: "finance_payments" },
       { title: "Cartões", url: "/financeiro/cartoes", value: "finance_cards" },
-      { title: "Configurações", url: "/financeiro/configuracoes", value: "finance_settings" },
     ],
   },
   {
@@ -121,6 +122,18 @@ const allItems = [
       { title: "Origem", url: "/comercial/origem", value: "comercial_origin" },
       { title: "Atividade/SDR", url: "/comercial/atividade", value: "comercial_activity" },
       { title: "Perdas", url: "/comercial/perdas", value: "comercial_losses" },
+    ],
+  },
+  // Configurações da Central: por último, abaixo do Comercial (Financeiro e Meta separados).
+  {
+    title: "Configurações",
+    url: "/configuracoes/financeiro",
+    icon: Settings,
+    value: "central_settings",
+    roles: ["admin"],
+    children: [
+      { title: "Financeiro", url: "/configuracoes/financeiro", value: "central_settings_finance" },
+      { title: "Meta", url: "/configuracoes/meta", value: "central_settings_goals" },
     ],
   },
 
@@ -179,6 +192,7 @@ export function AppSidebar() {
     marketing: location.pathname.startsWith("/marketing"),
     comercial: location.pathname.startsWith("/comercial"),
     legal: location.pathname.startsWith("/juridico"),
+    central_settings: location.pathname.startsWith("/configuracoes"),
   }));
 
   const [activeRole, setActiveRole] = useState<UserRole>(() => {
@@ -207,7 +221,7 @@ export function AppSidebar() {
     (activeRole === "cliente" || activeRole === "cliente_saas") &&
     roleData?.plano?.trim().toLowerCase() === "pesquisa de mercado";
 
-  const items = allItems.filter(item => {
+  const baseItems = allItems.filter(item => {
     if (!activeRole || !item.roles.includes(activeRole)) return false;
     // Gestão operacional: só admin ativo.
     if (item.value === "operational_management" && !isActiveAdmin(activeRole, roleData)) return false;
@@ -220,6 +234,18 @@ export function AppSidebar() {
     }
     return true;
   });
+
+  // Acessos extras (Gestão de usuários): Marketing, Comercial e Meta entram depois da última aba do cargo,
+  // mas nunca abaixo de Configurações. O admin já vê tudo na ordem normal.
+  const EXTRA_ITEM: Record<ExtraSection, string> = { marketing: "marketing", comercial: "comercial", meta: "goals" };
+  const extraItems = activeRole && activeRole !== "admin" && !isMarketResearchOnly
+    ? (Object.keys(EXTRA_ITEM) as ExtraSection[])
+      .filter((section) => hasSection(activeRole, roleData, section))
+      .map((section) => allItems.find((item) => item.value === EXTRA_ITEM[section]))
+      .filter((item): item is NonNullable<typeof item> => !!item && !baseItems.includes(item))
+    : [];
+  const settingsAt = baseItems.findIndex((item) => item.title === "Configurações");
+  const items = settingsAt === -1 ? [...baseItems, ...extraItems] : [...baseItems.slice(0, settingsAt), ...extraItems, ...baseItems.slice(settingsAt)];
 
   const isActive = (value: string) => {
     if (value === "admin_dashboard") return location.pathname === "/admin-dashboard";
@@ -247,6 +273,8 @@ export function AppSidebar() {
     if (value === "comercial") return location.pathname.startsWith("/comercial");
     if (value === "finance") return location.pathname.startsWith("/financeiro");
     if (value === "legal") return location.pathname.startsWith("/juridico");
+    if (value === "goals") return location.pathname.startsWith("/meta");
+    if (value === "central_settings") return location.pathname.startsWith("/configuracoes");
     return currentTab === value;
   };
 

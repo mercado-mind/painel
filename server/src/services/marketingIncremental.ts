@@ -8,7 +8,7 @@ import { supabase } from "../config/supabase";
 import { rateLimiter, RateLimitedError, type Provider } from "./apiRateLimiter";
 import { CoverageSource, daysBetween, missingRanges, saoPauloDay } from "./marketingCoverage";
 import { MarketingMetaError } from "./marketingGraphService";
-import { fetchCrmLeads, leadCommercialProfile, paceCrmRequest, type CommercialLead, type CrmSnapshot, type MetaMetric, type MetaSnapshot, type Period } from "./marketingLeadsService";
+import { fetchCrmLeads, leadCommercialProfile, paceCrmRequest, periodBoundsUtc, type CommercialLead, type CrmSnapshot, type MetaMetric, type MetaSnapshot, type Period } from "./marketingLeadsService";
 import { assertMarketingDevelopment } from "./marketingStore";
 import { QUEUED_WARNING, enqueueMarketingFill, marketingQueueMode, type MarketingFillKind } from "../queues/marketingQueue";
 
@@ -298,7 +298,7 @@ export const marketingIncremental = {
                 // Consulta completa do intervalo: quem sumiu do CRM fica inativo.
                 const ids = new Set(rows.map((r) => r.lead_id));
                 const { data: existing, error: exErr } = await supabase.from("marketing_leads").select("lead_id").eq("active", true)
-                    .gte("created_at", `${range.since}T00:00:00.000Z`).lte("created_at", `${range.until}T23:59:59.999Z`);
+                    .gte("created_at", periodBoundsUtc(range).from).lte("created_at", periodBoundsUtc(range).to);
                 check(exErr);
                 const gone = (existing || []).map((r: Row) => String(r.lead_id)).filter((id) => !ids.has(id));
                 if (gone.length) {
@@ -324,7 +324,7 @@ export const marketingIncremental = {
         const leads: CommercialLead[] = [];
         for (let offset = 0; offset < 50_000; offset += 1000) {
             const { data, error } = await supabase.from("marketing_leads").select("lead_id,created_at,name,source_channel,utm_source,utm_medium,utm_campaign,utm_term,utm_content,tags,commercial")
-                .eq("active", true).gte("created_at", `${period.since}T00:00:00.000Z`).lte("created_at", `${period.until}T23:59:59.999Z`)
+                .eq("active", true).gte("created_at", periodBoundsUtc(period).from).lte("created_at", periodBoundsUtc(period).to)
                 .order("created_at", { ascending: false }).order("lead_id", { ascending: true }).range(offset, offset + 999);
             check(error);
             for (const row of data || []) leads.push({ id: row.lead_id, name: row.name, createdAt: row.created_at, source: row.source_channel,
