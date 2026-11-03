@@ -98,11 +98,11 @@ const App = () => (
                 <Route path="/admin-announcements" element={<ProtectedRoute allowedRoles={["admin"]}><AdminAnnouncements /></ProtectedRoute>} />
                 <Route path="/admin-logs" element={<ProtectedRoute allowedRoles={["admin"]}><AdminLogs /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/dashboard" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
-                <Route path="/marketing/central/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><CentralMarketing /></ProtectedRoute>} />
-                <Route path="/marketing/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Marketing /></ProtectedRoute>} />
-                <Route path="/comercial/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Comercial /></ProtectedRoute>} />
+                <Route path="/marketing/central/:view" element={<ProtectedRoute section="marketing"><CentralMarketing /></ProtectedRoute>} />
+                <Route path="/marketing/:view" element={<ProtectedRoute section="marketing"><Marketing /></ProtectedRoute>} />
+                <Route path="/comercial/:view" element={<ProtectedRoute section="comercial"><Comercial /></ProtectedRoute>} />
                 <Route path="/comercial" element={<Navigate to="/comercial/visao-geral" replace />} />
-                <Route path="/meta/visao-geral" element={<ProtectedRoute allowedRoles={["admin", "meta_operacional"]}><Goals /></ProtectedRoute>} />
+                <Route path="/meta/visao-geral" element={<ProtectedRoute section="meta"><Goals /></ProtectedRoute>} />
                 <Route path="/meta" element={<Navigate to="/meta/visao-geral" replace />} />
                 <Route path="/configuracoes/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><SettingsCentral /></ProtectedRoute>} />
                 <Route path="/configuracoes" element={<Navigate to="/configuracoes/financeiro" replace />} />

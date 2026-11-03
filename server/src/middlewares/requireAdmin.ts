@@ -13,13 +13,21 @@ export function isActiveAdmin(user: AuthenticatedRequest["user"]): boolean {
     return user?.role === "admin" && user?.isActive === true;
 }
 
-/** Aba Meta (somente leitura): admin ativo ou colaborador com a função meta_operacional ativa. */
-export function isGoalsViewer(user: AuthenticatedRequest["user"]): boolean {
-    return isActiveAdmin(user) || (user?.role === "meta_operacional" && user?.isActive === true);
+/** Acessos extras que o admin libera por usuário (Gestão de usuários): somam às abas do cargo. */
+export const EXTRA_SECTIONS = ["marketing", "comercial", "meta"] as const;
+export type ExtraSection = (typeof EXTRA_SECTIONS)[number];
+export const cleanExtraAccess = (value: unknown): ExtraSection[] =>
+    Array.isArray(value) ? EXTRA_SECTIONS.filter((s) => value.includes(s)) : [];
+
+/** Admin ativo sempre; os demais só se ativos e com o acesso extra liberado. */
+export function hasSection(user: AuthenticatedRequest["user"], section: ExtraSection): boolean {
+    return isActiveAdmin(user) || (user?.isActive === true && (user?.extraAccess || []).includes(section));
 }
-export function requireGoalsViewer(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    if (!isGoalsViewer(req.user)) return res.status(403).json({ error: "Sem acesso às metas" });
-    return next();
+export function requireSection(section: ExtraSection) {
+    return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+        if (!hasSection(req.user, section)) return res.status(403).json({ error: "Sem acesso a esta área" });
+        return next();
+    };
 }
 
 export function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {

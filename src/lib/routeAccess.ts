@@ -7,10 +7,24 @@
 export const ADMIN_ALLOWED_PATHS = ["/admin", "/admin-dashboard", "/admin-announcements", "/admin-logs", "/log", "/settings", "/estudio-pro"];
 export const ADMIN_ALLOWED_PREFIXES = ["/gestao-operacional/", "/financeiro/", "/juridico/", "/marketing/", "/comercial/", "/meta/", "/configuracoes/"];
 
-/** Função meta_operacional: o colaborador só vê a aba Meta (somente leitura). */
-export const GOALS_HOME = "/meta/visao-geral";
-export function isGoalsOperatorAllowedPath(path: string): boolean {
-  return path === GOALS_HOME || path === "/meta";
+/**
+ * Acessos extras (Gestão de usuários): somam às abas do cargo. O admin sempre vê tudo.
+ * O servidor aplica a mesma regra (server/src/middlewares/requireAdmin.ts › hasSection).
+ */
+export const EXTRA_SECTIONS = [
+  { key: "marketing", label: "Marketing", prefix: "/marketing/" },
+  { key: "comercial", label: "Comercial", prefix: "/comercial/" },
+  { key: "meta", label: "Meta", prefix: "/meta/" },
+] as const;
+export type ExtraSection = (typeof EXTRA_SECTIONS)[number]["key"];
+
+export function sectionOfPath(path: string): ExtraSection | null {
+  return EXTRA_SECTIONS.find((s) => path.startsWith(s.prefix))?.key ?? null;
+}
+
+export function hasSection(role: string | null | undefined, roleData: { is_active?: boolean | null; extra_access?: string[] | null } | null | undefined, section: ExtraSection): boolean {
+  if (isActiveAdmin(role, roleData)) return true;
+  return !!role && roleData?.is_active !== false && Array.isArray(roleData?.extra_access) && roleData!.extra_access!.includes(section);
 }
 
 export function isAdminAllowedPath(path: string): boolean {
