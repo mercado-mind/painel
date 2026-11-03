@@ -1,3 +1,4 @@
+import { firstSectionHome } from "@/lib/routeAccess";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth, isCliente } from "@/hooks/useAuth";
@@ -56,7 +57,9 @@ export default function Login() {
         if (response.ok) {
           const data = await response.json();
           const roleData = data.roleData;
-          if (roleData?.role === "admin" || roleData?.role === "funcionario") {
+          if (roleData?.role === "acessos") {
+            navigate(firstSectionHome(roleData?.extra_access));
+          } else if (roleData?.role === "admin" || roleData?.role === "funcionario") {
             navigate("/anuncios");
           } else if (isCliente(roleData?.role)) {
             // O Layout abre o onboarding somente depois que o painel carregar.
@@ -126,7 +129,9 @@ export default function Login() {
       // O popup de qualificação não pertence à tela de login.
       // Depois da navegação, o Layout verifica onboarding_completed e o exibe sobre o painel.
       await new Promise(resolve => setTimeout(resolve, 800));
-      if (role === "admin") {
+      if (role === "acessos") {
+        navigate(firstSectionHome(roleData?.extra_access), { replace: true });
+      } else if (role === "admin") {
         navigate("/admin-dashboard", { replace: true });
       } else if (role === "funcionario") {
         navigate("/anuncios", { replace: true });

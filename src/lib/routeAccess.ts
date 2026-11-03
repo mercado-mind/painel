@@ -40,3 +40,39 @@ export function isAdminAllowedPath(path: string): boolean {
 export function isActiveAdmin(role: string | null | undefined, roleData: { is_active?: boolean | null } | null | undefined): boolean {
   return role === "admin" && roleData?.is_active !== false;
 }
+
+/**
+ * Cargo + acessos como caixas de marcar (Gestão de usuários).
+ * Admin, Funcionário e Cliente são exclusivos entre si; sem nenhum deles o cargo é "acessos" (só as áreas marcadas).
+ */
+export const BASE_ROLES = [
+  { key: "admin", label: "Admin" },
+  { key: "funcionario", label: "Funcionário" },
+  { key: "cliente", label: "Cliente" },
+] as const;
+export const ACCESS_ONLY_ROLE = "acessos";
+export type AccessState = { role: string; extra_access: string[] };
+
+export function toggleAccess(state: AccessState, key: string): AccessState | { error: string } {
+  const extras = state.extra_access || [];
+  const isBase = BASE_ROLES.some((b) => b.key === key);
+  if (isBase) {
+    if (state.role === key) {
+      // Desmarcar o cargo: fica só com as áreas marcadas.
+      if (!extras.length) return { error: "Marque pelo menos uma área (Marketing, Comercial ou Meta) antes de tirar o cargo." };
+      return { role: ACCESS_ONLY_ROLE, extra_access: extras };
+    }
+    return { role: key, extra_access: key === "admin" ? [] : extras };
+  }
+  if (state.role === "admin") return { error: "O admin já vê todas as áreas." };
+  const next = extras.includes(key) ? extras.filter((k) => k !== key) : [...extras, key];
+  if (state.role === ACCESS_ONLY_ROLE && !next.length) return { error: "Este usuário só tem áreas: deixe pelo menos uma marcada ou marque um cargo." };
+  return { role: state.role, extra_access: EXTRA_SECTIONS.map((s) => s.key).filter((k) => next.includes(k)) };
+}
+
+/** Primeira área liberada (para onde vai quem tem só áreas, sem cargo). */
+export function firstSectionHome(extra: string[] | null | undefined): string {
+  const home: Record<string, string> = { marketing: "/marketing/overview", comercial: "/comercial/visao-geral", meta: "/meta/visao-geral" };
+  const first = EXTRA_SECTIONS.find((s) => (extra || []).includes(s.key));
+  return first ? home[first.key] : "/login";
+}
