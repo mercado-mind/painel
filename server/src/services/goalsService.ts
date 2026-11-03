@@ -5,7 +5,7 @@ import { ContractsService } from "./contractsService";
 import { FinanceService } from "./financeService";
 import { internalPhoneKeys } from "./comercialSync";
 import { marketingStore } from "./marketingStore";
-import { marketingIncremental } from "./marketingIncremental";
+import { marketingIncremental, pickResult } from "./marketingIncremental";
 import { getComercialSyncQueue } from "../queues/comercialQueue";
 import {
     DEFAULT_GOAL_STAGES, GOAL_FIELDS, GoalMonth, StageEventRow, businessesEnteringStage, daysInMonth, goalStatus, isMonth,
@@ -131,15 +131,21 @@ export class GoalsService {
             FinanceService.overview({ month }).catch((e) => { console.error("[Meta] financeiro:", e?.message || e); return null; }),
             readAll("crm_leads", "id, phone_key, campaign, ad", (q) => q.gte("created_at", since).lt("created_at", until)),
             internalPhoneKeys(),
-            readAll("marketing_meta_daily", "day, spend", (q) => q.eq("level", "account").gte("day", `${month}-01`).lt("day", `${nextMonth(month)}-01`)),
+            readAll("marketing_meta_daily", "day, spend, actions", (q) => q.eq("level", "account").gte("day", `${month}-01`).lt("day", `${nextMonth(month)}-01`)),
             readAll("crm_stage_events", "business_id, to_stage, moved_at, observed_at", (q) => q.gte("observed_at", since)),
             ContractsService.loadContracts().catch(() => []),
         ]);
 
-        // Lead = veio do anúncio/site com UTM (mesma regra de Marketing › Leads). Quem não concluiu o quiz entra no CRM sem UTM e não conta.
+        // Leads = resultado de lead que a Meta conta (mesmo número de Marketing › "Leads no período").
+        // Se a pessoa preenche de novo, a Meta conta de novo: é mais um resultado pago.
+        const actions: Record<string, number> = {};
+        for (const r of spendRows as any[]) for (const [k, v] of Object.entries(r.actions || {})) actions[k] = (actions[k] || 0) + Number(v || 0);
+        const metaLeads = pickResult(actions);
+        const leadsCount = metaLeads.type && metaLeads.type !== "link_click" && metaLeads.type !== "purchase" ? metaLeads.count : 0;
+        // Conferência no CRM: pessoas novas no mês com UTM (sem números internos). Quem preenche 2 vezes conta 1.
         const real = leads.filter((l: any) => !l.phone_key || !internal.has(l.phone_key));
-        const leadsCount = real.filter((l: any) => l.campaign || l.ad).length;
-        const withoutUtm = real.length - leadsCount;
+        const crmPeople = real.filter((l: any) => l.campaign || l.ad).length;
+        const withoutUtm = real.length - crmPeople;
         const spend = round2(spendRows.reduce((t: number, r: any) => t + Number(r.spend || 0), 0));
         const lastSpendDay = spendRows.map((r: any) => String(r.day)).sort().pop() || null;
         const cpl = leadsCount ? round2(spend / leadsCount) : null;
@@ -160,7 +166,7 @@ export class GoalsService {
                 missingToSuper: g?.revenueSuperGoal && received !== null ? round2(Math.max(0, g.revenueSuperGoal - received)) : null,
                 ...goalStatus(received, g?.revenueGoal ?? null, "up", elapsed),
             },
-            leads: { actual: leadsCount, withoutUtm, goal: g?.leadsGoal ?? null, ...goalStatus(leadsCount, g?.leadsGoal ?? null, "up", elapsed) },
+            leads: { actual: leadsCount, crmPeople, withoutUtm, lastDay: lastSpendDay, goal: g?.leadsGoal ?? null, ...goalStatus(leadsCount, g?.leadsGoal ?? null, "up", elapsed) },
             cpl: { actual: cpl, goal: g?.cplGoal ?? null, ...goalStatus(cpl, g?.cplGoal ?? null, "down", elapsed) },
             adSpend: { actual: spend, goal: g?.adSpendGoal ?? null, lastDay: lastSpendDay, ...goalStatus(spend, g?.adSpendGoal ?? null, "budget", elapsed) },
             meetings: { actual: meetings, goal: g?.meetingsGoal ?? null, stage: stages.meeting, ...goalStatus(meetings, g?.meetingsGoal ?? null, "up", elapsed) },
@@ -168,7 +174,7 @@ export class GoalsService {
             renewal: { ...renewal, goalPct: g?.renewalGoalPct ?? null, goalValue: g?.renewalGoalPct ? round2(renewal.dueValue * g.renewalGoalPct / 100) : null, ...goalStatus(renewal.rate, g?.renewalGoalPct ?? null, "up", 1) },
             caveats: [
                 "Reuniões e no-show contam quando o negócio cai na etapa do CRM. A sincronização roda de hora em hora: se o negócio passar pela etapa e sair antes disso, não conta.",
-                "Leads = quem entrou no CRM com UTM (anúncio/site), igual a Marketing › Leads. Quem não concluiu o quiz não conta. Investimento e custo por lead vêm da conta de anúncios da Meta.",
+                "Leads = resultados de lead contados pela Meta (igual a Marketing: quem preenche de novo conta de novo). Custo por lead = investido ÷ esses leads. Embaixo, a conferência no CRM: pessoas novas com UTM.",
             ],
         };
     }
