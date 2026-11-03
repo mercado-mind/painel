@@ -289,3 +289,10 @@ export async function lastComercialSync(): Promise<string | null> {
     const { data } = await supabase.from("marketing_sync_runs").select("finished_at").eq("resource_key", "comercial:sync").in("status", ["complete", "partial"]).order("finished_at", { ascending: false }).limit(1);
     return data?.[0]?.finished_at ?? null;
 }
+
+/** Números internos que não contam como lead (lista no banco + variável COMERCIAL_INTERNAL_PHONES). */
+export async function internalPhoneKeys(): Promise<Set<string>> {
+    const { data } = await supabase.from("crm_config").select("value").eq("key", "internal_phones").maybeSingle();
+    const list = [...(Array.isArray(data?.value) ? data!.value : []), ...(process.env.COMERCIAL_INTERNAL_PHONES || "").split(","), ...DEFAULT_INTERNAL_PHONES];
+    return new Set(list.map((p) => phoneKey(p)).filter((k): k is string => !!k));
+}

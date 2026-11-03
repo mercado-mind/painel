@@ -61,3 +61,10 @@ test("Financeiro, Jurídico e Marketing são seções próprias liberadas só po
     assert.equal(isAdminAllowedPath("/marketing/instagram"), true);
     assert.equal(isAdminAllowedPath("/marketing"), false);
 });
+
+test("Meta e Configurações (fora do Financeiro) são liberadas por prefixo", () => {
+    assert.equal(isAdminAllowedPath("/meta/visao-geral"), true);
+    assert.equal(isAdminAllowedPath("/configuracoes/financeiro"), true);
+    assert.equal(isAdminAllowedPath("/configuracoes/meta"), true);
+    assert.equal(isAdminAllowedPath("/meta"), false);
+});

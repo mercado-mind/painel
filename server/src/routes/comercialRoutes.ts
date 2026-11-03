@@ -4,7 +4,7 @@ import { requireAdmin } from "../middlewares/requireAdmin";
 import { supabase } from "../config/supabase";
 import { parseMarketingPeriod, type Period } from "../services/marketingLeadsService";
 import { assertMarketingDevelopment } from "../services/marketingStore";
-import { DEFAULT_INTERNAL_PHONES, lastComercialSync, phoneKey } from "../services/comercialSync";
+import { internalPhoneKeys, lastComercialSync } from "../services/comercialSync";
 import { getComercialSyncQueue } from "../queues/comercialQueue";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
@@ -46,12 +46,6 @@ const loadAll = async () => {
     const ids = new Set(realLeads.map((l: any) => String(l.id)));
     return { leads: realLeads, businesses, events, messages: messages.filter((m: any) => m.lead_id && ids.has(String(m.lead_id))) };
 };
-/** Números internos que não contam (lista no banco + variável COMERCIAL_INTERNAL_PHONES). */
-async function internalPhoneKeys(): Promise<Set<string>> {
-    const { data } = await supabase.from("crm_config").select("value").eq("key", "internal_phones").maybeSingle();
-    const list = [...(Array.isArray(data?.value) ? data!.value : []), ...(process.env.COMERCIAL_INTERNAL_PHONES || "").split(","), ...DEFAULT_INTERNAL_PHONES];
-    return new Set(list.map((p) => phoneKey(p)).filter((k): k is string => !!k));
-}
 async function stallLimits(): Promise<Record<string, number>> {
     const { data } = await supabase.from("crm_config").select("value").eq("key", "stall_limits").maybeSingle();
     return { ...DEFAULT_STALL_LIMITS, ...(data?.value || {}) };
