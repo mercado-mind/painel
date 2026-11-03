@@ -18,6 +18,7 @@ import marketingRoutes from "./routes/marketingRoutes";
 import centralMarketingRoutes from "./routes/centralMarketingRoutes";
 import comercialRoutes from "./routes/comercialRoutes";
 import goalsRoutes from "./routes/goalsRoutes";
+import tempMlProbeRoutes from "./routes/tempMlProbeRoutes";
 import robotSettingsRoutes from "./routes/robotSettingsRoutes";
 import marketResearchRoutes from "./routes/marketResearchRoutes";
 import logsRoutes from "./routes/logsRoutes";
@@ -113,6 +114,7 @@ mainRouter.use("/central-marketing", centralMarketingRoutes);
 mainRouter.use("/marketing", marketingRoutes);
 mainRouter.use("/comercial", comercialRoutes);
 mainRouter.use("/goals", goalsRoutes);
+mainRouter.use("/temp-ml-probe", tempMlProbeRoutes); // TEMPORÁRIO: remover após o teste
 mainRouter.use("/robot-settings", robotSettingsRoutes);
 mainRouter.use("/market-research", marketResearchRoutes);
 mainRouter.use("/logs", logsRoutes);
