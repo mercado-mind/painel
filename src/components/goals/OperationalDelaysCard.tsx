@@ -75,7 +75,7 @@ export function OperationalDelaysCard({ d, isAdmin }: { d: OperationalData; isAd
       <CardHeader className="space-y-1">
         <CardTitle className="flex items-center gap-1 text-base">Operacional · tarefas em atraso<HelpButton title="Tarefas em atraso" help={HELP["goal.delays"]} /></CardTitle>
         <p className="text-xs text-slate-500">
-          Meta individual: até {r.individualMaxPct}% de atraso. Quem bate leva {brl(b1.value)} se o grupo ficar até {b1.maxPct}%, {brl(b2.value)} até {b2.maxPct}% e {brl(r.groupAboveValue)} acima disso.
+          Meta individual: até {r.individualMaxPct}% de atraso. Quem bate leva {brl(b1.value)} se o grupo ficar até {b1.maxPct}%, {brl(b2.value)} de {b1.maxPct}% a {b2.maxPct}%. Acima de {b2.maxPct}% no grupo, ninguém leva.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -84,7 +84,7 @@ export function OperationalDelaysCard({ d, isAdmin }: { d: OperationalData; isAd
             <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Atraso do grupo</p>
             <p className="text-3xl font-bold text-slate-900">{pctTxt(g.pct)}</p>
             <p className="text-xs text-slate-500">{g.late} atrasadas de {g.total} tarefas{g.upcoming ? ` · ${g.upcoming} a vencer` : ""}</p>
-            <p className="mt-1 text-xs font-semibold text-slate-700">{g.band.label}: quem bater a meta leva {brl(g.band.value)}</p>
+            <p className="mt-1 text-xs font-semibold text-slate-700">{g.band.value ? `${g.band.label}: quem bater a meta leva ${brl(g.band.value)}` : g.band.label}</p>
           </div>
           <div className="min-w-0 pt-5">
             <div className="relative h-3 rounded-full bg-slate-100">

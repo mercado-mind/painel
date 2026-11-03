@@ -87,10 +87,10 @@ test("grupo conta cada tarefa uma vez; individual conta para cada responsável; 
     assert.equal(r.bonusTotal, 200);
 });
 
-test("faixas do grupo: até 10% R$ 200, até 15% R$ 150, acima R$ 75", () => {
+test("faixas do grupo: até 10% R$ 200, de 10% a 15% R$ 150, acima de 15% sem bônus", () => {
     assert.equal(groupBand(10).value, 200);
     assert.equal(groupBand(10.1).value, 150);
     assert.equal(groupBand(15).value, 150);
-    assert.equal(groupBand(15.1).value, 75);
+    assert.equal(groupBand(15.1).value, 0);
     assert.equal(groupBand(null).value, 0);
 });
