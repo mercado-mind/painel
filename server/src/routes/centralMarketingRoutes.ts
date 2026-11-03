@@ -1,7 +1,7 @@
-import { Router } from "express";
+import { RequestHandler, Router } from "express";
 import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { requireSection } from "../middlewares/requireAdmin";
+import { requireAdmin, requireSection } from "../middlewares/requireAdmin";
 import { aprender, alertas, avisosDatas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, estadoCorrecoes, editarLegenda, jaGravei, desfazerGravei, painelVideos3d, pedirVideo3d, detalheVideo3d, aprovarPautaV3d, corrigirV3d, aprovarVideoV3d, tentarDeNovoV3d, excluirVideo3d, resolverPedido, resumoIA, sugestaoDoDia, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
 
 const router = Router();
@@ -10,6 +10,7 @@ router.use((req, res, next) => requireSection("marketing")(req as AuthenticatedR
 router.use((req, _res, next) => comUsuarioCentral((req as AuthenticatedRequest).user?.email, next)); // auditoria com o e-mail de quem agiu
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); res.setHeader("X-Central-Fonte", fonteCentral()); next(); });
 
+const soAdmin: RequestHandler = (req, res, next) => requireAdmin(req as AuthenticatedRequest, res, next); // vídeo 3D usa a voz do Kaue; o acesso extra "marketing" só consulta
 const isTaskId = idCardValido;
 router.param("id", (_req, res, next, id) => (isTaskId(id) ? next() : res.status(400).json({ error: "Card inválido." })));
 router.use(async (_req, _res, next) => { await carregarConfig().catch(() => null); next(); }); // metas editáveis valem em toda rota
@@ -26,13 +27,13 @@ router.post("/caixinhas/:id/mover", acao(async (r) => { await moverCaixinha(r.pa
 router.post("/gravei/:id", acao(async (r) => { await jaGravei(r.params.id); }, "Não foi possível marcar."));
 router.post("/gravei/:id/desfazer", acao(async (r) => { await desfazerGravei(r.params.id); }, "Não foi possível desfazer."));
 router.get("/videos3d", acao(() => painelVideos3d(), "Não foi possível ler os vídeos."));
-router.post("/videos3d", acao((r) => pedirVideo3d(r.body?.texto, quemE(r)), "Não foi possível pedir o vídeo."));
+router.post("/videos3d", soAdmin, acao((r) => pedirVideo3d(r.body?.texto, quemE(r)), "Não foi possível pedir o vídeo."));
 router.get("/videos3d/:id", acao((r) => detalheVideo3d(r.params.id), "Não foi possível abrir o vídeo."));
-router.post("/videos3d/:id/aprovar-pauta", acao(async (r) => { await aprovarPautaV3d(r.params.id, r.body?.hash, quemE(r)); }, "Não foi possível aprovar a pauta."));
-router.post("/videos3d/:id/corrigir", acao(async (r) => { await corrigirV3d(r.params.id, r.body?.texto, quemE(r)); }, "Não foi possível pedir a correção."));
-router.post("/videos3d/:id/aprovar-video", acao(async (r) => { await aprovarVideoV3d(r.params.id, quemE(r)); }, "Não foi possível aprovar o vídeo."));
-router.post("/videos3d/:id/excluir", acao(async (r) => { await excluirVideo3d(r.params.id, quemE(r)); }, "Não foi possível excluir o vídeo."));
-router.post("/videos3d/:id/tentar", acao((r) => tentarDeNovoV3d(r.params.id, quemE(r)), "Não foi possível tentar de novo."));
+router.post("/videos3d/:id/aprovar-pauta", soAdmin, acao(async (r) => { await aprovarPautaV3d(r.params.id, r.body?.hash, quemE(r)); }, "Não foi possível aprovar a pauta."));
+router.post("/videos3d/:id/corrigir", soAdmin, acao(async (r) => { await corrigirV3d(r.params.id, r.body?.texto, quemE(r)); }, "Não foi possível pedir a correção."));
+router.post("/videos3d/:id/aprovar-video", soAdmin, acao(async (r) => { await aprovarVideoV3d(r.params.id, quemE(r)); }, "Não foi possível aprovar o vídeo."));
+router.post("/videos3d/:id/excluir", soAdmin, acao(async (r) => { await excluirVideo3d(r.params.id, quemE(r)); }, "Não foi possível excluir o vídeo."));
+router.post("/videos3d/:id/tentar", soAdmin, acao((r) => tentarDeNovoV3d(r.params.id, quemE(r)), "Não foi possível tentar de novo."));
 router.post("/descartar/:id", acao(async (r) => { await descartarPost(r.params.id, r.body?.motivo, quemE(r)); }, "Não foi possível descartar."));
 router.post("/capa/:id/aprovar", acao(async (r) => { await aprovarCapa(r.params.id); }, "Não foi possível aprovar a capa."));
 router.post("/capa/:id/corrigir", acao(async (r) => { await corrigirCapa(r.params.id, String(r.body?.texto || ""), quemE(r)); }, "Não foi possível pedir a correção."));
