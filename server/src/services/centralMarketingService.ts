@@ -2,6 +2,7 @@
 // e o que já saiu no Instagram, e monta a fila do dia, a semana e os alertas.
 // Fase 1 sem tabelas novas: o ClickUp é a fonte e as metas ficam no código.
 
+import { createHash } from "node:crypto";
 import { criarLimitador, portaoClickup } from "./clickupLimiter";
 import { criarFonteSupabase, fonteCentral, tipoMidia, type FonteSupabase } from "./centralSupabaseFonte";
 
@@ -22,6 +23,12 @@ export type Card = {
   due: number | null; day: string | null; hour: string | null; formato: Formato; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number; temVideo?: boolean; gravar?: "gravar" | "confirmar" | null; vouGravar?: boolean;
   igMediaId?: string | null; publicadoEm?: number | null; situacao?: Situacao; // igMediaId undefined = a fonte não informa (modo ClickUp)
 };
+// Vídeo 3D do mini-Kaue (PRJ-TI-009): fluxo próprio, em stand-by, fora de grade, filas e aba Aprovar. Nunca passa pela aprovação comum.
+export const TAG_VIDEO3D = "video-3d";
+export const ehVideo3d = (c: { tags: string[] }) => c.tags.includes(TAG_VIDEO3D);
+function recusarVideo3d(c: { tags: string[] }) {
+  if (ehVideo3d(c)) throw new Error("Vídeo 3D tem fluxo próprio: use Produzir > Vídeos 3D.");
+}
 export type ChaveSituacao = "publicado" | "agendado" | "revisao" | "aprovado-sem-data" | "atrasado-pode" | "atrasado-nao" | "falha" | "travado" | "publicando" | "sem-arte" | "fora";
 export type Situacao = { chave: ChaveSituacao; texto: string; nivel: "ok" | "info" | "atencao" | "critico" };
 
@@ -91,7 +98,7 @@ export function toCard(t: any): Card {
     id: t.id, name, title: (parts.length >= 4 ? parts.slice(3).join(" — ") : name).replace(/\s*\(\d{1,2}h\d{0,2}\)\s*$/, ""),
     status: t.status?.status || "", state: estadoDe(t.status?.status || "", tags), tags,
     due, day: due ? localDay(due) : null, hour: due ? horaDe(due) : null,
-    formato, temVideo: midiaTipos.includes("video"), gravar: gravarDe(tags, String(t.markdown_description || t.description || "")), vouGravar: tags.includes("vou-gravar"), url: t.url, thumb: img?.thumbnail_large || img?.url || null, corrigido: tags.includes("corrigido"),
+    formato, temVideo: midiaTipos.includes("video"), gravar: tags.includes(TAG_VIDEO3D) ? null : gravarDe(tags, String(t.markdown_description || t.description || "")), vouGravar: tags.includes("vou-gravar"), url: t.url, thumb: img?.thumbnail_large || img?.url || null, corrigido: tags.includes("corrigido"),
     video: vid?.url || null, updated: Number(t.date_updated || 0), tipoStory: formato === "story" ? tipoStory(parts.length >= 4 ? `${parts[2]} ${parts.slice(3).join(" ")}` : name) : null,
     igMediaId: t.ig_media_id === undefined ? undefined : t.ig_media_id || null,
   };
@@ -214,7 +221,7 @@ export async function listCards(fromDay: string, days: number, fetcher = clickup
   for (let page = 0; page < 100; page++) {
     const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?include_closed=true&subtasks=true&page=${page}&due_date_gt=${gt}&due_date_lt=${lt}&order_by=due_date&reverse=true${tam !== 100 ? `&page_size=${tam}` : ""}`);
     const tasks = r?.tasks || [];
-    out.push(...tasks.map(toCard));
+    out.push(...tasks.map(toCard).filter((c: Card) => !ehVideo3d(c))); // vídeo 3D nunca entra em grade, filas nem alertas
     if (r?.last_page === true || tasks.length < tam) break;
   }
   out.sort((a, b) => (a.due || 0) - (b.due || 0));
@@ -229,6 +236,7 @@ export async function aprovarCard(id: string, fetcher = clickup, opcoes: { paraH
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
   // Caixinha para gravar: "aprovar" (botão antigo, lote, API) significa só "vou gravar". Nunca vira aprovado.
   const cAprov = toCard(t);
+  recusarVideo3d(cAprov); // antes de qualquer outra regra: card de vídeo 3D nunca vira "aprovado" (R4)
   if (cAprov.gravar) return vouGravar(id, fetcher);
   // O publicador nunca publica card com arte pendente: aprovar daria a falsa impressão de que vai sair.
   const arte = motivoArte(cAprov.tags);
@@ -272,10 +280,36 @@ export async function vouGravar(id: string, fetcher = clickup) {
   const t = await fetcher(`/task/${id}?include_markdown_description=true`);
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
   const c = toCard(t);
+  recusarVideo3d(c);
   if (!c.gravar) throw new Error("Esse card não é uma caixinha para gravar.");
   await fetcher(`/task/${id}/tag/${c.gravar}`, { method: "POST" });
   await fetcher(`/task/${id}/tag/vou-gravar`, { method: "POST" });
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "stand-by" }) });
+  cache.clear(); cacheFila = null;
+}
+// Já gravei: sai da lista sem apagar. Desfazer volta para onde estava.
+export const TAG_GRAVEI = "gravei";
+async function cardParaGravar(id: string, fetcher: typeof clickup) {
+  if (!idCardValido(id)) throw new Error("Card inválido.");
+  const t = await fetcher(`/task/${id}?include_markdown_description=true`);
+  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  const c = toCard(t);
+  if (!c.gravar) throw new Error("Esse card não é uma caixinha para gravar.");
+  return c;
+}
+export async function jaGravei(id: string, fetcher = clickup) {
+  const c = await cardParaGravar(id, fetcher);
+  if (c.state === "postado") throw new Error("Essa caixinha já saiu da lista.");
+  await fetcher(`/task/${id}/tag/${c.gravar}`, { method: "POST" }); // a etiqueta mantém o card como "para gravar" no Desfazer
+  await fetcher(`/task/${id}/tag/${TAG_GRAVEI}`, { method: "POST" });
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "fechado" }) });
+  cache.clear(); cacheFila = null;
+}
+export async function desfazerGravei(id: string, fetcher = clickup) {
+  const c = await cardParaGravar(id, fetcher);
+  if (!c.tags.includes(TAG_GRAVEI)) throw new Error("Essa caixinha não está marcada como gravada.");
+  await fetcher(`/task/${id}/tag/${TAG_GRAVEI}`, { method: "DELETE" });
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: c.vouGravar ? "stand-by" : "revisão" }) });
   cache.clear(); cacheFila = null;
 }
 
@@ -777,7 +811,7 @@ export async function cardDetalhe(id: string, fetcher = clickup): Promise<CardDe
 export async function pedirCorrecao(id: string, texto: string, quem: string, fetcher = clickup) {
   const msg = texto.trim();
   if (msg.length < 3) throw new Error("Escreva o que precisa corrigir.");
-  await cardDetalhe(id, fetcher);
+  recusarVideo3d(await cardDetalhe(id, fetcher)); // a correção comum cairia no Claude com Bash (R3)
   await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Correção pedida pela Central de Marketing (${quem}):\n${msg.slice(0, 2000)}`, notify_all: true }) });
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "revisão" }) });
   cache.clear(); cacheFila = null; thumbCache.delete(id);
@@ -786,6 +820,7 @@ export async function pedirCorrecao(id: string, texto: string, quem: string, fet
 export async function trocarHorario(id: string, dia: string, hora: number, fetcher = clickup, minuto = 0) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || !Number.isInteger(hora) || hora < 6 || hora > 23 || !Number.isInteger(minuto) || minuto < 0 || minuto > 59) throw new Error("Data ou hora inválida.");
   const d = await cardDetalhe(id, fetcher);
+  recusarVideo3d(d);
   const due = dayStart(dia) + hora * 3600_000 + minuto * 60_000;
   const dd = `${dia.slice(8)}/${dia.slice(5, 7)}`, sufixo = `(${hora}h${minuto ? doisDig(minuto) : ""})`;
   let name = d.name.replace(/\(\d{1,2}h\d{0,2}\)\s*$/, sufixo);
@@ -911,7 +946,7 @@ export function proximoHorario(c: Card, ocupados: Set<string>, hoje: string): { 
 }
 export async function definirHorarios(fetcher = clickup, now = Date.now()) {
   const lidos = await todasAsPaginas(`/list/${CENTRAL_LIST_ID}/task?statuses[]=aprovado&include_closed=false`, fetcher, (await loteDe(fetcher)) ? 500 : 100);
-  const semData = lidos.filter((t: any) => !t.due_date).map(toCard);
+  const semData = lidos.filter((t: any) => !t.due_date).map(toCard).filter((c: Card) => !ehVideo3d(c));
   const hoje = localDay(now);
   const ocupados = new Set((await listCards(hoje, 15, fetcher)).filter((c) => c.state !== "standby" && c.state !== "fechado" && c.due)
     .map((c) => `${c.day}:${new Date(c.due! + TZ_OFFSET).getUTCHours()}`));
@@ -1009,7 +1044,8 @@ async function pedirDirecionada(quem: string, cards: unknown, fetcher: typeof cl
     const c = toCard(t);
     const capa = c.tags.includes("capa-correcao");
     const { pendente } = historicoDe((await fetcher(`/task/${id}/comment`))?.comments || []);
-    if (c.state === "fechado") recusados.push({ id, motivo: "O card está fechado." });
+    if (ehVideo3d(c)) recusados.push({ id, motivo: "Vídeo 3D tem fluxo próprio: use Produzir > Vídeos 3D." });
+    else if (c.state === "fechado") recusados.push({ id, motivo: "O card está fechado." });
     else if (!pendente && !capa) recusados.push({ id, motivo: "O card não tem pedido de correção em aberto." });
     else aceitos.push(id);
   }
@@ -1052,6 +1088,7 @@ export async function editarLegenda(id: string, texto: unknown, base: unknown, q
   const t = await fetcher(`/task/${id}?include_markdown_description=true`);
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
   const c = toCard(t);
+  recusarVideo3d(c); // a legenda faz parte do plano aprovado
   if (ehCaixinha(c)) throw new Error("Caixinha não tem legenda: peça a correção da pergunta ou da resposta.");
   if (c.state === "postado" || c.state === "fechado" || t.ig_media_id || c.tags.includes("publicando") || c.tags.includes("publicado-api")) throw new Error("Esse post já saiu ou está sendo publicado: a legenda não muda mais.");
   const desc = String(t.markdown_description || t.description || "");
@@ -1338,7 +1375,7 @@ export async function ultimaSugestao(cardId: string, fetcher = clickup): Promise
   return (r?.tasks || []).map((t: any) => toSugestao(t, dono)).filter((s: Sugestao | null): s is Sugestao => !!s && s.cardId === cardId).sort((a: Sugestao, b: Sugestao) => b.criado - a.criado)[0] || null;
 }
 export async function pedirSugestao(cardId: string, pontos: unknown, quem: string, fetcher = clickup, now = Date.now()) {
-  await cardDetalhe(cardId, fetcher);
+  recusarVideo3d(await cardDetalhe(cardId, fetcher));
   const ult = await ultimaSugestao(cardId, fetcher);
   if (ult && (ult.estado === "pedido" || ult.estado === "andamento") && now - ult.criado < 15 * 60_000) return { sugestao: ult, nova: false };
   const lista = pontosSugestao(pontos);
@@ -1438,7 +1475,8 @@ export function montarFilaCaixinhas(cards: Card[], hoje: string, meta: number, h
     return { dia, aprovadas: doDia.length, postadas: doDia.filter((c) => c.state === "postado").length, meta, completo: doDia.length >= meta, cards: doDia };
   });
   const vencidas = cards.filter((c) => caixinhaVencida(c, hoje));
-  return { meta, hoje: dias[0], dias, hojeEncerrado, fila: [...vencidas, ...cards.filter((c) => c.state === "revisao" && !c.gravar && c.day !== hoje)], vencidas: vencidas.map((c) => c.id), gravar: cards.filter((c) => c.gravar && c.state !== "postado"),
+  return { meta, hoje: dias[0], dias, hojeEncerrado, fila: [...vencidas, ...cards.filter((c) => c.state === "revisao" && !c.gravar && c.day !== hoje)], vencidas: vencidas.map((c) => c.id), gravar: cards.filter((c) => c.gravar && c.state !== "postado" && c.state !== "fechado"),
+    gravados: cards.filter((c) => c.gravar && c.tags.includes(TAG_GRAVEI)).sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 10),
     proximoDia: dias.find((d) => !d.completo && diaAceitaCaixinha(d.dia) && !(hojeEncerrado && d.dia === hoje))?.dia || null };
 }
 // Pedido ao Mac: aceita -pedido e -andamento; sem resposta em 30 min vira erro e o botão libera para tentar de novo.
@@ -1461,7 +1499,7 @@ function toGerar(t: any, now = Date.now()) {
   let j: any = {};
   try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
   const { estado, parado } = estadoPedidoMac(tags, "gerar-caixinhas", Number(t.date_created || 0), now);
-  return { id: t.id, estado, parado, tema: String(j.tema || ""), texto: String(j.texto || ""), destino: j.destino === "hoje" ? "hoje" : "fila", quantidade: Number(j.quantidade) || 0, criadas: Number(j.criadas) || 0, novasIa: Number(j.novas_ia) || 0, aviso: String(j.aviso || ""), criado: Number(t.date_created || 0) };
+  return { id: t.id, estado, parado, tema: String(j.tema || ""), texto: String(j.texto || ""), destino: j.destino === "hoje" ? "hoje" : "fila", modo: j.modo === "gravar" ? "gravar" : "publicar", quantidade: Number(j.quantidade) || 0, criadas: Number(j.criadas) || 0, novasIa: Number(j.novas_ia) || 0, aviso: String(j.aviso || ""), criado: Number(t.date_created || 0) };
 }
 export async function filaCaixinhas(fetcher = clickup, now = Date.now()) {
   await carregarConfig(fetcher);
@@ -1484,7 +1522,7 @@ export async function moverCaixinha(id: string, dia: string, fetcher = clickup, 
   cache.clear(); cacheFila = null;
 }
 export const TEMAS_CAIXINHA = ["ads", "precificacao", "cadastro", "gestao", "full", "flex", "pesquisa", "promocoes", "clips", "reputacao"];
-export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, quem: string, fetcher = clickup, now = Date.now(), pedido: { texto?: unknown; destino?: unknown } = {}) {
+export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, quem: string, fetcher = clickup, now = Date.now(), pedido: { texto?: unknown; destino?: unknown; modo?: unknown } = {}) {
   const t = String(tema || ""), n = Number(quantidade), destino = pedido.destino === "hoje" ? "hoje" : "fila";
   const texto = String(pedido.texto ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
   if (t && !TEMAS_CAIXINHA.includes(t)) throw new Error("Tema inválido.");
@@ -1495,7 +1533,195 @@ export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, qu
     if (g.estado === "pedido" || g.estado === "andamento") throw new Error("Já há um pedido em andamento. Espere terminar.");
     if (g.parado) await soltarPedidoParado(x, "gerar-caixinhas", fetcher);
   }
-  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarCaixinhas] ${now}`, description: JSON.stringify({ tema: t, texto, destino, quantidade: n, quem }), tags: ["gerar-caixinhas", "gerar-caixinhas-pedido"] }) });
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarCaixinhas] ${now}`, description: JSON.stringify({ tema: t, texto, destino, quantidade: n, quem, ...(pedido.modo === "gravar" ? { modo: "gravar" } : {}) }), tags: ["gerar-caixinhas", "gerar-caixinhas-pedido"] }) });
+}
+
+// ---- Vídeos 3D (PRJ-TI-009): pedido em texto livre -> pauta para aprovar -> vídeo -> aprovar. O Mac executa; o painel só move as etiquetas. ----
+export type EstadoV3d = "roteiro-pedido" | "roteiro-andamento" | "pauta" | "video-pedido" | "video-andamento" | "video-pronto" | "erro" | "aprovado";
+const TAG_ESTADO: Record<EstadoV3d, string> = { "roteiro-pedido": "v3d-roteiro-pedido", "roteiro-andamento": "v3d-roteiro-andamento", pauta: "v3d-pauta", "video-pedido": "v3d-video-pedido", "video-andamento": "v3d-video-andamento", "video-pronto": "v3d-video-pronto", erro: "v3d-erro", aprovado: "video-aprovado" };
+const ORDEM_V3D: EstadoV3d[] = ["aprovado", "erro", "video-pronto", "video-andamento", "video-pedido", "pauta", "roteiro-andamento", "roteiro-pedido"]; // o mais adiantado vale se sobrar etiqueta
+const TAGS_ESTADO_V3D = Object.values(TAG_ESTADO);
+export const estadoV3d = (tags: string[]): EstadoV3d => ORDEM_V3D.find((e) => tags.includes(TAG_ESTADO[e])) || "roteiro-pedido";
+export const LIMITES_V3D = { abertos: 1, roteirosDia: 5, videosDia: 3, correcoes: 3, texto: 1000 };
+// Vídeo depende de VoiceStudio e memória livre: o pedido espera, então o aviso de parado vem bem depois dos 30 min dos outros pedidos.
+export const PARADO_V3D_MS: Partial<Record<EstadoV3d, number>> = { "roteiro-pedido": 2 * 3600_000, "roteiro-andamento": 2 * 3600_000, "video-pedido": 8 * 3600_000, "video-andamento": 8 * 3600_000 };
+const MARCA_ROTEIRO = "Sistema: roteiro do vídeo 3D pedido", MARCA_VIDEO = "Sistema: vídeo 3D pedido", MARCA_ANDAMENTO = "Sistema: andamento ", MARCA_REVISAO = "Sistema: revisão ";
+export const ETAPA_V3D: Record<string, string> = { roteiro: "Escrevendo o roteiro e a direção", voz: "Gerando a voz", render: "Montando as cenas", som: "Mixando o som", capa: "Criando a capa", revisao: "Revisando os quadros", anexo: "Enviando o vídeo" };
+export type AndamentoV3d = { etapa: string; rotulo: string; n: number; total: number; faltaS: number; em: number };
+// O Mac avisa cada etapa num comentário "Sistema: andamento {...}", com a previsão tirada dos últimos vídeos. O último aviso vale.
+export function andamentoV3d(comments: any[]): AndamentoV3d | null {
+  const c = comments.filter((x: any) => textoComentario(x).startsWith(MARCA_ANDAMENTO)).sort((a: any, b: any) => Number(b.date || 0) - Number(a.date || 0))[0];
+  if (!c) return null;
+  try {
+    const j = JSON.parse(textoComentario(c).slice(MARCA_ANDAMENTO.length));
+    if (!Object.prototype.hasOwnProperty.call(ETAPA_V3D, String(j.etapa)) || ![j.n, j.total, j.falta_s, j.em].every((v) => Number.isFinite(v)) || j.n < 1 || j.total > 20 || j.n > j.total || j.falta_s < 0) return null;
+    return { etapa: j.etapa, rotulo: ETAPA_V3D[j.etapa], n: j.n, total: j.total, faltaS: j.falta_s, em: j.em * 1000 };
+  } catch { return null; }
+}
+const anexoV3d = (t: any) => ({ video: (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || "")).at(-1)?.url || null, poster: (t.attachments || []).find((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""))?.url || null });
+const RE_SECAO_V3D = /^##[ \t]+(Tema|Roteiro|Dire[cç][aã]o|Legenda pronta|Notas para o Kaue|Fontes|Plano)[ \t]*$/gim;
+const CHAVE_SECAO: Record<string, keyof SecoesV3d> = { tema: "tema", roteiro: "roteiro", "direção": "direcao", direcao: "direcao", "legenda pronta": "legenda", "notas para o kaue": "notas", fontes: "fontes", plano: "plano" };
+export type SecoesV3d = { pedido: string; tema: string; roteiro: string; direcao: string; legenda: string; notas: string; fontes: string; plano: string };
+export function secoesV3d(desc: string): SecoesV3d {
+  const d = String(desc || "").replace(/\r\n?/g, "\n");
+  const out: SecoesV3d = { pedido: "", tema: "", roteiro: "", direcao: "", legenda: "", notas: "", fontes: "", plano: "" };
+  const achados = [...d.matchAll(RE_SECAO_V3D)];
+  out.pedido = d.slice(0, achados[0]?.index ?? d.length).trim();
+  const vistas = new Set<string>();
+  achados.forEach((m, i) => { const k = CHAVE_SECAO[m[1].toLowerCase()]; if (vistas.has(k)) return; vistas.add(k); out[k] = d.slice(m.index! + m[0].length, achados[i + 1]?.index ?? d.length).trim(); }); // vale a 1ª seção: texto injetado depois não troca o que o Kaue aprova
+  return out;
+}
+export const hashPlanoV3d = (desc: string) => createHash("sha256").update(String(desc || "").replace(/\r\n?/g, "\n").trim()).digest("hex");
+// Texto livre é dado para o Claude, nunca instrução: sem título, sem crase e sem chave. Vai para arquivo no Mac.
+export function textoLivreV3d(texto: unknown, min: number, max: number, vazio: string) {
+  const t = String(texto ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/`/g, "'").split("\n").map((l) => l.replace(/^\s*#+\s*/, "").trimEnd()).join("\n").trim();
+  if (t.length < min) throw new Error(vazio);
+  if (t.length > max) throw new Error(`O texto tem ${t.length} caracteres. O limite é ${max}.`);
+  if (SEGREDO.test(t)) throw new Error("O texto parece ter uma chave ou senha. Tire antes de enviar.");
+  return t;
+}
+const descDe = (t: any) => String(t?.markdown_description || t?.description || "");
+const paradoV3d = (e: EstadoV3d, atualizado: number, now: number) => { const lim = PARADO_V3D_MS[e]; return Boolean(lim && atualizado && now - atualizado > lim); };
+const EM_TRABALHO: EstadoV3d[] = ["roteiro-pedido", "roteiro-andamento", "video-pedido", "video-andamento"];
+export function toVideo3d(t: any, now = Date.now()) {
+  const c = toCard(t), desc = descDe(t), estado = estadoV3d(c.tags), s = secoesV3d(desc), atualizado = Number(t.date_updated || 0);
+  return { id: c.id, titulo: s.tema.split("\n")[0] || c.title, pedido: s.pedido, estado, parado: paradoV3d(estado, atualizado, now), criado: Number(t.date_created || 0), atualizado, status: c.state };
+}
+async function tarefasV3d(fetcher: typeof clickup) {
+  const tam = (await loteDe(fetcher)) ? 500 : 100, porId = new Map<string, any>();
+  for (let page = 0; page < 20; page++) {
+    const tasks = (await fetcher(`/list/${CENTRAL_LIST_ID}/task?tags[]=${TAG_VIDEO3D}&include_closed=true&include_markdown_description=true&page=${page}&page_size=${tam}`))?.tasks || [];
+    for (const t of tasks) porId.set(String(t.id), t);
+    if (tasks.length < tam) break;
+  }
+  return [...porId.values()];
+}
+const textoComentario = (c: any) => String(c?.comment_text || "");
+// Conta nos comentários "Sistema:" de hoje (inclui descartados): sem tabela nova e sem zerar se o servidor reiniciar.
+async function pedidosDoDia(tarefas: any[], fetcher: typeof clickup, now: number) {
+  const hoje = localDay(now), mexidos = tarefas.filter((t) => !t.date_updated || localDay(Number(t.date_updated)) === hoje).map((t) => String(t.id));
+  const lote = mexidos.length ? await loteDe(fetcher) : null;
+  const porCard: Map<string, any[]> = lote ? await lote.comentariosEmLote(mexidos) : new Map();
+  if (!lote) for (const id of mexidos) porCard.set(id, (await fetcher(`/task/${id}/comment`))?.comments || []);
+  const deHoje = [...porCard.values()].flat().filter((c) => localDay(Number(c.date || 0)) === hoje);
+  return { roteiros: deHoje.filter((c) => textoComentario(c).startsWith(MARCA_ROTEIRO)).length, videos: deHoje.filter((c) => textoComentario(c).startsWith(MARCA_VIDEO)).length };
+}
+export async function painelVideos3d(fetcher = clickup, now = Date.now()) {
+  const tarefas = await tarefasV3d(fetcher);
+  const cards = tarefas.filter((t) => toCard(t).state !== "fechado").map((t) => toVideo3d(t, now)).sort((a, b) => b.criado - a.criado);
+  const usados = await pedidosDoDia(tarefas, fetcher, now);
+  // O vídeo pronto aparece direto na lista; quem está em andamento traz a etapa e o tempo que falta.
+  const porId = new Map(tarefas.map((t) => [String(t.id), t]));
+  await Promise.all(cards.map(async (c: any) => {
+    if (["video-pronto", "aprovado"].includes(c.estado)) {
+      const t = porId.get(c.id);
+      const completo = (t?.attachments || []).length ? t : await fetcher(`/task/${c.id}`);
+      Object.assign(c, anexoV3d(completo));
+    } else if (["roteiro-andamento", "video-andamento"].includes(c.estado)) {
+      c.andamento = andamentoV3d((await fetcher(`/task/${c.id}/comment`))?.comments || []);
+    }
+  }));
+  return { cards, aberto: cards.some((c) => EM_TRABALHO.includes(c.estado) && !c.parado), limites: { roteiros: { usados: usados.roteiros, limite: LIMITES_V3D.roteirosDia }, videos: { usados: usados.videos, limite: LIMITES_V3D.videosDia }, correcoes: LIMITES_V3D.correcoes, texto: LIMITES_V3D.texto } };
+}
+async function conferirLimitesV3d(tipo: "roteiro" | "video", fetcher: typeof clickup, now: number) {
+  const tarefas = await tarefasV3d(fetcher);
+  const emTrabalho = tarefas.filter((t) => toCard(t).state !== "fechado").map((t) => toVideo3d(t, now)).filter((c) => EM_TRABALHO.includes(c.estado) && !c.parado);
+  if (emTrabalho.length >= LIMITES_V3D.abertos) throw new Error("Já há um vídeo em andamento. Espere terminar para pedir outro.");
+  const u = await pedidosDoDia(tarefas, fetcher, now);
+  if (tipo === "roteiro" && u.roteiros >= LIMITES_V3D.roteirosDia) throw new Error(`Hoje já foram pedidos ${LIMITES_V3D.roteirosDia} roteiros, o máximo por dia. Tente amanhã.`);
+  if (tipo === "video" && u.videos >= LIMITES_V3D.videosDia) throw new Error(`Hoje já foram pedidos ${LIMITES_V3D.videosDia} vídeos, o máximo por dia. Tente amanhã.`);
+}
+// Um pedido por vez nesta instância: dois cliques juntos não passam os dois pelos limites.
+let filaV3d: Promise<unknown> = Promise.resolve();
+function emFilaV3d<T>(fn: () => Promise<T>): Promise<T> { const r = filaV3d.then(fn); filaV3d = r.catch(() => null); return r; }
+async function cardV3d(id: string, fetcher: typeof clickup) {
+  if (!idCardValido(id)) throw new Error("Card inválido.");
+  const t = await fetcher(`/task/${id}?include_markdown_description=true`);
+  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  const c = toCard(t);
+  if (!ehVideo3d(c)) throw new Error("Esse card não é um vídeo 3D.");
+  if (c.state === "fechado") throw new Error("Esse vídeo foi descartado.");
+  return { t, c, estado: estadoV3d(c.tags), desc: descDe(t) };
+}
+// Uma etiqueta de estado por vez. A nova entra antes de a antiga sair: o card nunca fica sem estado.
+async function moverEstadoV3d(c: Card, para: EstadoV3d, fetcher: typeof clickup) {
+  const nova = TAG_ESTADO[para];
+  if (!c.tags.includes(nova)) await fetcher(`/task/${c.id}/tag/${nova}`, { method: "POST" });
+  for (const tag of c.tags.filter((x) => TAGS_ESTADO_V3D.includes(x) && x !== nova)) await fetcher(`/task/${c.id}/tag/${tag}`, { method: "DELETE" });
+  if (c.state !== "standby") await fetcher(`/task/${c.id}`, { method: "PUT", body: JSON.stringify({ status: "stand-by" }) });
+}
+const comentarV3d = (id: string, texto: string, fetcher: typeof clickup) => fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: texto, notify_all: false }) });
+const pedidoDeRoteiro = (quem: string, now: number) => `${MARCA_ROTEIRO} por ${quem} em ${momentoSP(now)}.`;
+export function pedirVideo3d(texto: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  const pedido = textoLivreV3d(texto, 10, LIMITES_V3D.texto, "Escreva o que você quer no vídeo.");
+  return emFilaV3d(async () => {
+    await conferirLimitesV3d("roteiro", fetcher, now);
+    const tema = pedido.split("\n")[0].replace(/\s+/g, " ").slice(0, 60).trim();
+    const t = await fetcher(`/list/${CENTRAL_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `@kaue.fontana — Fila — Vídeo 3D — ${tema}`, description: pedido, status: "stand-by", tags: [TAG_VIDEO3D, TAG_ESTADO["roteiro-pedido"]] }) });
+    await comentarV3d(String(t.id), pedidoDeRoteiro(quem, now), fetcher);
+    return { id: String(t.id) };
+  });
+}
+export async function detalheVideo3d(id: string, fetcher = clickup, now = Date.now()) {
+  const { t, desc, estado } = await cardV3d(id, fetcher);
+  const comments = (await fetcher(`/task/${id}/comment`))?.comments || [];
+  const { plano, ...secoes } = secoesV3d(desc);
+  // Só o último aviso do Sistema explica o erro; "Sistema: ... pedido" é registro nosso, não motivo.
+  const avisos = comments.filter((c: any) => { const x = textoComentario(c); return x.startsWith("Sistema:") && !x.startsWith(MARCA_ROTEIRO) && !x.startsWith(MARCA_VIDEO) && !x.startsWith(MARCA_ANDAMENTO) && !x.startsWith(MARCA_REVISAO); }).sort((a: any, b: any) => Number(b.date || 0) - Number(a.date || 0));
+  const revisao = comments.filter((c: any) => textoComentario(c).startsWith(MARCA_REVISAO)).sort((a: any, b: any) => Number(b.date || 0) - Number(a.date || 0))[0];
+  return { ...toVideo3d(t, now), ...secoes, temPlano: Boolean(plano), hash: hashPlanoV3d(desc), ...anexoV3d(t), andamento: ["roteiro-andamento", "video-andamento"].includes(estado) ? andamentoV3d(comments) : null, revisao: revisao ? textoComentario(revisao).slice(MARCA_REVISAO.length, 900) : "",
+    correcoes: comments.filter((c: any) => /^Correção pedida pela Central/i.test(textoComentario(c))).length, motivoErro: estado === "erro" ? textoComentario(avisos[0]).replace(/^Sistema:\s*/, "").slice(0, 800) : "" };
+}
+export function aprovarPautaV3d(id: string, hash: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  return emFilaV3d(async () => {
+    const { c, estado, desc } = await cardV3d(id, fetcher);
+    if (estado !== "pauta") throw new Error("Essa pauta não está esperando aprovação.");
+    if (String(hash || "") !== hashPlanoV3d(desc)) throw Object.assign(new Error("A pauta mudou enquanto você lia. Recarregue e confira de novo."), { status: 409 });
+    if (!secoesV3d(desc).plano) throw new Error("A pauta está sem o plano do vídeo. Peça uma correção.");
+    await conferirLimitesV3d("video", fetcher, now);
+    await comentarV3d(id, `${MARCA_VIDEO} por ${quem} em ${momentoSP(now)}. Plano ${hashPlanoV3d(desc).slice(0, 12)}.`, fetcher);
+    await moverEstadoV3d(c, "video-pedido", fetcher);
+  });
+}
+export function corrigirV3d(id: string, texto: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  const msg = textoLivreV3d(texto, 3, 2000, "Escreva o que precisa corrigir.");
+  return emFilaV3d(async () => {
+    const { c, estado } = await cardV3d(id, fetcher);
+    if (estado !== "pauta" && estado !== "video-pronto") throw new Error("Esse vídeo não está esperando a sua revisão.");
+    const comments = (await fetcher(`/task/${id}/comment`))?.comments || [];
+    if (comments.filter((x: any) => /^Correção pedida pela Central/i.test(textoComentario(x))).length >= LIMITES_V3D.correcoes) throw new Error(`Esse vídeo já teve ${LIMITES_V3D.correcoes} correções, o máximo. Descarte e faça um pedido novo.`);
+    await conferirLimitesV3d("roteiro", fetcher, now);
+    await comentarV3d(id, `Correção pedida pela Central de Marketing (${quem}):\n${msg}`, fetcher);
+    await comentarV3d(id, pedidoDeRoteiro(quem, now), fetcher);
+    await moverEstadoV3d(c, "roteiro-pedido", fetcher);
+  });
+}
+// A trava da licença segue valendo: aprovar o vídeo não agenda nem publica (R4). O card fica em stand-by.
+export async function aprovarVideoV3d(id: string, quem: string, fetcher = clickup, now = Date.now()) {
+  const { t, c, estado } = await cardV3d(id, fetcher);
+  if (estado !== "video-pronto") throw new Error("Esse vídeo não está pronto para aprovar.");
+  if (!(t.attachments || []).some((a: any) => /^(mp4|mov)$/i.test(a.extension || ""))) throw new Error("O card está sem o arquivo do vídeo.");
+  await moverEstadoV3d(c, "aprovado", fetcher);
+  await comentarV3d(id, `Sistema: vídeo 3D aprovado por ${quem} em ${momentoSP(now)}. Aguardando a decisão da licença para agendar.`, fetcher);
+}
+// Erro depois da pauta volta para a pauta (nova aprovação antes de gastar); antes dela, pede o roteiro de novo.
+export function tentarDeNovoV3d(id: string, quem: string, fetcher = clickup, now = Date.now()) {
+  return emFilaV3d(async () => {
+    const { c, estado, desc } = await cardV3d(id, fetcher);
+    if (estado !== "erro") throw new Error("Esse vídeo não está com erro.");
+    if (secoesV3d(desc).plano) { await moverEstadoV3d(c, "pauta", fetcher); return { estado: "pauta" }; }
+    await conferirLimitesV3d("roteiro", fetcher, now);
+    await comentarV3d(id, pedidoDeRoteiro(quem, now), fetcher);
+    await moverEstadoV3d(c, "roteiro-pedido", fetcher);
+    return { estado: "roteiro-pedido" };
+  });
+}
+
+// Excluir pela lista de Vídeos 3D (Kaue, 02/11): é o descarte comum, com motivo fixo. Nunca exclui o que o Mac está gerando agora.
+export async function excluirVideo3d(id: string, quem: string, fetcher = clickup) {
+  const { estado } = await cardV3d(id, fetcher);
+  if (estado === "video-andamento" || estado === "roteiro-andamento") throw new Error("Esse vídeo está sendo gerado agora. Espere terminar para excluir.");
+  await descartarPost(id, "Excluído na tela de Vídeos 3D.", quem, fetcher);
 }
 
 // ---- Descartar post com motivo (Kaue, 01/11): sai das filas, nunca é publicado; rotinas de pauta leem os motivos ----
@@ -1504,8 +1730,10 @@ export async function descartarPost(id: string, motivo: unknown, quem: string, f
   if (m.length < 5) throw new Error("Escreva o motivo do descarte.");
   const d = await cardDetalhe(id, fetcher);
   if (d.state === "postado" || d.tags.includes("publicando") || d.tags.includes("publicado-api")) throw new Error("Esse post já foi publicado.");
+  if (ehVideo3d(d) && ["roteiro-andamento", "video-andamento"].includes(estadoV3d(d.tags))) throw new Error("Esse vídeo está sendo gerado agora. Espere terminar para excluir.");
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "fechado" }) });
   await fetcher(`/task/${id}/tag/descartado`, { method: "POST" });
+  if (ehVideo3d(d)) for (const tag of d.tags.filter((x) => TAGS_ESTADO_V3D.includes(x))) await fetcher(`/task/${id}/tag/${tag}`, { method: "DELETE" }); // sai da fila do Mac
   await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Descartado pela Central (${quem}): ${m.slice(0, 500)}` }) });
   cache.clear(); cacheFila = null;
 }
@@ -1513,6 +1741,7 @@ export async function descartarPost(id: string, motivo: unknown, quem: string, f
 // ---- Capa do Reels: etiquetas capa-aprovada / capa-correcao; aviso, nunca trava ----
 export async function aprovarCapa(id: string, fetcher = clickup) {
   const d = await cardDetalhe(id, fetcher);
+  recusarVideo3d(d);
   if (!d.capa) throw new Error("O card não tem capa.");
   await fetcher(`/task/${id}/tag/capa-aprovada`, { method: "POST" });
   if (d.capaCorrecao) await fetcher(`/task/${id}/tag/capa-correcao`, { method: "DELETE" });
@@ -1523,6 +1752,7 @@ export async function corrigirCapa(id: string, texto: string, quem: string, fetc
   const m = String(texto || "").trim();
   if (m.length < 3) throw new Error("Escreva o que corrigir na capa.");
   const d = await cardDetalhe(id, fetcher);
+  recusarVideo3d(d);
   await fetcher(`/task/${id}/tag/capa-correcao`, { method: "POST" });
   if (d.capaAprovada) await fetcher(`/task/${id}/tag/capa-aprovada`, { method: "DELETE" });
   await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Capa: correção pedida pela Central (${quem}): ${m.slice(0, 1500)}` }) });
@@ -1548,12 +1778,14 @@ export async function limparPortao(d: Pick<Card, "id" | "tags">, fetcher: typeof
 }
 export async function enquadrarCapa(id: string, dataUrl: unknown, fetcher = clickup) {
   const d = await cardDetalhe(id, fetcher);
+  recusarVideo3d(d);
   if (!d.capa) throw new Error("O card não tem capa.");
   await gravarCapa(d, dataUrl, fetcher);
 }
 // Capa vinda do editor: primeira ou substituta. Exige vídeo: sem ele a imagem viraria slide e o card deixaria de ser Reels.
 export async function enviarCapa(id: string, dataUrl: unknown, quem: string, fetcher = clickup) {
   const d = await cardDetalhe(id, fetcher);
+  recusarVideo3d(d);
   if (!d.videos.length) throw new Error("Anexe o vídeo do Reels antes de enviar a capa.");
   await gravarCapa(d, dataUrl, fetcher);
   if (d.capaCorrecao) await fetcher(`/task/${id}/tag/capa-correcao`, { method: "DELETE" }); // capa nova responde ao pedido em aberto
@@ -1632,7 +1864,7 @@ async function executarMudancas(mudancas: MudancaReorg[], confirmaAprovados: boo
       const d = await cardDetalhe(m.id, fetcher);
       const hora = d.due ? new Date(d.due + TZ_OFFSET).getUTCHours() : null;
       const validade = validadeNoDia(m.dia, `${d.name} ${d.descricao}`);
-      if (d.state === "postado" || d.state === "fechado" || d.state === "standby") puladas.push({ nome: m.nome, motivo: "saiu da fila" });
+      if (d.state === "postado" || d.state === "fechado" || d.state === "standby" || ehVideo3d(d)) puladas.push({ nome: m.nome, motivo: "saiu da fila" });
       else if ((d.state === "aprovado" || d.state === "programado") && !confirmaAprovados) puladas.push({ nome: m.nome, motivo: "aprovado, sem sua confirmação" });
       else if (d.day !== m.de_dia || hora !== m.de_hora) puladas.push({ nome: m.nome, motivo: "mudou de horário depois da proposta" });
       else if (validade) puladas.push({ nome: m.nome, motivo: validade });

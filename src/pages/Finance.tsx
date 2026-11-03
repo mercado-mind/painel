@@ -13,7 +13,6 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { CostsView, PaymentsView, SearchBox, matches } from "@/components/finance/PaymentsCostsViews";
 import { EntryRowActions, ExpenseRowActions, ManualEntryButton, ManualExitButton, type OpenInvoice } from "@/components/finance/FinanceManual";
-import { SettingsView } from "@/components/finance/SettingsView";
 import { CardsView } from "@/components/finance/CardsView";
 
 interface Overview {
@@ -61,7 +60,7 @@ function Kpi({ label, value, hint, tone, help }: { label: string; value: string;
 }
 
 const PIE_COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#65a30d", "#ea580c", "#475569"];
-const VIEWS: Record<string, string> = { central: "Central", dre: "DRE", "entradas-saidas": "Entradas e saídas", "a-receber": "A receber", custos: "Custos", pagamentos: "Pagamentos", cartoes: "Cartões", configuracoes: "Configurações" };
+const VIEWS: Record<string, string> = { central: "Central", dre: "DRE", "entradas-saidas": "Entradas e saídas", "a-receber": "A receber", custos: "Custos", pagamentos: "Pagamentos", cartoes: "Cartões" };
 const dateTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
 
 /** Central · Financeiro (somente admin, regime de caixa): DRE, entradas e saídas, a receber. */
@@ -163,7 +162,6 @@ export default function Finance() {
           {view === "custos" && <CostsView month={month} />}
           {view === "pagamentos" && <PaymentsView month={month} />}
           {view === "cartoes" && <CardsView month={month} />}
-          {view === "configuracoes" && <SettingsView />}
 
           {view === "dre" && (
             <div className="space-y-5">
