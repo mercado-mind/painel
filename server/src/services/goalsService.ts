@@ -7,6 +7,9 @@ import { internalPhoneKeys } from "./comercialSync";
 import { marketingStore } from "./marketingStore";
 import { marketingIncremental, pickResult } from "./marketingIncremental";
 import { getComercialSyncQueue } from "../queues/comercialQueue";
+import type { GoalsView } from "../middlewares/requireAdmin";
+import { OperationalDelayService } from "./operationalDelayService";
+import { RENEWAL_BONUS, REVENUE_BONUS } from "./delayRules";
 import {
     DEFAULT_GOAL_STAGES, GOAL_FIELDS, GoalMonth, StageEventRow, businessesEnteringStage, daysInMonth, goalStatus, isMonth,
     monthBoundsUtc, monthElapsed, nextMonth, parseGoalInput, renewalsOfMonth,
@@ -119,21 +122,27 @@ export class GoalsService {
         }
     }
 
-    /** Aba Meta: meta do mês + realizado de cada indicador. */
-    static async overview(monthInput: unknown) {
+    /**
+     * Aba Meta: meta do mês + realizado de cada indicador.
+     * Cada pessoa recebe só os blocos dela: financeiro (todos), operacional (funcionário e admin),
+     * marketing (leads, custo por lead, verba) e comercial (reuniões, no-show).
+     */
+    static async overview(monthInput: unknown, view: GoalsView) {
         const day = today();
         const month = isMonth(monthInput) ? monthInput : day.slice(0, 7);
         const elapsed = monthElapsed(month, day);
         const { since, until } = monthBoundsUtc(month);
-        const [goal, stages, finance, leads, internal, spendRows, events, contracts] = await Promise.all([
+        const none = Promise.resolve([] as any[]);
+        const [goal, stages, finance, leads, internal, spendRows, events, contracts, operational] = await Promise.all([
             this.goalOf(month),
             this.stages(),
             FinanceService.overview({ month }).catch((e) => { console.error("[Meta] financeiro:", e?.message || e); return null; }),
-            readAll("crm_leads", "id, phone_key, campaign, ad", (q) => q.gte("created_at", since).lt("created_at", until)),
-            internalPhoneKeys(),
-            readAll("marketing_meta_daily", "day, spend, actions", (q) => q.eq("level", "account").gte("day", `${month}-01`).lt("day", `${nextMonth(month)}-01`)),
-            readAll("crm_stage_events", "business_id, to_stage, moved_at, observed_at", (q) => q.gte("observed_at", since)),
-            ContractsService.loadContracts().catch(() => []),
+            view.marketing ? readAll("crm_leads", "id, phone_key, campaign, ad", (q) => q.gte("created_at", since).lt("created_at", until)) : none,
+            view.marketing ? internalPhoneKeys() : Promise.resolve(new Set<string>()),
+            view.marketing ? readAll("marketing_meta_daily", "day, spend, actions", (q) => q.eq("level", "account").gte("day", `${month}-01`).lt("day", `${nextMonth(month)}-01`)) : none,
+            view.comercial ? readAll("crm_stage_events", "business_id, to_stage, moved_at, observed_at", (q) => q.gte("observed_at", since)) : none,
+            view.operational ? ContractsService.loadContracts().catch(() => []) : none,
+            view.operational ? OperationalDelayService.overview(month, view).catch((e) => { console.error("[Meta] atrasos:", e?.message || e); return { error: "Não foi possível calcular os atrasos agora." }; }) : Promise.resolve(null),
         ]);
 
         // Leads = resultado de lead que a Meta conta (mesmo número de Marketing › "Leads no período").
@@ -157,7 +166,7 @@ export class GoalsService {
         const projected = finance?.projected ? Number(finance.projected.gross || 0) : null;
 
         const g = goal;
-        return {
+        const full = {
             month, day, elapsed: Math.round(elapsed * 1000) / 1000, goal: g, stages,
             revenue: {
                 realized: received, projected,
@@ -175,6 +184,26 @@ export class GoalsService {
             caveats: [
                 "Reuniões e no-show contam quando o negócio cai na etapa do CRM. A sincronização roda de hora em hora: se o negócio passar pela etapa e sair antes disso, não conta.",
                 "Leads = resultados de lead contados pela Meta (igual a Marketing: quem preenche de novo conta de novo). Custo por lead = investido ÷ esses leads. Embaixo, a conferência no CRM: pessoas novas com UTM.",
+            ],
+        };
+        const sections = { finance: view.finance, operational: view.operational, marketing: view.marketing, comercial: view.comercial };
+        const shownGoal = g && {
+            month: g.month, revenueGoal: g.revenueGoal, revenueSuperGoal: g.revenueSuperGoal,
+            ...(view.marketing ? { cplGoal: g.cplGoal, leadsGoal: g.leadsGoal, adSpendGoal: g.adSpendGoal } : {}),
+            ...(view.comercial ? { meetingsGoal: g.meetingsGoal, noShowGoalPct: g.noShowGoalPct } : {}),
+            ...(view.operational ? { renewalGoalPct: g.renewalGoalPct } : {}),
+        };
+        return {
+            month: full.month, day: full.day, elapsed: full.elapsed, goal: view.isAdmin ? g : shownGoal, sections,
+            revenue: full.revenue,
+            bonus: { revenue: REVENUE_BONUS, renewal: RENEWAL_BONUS },
+            ...(view.marketing ? { leads: full.leads, cpl: full.cpl, adSpend: full.adSpend } : {}),
+            ...(view.comercial ? { meetings: full.meetings, noShow: full.noShow, stages } : {}),
+            ...(view.operational ? { renewal: full.renewal, operational } : {}),
+            caveats: [
+                ...(view.comercial ? [full.caveats[0]] : []),
+                ...(view.marketing ? [full.caveats[1]] : []),
+                ...(view.operational ? ["Atraso: conta tarefa principal e subtarefa com responsável e vencimento. Vale até o fim do dia do vencimento. Adiamento feito depois de vencer só sai do atraso se o admin aprovar em Gestão operacional › Aprovar Tarefas."] : []),
             ],
         };
     }

@@ -5,6 +5,8 @@ import { ClickUpSyncObservability, WebhookEventHandle } from "./clickupSyncObser
 import { OperationalControlService } from "./operationalControlService";
 import { ClickUpComments } from "./clickupCommentRuntime";
 import { buildClickUpUpdatePayload } from "./clickupRealtimePayload";
+import { DueChange, dueChangeFromPayload } from "./delayRules";
+import { OperationalDelayService } from "./operationalDelayService";
 
 export const COMMENT_EVENTS = new Set(["taskCommentPosted", "taskCommentUpdated"]);
 
@@ -22,6 +24,8 @@ export interface ClickUpWebhookJob {
     taskId: string | null;
     newStatus?: string | null;
     commentHistoryItems?: any[];
+    /** Mudança de vencimento (data anterior e nova), para a meta de atraso e o "Aprovar Tarefas". */
+    dueChange?: DueChange | null;
 }
 
 export class ClickUpWebhookJobService {
@@ -45,6 +49,7 @@ export class ClickUpWebhookJobService {
             taskId: payload?.task_id ? String(payload.task_id) : null,
             newStatus: statusChange?.after?.status || null,
             ...(COMMENT_EVENTS.has(String(payload?.event)) ? { commentHistoryItems: commentHistoryItems(payload) } : {}),
+            ...(payload?.task_id ? { dueChange: dueChangeFromPayload(payload, handle.startedAt) } : {}),
         };
         if (!job.taskId) {
             await ClickUpSyncObservability.finish(handle, "processed");
@@ -75,6 +80,11 @@ export class ClickUpWebhookJobService {
                     console.warn("[ClickUpWebhook] Falha no aviso em tempo real do comentário:", error?.message));
                 await ClickUpSyncObservability.finish(handle, "processed");
                 return;
+            }
+            if (job.dueChange && job.event !== "taskDeleted") {
+                // Não derruba a sincronização da tarefa se o registro do vencimento falhar.
+                await OperationalDelayService.recordDueChange(job.taskId!, job.dueChange).catch((error: any) =>
+                    console.error("[ClickUpWebhook] Falha ao registrar mudança de vencimento:", error?.message || error));
             }
             if (job.event === "taskDeleted") {
                 listId = await ClickUpTaskStore.markDeleted(job.taskId!);

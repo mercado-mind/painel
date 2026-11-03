@@ -1,7 +1,7 @@
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { Loader2 } from "lucide-react";
-import { hasSection, isActiveAdmin, type ExtraSection } from "@/lib/routeAccess";
+import { canSeeGoals, hasSection, isActiveAdmin, type ExtraSection } from "@/lib/routeAccess";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -10,9 +10,11 @@ interface ProtectedRouteProps {
   adminOnly?: boolean;
   /** Área com acesso extra (Marketing, Comercial, Meta): admin ativo ou usuário com o acesso liberado. */
   section?: ExtraSection;
+  /** Aba Meta: admin, funcionário e quem tem Meta, Marketing ou Comercial (ver canSeeGoals). */
+  goals?: boolean;
 }
 
-const ProtectedRoute = ({ children, allowedRoles, adminOnly, section }: ProtectedRouteProps) => {
+const ProtectedRoute = ({ children, allowedRoles, adminOnly, section, goals }: ProtectedRouteProps) => {
   const { user, role, roleData, loading } = useAuth();
   const location = useLocation();
 
@@ -31,6 +33,8 @@ const ProtectedRoute = ({ children, allowedRoles, adminOnly, section }: Protecte
   if (!user) {
     return <Navigate to="/" replace />;
   }
+
+  if (goals) return canSeeGoals(role, roleData) ? <>{children}</> : <Navigate to="/anuncios" replace />;
 
   // Área com acesso extra: quem tem o acesso entra, sem passar pelas outras regras de cargo.
   if (section) return hasSection(role, roleData, section) ? <>{children}</> : <Navigate to="/anuncios" replace />;

@@ -42,7 +42,7 @@ import { AccountSwitcher } from "./AccountSwitcher";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { Button } from "./ui/button";
 import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
-import { hasSection, isActiveAdmin, type ExtraSection } from "@/lib/routeAccess";
+import { canSeeGoals, hasSection, isActiveAdmin, type ExtraSection } from "@/lib/routeAccess";
 
 type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | "acessos" | null;
 
@@ -60,6 +60,7 @@ const allItems = [
     roles: ["admin"],
     children: [
       { title: "Dashboard", url: "/gestao-operacional/dashboard", value: "operational_management_dashboard" },
+      { title: "Aprovar Tarefas", url: "/gestao-operacional/aprovar-tarefas", value: "operational_management_approvals" },
       { title: "Configurações", url: "/gestao-operacional/configuracoes", value: "operational_management_settings" },
     ],
   },
@@ -238,9 +239,10 @@ export function AppSidebar() {
   // Acessos extras (Gestão de usuários): Marketing, Comercial e Meta entram depois da última aba do cargo,
   // mas nunca abaixo de Configurações. O admin já vê tudo na ordem normal.
   const EXTRA_ITEM: Record<ExtraSection, string> = { marketing: "marketing", comercial: "comercial", meta: "goals" };
+  // Meta: também para funcionário e para quem tem Marketing ou Comercial (cada um vê só os blocos dele).
   const extraItems = activeRole && activeRole !== "admin" && !isMarketResearchOnly
     ? (Object.keys(EXTRA_ITEM) as ExtraSection[])
-      .filter((section) => hasSection(activeRole, roleData, section))
+      .filter((section) => (section === "meta" ? canSeeGoals(activeRole, roleData) : hasSection(activeRole, roleData, section)))
       .map((section) => allItems.find((item) => item.value === EXTRA_ITEM[section]))
       .filter((item): item is NonNullable<typeof item> => !!item && !baseItems.includes(item))
     : [];

@@ -102,7 +102,7 @@ const App = () => (
                 <Route path="/marketing/:view" element={<ProtectedRoute section="marketing"><Marketing /></ProtectedRoute>} />
                 <Route path="/comercial/:view" element={<ProtectedRoute section="comercial"><Comercial /></ProtectedRoute>} />
                 <Route path="/comercial" element={<Navigate to="/comercial/visao-geral" replace />} />
-                <Route path="/meta/visao-geral" element={<ProtectedRoute section="meta"><Goals /></ProtectedRoute>} />
+                <Route path="/meta/visao-geral" element={<ProtectedRoute goals><Goals /></ProtectedRoute>} />
                 <Route path="/meta" element={<Navigate to="/meta/visao-geral" replace />} />
                 <Route path="/configuracoes/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><SettingsCentral /></ProtectedRoute>} />
                 <Route path="/configuracoes" element={<Navigate to="/configuracoes/financeiro" replace />} />
@@ -111,6 +111,7 @@ const App = () => (
                 <Route path="/juridico/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Contracts /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/financeiro" element={<Navigate to="/financeiro/dre" replace />} />
                 <Route path="/gestao-operacional/contratos" element={<Navigate to="/juridico/contratos" replace />} />
+                <Route path="/gestao-operacional/aprovar-tarefas" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/configuracoes" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
                 <Route path="/white-label" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><WhiteLabelAdmin /></ProtectedRoute>} />
                 <Route path="/white-label/:tab" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><WhiteLabelAdmin /></ProtectedRoute>} />
