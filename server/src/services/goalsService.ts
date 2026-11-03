@@ -4,8 +4,11 @@ import { isMissingTableError } from "./capacityRules";
 import { ContractsService } from "./contractsService";
 import { FinanceService } from "./financeService";
 import { internalPhoneKeys } from "./comercialSync";
+import { marketingStore } from "./marketingStore";
+import { marketingIncremental } from "./marketingIncremental";
+import { getComercialSyncQueue } from "../queues/comercialQueue";
 import {
-    DEFAULT_GOAL_STAGES, GOAL_FIELDS, GoalMonth, StageEventRow, businessesEnteringStage, goalStatus, isMonth,
+    DEFAULT_GOAL_STAGES, GOAL_FIELDS, GoalMonth, StageEventRow, businessesEnteringStage, daysInMonth, goalStatus, isMonth,
     monthBoundsUtc, monthElapsed, nextMonth, parseGoalInput, renewalsOfMonth,
 } from "./goalsRules";
 
@@ -92,6 +95,30 @@ export class GoalsService {
         return { meeting, noShow };
     }
 
+    /**
+     * "Atualizar" da aba Meta: rebusca o gasto da Meta no mês (na hora) e pede a sincronização do CRM ao worker (1 a 3 min).
+     * No máximo 1 vez por minuto.
+     */
+    static async refresh(monthInput: unknown) {
+        const day = today();
+        const month = isMonth(monthInput) ? monthInput : day.slice(0, 7);
+        if (month > day.slice(0, 7)) return { errors: ["Mês futuro: não há dados para atualizar."] };
+        const run = await marketingStore.claim("refresh:goals");
+        if (!run) return { tooSoon: true };
+        try {
+            const last = `${month}-${String(daysInMonth(month)).padStart(2, "0")}`;
+            const meta = await marketingIncremental.ensureMeta({ since: `${month}-01`, until: last < day ? last : day }, true);
+            let crmQueued = true;
+            await getComercialSyncQueue().add("comercial-refresh", { trigger: "refresh" }, { jobId: `comercial-refresh-${Math.floor(Date.now() / 60_000)}`, removeOnComplete: 50, removeOnFail: 50 })
+                .catch((e: any) => { crmQueued = false; console.error("[Meta] fila do CRM:", e?.message || e); });
+            await supabase.from("marketing_sync_runs").update({ status: "complete", finished_at: new Date().toISOString() }).eq("id", run);
+            return { ok: true, crmQueued, warnings: (meta as any)?.warnings || [], message: crmQueued ? "Gasto da Meta atualizado. CRM na fila: leads e reuniões novos aparecem em 1 a 3 minutos." : "Gasto da Meta atualizado. Não foi possível pedir a atualização do CRM agora." };
+        } catch (error) {
+            await marketingStore.fail(run).catch(() => undefined);
+            throw error;
+        }
+    }
+
     /** Aba Meta: meta do mês + realizado de cada indicador. */
     static async overview(monthInput: unknown) {
         const day = today();
@@ -102,14 +129,17 @@ export class GoalsService {
             this.goalOf(month),
             this.stages(),
             FinanceService.overview({ month }).catch((e) => { console.error("[Meta] financeiro:", e?.message || e); return null; }),
-            readAll("crm_leads", "id, phone_key", (q) => q.gte("created_at", since).lt("created_at", until)),
+            readAll("crm_leads", "id, phone_key, campaign, ad", (q) => q.gte("created_at", since).lt("created_at", until)),
             internalPhoneKeys(),
             readAll("marketing_meta_daily", "day, spend", (q) => q.eq("level", "account").gte("day", `${month}-01`).lt("day", `${nextMonth(month)}-01`)),
             readAll("crm_stage_events", "business_id, to_stage, moved_at, observed_at", (q) => q.gte("observed_at", since)),
             ContractsService.loadContracts().catch(() => []),
         ]);
 
-        const leadsCount = leads.filter((l: any) => !l.phone_key || !internal.has(l.phone_key)).length;
+        // Lead = veio do anúncio/site com UTM (mesma regra de Marketing › Leads). Quem não concluiu o quiz entra no CRM sem UTM e não conta.
+        const real = leads.filter((l: any) => !l.phone_key || !internal.has(l.phone_key));
+        const leadsCount = real.filter((l: any) => l.campaign || l.ad).length;
+        const withoutUtm = real.length - leadsCount;
         const spend = round2(spendRows.reduce((t: number, r: any) => t + Number(r.spend || 0), 0));
         const lastSpendDay = spendRows.map((r: any) => String(r.day)).sort().pop() || null;
         const cpl = leadsCount ? round2(spend / leadsCount) : null;
@@ -130,7 +160,7 @@ export class GoalsService {
                 missingToSuper: g?.revenueSuperGoal && received !== null ? round2(Math.max(0, g.revenueSuperGoal - received)) : null,
                 ...goalStatus(received, g?.revenueGoal ?? null, "up", elapsed),
             },
-            leads: { actual: leadsCount, goal: g?.leadsGoal ?? null, ...goalStatus(leadsCount, g?.leadsGoal ?? null, "up", elapsed) },
+            leads: { actual: leadsCount, withoutUtm, goal: g?.leadsGoal ?? null, ...goalStatus(leadsCount, g?.leadsGoal ?? null, "up", elapsed) },
             cpl: { actual: cpl, goal: g?.cplGoal ?? null, ...goalStatus(cpl, g?.cplGoal ?? null, "down", elapsed) },
             adSpend: { actual: spend, goal: g?.adSpendGoal ?? null, lastDay: lastSpendDay, ...goalStatus(spend, g?.adSpendGoal ?? null, "budget", elapsed) },
             meetings: { actual: meetings, goal: g?.meetingsGoal ?? null, stage: stages.meeting, ...goalStatus(meetings, g?.meetingsGoal ?? null, "up", elapsed) },
@@ -138,7 +168,7 @@ export class GoalsService {
             renewal: { ...renewal, goalPct: g?.renewalGoalPct ?? null, goalValue: g?.renewalGoalPct ? round2(renewal.dueValue * g.renewalGoalPct / 100) : null, ...goalStatus(renewal.rate, g?.renewalGoalPct ?? null, "up", 1) },
             caveats: [
                 "Reuniões e no-show contam quando o negócio cai na etapa do CRM. A sincronização roda de hora em hora: se o negócio passar pela etapa e sair antes disso, não conta.",
-                "Investimento e custo por lead vêm da conta de anúncios da Meta; leads vêm do CRM (sem números internos).",
+                "Leads = quem entrou no CRM com UTM (anúncio/site), igual a Marketing › Leads. Quem não concluiu o quiz não conta. Investimento e custo por lead vêm da conta de anúncios da Meta.",
             ],
         };
     }

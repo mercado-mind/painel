@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { Loader2, Settings } from "lucide-react";
-import { apiGet } from "@/lib/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useToast } from "@/hooks/use-toast";
+import { Loader2, RefreshCw } from "lucide-react";
+import { apiGet, apiPost } from "@/lib/api";
 import { HelpButton } from "@/components/HelpDialog";
 import { HELP } from "@/lib/sectionHelp";
 import { Button } from "@/components/ui/button";
@@ -16,7 +17,7 @@ interface Overview {
   month: string; day: string; elapsed: number;
   goal: Record<string, number | null> | null;
   revenue: { realized: number | null; projected: number | null; goal: number | null; superGoal: number | null; missingToGoal: number | null; missingToSuper: number | null; pct: number | null; expected: number | null; status: Status };
-  leads: Metric; cpl: Metric; adSpend: Metric & { lastDay: string | null }; meetings: Metric & { stage: string };
+  leads: Metric & { withoutUtm?: number }; cpl: Metric; adSpend: Metric & { lastDay: string | null }; meetings: Metric & { stage: string };
   noShow: { actual: number; pct: number | null; goalPct: number | null; stage: string; status: Status };
   renewal: {
     count: number; renewedCount: number; dueValue: number; renewedValue: number; openValue: number; rate: number | null; goalPct: number | null; goalValue: number | null; status: Status;
@@ -125,6 +126,21 @@ export default function Goals() {
   const [month, setMonth] = useState(() => new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 7));
   const query = useQuery<Overview>({ queryKey: ["goals", "overview", month], queryFn: () => apiGet("/api/goals/overview", { month }) as Promise<Overview>, staleTime: 60_000 });
   const d = query.data;
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => {
+    try {
+      setRefreshing(true);
+      const r = await apiPost("/api/goals/refresh", { month }) as { message?: string; crmQueued?: boolean };
+      toast({ title: "Atualizando", description: r.message });
+      await queryClient.invalidateQueries({ queryKey: ["goals"] });
+      // O CRM é sincronizado pelo worker: busca de novo quando ele termina.
+      if (r.crmQueued) for (const ms of [60_000, 150_000]) setTimeout(() => queryClient.invalidateQueries({ queryKey: ["goals"] }), ms);
+    } catch (error: unknown) {
+      toast({ title: "Não foi possível atualizar", description: error instanceof Error ? error.message : "", variant: "destructive" });
+    } finally { setRefreshing(false); }
+  };
   const paceText = (m: Metric, fmt: (v: number) => string) => (m.expected !== null && d && d.elapsed > 0 && d.elapsed < 1 ? `Para estar no ritmo hoje: ${fmt(m.expected)}` : undefined);
 
   return (
@@ -133,7 +149,7 @@ export default function Goals() {
         <h1 className="text-lg font-bold text-slate-900">Meta</h1>
         <div className="flex items-center gap-2">
           <Input aria-label="Mês" type="month" className="h-9 w-40" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
-          <Button asChild variant="outline" size="sm" className="h-9"><Link to="/configuracoes/meta"><Settings className="mr-1 h-4 w-4" />Definir metas</Link></Button>
+          <Button type="button" variant="outline" size="sm" className="h-9" disabled={refreshing} onClick={refresh}><RefreshCw className={cn("mr-1 h-4 w-4", refreshing && "animate-spin")} />Atualizar</Button>
         </div>
       </div>
 
@@ -153,7 +169,7 @@ export default function Goals() {
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <GoalCard title="Leads gerados" help="goal.leads" value={int(d.leads.actual)} status={d.leads.status}
-              goalText={d.leads.goal !== null ? `Meta: ${int(d.leads.goal)} · ${pctTxt(d.leads.pct)}` : null} progress={d.leads.pct} sub={paceText(d.leads, int)} />
+              goalText={d.leads.goal !== null ? `Meta: ${int(d.leads.goal)} · ${pctTxt(d.leads.pct)}` : null} progress={d.leads.pct} sub={[paceText(d.leads, int), d.leads.withoutUtm ? `${int(d.leads.withoutUtm)} sem UTM (quiz não concluído) não contam` : null].filter(Boolean).join(" · ") || undefined} />
             <GoalCard title="Custo por lead" help="goal.cpl" value={brl(d.cpl.actual)} status={d.cpl.status} tone="down"
               goalText={d.cpl.goal !== null ? `Máximo: ${brl(d.cpl.goal)}` : null} progress={d.cpl.pct} />
             <GoalCard title="Investimento em tráfego" help="goal.spend" value={brl(d.adSpend.actual)} status={d.adSpend.status}

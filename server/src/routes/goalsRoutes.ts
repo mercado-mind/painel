@@ -21,6 +21,17 @@ const wrap = (label: string, fn: (req: any) => Promise<any>) => async (req: any,
 };
 
 router.get("/overview", wrap("carregar a meta", (req) => GoalsService.overview(req.query.month)));
+router.post("/refresh", async (req, res) => {
+    try {
+        const r: any = await GoalsService.refresh(req.body?.month);
+        if (r?.tooSoon) return res.status(429).json({ error: "Atualização recente. Tente de novo em 1 minuto." });
+        if (r?.errors) return res.status(400).json({ error: r.errors.join(" ") });
+        return res.json(r);
+    } catch (error: any) {
+        console.error("[Meta] atualizar:", error?.message || error);
+        return res.status(503).json({ error: "Não foi possível atualizar agora. Os dados já salvos continuam valendo." });
+    }
+});
 router.get("/settings", wrap("carregar as metas", () => GoalsService.settings()));
 router.put("/settings/month/:month", wrap("salvar a meta", (req) => GoalsService.saveMonth(String(req.params.month), req.body, req.user?.email || null)));
 router.delete("/settings/month/:month", wrap("excluir a meta", (req) => GoalsService.deleteMonth(String(req.params.month), req.user?.email || null)));
