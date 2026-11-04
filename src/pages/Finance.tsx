@@ -26,7 +26,7 @@ interface Overview {
     cardSpend?: Array<{ name: string; method: string; value: number }>;
     receivedThisMonth?: number; receivedPctOfMrr?: number | null; openCostsThisMonth?: number;
   };
-  projected?: { gross: number; taxes: number; costs: number; profit: number; margin: number | null; receivable: number; paidCosts: number; pendingCosts: number; openThisMonth: number; overdue: number };
+  projected?: { gross: number; taxes: number; costs: number; profit: number; margin: number | null; receivable: number; paidCosts: number; pendingCosts: number; contracted: { total: number; mensal: number; prepaid: number; count: number }; overdue: number };
   receivables: {
     open: Array<{ month: string; amount: number; count: number }>;
     openList: Array<{ client: string | null; dueDate: string | null; amount: number }>;
@@ -109,7 +109,7 @@ export default function Finance() {
           {view === "central" && <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
             <Kpi help="fin.mrr" label="MRR (contratado)" value={brl(data.kpis.mrr)} hint={`Recebido no mês: ${brl(data.kpis.receivedThisMonth || 0)}${data.kpis.receivedPctOfMrr === null || data.kpis.receivedPctOfMrr === undefined ? "" : ` (${String(data.kpis.receivedPctOfMrr).replace(".", ",")}%)`} · ${data.kpis.activeMensal} contratos`} />
             <Kpi help="fin.ticket" label="Ticket médio" value={brl(data.kpis.ticket)} hint="MRR ÷ contratos MRR ativos" />
-            <Kpi help="fin.receivable" label="A receber (projetado)" value={brl(data.kpis.receivableThisMonth + data.kpis.overdue)} hint={`A vencer: ${brl(data.kpis.receivableThisMonth)} · Vencidos: ${brl(data.kpis.overdue)}`} tone={data.kpis.overdue ? "text-amber-700" : undefined} />
+            <Kpi help="fin.receivable" label="A receber (projetado)" value={brl(data.projected?.receivable ?? 0)} hint={`Contratos do mês que ainda não entraram${data.projected?.overdue ? ` · inclui vencidos de meses anteriores: ${brl(data.projected.overdue)}` : ""}`} tone={data.projected?.overdue ? "text-amber-700" : undefined} />
             <Kpi help="fin.totalCost" label="Custo pago no mês" value={brl(data.kpis.totalCost)} hint={`Ainda em aberto: ${brl(data.kpis.openCostsThisMonth || 0)}`} />
             <Kpi help="fin.variableCost" label="Custo variável" value={brl(data.kpis.variableCost)} hint="Saída do caixa: fonte Caixa, pago no mês" />
             <Kpi help="fin.profit" label="Lucro líquido (realizado)" value={brl(data.kpis.profit)} tone={data.kpis.profit < 0 ? "text-red-600" : "text-emerald-700"} hint={`Recebido ${brl(data.kpis.receivedThisMonth || 0)} − impostos − custos pagos`} />
@@ -122,7 +122,7 @@ export default function Finance() {
             <div className="space-y-2">
               <p className="flex items-center gap-1 text-sm font-semibold text-slate-700">Projetado do mês (o que ainda deve entrar e sair)<HelpButton title="Projetado do mês" help={HELP["fin.proj"]} /></p>
               <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
-                <Kpi help="fin.proj.gross" label="Receita projetada" value={brl(data.projected.gross)} hint={`Recebido ${brl(data.kpis.receivedThisMonth || 0)} + a vencer ${brl(data.projected.openThisMonth)}${data.projected.overdue ? ` + vencidos ${brl(data.projected.overdue)}` : ""}`} />
+                <Kpi help="fin.proj.gross" label="Receita projetada" value={brl(data.projected.gross)} hint={`Contratos do mês ${brl(data.projected.contracted.total)}${data.projected.overdue ? ` + vencidos de meses anteriores ${brl(data.projected.overdue)}` : ""} · já entrou ${brl(data.kpis.receivedThisMonth || 0)}`} />
                 <Kpi help="fin.proj.costs" label="Custo projetado" value={brl(data.projected.costs)} hint={`Pago ${brl(data.projected.paidCosts)} + pendente ${brl(data.projected.pendingCosts)}`} />
                 <Kpi help="fin.proj.profit" label="Lucro projetado" value={brl(data.projected.profit)} tone={data.projected.profit < 0 ? "text-red-600" : "text-emerald-700"} hint={`Impostos ${brl(data.projected.taxes)}`} />
                 <Kpi help="fin.proj.margin" label="Margem projetada" value={data.projected.margin === null ? "—" : `${String(data.projected.margin).replace(".", ",")}%`} hint="Lucro projetado ÷ receita projetada" />

@@ -29,13 +29,32 @@ test("cobrança só emitida (pendente/vencida) não é receita realizada", () =>
     assert.equal(dre.margin, null);
 });
 
-test("projetado: realizado + a vencer + vencidos − impostos − custos pagos e pendentes", () => {
-    const p = projectedMonth({ realizedGross: 0, openThisMonth: 38870, overdue: 2300, paidCosts: 0, pendingCosts: 44791.82, taxRate: 0.06 });
+test("projetado: contratos do mês + vencidos de meses anteriores − impostos − custos pagos e pendentes", () => {
+    const p = projectedMonth({ realizedGross: 0, contracted: 38870, overdue: 2300, paidCosts: 0, pendingCosts: 44791.82, taxRate: 0.06 });
     assert.equal(p.gross, 41170);
     assert.equal(p.taxes, 2470.2);
     assert.equal(p.costs, 44791.82);
     assert.equal(p.profit, -6092.02);
     assert.equal(p.margin, -14.8);
+    assert.equal(p.receivable, 41170);
+    // Já entrou parte: o projetado continua o dos contratos; o "a receber" é o que falta.
+    const q = projectedMonth({ realizedGross: 6450, contracted: 37570, overdue: 0, paidCosts: 0, pendingCosts: 0, taxRate: 0 });
+    assert.equal(q.gross, 37570);
+    assert.equal(q.receivable, 31120);
+    // Entrou mais do que os contratos previam: vale o que entrou.
+    assert.equal(projectedMonth({ realizedGross: 40000, contracted: 37570, overdue: 0, paidCosts: 0, pendingCosts: 0, taxRate: 0 }).gross, 40000);
+});
+
+test("contratado do mês: parcelas dos mensais (sem o mês do fim) + TCV que começa no mês", async () => {
+    const { contractedOfMonth } = await import("../src/services/contractsRules");
+    const base = { kind: "novo", status: "ativo", months: null, totalValue: null, setupFee: null, payerId: null, previousContractId: null, cancelledAt: null, cancelReason: null } as any;
+    const list = [
+        { ...base, id: 1, storeName: "Jandimar", billing: "mensal", monthlyValue: 2500, startDate: "2026-08-24", endDate: "2026-11-24" },
+        { ...base, id: 2, storeName: "Manu", billing: "mensal", monthlyValue: 1800, startDate: "2026-11-04", endDate: "2027-02-04" },
+        { ...base, id: 3, storeName: "Pacote", billing: "pre_pago", totalValue: 6650, months: 3, startDate: "2026-11-19", endDate: "2027-02-19" },
+    ];
+    assert.deepEqual(contractedOfMonth(list, "2026-10"), { total: 2500, mensal: 2500, prepaid: 0, count: 1 });
+    assert.deepEqual(contractedOfMonth(list, "2026-11"), { total: 8450, mensal: 1800, prepaid: 6650, count: 2 }); // Jandimar encerra 24/11: não paga
 });
 
 test("imposto com vigência: mudar a partir de um mês não altera os anteriores", async () => {

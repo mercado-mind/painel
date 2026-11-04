@@ -168,6 +168,25 @@ export function mensaisDoMes(contracts: Contract[], monthOrDay: string): Contrac
     return contracts.filter((c) => c.billing === "mensal" && paysIn(c));
 }
 
+/**
+ * Quanto os contratos preveem entrar no mês (o contrato é a fonte da verdade, não o Asaas — Pedro, 04/11/2026):
+ * parcelas dos mensais com vencimento no mês (inclui a taxa de implantação) + pré-pagos (TCV) que começam no mês.
+ * No mês do fim do contrato não há parcela. Cancelado conta só até a data do cancelamento.
+ */
+export function contractedOfMonth(contracts: Contract[], monthOrDay: string) {
+    const month = monthOrDay.slice(0, 7);
+    let mensal = 0, prepaid = 0, count = 0;
+    for (const c of contracts) {
+        const parcels = receiptPlan(c).filter((p) => p.dueDate.startsWith(month)
+            && (c.status !== "cancelado" || (!!c.cancelledAt && p.dueDate <= String(c.cancelledAt))));
+        if (!parcels.length) continue;
+        const value = parcels.reduce((t, p) => t + p.amount, 0);
+        if (c.billing === "pre_pago") prepaid += value; else mensal += value;
+        count += 1;
+    }
+    return { total: round2(mensal + prepaid), mensal: round2(mensal), prepaid: round2(prepaid), count };
+}
+
 /** Ticket médio = MRR (mensais ativos) ÷ número de contratos mensais ativos. */
 export function mensalTicket(contracts: Contract[], day: string): number {
     const mensais = contracts.filter((c) => c.billing === "mensal" && isActiveOn(c, day));

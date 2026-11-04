@@ -343,15 +343,19 @@ export function realizedEntries(entries: LoggedEntry[], received: ReceivedCharge
  * PROJETADO do mês: o que já entrou + o que ainda deve entrar (a vencer no mês e, no mês atual,
  * os vencidos em aberto) − impostos − custos (pagos + pendentes do mês).
  */
-export function projectedMonth(input: { realizedGross: number; openThisMonth: number; overdue: number; paidCosts: number; pendingCosts: number; taxRate: number }) {
-    const gross = round2(input.realizedGross + input.openThisMonth + input.overdue);
+/**
+ * Projetado do mês: o que os CONTRATOS preveem no mês + parcelas vencidas de meses anteriores (só no mês atual).
+ * Não usa as cobranças em aberto do Asaas (as assinaturas lá não têm data de fim). Se já entrou mais do que isso, vale o que entrou.
+ */
+export function projectedMonth(input: { realizedGross: number; contracted: number; overdue: number; paidCosts: number; pendingCosts: number; taxRate: number }) {
+    const gross = round2(Math.max(input.realizedGross, input.contracted + input.overdue));
     const taxes = round2(gross * input.taxRate);
     const costs = round2(input.paidCosts + input.pendingCosts);
     const profit = round2(gross - taxes - costs);
     return {
         gross, taxes, costs, profit,
         margin: gross > 0 ? Math.round((profit / gross) * 1000) / 10 : null,
-        receivable: round2(input.openThisMonth + input.overdue),
+        receivable: round2(Math.max(0, gross - input.realizedGross)),
     };
 }
 
