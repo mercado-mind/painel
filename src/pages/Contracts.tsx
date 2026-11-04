@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { UpcomingExpirations } from "@/components/contracts/UpcomingExpirations";
+import { ContractsListView } from "@/components/contracts/ContractsListView";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -259,30 +260,7 @@ export default function Contracts() {
         </div>
       )}
 
-      {view === "contratos" && (
-        <Card className="min-w-0 border-slate-200 shadow-sm">
-          <CardContent className="overflow-x-auto pt-5">
-            <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="border-b text-xs uppercase tracking-wide text-slate-400">
-                <tr><th className="pb-3 pr-3">Cliente</th><th className="pb-3 pr-3">Formato</th><th className="pb-3 pr-3">Tipo</th><th className="pb-3 pr-3">Início</th><th className="pb-3 pr-3">Fim</th><th className="pb-3 pr-3">Situação</th><th className="pb-3" /></tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {[...data.contracts].sort((a, b) => a.storeName.localeCompare(b.storeName, "pt-BR") || a.startDate.localeCompare(b.startDate)).map((c) => (
-                  <tr key={c.id}>
-                    <td className="py-3 pr-3 font-semibold text-slate-900">{c.storeName}</td>
-                    <td className="py-3 pr-3">{c.format}</td>
-                    <td className="py-3 pr-3">{c.renewalNumber ? ordinal(c.renewalNumber) : "Contrato inicial"}</td>
-                    <td className="py-3 pr-3">{date(c.startDate)}</td>
-                    <td className="py-3 pr-3">{date(c.endDate)}</td>
-                    <td className="py-3 pr-3 capitalize">{c.status}{c.renewalOutcome === "em_negociacao" ? " · em negociação" : c.renewalOutcome === "nao_renovado" ? " · não renovado" : ""}</td>
-                    <td className="py-3 text-right"><Button type="button" variant="ghost" size="icon" aria-label={`Editar contrato de ${c.storeName}`} onClick={() => openEdit(c.id)}><Pencil className="h-4 w-4" /></Button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </CardContent>
-        </Card>
-      )}
+      {view === "contratos" && <ContractsListView contracts={data.contracts} onEdit={openEdit} />}
 
       <Dialog open={form !== null} onOpenChange={(open) => !open && setForm(null)}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
