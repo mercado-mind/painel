@@ -1393,6 +1393,36 @@ export class MLRobotService {
         if (error && !/does not exist|schema cache/i.test(error.message)) console.error('[ROBOT] Falha ao registrar achados:', error.message);
     }
 
+    /** Renova a soneca (updated_at) dos MLBs que continuam com o problema e já têm subtarefa na tarefa pai atual. */
+    private static async renewSnooze(ownerId: string, mlUserId: string, errorType: string, rows: Array<{ mlbId: string; task: ClickUpTask; dbEntry: any }>) {
+        const now = new Date().toISOString();
+        const existing = rows.filter((r) => r.dbEntry).map((r) => r.dbEntry.id);
+        const missing = rows.filter((r) => !r.dbEntry).map((r) => ({
+            owner_id: ownerId, ml_user_id: mlUserId, mlb_id: r.mlbId, error_type: errorType,
+            clickup_task_id: r.task.id, last_status: r.task.status?.status || 'to do', updated_at: now,
+        }));
+        for (let i = 0; i < existing.length; i += 200) {
+            const { error } = await supabase.from('ml_robot_tasks').update({ updated_at: now }).in('id', existing.slice(i, i + 200));
+            if (error) console.error('[Robot] Falha ao renovar soneca:', error.message);
+        }
+        if (missing.length) {
+            const { error } = await supabase.from('ml_robot_tasks').insert(missing);
+            if (error) console.error('[Robot] Falha ao registrar soneca:', error.message);
+        }
+    }
+
+    /** A subtarefa "MLB: X" já existe (qualquer status) nesta tarefa pai? Confere na cópia do ClickUp no banco. */
+    private static async childExists(parentId: string, mlbId: string): Promise<boolean> {
+        const { data, error } = await supabase.from('clickup_tasks').select('task_id')
+            .eq('parent_id', parentId).eq('name', `MLB: ${mlbId}`).is('deleted_at', null).limit(1);
+        if (error) {
+            // Sem conseguir conferir, não cria (melhor faltar uma subtarefa hoje do que duplicar).
+            console.error(`[Robot] Não foi possível conferir subtarefa existente (${parentId}/${mlbId}):`, error.message);
+            return true;
+        }
+        return (data || []).length > 0;
+    }
+
     private static async handleErrorGroup(
         ownerId: string,
         mlUserId: string,
@@ -1497,6 +1527,10 @@ export class MLRobotService {
             const sevenDaysAgo = new Date();
             sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
+            // MLBs que seguem com o problema e já têm subtarefa nesta tarefa pai: renova a soneca. Assim, depois que a tarefa
+            // pai for fechada, o robô só cria de novo se o problema continuar por mais de 7 dias após o fechamento.
+            const stillPresent: Array<{ mlbId: string; task: ClickUpTask; dbEntry: any }> = [];
+
             for (const mlbId of itemIds) {
                 const dbEntry: any = dbTaskMap.get(mlbId);
                 let shouldCreateTask = isGestao && Boolean(listId) && Boolean(parentTask);
@@ -1506,11 +1540,14 @@ export class MLRobotService {
                 // ============================================
                 if (isGestao && listId) {
                     const clickupTask = tasksByMlb.get(mlbId);
-                    
-                    // Se existe no ClickUp e está ABERTA, pula.
-                    if (clickupTask && !this.isTaskConcluded(clickupTask.status?.status)) {
-                        console.log(`[Robot] ⏭️ Ignorando MLB ${mlbId}: Tarefa "${clickupTask.name}" já está aberta no ClickUp.`);
+
+                    // Regra (Pedro, 04/11/2026): o mesmo MLB NUNCA entra duas vezes na mesma tarefa pai,
+                    // esteja a subtarefa aberta ou concluída. Grupo diferente pode; tarefa pai nova (depois de fechar a
+                    // anterior e passar a soneca de 7 dias) também pode.
+                    if (clickupTask) {
+                        console.log(`[Robot] ⏭️ Ignorando MLB ${mlbId}: já existe "${clickupTask.name}" nesta tarefa pai (${clickupTask.status?.status || "sem status"}).`);
                         shouldCreateTask = false;
+                        stillPresent.push({ mlbId, task: clickupTask, dbEntry });
                     }
 
                     // Se existe no Banco e está em SONECA, pula.
@@ -1527,6 +1564,21 @@ export class MLRobotService {
                 // 2. CRIAÇÃO DE TAREFA
                 // ============================================
                 const customDescription = descriptionsMap?.get(mlbId) || `Identificado pelo robô: ${parentTaskName}`;
+
+                // Trava por tarefa pai + MLB e conferência na cópia do ClickUp (atualizada pelo webhook):
+                // cobre outro processo criando a mesma subtarefa ao mesmo tempo e cache desatualizado.
+                let childLease: Awaited<ReturnType<typeof LockService.acquireLease>> = null;
+                if (shouldCreateTask) {
+                    childLease = await LockService.acquireLease(`robot-child:${parentTask!.id}:${mlbId}`, 120);
+                    if (!childLease) {
+                        console.log(`[Robot] ⏭️ Ignorando MLB ${mlbId}: outra execução está criando esta subtarefa agora.`);
+                        shouldCreateTask = false;
+                    } else if (await MLRobotService.childExists(parentTask!.id, mlbId)) {
+                        console.log(`[Robot] ⏭️ Ignorando MLB ${mlbId}: a subtarefa já existe nesta tarefa pai (conferido na cópia do ClickUp).`);
+                        shouldCreateTask = false;
+                    }
+                    if (!shouldCreateTask && childLease) { await LockService.releaseLease(childLease); childLease = null; }
+                }
 
                 if (shouldCreateTask) {
                     try {
@@ -1590,10 +1642,13 @@ export class MLRobotService {
                         await new Promise(r => setTimeout(r, 400));
                     } catch (err) {
                         console.error(`[RobotLogic] ❌ Erro fatal ao processar ClickUp para ${mlbId}:`, err);
+                    } finally {
+                        if (childLease) await LockService.releaseLease(childLease);
                     }
                 }
 
             }
+            if (stillPresent.length) await MLRobotService.renewSnooze(ownerId, mlUserId, errorType, stillPresent);
         } catch (err: any) {
             console.error(`[RobotLogic] 🚨 Erro crítico no grupo ${errorType}:`, err.message);
         }

@@ -54,9 +54,10 @@ export class MLAuditClickUpTaskService {
             const { data: tracking, error: trackingError } = await supabase.from('ml_robot_tasks').select('*')
                 .eq('owner_id', ownerId).eq('error_type', issueType).eq('mlb_id', itemId).maybeSingle();
             if (trackingError) throw trackingError;
-            const openChildren = tasks.filter((task) => task.parent === parent!.id
-                && task.name === `MLB: ${itemId}` && isOpenClickUpTask(task));
-            const openChild = selectCanonicalOpenTask(openChildren);
+            // Regra: o mesmo MLB nunca entra duas vezes na mesma tarefa pai (aberta ou concluída).
+            const sameParent = tasks.filter((task) => task.parent === parent!.id && task.name === `MLB: ${itemId}`);
+            const openChildren = sameParent.filter((task) => isOpenClickUpTask(task));
+            const openChild = selectCanonicalOpenTask(openChildren) || sameParent[0];
             if (openChild) {
                 if (openChildren.length > 1) {
                     console.warn(`[MLAuditClickUpTaskService] ${openChildren.length} subtarefas abertas para `
