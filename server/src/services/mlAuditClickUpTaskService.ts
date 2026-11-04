@@ -5,6 +5,7 @@ import { ClickUpService, ClickUpTask } from './clickupService';
 import { ClickUpTaskStore } from './clickupTaskStore';
 import { auditTaskDefinition } from './mlAuditTaskDefinitions';
 import { isOpenClickUpTask, selectCanonicalOpenTask } from './clickupTaskSelection';
+import { robotDeliveryOptionId } from '../config/clickupDeliveryType';
 
 const RESPONSIBLE_ID = 118082437;
 
@@ -46,7 +47,7 @@ export class MLAuditClickUpTaskService {
                     name: `[ROBÔ] ${definition.parentName}`,
                     description: `O robô identificou pendências de: ${definition.parentName}`,
                     assignees: [RESPONSIBLE_ID],
-                }, [], { deliveryType: "robotFix" });
+                }, [], { deliveryOptionId: robotDeliveryOptionId(issueType) });
                 parent = normalizeCreatedTask(created.task, String(list.id), list.name);
                 await ClickUpTaskStore.upsertTasks([parent]);
             }
@@ -54,9 +55,10 @@ export class MLAuditClickUpTaskService {
             const { data: tracking, error: trackingError } = await supabase.from('ml_robot_tasks').select('*')
                 .eq('owner_id', ownerId).eq('error_type', issueType).eq('mlb_id', itemId).maybeSingle();
             if (trackingError) throw trackingError;
-            const openChildren = tasks.filter((task) => task.parent === parent!.id
-                && task.name === `MLB: ${itemId}` && isOpenClickUpTask(task));
-            const openChild = selectCanonicalOpenTask(openChildren);
+            // Regra: o mesmo MLB nunca entra duas vezes na mesma tarefa pai (aberta ou concluída).
+            const sameParent = tasks.filter((task) => task.parent === parent!.id && task.name === `MLB: ${itemId}`);
+            const openChildren = sameParent.filter((task) => isOpenClickUpTask(task));
+            const openChild = selectCanonicalOpenTask(openChildren) || sameParent[0];
             if (openChild) {
                 if (openChildren.length > 1) {
                     console.warn(`[MLAuditClickUpTaskService] ${openChildren.length} subtarefas abertas para `
@@ -81,7 +83,7 @@ export class MLAuditClickUpTaskService {
             const created = await ClickUpService.createTask(String(list.id), {
                 name: `MLB: ${itemId}`, parent: parent.id, assignees: [RESPONSIBLE_ID],
                 description: definition.description(itemId),
-            }, []);
+            }, [], { deliveryOptionId: robotDeliveryOptionId(issueType) });
             const task = normalizeCreatedTask(created.task, String(list.id), list.name);
             await ClickUpTaskStore.upsertTasks([task]);
             const trackingRow = { owner_id: ownerId, ml_user_id: account.ml_user_id, mlb_id: itemId,

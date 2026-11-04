@@ -1,7 +1,7 @@
 import axios from "axios";
 import { portaoClickup } from "./clickupLimiter";
 import FormData from "form-data";
-import { DeliveryTypeKind, withDeliveryType, withoutDeliveryType } from "../config/clickupDeliveryType";
+import { DeliveryTypeKind, withDeliveryOption, withDeliveryType, withoutDeliveryType } from "../config/clickupDeliveryType";
 
 export const CLICKUP_SPACE_ID = "90137342754"; // ID fixo conforme edge function original
 
@@ -53,7 +53,7 @@ export class ClickUpService {
         }
     }
 
-    static async createTask(listId: string, taskPayload: any, files: any[], options: { deliveryType?: DeliveryTypeKind } = {}) {
+    static async createTask(listId: string, taskPayload: any, files: any[], options: { deliveryType?: DeliveryTypeKind; deliveryOptionId?: string } = {}) {
         try {
             console.log(`[ClickUpService] Creating task in list ${listId}`);
 
@@ -65,10 +65,10 @@ export class ClickUpService {
 
             let response;
             const delivery = options.deliveryType;
-            if (delivery) {
+            if (delivery || options.deliveryOptionId) {
                 // Caminho feliz: uma única chamada já com o "Tipo de entrega".
                 try {
-                    response = await post(withDeliveryType(taskPayload, delivery));
+                    response = await post(options.deliveryOptionId ? withDeliveryOption(taskPayload, options.deliveryOptionId) : withDeliveryType(taskPayload, delivery!));
                 } catch (error: any) {
                     const status = Number(error?.response?.status);
                     // Lista sem o campo (fora do espaço) → o ClickUp recusa com 4xx de
