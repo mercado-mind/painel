@@ -620,7 +620,7 @@ export class FinanceService {
         }));
         const months = Array.from({ length: 6 }, (_, i) => addMonths(`${month}-01`, i - 5).slice(0, 7));
         const dre = buildDre({ month, regime, entries, expenses, taxRate });
-        const kpis = mrrKpis(contracts, day);
+        const kpis = mrrKpis(contracts, month); // MRR do mês escolhido: só quem tem parcela nele
         const costs = monthCosts(expenses, month);
         const costCards = costsSummary(expenses, month);
         const receivables = asaasReceivables(asaasOpen, day, month);

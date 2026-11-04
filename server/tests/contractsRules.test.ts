@@ -62,7 +62,7 @@ test("resumo: só ativos no dia; renovado/cancelado fora; janela de renovação 
     ];
     const s = summarizeContracts(list, "2026-10-28", { from: "2026-11-18", to: "2026-12-14" });
     assert.equal(s.activeCount, 2);
-    assert.equal(s.mrr, 2000); // só mensais; pré-pago não vira MRR
+    assert.equal(s.mrr, 4000); // MRR do mês: mensais com parcela em outubro (Due Master 22/10 + I9 10/10, antes de cancelar); pré-pago não vira MRR
     assert.equal(s.prepaidCashMonth, 0);
     const p90 = s.projection.find((p) => p.days === 90)!;
     assert.deepEqual(p90.items.map((i) => i.storeName), ["Gabilan"]); // Due Master já renovado não entra
@@ -173,6 +173,17 @@ test("financeiro: DRE caixa e competência, TCV distribuído, MRR/ticket e a rec
         c({ id: 3, billing: "pre_pago", totalValue: 7500, months: 3, startDate: "2026-08-24", endDate: "2026-11-24" }),
     ];
     assert.deepEqual(f.mrrKpis(contracts, "2026-10-28"), { mrr: 3000, activeMensal: 2, ticket: 1500 });
+    // Contrato 2 encerra em 01/12 sem pagar: em dezembro não conta mais (não conta com a renovação).
+    assert.deepEqual(f.mrrKpis(contracts, "2026-12"), { mrr: 2000, activeMensal: 1, ticket: 2000 });
+    // Exemplo do Pedro: entrou em 04/11 → paga 04/11, 04/12, 04/01; em fevereiro (fim em 04/02) não conta.
+    const novo = [c({ id: 4, billing: "mensal", monthlyValue: 1800, startDate: "2026-11-04", endDate: "2027-02-04" })];
+    assert.deepEqual(["2026-11", "2026-12", "2027-01", "2027-02"].map((m) => f.mrrKpis(novo, m).mrr), [1800, 1800, 1800, 0]);
+    // Taxa de implantação no 1º mês: esse mês não conta parcela recorrente.
+    const setup = [c({ id: 5, billing: "mensal", monthlyValue: 2590, setupFee: 4500, startDate: "2026-09-14", endDate: "2027-03-14" })];
+    assert.deepEqual(["2026-09", "2026-10", "2027-02", "2027-03"].map((m) => f.mrrKpis(setup, m).mrr), [0, 2590, 2590, 0]);
+    // Cancelado conta só até o cancelamento.
+    const canc = [c({ id: 6, billing: "mensal", monthlyValue: 1000, startDate: "2026-09-01", endDate: "2026-12-01", status: "cancelado", cancelledAt: "2026-10-15", cancelReason: "x" })];
+    assert.deepEqual(["2026-10", "2026-11"].map((m) => f.mrrKpis(canc, m).mrr), [1000, 0]);
     const r = f.receivables(contracts, "2026-10-28", [{ dueDate: "2026-11-10", amount: 300, status: "pendente" }, { dueDate: "2026-10-01", amount: 99, status: "vencido" }]);
     assert.deepEqual(r.months.map((m) => [m.month, m.scheduled, m.asaas]), [["2026-10", 0, 0], ["2026-11", 3000, 300], ["2026-12", 2000, 0]]);
     assert.equal(r.overdue, 99);
