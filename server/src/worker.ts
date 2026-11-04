@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
-import { Worker } from "bullmq";
+import { DelayedError, Worker } from "bullmq";
+import { robotRequeueDelay } from "./services/robotJobRules";
 import { redis, redisConnection } from "./config/redis";
 import { COMERCIAL_SYNC_QUEUE, registerComercialSchedule } from "./queues/comercialQueue";
 import { runComercialSync } from "./services/comercialSync";
@@ -195,10 +196,21 @@ async function runWorker() {
             await MLRobotService.checkGeneralMetadata(ownerId);
         }, { connection: redisConnection, concurrency: 1 }));
 
-        performanceWorker = manageWorker(new Worker(PERFORMANCE_BATCH_QUEUE, async (job: any) => {
+        performanceWorker = manageWorker(new Worker(PERFORMANCE_BATCH_QUEUE, async (job: any, token?: string) => {
             const { ownerId, itemIds } = job.data;
             console.log(`[WORKER] Processando Lote de Performance (${itemIds.length} itens) para ${ownerId}`);
-            await MLRobotService.checkPerformanceBatch(ownerId, itemIds);
+            try {
+                await MLRobotService.checkPerformanceBatch(ownerId, itemIds);
+            } catch (err: any) {
+                // Cliente ocupado ou limite do ML: volta para a fila mais tarde sem gastar tentativa.
+                const delay = robotRequeueDelay(err, Number(job.timestamp));
+                if (delay !== null && token) {
+                    console.log(`[WORKER] Lote ${job.id} reagendado em ${Math.round(delay / 1000)}s: ${err.message}`);
+                    await job.moveToDelayed(Date.now() + delay, token);
+                    throw new DelayedError();
+                }
+                throw err;
+            }
         }, { connection: redisConnection, concurrency: 1 }));
 
         clientWorker.on("failed", async (job: any, err: any) => {
