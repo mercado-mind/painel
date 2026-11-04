@@ -126,10 +126,24 @@ test("os 3 fluxos passam o tipo certo e os demais não passam", () => {
     const robot = readFileSync(new URL("../src/services/mlRobotService.ts", import.meta.url), "utf8");
     const audit = readFileSync(new URL("../src/services/mlAuditClickUpTaskService.ts", import.meta.url), "utf8");
     for (const source of [robot, audit]) {
+        // Tarefa pai e subtarefa do robô: tipo de entrega do grupo (Correção Robô - …).
         const parent = source.slice(source.indexOf("name: `[ROBÔ]"), source.indexOf("name: `[ROBÔ]") + 400);
-        assert.ok(parent.includes('{ deliveryType: "robotFix" }'));
+        assert.ok(parent.includes("{ deliveryOptionId: robotDeliveryOptionId("));
+        const child = source.slice(source.indexOf("name: `MLB: ${"), source.indexOf("name: `MLB: ${") + 400);
+        assert.ok(child.includes("{ deliveryOptionId: robotDeliveryOptionId("));
     }
     const onboarding = readFileSync(new URL("../src/services/clientOnboardingClickupService.ts", import.meta.url), "utf8");
     const support = readFileSync(new URL("../src/controllers/supportController.ts", import.meta.url), "utf8");
     assert.equal(onboarding.includes("deliveryType") || support.includes("deliveryType"), false);
+});
+
+test("robô: cada grupo usa o seu tipo de entrega; grupo sem tipo cai em Correção do robô", async () => {
+    const { robotDeliveryOptionId, ROBOT_DELIVERY_OPTIONS } = await import("../src/config/clickupDeliveryType");
+    assert.equal(Object.keys(ROBOT_DELIVERY_OPTIONS).length, 13);
+    assert.equal(robotDeliveryOptionId("FULL_INVENTORY_LOW_HEALTH", {}), "e502b111-36f3-466c-9aa9-821e2fdd8007");
+    assert.equal(robotDeliveryOptionId("QUALITY_UP_TECHNICAL_SPECIFICATIONS_MAIN", {}), "cd394a50-2bde-4c91-b30c-059cb981e544"); // robô usa QUALITY_
+    assert.equal(robotDeliveryOptionId("UP_TECHNICAL_SPECIFICATIONS_MAIN", {}), "cd394a50-2bde-4c91-b30c-059cb981e544"); // auditoria
+    assert.equal(robotDeliveryOptionId("PRICE_PANEL_VS_ML", {}), robotDeliveryOptionId("PRICE_DIVERGENCE", {}));
+    assert.equal(robotDeliveryOptionId("ALGO_NOVO", {}), OPTIONS.robotFix);
+    for (const v of Object.values(ROBOT_DELIVERY_OPTIONS)) assert.match(v.name, /^Correção Robô - /);
 });

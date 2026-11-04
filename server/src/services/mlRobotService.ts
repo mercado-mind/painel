@@ -7,6 +7,7 @@ import { LockService } from "../utils/lock";
 import { redis } from "../config/redis";
 import { MLApiClient } from "./mlApiClient";
 import { RobotSettings } from "./robotSettings";
+import { robotDeliveryOptionId } from "../config/clickupDeliveryType";
 
 export interface RobotScanResult {
     ownerId: string;
@@ -1490,7 +1491,7 @@ export class MLRobotService {
                                     name: `[ROBÔ] ${parentTaskName}`,
                                     description: `O robô identificou pendências de: ${parentTaskName}`,
                                     assignees: [responsibleId]
-                                }, [], { deliveryType: "robotFix" });
+                                }, [], { deliveryOptionId: robotDeliveryOptionId(errorType) });
                                 parentTask = parentResult.task;
                                 console.log(`[Robot] 🆕 Tarefa Pai Criada: ${parentTaskName}`);
                             } catch (err) {
@@ -1588,7 +1589,7 @@ export class MLRobotService {
                             parent: parentTask.id,
                             assignees: [responsibleId],
                             description: customDescription
-                        }, []);
+                        }, [], { deliveryOptionId: robotDeliveryOptionId(errorType) });
 
                         if (subResult.task) {
                             console.log(`[Robot] ✅ Tarefa ClickUp Criada: MLB ${mlbId} no grupo "${parentTaskName}"`);

@@ -5,6 +5,7 @@ import { ClickUpService, ClickUpTask } from './clickupService';
 import { ClickUpTaskStore } from './clickupTaskStore';
 import { auditTaskDefinition } from './mlAuditTaskDefinitions';
 import { isOpenClickUpTask, selectCanonicalOpenTask } from './clickupTaskSelection';
+import { robotDeliveryOptionId } from '../config/clickupDeliveryType';
 
 const RESPONSIBLE_ID = 118082437;
 
@@ -46,7 +47,7 @@ export class MLAuditClickUpTaskService {
                     name: `[ROBÔ] ${definition.parentName}`,
                     description: `O robô identificou pendências de: ${definition.parentName}`,
                     assignees: [RESPONSIBLE_ID],
-                }, [], { deliveryType: "robotFix" });
+                }, [], { deliveryOptionId: robotDeliveryOptionId(issueType) });
                 parent = normalizeCreatedTask(created.task, String(list.id), list.name);
                 await ClickUpTaskStore.upsertTasks([parent]);
             }
@@ -82,7 +83,7 @@ export class MLAuditClickUpTaskService {
             const created = await ClickUpService.createTask(String(list.id), {
                 name: `MLB: ${itemId}`, parent: parent.id, assignees: [RESPONSIBLE_ID],
                 description: definition.description(itemId),
-            }, []);
+            }, [], { deliveryOptionId: robotDeliveryOptionId(issueType) });
             const task = normalizeCreatedTask(created.task, String(list.id), list.name);
             await ClickUpTaskStore.upsertTasks([task]);
             const trackingRow = { owner_id: ownerId, ml_user_id: account.ml_user_id, mlb_id: itemId,
