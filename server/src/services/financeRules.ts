@@ -7,7 +7,7 @@
  * Imposto = receita bruta × alíquota (fin_config.tax_rate, padrão 6%).
  * Custo operacional = classe "Operação"; despesas = Crescimento + Proteção.
  */
-import { Contract, addMonths, isActiveOn, receiptPlan } from "./contractsRules";
+import { Contract, addMonths, isActiveOn, mensaisDoMes, receiptPlan } from "./contractsRules";
 
 export type CostClass = "operacao" | "crescimento" | "protecao";
 export type Regime = "caixa" | "competencia";
@@ -101,8 +101,9 @@ export function cashByMonth(entries: Entry[], expenses: Expense[], months: strin
 }
 
 /** MRR = mensais ativos no dia; ticket médio = MRR ÷ contratos mensais ativos. */
-export function mrrKpis(contracts: Contract[], day: string) {
-    const mensais = contracts.filter((c) => c.billing === "mensal" && isActiveOn(c, day));
+/** MRR contratado do mês (regra em contractsRules.mensaisDoMes: só quem tem parcela no mês). */
+export function mrrKpis(contracts: Contract[], monthOrDay: string) {
+    const mensais = mensaisDoMes(contracts, monthOrDay);
     const mrr = round2(mensais.reduce((t, c) => t + (c.monthlyValue || 0), 0));
     return { mrr, activeMensal: mensais.length, ticket: mensais.length ? round2(mrr / mensais.length) : 0 };
 }
@@ -342,15 +343,19 @@ export function realizedEntries(entries: LoggedEntry[], received: ReceivedCharge
  * PROJETADO do mês: o que já entrou + o que ainda deve entrar (a vencer no mês e, no mês atual,
  * os vencidos em aberto) − impostos − custos (pagos + pendentes do mês).
  */
-export function projectedMonth(input: { realizedGross: number; openThisMonth: number; overdue: number; paidCosts: number; pendingCosts: number; taxRate: number }) {
-    const gross = round2(input.realizedGross + input.openThisMonth + input.overdue);
+/**
+ * Projetado do mês: o que os CONTRATOS preveem no mês + parcelas vencidas de meses anteriores (só no mês atual).
+ * Não usa as cobranças em aberto do Asaas (as assinaturas lá não têm data de fim). Se já entrou mais do que isso, vale o que entrou.
+ */
+export function projectedMonth(input: { realizedGross: number; contracted: number; overdue: number; paidCosts: number; pendingCosts: number; taxRate: number }) {
+    const gross = round2(Math.max(input.realizedGross, input.contracted + input.overdue));
     const taxes = round2(gross * input.taxRate);
     const costs = round2(input.paidCosts + input.pendingCosts);
     const profit = round2(gross - taxes - costs);
     return {
         gross, taxes, costs, profit,
         margin: gross > 0 ? Math.round((profit / gross) * 1000) / 10 : null,
-        receivable: round2(input.openThisMonth + input.overdue),
+        receivable: round2(Math.max(0, gross - input.realizedGross)),
     };
 }
 

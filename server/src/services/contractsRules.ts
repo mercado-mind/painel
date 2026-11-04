@@ -118,7 +118,7 @@ export interface RenewalProjection {
 export interface ContractsSummary {
     activeCount: number;
     activeByBilling: Record<Billing, number>;
-    /** MRR = só os mensais ativos no dia (pré-pago NÃO é espalhado em meses). */
+    /** MRR do mês = mensais com parcela no mês (pré-pago NÃO é espalhado em meses; no mês do fim o cliente não paga). */
     mrr: number;
     /** Pré-pagos que começaram no mês do dia: caixa realizado (até o Asaas entrar, pela data de início). */
     prepaidCashMonth: number;
@@ -153,6 +153,40 @@ export function renewalProjection(contracts: Contract[], day: string, days: numb
     };
 }
 
+/**
+ * Contratos mensais que TÊM PARCELA no mês (o cliente paga para trabalhar).
+ * Ex.: começou em 04/11 → paga 04/11, 04/12 e 04/01 e encerra em 04/02 sem pagar: em fevereiro já não conta.
+ * Não dá para contar com a renovação antes de ela virar um contrato novo.
+ * A taxa de implantação não é recorrente (o mês dela não conta). Cancelado conta só até a data do cancelamento.
+ */
+export function mensaisDoMes(contracts: Contract[], monthOrDay: string): Contract[] {
+    const month = monthOrDay.slice(0, 7);
+    const paysIn = (c: Contract) => receiptPlan(c).some((p) =>
+        p.dueDate.startsWith(month)
+        && !(Number(c.setupFee || 0) > 0 && p.installment === 1)
+        && (c.status !== "cancelado" || (!!c.cancelledAt && p.dueDate <= String(c.cancelledAt))));
+    return contracts.filter((c) => c.billing === "mensal" && paysIn(c));
+}
+
+/**
+ * Quanto os contratos preveem entrar no mês (o contrato é a fonte da verdade, não o Asaas — Pedro, 04/11/2026):
+ * parcelas dos mensais com vencimento no mês (inclui a taxa de implantação) + pré-pagos (TCV) que começam no mês.
+ * No mês do fim do contrato não há parcela. Cancelado conta só até a data do cancelamento.
+ */
+export function contractedOfMonth(contracts: Contract[], monthOrDay: string) {
+    const month = monthOrDay.slice(0, 7);
+    let mensal = 0, prepaid = 0, count = 0;
+    for (const c of contracts) {
+        const parcels = receiptPlan(c).filter((p) => p.dueDate.startsWith(month)
+            && (c.status !== "cancelado" || (!!c.cancelledAt && p.dueDate <= String(c.cancelledAt))));
+        if (!parcels.length) continue;
+        const value = parcels.reduce((t, p) => t + p.amount, 0);
+        if (c.billing === "pre_pago") prepaid += value; else mensal += value;
+        count += 1;
+    }
+    return { total: round2(mensal + prepaid), mensal: round2(mensal), prepaid: round2(prepaid), count };
+}
+
 /** Ticket médio = MRR (mensais ativos) ÷ número de contratos mensais ativos. */
 export function mensalTicket(contracts: Contract[], day: string): number {
     const mensais = contracts.filter((c) => c.billing === "mensal" && isActiveOn(c, day));
@@ -167,7 +201,7 @@ export function summarizeContracts(contracts: Contract[], day: string, window?: 
     return {
         activeCount: active.length,
         activeByBilling: { pre_pago: active.filter((c) => c.billing === "pre_pago").length, mensal: active.filter((c) => c.billing === "mensal").length },
-        mrr: round2(active.filter((c) => c.billing === "mensal").reduce((t, c) => t + (c.monthlyValue || 0), 0)),
+        mrr: round2(mensaisDoMes(contracts, monthKey).reduce((t, c) => t + (c.monthlyValue || 0), 0)), // só quem tem parcela no mês
         prepaidCashMonth: round2(contracts.filter((c) => c.billing === "pre_pago" && c.status !== "cancelado" && c.startDate.startsWith(monthKey)).reduce((t, c) => t + contractTotal(c), 0)),
         endingIn: { d30: within(30), d60: within(60), d90: within(90) },
         projection: [30, 60, 90].map((days) => renewalProjection(contracts, day, days)),

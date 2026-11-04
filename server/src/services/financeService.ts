@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { supabase } from "../config/supabase";
 import { isMissingTableError } from "./capacityRules";
 import { ContractsService } from "./contractsService";
-import { addMonths } from "./contractsRules";
+import { addMonths, contractedOfMonth } from "./contractsRules";
 import { expenseCashMonth } from "./financeRules";
 import { BASE_TAX_MONTH, CreditCard, Entry, Expense, LoggedEntry, TaxRate, projectedMonth, realizedEntries, taxRateFor, validateTaxRateChange, FixedCost, asaasReceivables, cardMethod, cardPaymentDate, cardsSummary, installmentPlan, buildDre, cashByMonth, costsSummary, dueDateForMonth, fixedCostActiveIn, monthCosts, mrrKpis, nextMonthRenewalProjection, paymentListMonth, paymentsSummary } from "./financeRules";
 
@@ -620,7 +620,7 @@ export class FinanceService {
         }));
         const months = Array.from({ length: 6 }, (_, i) => addMonths(`${month}-01`, i - 5).slice(0, 7));
         const dre = buildDre({ month, regime, entries, expenses, taxRate });
-        const kpis = mrrKpis(contracts, day);
+        const kpis = mrrKpis(contracts, month); // MRR do mês escolhido: só quem tem parcela nele
         const costs = monthCosts(expenses, month);
         const costCards = costsSummary(expenses, month);
         const receivables = asaasReceivables(asaasOpen, day, month);
@@ -628,10 +628,13 @@ export class FinanceService {
         const pendingCosts = Math.round(expenses.filter((e) => e.status === "pendente" && String(e.referenceMonth || "").startsWith(month))
             .reduce((t, e) => t + Number(e.actualValue ?? e.plannedValue ?? 0), 0) * 100) / 100;
         const openThisMonth = receivables.open[0]?.amount || 0;
-        // Vencidos só entram na projeção do mês atual (é o que ainda pode entrar agora).
-        const overdueForProjection = month === day.slice(0, 7) ? receivables.overdue : 0;
+        // Projetado = contratos do mês + parcelas vencidas de MESES ANTERIORES (só no mês atual: é o que ainda pode entrar agora).
+        const contracted = contractedOfMonth(contracts, month);
+        const overdueForProjection = month === day.slice(0, 7)
+            ? Math.round(receivables.overdueList.filter((r) => r.dueDate && r.dueDate < `${month}-01`).reduce((t, r) => t + r.amount, 0) * 100) / 100
+            : 0;
         const projected = projectedMonth({
-            realizedGross, openThisMonth, overdue: overdueForProjection,
+            realizedGross, contracted: contracted.total, overdue: overdueForProjection,
             paidCosts: Math.round((dre.operational + dre.growth + dre.protection) * 100) / 100, pendingCosts, taxRate,
         });
         const soonLimit = addDays(day, 7);
@@ -648,7 +651,7 @@ export class FinanceService {
                 renewalNextMonth: nextMonthRenewalProjection(contracts, day, kpis.ticket),
                 cardSpend,
             },
-            projected: { ...projected, pendingCosts, paidCosts: Math.round((dre.operational + dre.growth + dre.protection) * 100) / 100, openThisMonth, overdue: overdueForProjection },
+            projected: { ...projected, pendingCosts, paidCosts: Math.round((dre.operational + dre.growth + dre.protection) * 100) / 100, contracted, overdue: overdueForProjection },
             receivables: { ...receivables, dueSoon },
             openInvoices: asaasOpen.map((r: any) => ({ id: r.id, client: r.client, dueDate: r.dueDate, amount: r.amount, status: r.status })),
             dre: { ...dre, items: dreItems(entries, expenseRows, month) },
