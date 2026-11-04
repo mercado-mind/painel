@@ -7,7 +7,7 @@
  * Imposto = receita bruta × alíquota (fin_config.tax_rate, padrão 6%).
  * Custo operacional = classe "Operação"; despesas = Crescimento + Proteção.
  */
-import { Contract, addMonths, isActiveOn, receiptPlan } from "./contractsRules";
+import { Contract, addMonths, isActiveOn, mensaisDoMes, receiptPlan } from "./contractsRules";
 
 export type CostClass = "operacao" | "crescimento" | "protecao";
 export type Regime = "caixa" | "competencia";
@@ -101,8 +101,9 @@ export function cashByMonth(entries: Entry[], expenses: Expense[], months: strin
 }
 
 /** MRR = mensais ativos no dia; ticket médio = MRR ÷ contratos mensais ativos. */
-export function mrrKpis(contracts: Contract[], day: string) {
-    const mensais = contracts.filter((c) => c.billing === "mensal" && isActiveOn(c, day));
+/** MRR contratado do mês (regra em contractsRules.mensaisDoMes: só quem tem parcela no mês). */
+export function mrrKpis(contracts: Contract[], monthOrDay: string) {
+    const mensais = mensaisDoMes(contracts, monthOrDay);
     const mrr = round2(mensais.reduce((t, c) => t + (c.monthlyValue || 0), 0));
     return { mrr, activeMensal: mensais.length, ticket: mensais.length ? round2(mrr / mensais.length) : 0 };
 }
