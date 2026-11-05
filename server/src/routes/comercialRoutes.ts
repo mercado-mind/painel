@@ -36,7 +36,7 @@ async function readAll(table: string, columns: string, apply?: (q: any) => any) 
 const loadAll = async () => {
     assertMarketingDevelopment();
     const [leads, businesses, events, messages] = await Promise.all([
-        readAll("crm_leads", "id, name, created_at, campaign, ad, revenue, phone_key, tags, commercial"),
+        readAll("crm_leads", "id, name, created_at, campaign, ad, revenue, phone_key, tags, commercial, source"),
         readAll("crm_businesses", "id, lead_id, lead_name, pipeline_name, stage_name, status, total, attendant_name, loss_reason, last_moved_at"),
         readAll("crm_stage_events", "business_id, lead_id, from_stage, to_stage, to_status, observed_at"),
         readAll("crm_messages", "lead_id, created_at, inbound, auto_site"),
@@ -168,9 +168,12 @@ router.get("/sdr", async (req, res) => {
             readCfg<SdrResultsByDay>(SDR_KEYS.results, {}), readCfg<Round[]>(SDR_KEYS.rounds, []), readCfg<any[]>(SDR_KEYS.flows, []),
             readAll("marketing_meta_daily", "spend", (q) => q.eq("level", "campaign").gte("day", monthStart)).catch(() => null),
         ]);
+        // Nome da campanha e do anúncio quando o CRM guardou só o ID da Meta.
+        const entities = await readAll("marketing_meta_entities", "id, name").catch(() => [] as any[]);
+        const metaNames = Object.fromEntries(entities.map((e: any) => [String(e.id), String(e.name)]));
         const fila = buildFila(d.leads as any, d.businesses as any, d.events as any, cfg).map((f) => ({ ...f, url: leadUrl(f.leadId) }));
         const spendMonth = spendRows ? Math.round(spendRows.reduce((s: number, r: any) => s + Number(r.spend || 0), 0) * 100) / 100 : null;
-        const metrics = sdrMetrics(d.leads as any, d.businesses as any, d.events as any, d.messages as any, results, cfg, spendMonth);
+        const metrics = sdrMetrics(d.leads as any, d.businesses as any, d.events as any, d.messages as any, results, cfg, spendMonth, Date.now(), metaNames);
         const today = brDay();
         metrics.conversations.awaitingUs = metrics.conversations.awaitingUs.map((a) => ({ ...a, url: leadUrl(a.leadId) }));
         const inFila = new Set([...fila.map((f) => f.leadId), ...metrics.conversations.awaitingUs.map((a) => a.leadId)]);

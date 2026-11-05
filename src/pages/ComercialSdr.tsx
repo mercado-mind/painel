@@ -21,6 +21,8 @@ type Metrics = {
   score: { calls: number; answered: number; meetings: number; yesterday: { calls: number; answered: number; meetings: number; lost: number }; wonMonth: number; wonMonthValue: number; meetingsMonth: number };
   costs: { spendMonth: number | null; leadsMonth: number; meetingsMonth: number; wonMonth: number; perMeeting: number | null; perSale: number | null };
   losses: { reason: string; n: number }[];
+  salesOrigin: { leadId: string; name: string; value: number; wonAt: string; leadAt: string; kind: "pago-mes" | "pago-anterior" | "organico"; campaign: string | null; ad: string | null; source: string | null; tags: string[]; days: number }[];
+  salesByKind: Record<"pago-mes" | "pago-anterior" | "organico", { n: number; value: number }>;
 };
 type SdrData = {
   config: Config; history: { at: string; by: string; change: string }[]; fila: FilaItem[]; metrics: Metrics; flows: Flow[];
@@ -196,7 +198,7 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
       <Kpi title="Ligações registradas hoje" value={`${sc.calls} / ${cfg.lig}`} sub={`meta do dia: ${cfg.lig}`} bar={(sc.calls / Math.max(1, cfg.lig)) * 100} />
       <Kpi title="Atenderam" value={String(sc.answered)} sub={sc.calls ? `${Math.round((sc.answered / sc.calls) * 100)}% das ligações` : "nenhuma ligação registrada"} />
       <Kpi title="Reuniões hoje" value={String(sc.meetings)} sub={`meta: ${cfg.reun} por dia útil`} tone={sc.meetings >= cfg.reun ? "text-emerald-700" : "text-amber-700"} />
-      <Kpi title="Vendas no mês" value={`${sc.wonMonth} / ${cfg.vendas}`} sub={sc.wonMonthValue ? `${brl(sc.wonMonthValue)} · de leads que entraram no mês` : "de leads que entraram no mês"} tone={sc.wonMonth ? "text-emerald-700" : undefined} />
+      <Kpi title="Vendas no mês" value={`${sc.wonMonth} / ${cfg.vendas}`} sub={`pago e orgânico${sc.wonMonthValue ? ` · ${brl(sc.wonMonthValue)}` : ""}`} tone={sc.wonMonth ? "text-emerald-700" : undefined} />
       <Kpi title="A ligar agora" value={String(pend)} sub={`de ${rows.length} na fila`} />
     </div>
 
@@ -378,11 +380,35 @@ function CustosTab({ d }: { d: SdrData }) {
       <Kpi title="Vendas" value={String(c.wonMonth)} sub="desses leads, fechadas no mês" />
       <Kpi title="Custo por venda" value={c.perSale == null ? "—" : brl(c.perSale)} sub="gasto Meta ÷ vendas" />
     </div>
+    <VendasOrigem d={d} />
     <div className="grid gap-4 lg:grid-cols-2">
       <Box title="Templates" sub={`Teto aprovado: ${brl(cfg.teto)} por mês · alerta em ${cfg.tetoal}%`}><SemFonte>O gasto com templates vem da cobrança da conta do WhatsApp Business na Meta, que o painel ainda não lê. Quando ler, este bloco mostra o gasto contra o teto e o custo por resposta de cada template.</SemFonte></Box>
       <Box title="Rotinas do Claude" sub={`Limite configurado: ${cfg.tok} mil tokens por rodada`}><SemFonte>As rotinas rodam no Mac e ainda não informam ao painel quanto consumiram. Quando a rotina gravar o consumo de cada rodada, ele aparece aqui.</SemFonte></Box>
     </div>
   </div>;
+}
+
+const KIND: Record<string, [string, string]> = {
+  "pago-mes": ["Pago · lead do mês", "bg-blue-50 text-blue-800"], "pago-anterior": ["Pago · lead de mês anterior", "bg-indigo-50 text-indigo-700"], organico: ["Orgânico", "bg-emerald-100 text-emerald-800"],
+};
+/** Todas as vendas do mês (pago e orgânico) e de onde cada uma veio. */
+function VendasOrigem({ d }: { d: SdrData }) {
+  const v = d.metrics.salesOrigin, k = d.metrics.salesByKind, total = v.length, meta = d.config.vendas;
+  const valor = (n: number) => (n ? brl(n) : "—");
+  return <Box title="Vendas do mês por origem" sub="Todas as vendas fechadas no mês, de lead novo ou antigo, pago ou orgânico">
+    <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
+      <Kpi title="Vendas no mês" value={`${total} / ${meta}`} bar={(total / Math.max(1, meta)) * 100} sub={valor(v.reduce((s, x) => s + x.value, 0))} />
+      <Kpi title="Pago · lead do mês" value={String(k["pago-mes"].n)} sub={valor(k["pago-mes"].value)} />
+      <Kpi title="Pago · lead de mês anterior" value={String(k["pago-anterior"].n)} sub={valor(k["pago-anterior"].value)} />
+      <Kpi title="Orgânico" value={String(k.organico.n)} sub={valor(k.organico.value)} />
+    </div>
+    {v.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Lead</th><th className={th}>Origem</th><th className={th}>De onde veio</th><th className={th}>Lead entrou</th><th className={cn(th, "text-right")}>Dias até fechar</th><th className={cn(th, "text-right")}>Valor</th></tr></thead>
+      <tbody>{v.map((x) => <tr key={x.leadId}><td className={cn(td, "font-semibold")}>{x.name}</td><td className={td}><Pill className={KIND[x.kind][1]}>{KIND[x.kind][0]}</Pill></td>
+        <td className={cn(td, "max-w-[22rem] text-xs text-slate-600")}>{x.kind === "organico" ? [x.source, ...x.tags].filter(Boolean).join(" · ") || "sem origem registrada" : <>{x.campaign || "—"}{x.ad && <div className="text-slate-400">{x.ad}</div>}</>}</td>
+        <td className={cn(td, "tabular-nums")}>{ddmmhh(x.leadAt).slice(0, 5)}</td><td className={cn(td, "text-right tabular-nums")}>{x.days}</td><td className={cn(td, "text-right tabular-nums")}>{valor(x.value)}</td></tr>)}</tbody></table></div>
+      : <p className="px-4 pb-4 text-sm text-slate-500">Nenhuma venda fechada neste mês ainda.</p>}
+    <p className="px-4 pb-3 text-xs text-slate-500">Pago = o lead tem campanha ou anúncio da Meta no CRM. Orgânico = sem campanha. O custo por venda acima usa só o pago com lead do mês.</p>
+  </Box>;
 }
 
 /* ---------- Conversas ---------- */
