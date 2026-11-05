@@ -1,0 +1,257 @@
+/**
+ * Base de Conhecimento do operacional. Leitura (time interno) e cadastro (admin ou acesso "processos").
+ * O time só vê a versão publicada; o rascunho fica com quem cadastra até "Publicar".
+ */
+import crypto from "crypto";
+import { supabase } from "../config/supabase";
+import { isMissingTableError } from "./capacityRules";
+import { KB_IMAGE_PATH, KbContent, parseMarkdownSop, progressOf, sameContent, sanitizeContent, uniqueSlug, videoEmbedUrl } from "./kbRules";
+
+export const KB_BUCKET = "base-conhecimento";
+export class KbTablesMissingError extends Error {
+    constructor() { super("As tabelas da Base de Conhecimento ainda não foram criadas neste banco."); }
+}
+type Viewer = { id: string; canEdit: boolean };
+
+const chk = <T>(r: { data: T; error: any }): T => {
+    if (r.error) {
+        if (isMissingTableError(r.error)) throw new KbTablesMissingError();
+        throw r.error;
+    }
+    return r.data;
+};
+
+async function userName(userId: string): Promise<string> {
+    const { data } = await supabase.from("user_roles").select("user_name").eq("user_id", userId).maybeSingle();
+    return (data as any)?.user_name || "Time Mercado Mind";
+}
+
+/** Prints viram URL assinada (1 h); vídeos ganham o link do player quando possível. */
+async function withMedia(content: KbContent | null) {
+    if (!content) return null;
+    const paths = [...new Set(content.steps.flatMap((s) => s.media.filter((m) => m.kind === "image" && m.path).map((m) => m.path!)))];
+    const signed = new Map<string, string>();
+    if (paths.length) {
+        const { data } = await supabase.storage.from(KB_BUCKET).createSignedUrls(paths, 3600);
+        for (const item of data || []) if (item.path && item.signedUrl) signed.set(item.path, item.signedUrl);
+    }
+    return {
+        ...content,
+        steps: content.steps.map((s) => ({
+            ...s,
+            media: s.media.map((m) => (m.kind === "image" ? { ...m, src: m.path ? signed.get(m.path) || null : null } : { ...m, embed: m.url ? videoEmbedUrl(m.url) : null })),
+        })),
+    };
+}
+
+const cardOf = (p: any, categories: Map<string, string>) => {
+    const c = p.published as KbContent;
+    return {
+        id: p.id, slug: p.slug, title: c.title, summary: c.summary, category: categories.get(p.category_id) || "Sem categoria", categoryId: p.category_id,
+        steps: c.steps.length, minutes: c.minutes, publishedAt: p.published_at, trailPosition: c.trailPosition,
+    };
+};
+
+export class KbService {
+    static async categories() {
+        return chk(await supabase.from("kb_categories").select("id, name, position").order("position").order("name")) as Array<{ id: string; name: string; position: number }>;
+    }
+
+    /** Início: categorias, todos os publicados, trilha de entrada e o progresso de quem está vendo. */
+    static async home(viewer: Viewer) {
+        const [cats, rows, progress] = await Promise.all([
+            this.categories(),
+            supabase.from("kb_processes").select("id, slug, category_id, published, published_at").eq("archived", false).not("published", "is", null).then(chk),
+            supabase.from("kb_progress").select("process_id, done_steps").eq("user_id", viewer.id).then(chk),
+        ]);
+        const catName = new Map(cats.map((c) => [c.id, c.name]));
+        const done = new Map((progress as any[]).map((p) => [p.process_id, p.done_steps]));
+        const cards = (rows as any[]).map((p) => ({ ...cardOf(p, catName), progress: progressOf((p.published as KbContent).steps, done.get(p.id)) }))
+            .sort((a, b) => a.title.localeCompare(b.title, "pt-BR"));
+        const trail = cards.filter((c) => c.trailPosition !== null).sort((a, b) => (a.trailPosition! - b.trailPosition!) || a.title.localeCompare(b.title, "pt-BR"));
+        return {
+            canEdit: viewer.canEdit,
+            name: await userName(viewer.id),
+            categories: cats.map((c) => ({ ...c, count: cards.filter((p) => p.categoryId === c.id).length })),
+            processes: cards,
+            trail,
+        };
+    }
+
+    /** Um processo para ler. preview = rascunho (só quem cadastra). */
+    static async process(slug: string, viewer: Viewer, preview = false) {
+        const row: any = chk(await supabase.from("kb_processes").select("*").eq("slug", slug).maybeSingle());
+        if (!row || (row.archived && !viewer.canEdit)) return null;
+        const usePreview = preview && viewer.canEdit;
+        const content = (usePreview ? row.draft : row.published) as KbContent | null;
+        if (!content) return null;
+        const [progress, related, questions, cats] = await Promise.all([
+            supabase.from("kb_progress").select("done_steps").eq("user_id", viewer.id).eq("process_id", row.id).maybeSingle().then(chk),
+            row.category_id
+                ? supabase.from("kb_processes").select("slug, published").eq("category_id", row.category_id).eq("archived", false).not("published", "is", null).neq("id", row.id).limit(4).then(chk)
+                : Promise.resolve([]),
+            supabase.from("kb_questions").select("id, step_id, text, answer, answered_by_name, answered_at").eq("process_id", row.id).not("answered_at", "is", null).order("answered_at", { ascending: false }).limit(20).then(chk),
+            this.categories(),
+        ]);
+        return {
+            id: row.id, slug: row.slug, preview: usePreview, canEdit: viewer.canEdit,
+            category: cats.find((c) => c.id === (content.categoryId || row.category_id))?.name || "Sem categoria",
+            version: row.version, publishedAt: row.published_at, publishedBy: row.published_by_name,
+            content: await withMedia(content),
+            doneSteps: ((progress as any)?.done_steps || []) as string[],
+            related: (related as any[]).map((r) => ({ slug: r.slug, title: (r.published as KbContent).title })),
+            answered: questions,
+        };
+    }
+
+    static async setProgress(viewer: Viewer, processId: string, stepId: string, done: boolean) {
+        const row: any = chk(await supabase.from("kb_processes").select("published").eq("id", processId).maybeSingle());
+        if (!row?.published) return { errors: ["Processo não encontrado."] };
+        const ids = new Set((row.published as KbContent).steps.map((s) => s.id));
+        if (!ids.has(stepId)) return { errors: ["Passo não encontrado."] };
+        const current: any = chk(await supabase.from("kb_progress").select("done_steps").eq("user_id", viewer.id).eq("process_id", processId).maybeSingle());
+        const next = new Set(((current?.done_steps || []) as string[]).filter((id) => ids.has(id)));
+        if (done) next.add(stepId); else next.delete(stepId);
+        chk(await supabase.from("kb_progress").upsert({ user_id: viewer.id, process_id: processId, done_steps: [...next], updated_at: new Date().toISOString() }, { onConflict: "user_id,process_id" }));
+        return { doneSteps: [...next] };
+    }
+
+    /** Dúvida num passo, sugestão de correção ou pedido de processo novo. */
+    static async ask(viewer: Viewer, body: any) {
+        const kind = ["duvida", "correcao", "pedido"].includes(body?.kind) ? body.kind : "duvida";
+        const text = String(body?.text || "").trim().slice(0, 2000);
+        if (!text) return { errors: ["Escreva a sua dúvida."] };
+        const processId = kind === "pedido" ? null : String(body?.processId || "");
+        if (kind !== "pedido" && !processId) return { errors: ["Processo não informado."] };
+        chk(await supabase.from("kb_questions").insert({
+            process_id: processId, step_id: body?.stepId ? String(body.stepId).slice(0, 40) : null, kind, text,
+            user_id: viewer.id, user_name: await userName(viewer.id),
+        }));
+        return { ok: true };
+    }
+
+    // ---------- Cadastro (admin ou acesso "processos") ----------
+
+    static async manage() {
+        const [cats, rows, open] = await Promise.all([
+            this.categories(),
+            supabase.from("kb_processes").select("id, slug, category_id, draft, published, version, published_at, updated_at, updated_by_name, archived").order("updated_at", { ascending: false }).then(chk),
+            supabase.from("kb_questions").select("id, process_id, step_id, kind, text, user_name, created_at").is("answered_at", null).order("created_at", { ascending: false }).limit(100).then(chk),
+        ]);
+        const catName = new Map(cats.map((c) => [c.id, c.name]));
+        const title = new Map((rows as any[]).map((r) => [r.id, (r.draft as KbContent).title]));
+        return {
+            categories: cats,
+            processes: (rows as any[]).map((r) => ({
+                id: r.id, slug: r.slug, title: (r.draft as KbContent).title || "(sem título)", category: catName.get((r.draft as KbContent).categoryId || r.category_id) || "Sem categoria",
+                steps: (r.draft as KbContent).steps.length, version: r.version, archived: r.archived,
+                status: !r.published ? "rascunho" : sameContent(r.draft, r.published) ? "publicado" : "alterado",
+                publishedAt: r.published_at, updatedAt: r.updated_at, updatedBy: r.updated_by_name,
+            })),
+            questions: (open as any[]).map((q) => ({ ...q, processTitle: q.process_id ? title.get(q.process_id) || null : null })),
+        };
+    }
+
+    static async forEdit(id: string) {
+        const row: any = chk(await supabase.from("kb_processes").select("*").eq("id", id).maybeSingle());
+        if (!row) return null;
+        const [versions, questions] = await Promise.all([
+            supabase.from("kb_versions").select("version, note, published_by_name, published_at").eq("process_id", id).order("version", { ascending: false }).limit(20).then(chk),
+            supabase.from("kb_questions").select("id, step_id, kind, text, user_name, created_at, answer, answered_at").eq("process_id", id).order("created_at", { ascending: false }).limit(50).then(chk),
+        ]);
+        return {
+            id: row.id, slug: row.slug, version: row.version, archived: row.archived,
+            status: !row.published ? "rascunho" : sameContent(row.draft, row.published) ? "publicado" : "alterado",
+            draft: await withMedia(row.draft), updatedAt: row.updated_at, updatedBy: row.updated_by_name,
+            versions, questions,
+        };
+    }
+
+    static async create(viewer: Viewer, raw: any) {
+        const { content } = sanitizeContent(raw);
+        if (!content.title) content.title = "Novo processo";
+        const taken = (chk(await supabase.from("kb_processes").select("slug")) as any[]).map((r) => r.slug);
+        const name = await userName(viewer.id);
+        const row: any = chk(await supabase.from("kb_processes").insert({
+            slug: uniqueSlug(content.title, taken), category_id: content.categoryId, draft: content,
+            created_by: viewer.id, updated_by: viewer.id, updated_by_name: name,
+        }).select("id, slug").single());
+        return { id: row.id, slug: row.slug };
+    }
+
+    static async saveDraft(viewer: Viewer, id: string, raw: any) {
+        const { content, errors } = sanitizeContent(raw);
+        if (errors.length) return { errors };
+        const row: any = chk(await supabase.from("kb_processes").update({
+            draft: content, updated_by: viewer.id, updated_by_name: await userName(viewer.id), updated_at: new Date().toISOString(),
+        }).eq("id", id).select("id, updated_at").maybeSingle());
+        if (!row) return { errors: ["Processo não encontrado."] };
+        return { id: row.id, updatedAt: row.updated_at };
+    }
+
+    /** Publica o rascunho: vira a versão que o time vê e entra no histórico. */
+    static async publish(viewer: Viewer, id: string, note?: string) {
+        const row: any = chk(await supabase.from("kb_processes").select("draft, version").eq("id", id).maybeSingle());
+        if (!row) return { errors: ["Processo não encontrado."] };
+        const { content, errors } = sanitizeContent(row.draft, true);
+        if (errors.length) return { errors };
+        const name = await userName(viewer.id);
+        const now = new Date().toISOString();
+        const version = Number(row.version || 0) + 1;
+        chk(await supabase.from("kb_versions").insert({ process_id: id, version, content, note: note ? String(note).slice(0, 300) : null, published_by: viewer.id, published_by_name: name, published_at: now }));
+        chk(await supabase.from("kb_processes").update({
+            draft: content, published: content, version, category_id: content.categoryId, trail_position: content.trailPosition,
+            published_at: now, published_by: viewer.id, published_by_name: name, updated_at: now, updated_by: viewer.id, updated_by_name: name,
+        }).eq("id", id));
+        return { version };
+    }
+
+    static async setArchived(id: string, archived: boolean) {
+        chk(await supabase.from("kb_processes").update({ archived, updated_at: new Date().toISOString() }).eq("id", id));
+        return { ok: true };
+    }
+
+    /** Volta o rascunho para uma versão publicada antes. */
+    static async restore(viewer: Viewer, id: string, version: number) {
+        const v: any = chk(await supabase.from("kb_versions").select("content").eq("process_id", id).eq("version", version).maybeSingle());
+        if (!v) return { errors: ["Versão não encontrada."] };
+        return this.saveDraft(viewer, id, v.content);
+    }
+
+    static async answer(viewer: Viewer, questionId: string, answer: string) {
+        const text = String(answer || "").trim().slice(0, 2000);
+        if (!text) return { errors: ["Escreva a resposta."] };
+        chk(await supabase.from("kb_questions").update({ answer: text, answered_by_name: await userName(viewer.id), answered_at: new Date().toISOString() }).eq("id", questionId));
+        return { ok: true };
+    }
+
+    static async saveCategory(body: any, id?: string) {
+        const name = String(body?.name || "").trim().slice(0, 60);
+        if (!name) return { errors: ["Dê um nome à categoria."] };
+        const position = Number.isFinite(Number(body?.position)) ? Math.round(Number(body.position)) : 99;
+        if (id) chk(await supabase.from("kb_categories").update({ name, position }).eq("id", id));
+        else chk(await supabase.from("kb_categories").insert({ name, position }));
+        return { ok: true };
+    }
+    static async deleteCategory(id: string) {
+        const used = chk(await supabase.from("kb_processes").select("id").eq("category_id", id).limit(1)) as any[];
+        if (used.length) return { errors: ["Há processos nesta categoria. Mude a categoria deles antes de excluir."] };
+        chk(await supabase.from("kb_categories").delete().eq("id", id));
+        return { ok: true };
+    }
+
+    static async uploadImage(file: { buffer: Buffer; mimetype: string; size: number }) {
+        const ext = ({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" } as Record<string, string>)[file.mimetype];
+        if (!ext) return { errors: ["Envie PNG, JPG, WEBP ou GIF."] };
+        const path = `kb/${crypto.randomUUID()}.${ext}`;
+        if (!KB_IMAGE_PATH.test(path)) return { errors: ["Arquivo inválido."] };
+        const { error } = await supabase.storage.from(KB_BUCKET).upload(path, file.buffer, { contentType: file.mimetype, upsert: false });
+        if (error) throw error;
+        const { data } = await supabase.storage.from(KB_BUCKET).createSignedUrl(path, 3600);
+        return { path, src: data?.signedUrl || null };
+    }
+
+    static importMarkdown(md: string) {
+        return { content: parseMarkdownSop(md) };
+    }
+}

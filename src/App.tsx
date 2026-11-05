@@ -66,6 +66,11 @@ const AssetView = lazy(() => import("./pages/AssetView"));
 const PromotionsCenter = lazy(() => import("./pages/PromotionsCenter"));
 const ClientOnboarding = lazy(() => import("./pages/ClientOnboarding"));
 const OperationalControl = lazy(() => import("./pages/OperationalControl"));
+const KbLogin = lazy(() => import("./pages/kb/KbLogin"));
+const KbHome = lazy(() => import("./pages/kb/KbHome"));
+const KbProcess = lazy(() => import("./pages/kb/KbProcess"));
+const KbManage = lazy(() => import("./pages/kb/KbManage"));
+const KbEditor = lazy(() => import("./pages/kb/KbEditor"));
 
 const queryClient = new QueryClient();
 
@@ -91,6 +96,13 @@ const App = () => (
                 <Route path="/obrigado" element={<Obrigado />} />
                 <Route path="/cadastro-cliente/:token" element={<ClientOnboarding />} />
                 <Route path="/mlb/callback" element={<MlbCallback />} />
+
+                {/* Base de Conhecimento do operacional: área própria, cada tela confere o acesso (KbShell). */}
+                <Route path="/base-de-conhecimento/login" element={<KbLogin />} />
+                <Route path="/base-de-conhecimento" element={<KbHome />} />
+                <Route path="/base-de-conhecimento/p/:slug" element={<KbProcess />} />
+                <Route path="/base-de-conhecimento/gerenciar" element={<KbManage />} />
+                <Route path="/base-de-conhecimento/gerenciar/:id" element={<KbEditor />} />
                 
                 {/* Rotas de Admin - Protegidas */}
                 <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin"]}><Admin /></ProtectedRoute>} />

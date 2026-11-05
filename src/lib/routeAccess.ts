@@ -15,6 +15,7 @@ export const EXTRA_SECTIONS = [
   { key: "marketing", label: "Marketing", prefix: "/marketing/" },
   { key: "comercial", label: "Comercial", prefix: "/comercial/" },
   { key: "meta", label: "Meta", prefix: "/meta/" },
+  { key: "processos", label: "Processos (Base de Conhecimento)", prefix: "/base-de-conhecimento/gerenciar" },
 ] as const;
 export type ExtraSection = (typeof EXTRA_SECTIONS)[number]["key"];
 
@@ -35,6 +36,16 @@ export function canSeeGoals(role: string | null | undefined, roleData: { is_acti
   if (isActiveAdmin(role, roleData)) return true;
   if (!role || roleData?.is_active === false) return false;
   return role === "funcionario" || (["meta", "marketing", "comercial"] as const).some((s) => hasSection(role, roleData, s));
+}
+
+/** Base de Conhecimento: leitura = time interno ativo; cadastro = admin ou acesso "processos". */
+export const KB_PREFIX = "/base-de-conhecimento";
+export function canReadKb(role: string | null | undefined, roleData: { is_active?: boolean | null } | null | undefined): boolean {
+  if (isActiveAdmin(role, roleData)) return true;
+  return !!role && roleData?.is_active !== false && (role === "funcionario" || role === ACCESS_ONLY_ROLE);
+}
+export function canEditKb(role: string | null | undefined, roleData: { is_active?: boolean | null; extra_access?: string[] | null } | null | undefined): boolean {
+  return hasSection(role, roleData, "processos");
 }
 
 export function isAdminAllowedPath(path: string): boolean {
@@ -69,7 +80,7 @@ export function toggleAccess(state: AccessState, key: string): AccessState | { e
   if (isBase) {
     if (state.role === key) {
       // Desmarcar o cargo: fica só com as áreas marcadas.
-      if (!extras.length) return { error: "Marque pelo menos uma área (Marketing, Comercial ou Meta) antes de tirar o cargo." };
+      if (!extras.length) return { error: "Marque pelo menos uma área (Marketing, Comercial, Meta ou Processos) antes de tirar o cargo." };
       return { role: ACCESS_ONLY_ROLE, extra_access: extras };
     }
     return { role: key, extra_access: key === "admin" ? [] : extras };
@@ -82,7 +93,7 @@ export function toggleAccess(state: AccessState, key: string): AccessState | { e
 
 /** Primeira área liberada (para onde vai quem tem só áreas, sem cargo). */
 export function firstSectionHome(extra: string[] | null | undefined): string {
-  const home: Record<string, string> = { marketing: "/marketing/overview", comercial: "/comercial/visao-geral", meta: "/meta/visao-geral" };
+  const home: Record<string, string> = { marketing: "/marketing/overview", comercial: "/comercial/visao-geral", meta: "/meta/visao-geral", processos: "/base-de-conhecimento" };
   const first = EXTRA_SECTIONS.find((s) => (extra || []).includes(s.key));
   return first ? home[first.key] : "/login";
 }
