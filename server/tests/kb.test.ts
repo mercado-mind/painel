@@ -1,14 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseMarkdownSop, sanitizeContent, slugify, uniqueSlug, videoEmbedUrl } from "../src/services/kbRules";
-import { canEditKb, canReadKb } from "../src/middlewares/requireAdmin";
+import { parseMarkdownSop, sanitizeContent, visibleTo, slugify, uniqueSlug, videoEmbedUrl } from "../src/services/kbRules";
+import { canEditKb, canReadKb, kbViewerKind } from "../src/middlewares/requireAdmin";
 
 test("acesso: leitura para o time interno, cadastro para admin ou função processos", () => {
     const u = (role: string, isActive = true, extraAccess: string[] = []) => ({ id: "1", role, isActive, extraAccess });
     assert.equal(canReadKb(u("admin")), true);
     assert.equal(canReadKb(u("funcionario")), true);
     assert.equal(canReadKb(u("acessos", true, ["marketing"])), true);
-    assert.equal(canReadKb(u("cliente")), false);
+    assert.equal(kbViewerKind(u("cliente")), "cliente");
+    assert.equal(kbViewerKind(u("cliente_saas")), "cliente");
+    assert.equal(canReadKb(u("cliente", false)), false); // cliente inativo não entra
+    assert.equal(canReadKb(u("aluno_white_label")), false);
+    assert.equal(kbViewerKind(u("funcionario")), "time");
     assert.equal(canReadKb(u("funcionario", false)), false);
     assert.equal(canEditKb(u("admin")), true);
     assert.equal(canEditKb(u("funcionario")), false);
@@ -63,4 +67,15 @@ test("importa SOP do Cérebro: título, objetivo, pré-requisitos, aviso e passo
     assert.equal(c.warning, "Se faltar algo, não adivinhe.");
     assert.deepEqual(c.steps.map((s) => s.title), ["Triagem de Dados", "Criação"]);
     assert.equal(c.steps[1].body, "1. Conta › Anúncios.");
+});
+
+test("público: o time vê tudo; cliente só vê processos para clientes ou para todos", () => {
+    assert.equal(visibleTo("operacional", "time"), true);
+    assert.equal(visibleTo("clientes", "time"), true);
+    assert.equal(visibleTo("operacional", "cliente"), false);
+    assert.equal(visibleTo("clientes", "cliente"), true);
+    assert.equal(visibleTo("todos", "cliente"), true);
+    assert.equal(visibleTo(undefined, "cliente"), false); // sem público definido = só o time
+    assert.equal(sanitizeContent({ audience: "x" }).content.audience, "operacional");
+    assert.equal(sanitizeContent({ audience: "clientes" }).content.audience, "clientes");
 });

@@ -4,10 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ExternalLink, Lightbulb, PlayCircle } from "lucide-react";
 import { toast } from "sonner";
 import { apiGet, apiPost } from "@/lib/api";
-import { KB_PREFIX, KbContentView, KbError, KbLoading, KbShell, RichText, dateBr, initials } from "./kbShared";
+import { AUDIENCE_LABEL, KB_PREFIX, KbAudience, KbContentView, KbError, KbLoading, KbShell, RichText, dateBr, initials } from "./kbShared";
 
 interface ProcessView {
-  id: string; slug: string; preview: boolean; canEdit: boolean; category: string; version: number; publishedAt: string | null; publishedBy: string | null;
+  id: string; slug: string; preview: boolean; canEdit: boolean; kind: "time" | "cliente"; audience: KbAudience; category: string; version: number; publishedAt: string | null; publishedBy: string | null;
   content: KbContentView; related: Array<{ slug: string; title: string }>;
   answered: Array<{ id: string; step_id: string | null; text: string; answer: string; answered_by_name: string | null; answered_at: string }>;
 }
@@ -71,7 +71,10 @@ export default function KbProcess() {
           </aside>
 
           <main className="min-w-0 flex-[999_1_620px]">
-            <span className="inline-block rounded-full bg-[#E6EEFF] px-2.5 py-1 text-xs font-bold text-[#0840A5]">{d.category}</span>
+            <div className="flex flex-wrap gap-2">
+              <span className="rounded-full bg-[#E6EEFF] px-2.5 py-1 text-xs font-bold text-[#0840A5]">{d.category}</span>
+              {d.kind === "time" && <span className="rounded-full bg-[#081226] px-2.5 py-1 text-xs font-bold text-white">Quem vê: {AUDIENCE_LABEL[d.audience]}</span>}
+            </div>
             <h1 className="mt-2.5 text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">{c.title}</h1>
             {c.summary && <p className="mt-2.5 max-w-3xl text-[17px] leading-relaxed text-[#4A5873]">{c.summary}</p>}
             <div className="mt-3.5 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold text-[#4A5873]">

@@ -3,7 +3,14 @@ import crypto from "crypto";
 
 export interface KbMedia { kind: "image" | "video"; path?: string; url?: string; caption?: string }
 export interface KbStep { id: string; title: string; body: string; tip: string; mistake: string; media: KbMedia[] }
+/** Quem vê o processo: só o time, só clientes (o time também vê) ou todos. */
+export type KbAudience = "operacional" | "clientes" | "todos";
+export const KB_AUDIENCES: KbAudience[] = ["operacional", "clientes", "todos"];
+export type KbViewerKind = "time" | "cliente";
+export const visibleTo = (audience: KbAudience | undefined, kind: KbViewerKind) => kind === "time" || audience === "clientes" || audience === "todos";
+
 export interface KbContent {
+    audience: KbAudience;
     title: string;
     summary: string;
     categoryId: string | null;
@@ -23,7 +30,7 @@ const text = (v: unknown, max: number) => String(v ?? "").replace(/\r\n/g, "\n")
 const stepId = () => crypto.randomBytes(6).toString("hex");
 
 export function emptyContent(): KbContent {
-    return { title: "", summary: "", categoryId: null, executor: "", minutes: null, trailPosition: null, prerequisites: [], warning: "", steps: [] };
+    return { audience: "operacional", title: "", summary: "", categoryId: null, executor: "", minutes: null, trailPosition: null, prerequisites: [], warning: "", steps: [] };
 }
 
 /** Só https; o link vira player quando é YouTube, Loom, Vimeo ou Google Drive. */
@@ -48,6 +55,7 @@ export function videoEmbedUrl(raw: string): string | null {
 export function sanitizeContent(raw: any, forPublish = false): { content: KbContent; errors: string[] } {
     const errors: string[] = [];
     const c = emptyContent();
+    c.audience = KB_AUDIENCES.includes(raw?.audience) ? raw.audience : "operacional";
     c.title = text(raw?.title, 120);
     c.summary = text(raw?.summary, 300);
     c.categoryId = typeof raw?.categoryId === "string" && UUID.test(raw.categoryId) ? raw.categoryId : null;

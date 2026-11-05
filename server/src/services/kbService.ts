@@ -5,13 +5,13 @@
 import crypto from "crypto";
 import { supabase } from "../config/supabase";
 import { isMissingTableError } from "./capacityRules";
-import { KB_IMAGE_PATH, KbContent, parseMarkdownSop, sameContent, sanitizeContent, uniqueSlug, videoEmbedUrl } from "./kbRules";
+import { KB_IMAGE_PATH, KbContent, KbViewerKind, parseMarkdownSop, sameContent, sanitizeContent, uniqueSlug, videoEmbedUrl, visibleTo } from "./kbRules";
 
 export const KB_BUCKET = "base-conhecimento";
 export class KbTablesMissingError extends Error {
     constructor() { super("As tabelas da Base de Conhecimento ainda não foram criadas neste banco."); }
 }
-type Viewer = { id: string; canEdit: boolean };
+type Viewer = { id: string; canEdit: boolean; kind: KbViewerKind };
 
 const chk = <T>(r: { data: T; error: any }): T => {
     if (r.error) {
@@ -48,7 +48,7 @@ const cardOf = (p: any, categories: Map<string, string>) => {
     const c = p.published as KbContent;
     return {
         id: p.id, slug: p.slug, title: c.title, summary: c.summary, category: categories.get(p.category_id) || "Sem categoria", categoryId: p.category_id,
-        steps: c.steps.length, minutes: c.minutes, publishedAt: p.published_at, trailPosition: c.trailPosition,
+        steps: c.steps.length, minutes: c.minutes, publishedAt: p.published_at, trailPosition: c.trailPosition, audience: c.audience || "operacional",
     };
 };
 
@@ -64,13 +64,14 @@ export class KbService {
             supabase.from("kb_processes").select("id, slug, category_id, published, published_at").eq("archived", false).not("published", "is", null).then(chk),
         ]);
         const catName = new Map(cats.map((c) => [c.id, c.name]));
-        const cards = (rows as any[]).map((p) => cardOf(p, catName))
+        const cards = (rows as any[]).filter((p) => visibleTo((p.published as KbContent).audience, viewer.kind)).map((p) => cardOf(p, catName))
             .sort((a, b) => a.title.localeCompare(b.title, "pt-BR"));
         const trail = cards.filter((c) => c.trailPosition !== null).sort((a, b) => (a.trailPosition! - b.trailPosition!) || a.title.localeCompare(b.title, "pt-BR"));
         return {
             canEdit: viewer.canEdit,
+            kind: viewer.kind,
             name: await userName(viewer.id),
-            categories: cats.map((c) => ({ ...c, count: cards.filter((p) => p.categoryId === c.id).length })),
+            categories: cats.map((c) => ({ ...c, count: cards.filter((p) => p.categoryId === c.id).length })).filter((c) => viewer.kind === "time" || c.count > 0),
             processes: cards,
             trail,
         };
@@ -82,20 +83,24 @@ export class KbService {
         if (!row || (row.archived && !viewer.canEdit)) return null;
         const usePreview = preview && viewer.canEdit;
         const content = (usePreview ? row.draft : row.published) as KbContent | null;
-        if (!content) return null;
+        if (!content || !visibleTo(content.audience, viewer.kind)) return null;
         const [related, questions, cats] = await Promise.all([
             row.category_id
-                ? supabase.from("kb_processes").select("slug, published").eq("category_id", row.category_id).eq("archived", false).not("published", "is", null).neq("id", row.id).limit(4).then(chk)
+                ? supabase.from("kb_processes").select("slug, published").eq("category_id", row.category_id).eq("archived", false).not("published", "is", null).neq("id", row.id).limit(12).then(chk)
                 : Promise.resolve([]),
-            supabase.from("kb_questions").select("id, step_id, text, answer, answered_by_name, answered_at").eq("process_id", row.id).not("answered_at", "is", null).order("answered_at", { ascending: false }).limit(20).then(chk),
+            // Cliente só vê as respostas de dúvidas de clientes; o time vê todas.
+            (viewer.kind === "cliente"
+                ? supabase.from("kb_questions").select("id, step_id, text, answer, answered_by_name, answered_at").eq("process_id", row.id).eq("from_client", true)
+                : supabase.from("kb_questions").select("id, step_id, text, answer, answered_by_name, answered_at").eq("process_id", row.id)
+            ).not("answered_at", "is", null).order("answered_at", { ascending: false }).limit(20).then(chk),
             this.categories(),
         ]);
         return {
-            id: row.id, slug: row.slug, preview: usePreview, canEdit: viewer.canEdit,
+            id: row.id, slug: row.slug, preview: usePreview, canEdit: viewer.canEdit, kind: viewer.kind, audience: content.audience || "operacional",
             category: cats.find((c) => c.id === (content.categoryId || row.category_id))?.name || "Sem categoria",
             version: row.version, publishedAt: row.published_at, publishedBy: row.published_by_name,
             content: await withMedia(content),
-            related: (related as any[]).map((r) => ({ slug: r.slug, title: (r.published as KbContent).title })),
+            related: (related as any[]).filter((r) => visibleTo((r.published as KbContent).audience, viewer.kind)).slice(0, 4).map((r) => ({ slug: r.slug, title: (r.published as KbContent).title })),
             answered: questions,
         };
     }
@@ -107,9 +112,13 @@ export class KbService {
         if (!text) return { errors: ["Escreva a sua dúvida."] };
         const processId = kind === "pedido" ? null : String(body?.processId || "");
         if (kind !== "pedido" && !processId) return { errors: ["Processo não informado."] };
+        if (processId && viewer.kind === "cliente") {
+            const row: any = chk(await supabase.from("kb_processes").select("published").eq("id", processId).maybeSingle());
+            if (!row?.published || !visibleTo((row.published as KbContent).audience, "cliente")) return { errors: ["Processo não encontrado."] };
+        }
         chk(await supabase.from("kb_questions").insert({
             process_id: processId, step_id: body?.stepId ? String(body.stepId).slice(0, 40) : null, kind, text,
-            user_id: viewer.id, user_name: await userName(viewer.id),
+            user_id: viewer.id, user_name: await userName(viewer.id), from_client: viewer.kind === "cliente",
         }));
         return { ok: true };
     }
@@ -120,7 +129,7 @@ export class KbService {
         const [cats, rows, open] = await Promise.all([
             this.categories(),
             supabase.from("kb_processes").select("id, slug, category_id, draft, published, version, published_at, updated_at, updated_by_name, archived").order("updated_at", { ascending: false }).then(chk),
-            supabase.from("kb_questions").select("id, process_id, step_id, kind, text, user_name, created_at").is("answered_at", null).order("created_at", { ascending: false }).limit(100).then(chk),
+            supabase.from("kb_questions").select("id, process_id, step_id, kind, text, user_name, from_client, created_at").is("answered_at", null).order("created_at", { ascending: false }).limit(100).then(chk),
         ]);
         const catName = new Map(cats.map((c) => [c.id, c.name]));
         const title = new Map((rows as any[]).map((r) => [r.id, (r.draft as KbContent).title]));
@@ -128,7 +137,7 @@ export class KbService {
             categories: cats,
             processes: (rows as any[]).map((r) => ({
                 id: r.id, slug: r.slug, title: (r.draft as KbContent).title || "(sem título)", category: catName.get((r.draft as KbContent).categoryId || r.category_id) || "Sem categoria",
-                steps: (r.draft as KbContent).steps.length, version: r.version, archived: r.archived,
+                steps: (r.draft as KbContent).steps.length, version: r.version, archived: r.archived, audience: (r.draft as KbContent).audience || "operacional",
                 status: !r.published ? "rascunho" : sameContent(r.draft, r.published) ? "publicado" : "alterado",
                 publishedAt: r.published_at, updatedAt: r.updated_at, updatedBy: r.updated_by_name,
             })),
@@ -141,7 +150,7 @@ export class KbService {
         if (!row) return null;
         const [versions, questions] = await Promise.all([
             supabase.from("kb_versions").select("version, note, published_by_name, published_at").eq("process_id", id).order("version", { ascending: false }).limit(20).then(chk),
-            supabase.from("kb_questions").select("id, step_id, kind, text, user_name, created_at, answer, answered_at").eq("process_id", id).order("created_at", { ascending: false }).limit(50).then(chk),
+            supabase.from("kb_questions").select("id, step_id, kind, text, user_name, from_client, created_at, answer, answered_at").eq("process_id", id).order("created_at", { ascending: false }).limit(50).then(chk),
         ]);
         return {
             id: row.id, slug: row.slug, version: row.version, archived: row.archived,

@@ -2,13 +2,16 @@ import { Fragment, ReactNode, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Loader2, LogOut, Settings2 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { canEditKb, canReadKb, KB_PREFIX } from "@/lib/routeAccess";
+import { canEditKb, canReadKb, kbViewerKind, KB_PREFIX } from "@/lib/routeAccess";
 
 export { KB_PREFIX };
 
 export interface KbMediaView { kind: "image" | "video"; path?: string; url?: string; caption?: string; src?: string | null; embed?: string | null }
 export interface KbStepView { id: string; title: string; body: string; tip: string; mistake: string; media: KbMediaView[] }
+export type KbAudience = "operacional" | "clientes" | "todos";
+export const AUDIENCE_LABEL: Record<KbAudience, string> = { operacional: "Só o time", clientes: "Clientes", todos: "Time e clientes" };
 export interface KbContentView {
+  audience: KbAudience;
   title: string; summary: string; categoryId: string | null; executor: string; minutes: number | null; trailPosition: number | null;
   prerequisites: string[]; warning: string; steps: KbStepView[];
 }
@@ -71,6 +74,7 @@ export function KbShell({ children, editor = false, search }: { children: ReactN
   const navigate = useNavigate();
   const location = useLocation();
   const readable = canReadKb(role, roleData);
+  const isClient = kbViewerKind(role, roleData) === "cliente";
   const editable = canEditKb(role, roleData);
 
   useEffect(() => {
@@ -83,15 +87,15 @@ export function KbShell({ children, editor = false, search }: { children: ReactN
       <div className="flex min-h-screen items-center justify-center bg-[#F3F6FB] p-6">
         <div className="max-w-md rounded-2xl border border-[#DCE4F3] bg-white p-8 text-center">
           <MindMark size={40} />
-          <h1 className="mt-4 text-xl font-extrabold text-[#081836]">{readable ? "Só quem tem a função Processos cadastra" : "Área só para o time Mercado Mind"}</h1>
-          <p className="mt-2 text-sm text-slate-600">{readable ? "Peça ao admin para liberar a função Processos na Gestão de usuários." : "Entre com o seu login do time."}</p>
+          <h1 className="mt-4 text-xl font-extrabold text-[#081836]">{readable ? (isClient ? "Esta área é da equipe Mercado Mind" : "Só quem tem a função Processos cadastra") : "Seu acesso não está liberado"}</h1>
+          <p className="mt-2 text-sm text-slate-600">{readable ? (isClient ? "Volte para a base para ver os passo a passos." : "Peça ao admin para liberar a função Processos na Gestão de usuários.") : "A Base de Conhecimento é para o time e para clientes ativos da Mercado Mind. Fale com o seu consultor."}</p>
           <Link to={readable ? KB_PREFIX : `${KB_PREFIX}/login`} className="mt-5 inline-flex min-h-[44px] items-center rounded-lg bg-[#0840A5] px-5 font-bold text-white">{readable ? "Voltar para a base" : "Entrar"}</Link>
         </div>
       </div>
     );
   }
 
-  const name: string = roleData?.user_name || roleData?.name || "Time Mercado Mind";
+  const name: string = roleData?.user_name || roleData?.name || (isClient ? "Cliente Mercado Mind" : "Time Mercado Mind");
   const dark = editor;
   return (
     <div className="min-h-screen bg-[#F3F6FB] text-[#081836]">
@@ -113,7 +117,7 @@ export function KbShell({ children, editor = false, search }: { children: ReactN
           <div className={`flex h-9 w-9 items-center justify-center rounded-full text-sm font-bold ${dark ? "bg-white text-[#081226]" : "bg-[#0840A5] text-white"}`}>{initials(name)}</div>
           <div className="hidden leading-tight sm:block">
             <div className="text-sm font-bold">{name}</div>
-            <div className={`text-xs ${dark ? "text-[#B8C4DE]" : "text-[#4A5873]"}`}>{editable ? "Função: Processos" : "Time Mercado Mind"}</div>
+            <div className={`text-xs ${dark ? "text-[#B8C4DE]" : "text-[#4A5873]"}`}>{editable ? "Função: Processos" : isClient ? "Cliente Mercado Mind" : "Time Mercado Mind"}</div>
           </div>
           <button type="button" aria-label="Sair" onClick={() => { signOut(); navigate(`${KB_PREFIX}/login`); }} className={`ml-1 flex h-10 w-10 items-center justify-center rounded-lg ${dark ? "text-[#B8C4DE] hover:bg-[#1F3360]" : "text-[#4A5873] hover:bg-[#F3F6FB]"}`}>
             <LogOut className="h-4 w-4" />

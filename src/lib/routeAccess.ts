@@ -38,11 +38,20 @@ export function canSeeGoals(role: string | null | undefined, roleData: { is_acti
   return role === "funcionario" || (["meta", "marketing", "comercial"] as const).some((s) => hasSection(role, roleData, s));
 }
 
-/** Base de Conhecimento: leitura = time interno ativo; cadastro = admin ou acesso "processos". */
+/**
+ * Base de Conhecimento (a mesma para o operacional e para os clientes): "time" vê tudo; "cliente" ativo vê só o que é para clientes.
+ * Cadastro = admin ou acesso "processos". O servidor aplica a mesma regra (requireAdmin.ts › kbViewerKind).
+ */
 export const KB_PREFIX = "/base-de-conhecimento";
+export function kbViewerKind(role: string | null | undefined, roleData: { is_active?: boolean | null } | null | undefined): "time" | "cliente" | null {
+  if (isActiveAdmin(role, roleData)) return "time";
+  if (!role || roleData?.is_active === false) return null;
+  if (role === "funcionario" || role === ACCESS_ONLY_ROLE) return "time";
+  if (role === "cliente" || role === "cliente_saas" || role === "cliente_white_label") return "cliente";
+  return null;
+}
 export function canReadKb(role: string | null | undefined, roleData: { is_active?: boolean | null } | null | undefined): boolean {
-  if (isActiveAdmin(role, roleData)) return true;
-  return !!role && roleData?.is_active !== false && (role === "funcionario" || role === ACCESS_ONLY_ROLE);
+  return kbViewerKind(role, roleData) !== null;
 }
 export function canEditKb(role: string | null | undefined, roleData: { is_active?: boolean | null; extra_access?: string[] | null } | null | undefined): boolean {
   return hasSection(role, roleData, "processos");

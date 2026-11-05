@@ -1,5 +1,6 @@
--- Base de Conhecimento do operacional (/base-de-conhecimento).
--- Leitura: time interno (admin, funcionário, acessos). Cadastro: admin e quem tem o acesso extra "processos".
+-- Base de Conhecimento (/base-de-conhecimento), a mesma para o operacional e para os clientes.
+-- Leitura: time interno (admin, funcionário, acessos) vê tudo; cliente ativo vê só processos "clientes" ou "todos"
+-- (o público fica no JSON do processo: audience). Cadastro: admin e quem tem o acesso extra "processos".
 -- Tudo passa pelo backend (service_role): sem acesso direto de anon/authenticated.
 
 -- Acesso extra novo: "processos" (quem cadastra e publica os passo a passos).
@@ -15,7 +16,7 @@ create table if not exists public.kb_categories (
 );
 
 -- Um processo guarda o rascunho (o que o editor vê) e a versão publicada (o que o time vê), inteiros em JSON:
--- {title, summary, categoryId, executor, minutes, trailPosition, prerequisites[], warning,
+-- {audience: "operacional"|"clientes"|"todos", title, summary, categoryId, executor, minutes, trailPosition, prerequisites[], warning,
 --  steps: [{id, title, body, tip, mistake, media: [{kind: "image"|"video", path|url, caption}]}]}
 create table if not exists public.kb_processes (
     id uuid primary key default gen_random_uuid(),
@@ -57,6 +58,7 @@ create table if not exists public.kb_questions (
     kind text not null default 'duvida' check (kind in ('duvida', 'correcao', 'pedido')),
     user_id uuid,
     user_name text,
+    from_client boolean not null default false,   -- dúvida de cliente: a resposta aparece para clientes
     text text not null check (length(trim(text)) between 1 and 2000),
     answer text,
     answered_by_name text,

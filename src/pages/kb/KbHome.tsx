@@ -4,13 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiGet, apiPost } from "@/lib/api";
-import { KB_PREFIX, KbCategory, KbError, KbLoading, KbShell, dateBr } from "./kbShared";
+import { AUDIENCE_LABEL, KB_PREFIX, KbAudience, KbCategory, KbError, KbLoading, KbShell, dateBr } from "./kbShared";
 
 interface Card {
   id: string; slug: string; title: string; summary: string; category: string; categoryId: string | null; steps: number; minutes: number | null;
-  publishedAt: string | null; trailPosition: number | null;
+  publishedAt: string | null; trailPosition: number | null; audience: KbAudience;
 }
-interface Home { canEdit: boolean; name: string; categories: KbCategory[]; processes: Card[]; trail: Card[] }
+interface Home { canEdit: boolean; kind: "time" | "cliente"; name: string; categories: KbCategory[]; processes: Card[]; trail: Card[] }
 
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const RECENT_MS = 14 * 86_400_000;
@@ -61,18 +61,18 @@ export default function KbHome() {
             </div>
             <div className="mt-5 hidden rounded-xl border border-[#DCE4F3] bg-white p-4 lg:block">
               <p className="text-sm font-bold">Não achou o processo?</p>
-              <p className="mb-3 mt-1.5 text-[13px] leading-relaxed text-[#4A5873]">Peça para quem cuida dos processos criar ou atualizar.</p>
+              <p className="mb-3 mt-1.5 text-[13px] leading-relaxed text-[#4A5873]">Peça e a gente cria ou atualiza o passo a passo.</p>
               <button type="button" onClick={() => setAsking(true)} className="inline-flex min-h-[40px] items-center rounded-lg border-[1.5px] border-[#0840A5] px-3.5 text-sm font-bold text-[#0840A5] hover:bg-[#E6EEFF]">Pedir um processo</button>
             </div>
           </nav>
 
           <main className="min-w-0 flex-[999_1_640px]">
             <h1 className="text-2xl font-extrabold tracking-tight sm:text-[34px] sm:leading-tight">{greeting()}, {q.data.name.split(" ")[0]}. O que você vai fazer hoje?</h1>
-            <p className="mt-2 text-base text-[#4A5873]">Todo o passo a passo do operacional da Mercado Mind, do jeito que a gente faz.</p>
+            <p className="mt-2 text-base text-[#4A5873]">{q.data.kind === "cliente" ? "O passo a passo para cuidar da sua conta no Mercado Livre, do jeito Mercado Mind." : "Todo o passo a passo do operacional da Mercado Mind, do jeito que a gente faz."}</p>
 
             {q.data.trail.length > 0 && (
               <section className="mt-6 rounded-2xl bg-[#0840A5] p-6 text-white sm:p-7">
-                <h2 className="mb-4 text-xl font-extrabold">Chegou agora? Comece por esta trilha, nesta ordem</h2>
+                <h2 className="mb-4 text-xl font-extrabold">Comece por aqui, nesta ordem</h2>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
                   {q.data.trail.map((t, i) => (
                     <Link key={t.id} to={`${KB_PREFIX}/p/${t.slug}`} className="block rounded-xl border-[1.5px] border-white/20 bg-white/[0.08] p-3.5 text-white hover:bg-white/20">
@@ -105,6 +105,7 @@ export default function KbHome() {
                   <Link key={p.id} to={`${KB_PREFIX}/p/${p.slug}`} className="flex flex-col gap-2.5 rounded-2xl border-[1.5px] border-[#DCE4F3] bg-white p-[18px] text-[#081836] transition hover:border-[#0840A5]">
                     <div className="flex flex-wrap gap-2">
                       <span className="rounded-full bg-[#E6EEFF] px-2.5 py-1 text-xs font-bold text-[#0840A5]">{p.category}</span>
+                      {q.data!.kind === "time" && p.audience !== "operacional" && <span className="rounded-full bg-[#081226] px-2.5 py-1 text-xs font-bold text-white">{AUDIENCE_LABEL[p.audience]}</span>}
                     </div>
                     <span className="text-[17px] font-bold leading-snug">{p.title}</span>
                     {p.summary && <span className="text-[13px] leading-relaxed text-[#4A5873]">{p.summary}</span>}
