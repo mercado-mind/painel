@@ -4,6 +4,8 @@
  */
 import { indexByLead, leadFacts, median, type Business, type Lead, type Message, type StageEvent } from "./comercialMetrics";
 
+/** Consumo da API do Claude gravado pelo robô (lido pela API do painel, que não carrega o SDK). */
+export const SDR_USAGE_KEY = "sdr_usage";
 export const SDR_KEYS = { config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
 
 export type SdrConfig = {

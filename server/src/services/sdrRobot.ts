@@ -9,9 +9,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod/v4";
 import { loadComercialData, readCfg, sdrConfig, writeCfg } from "./comercialData";
-import { SDR_KEYS, brDay, buildFila, groupOf, sdrMetrics, type Round, type SdrConfig, type SdrResultsByDay } from "./comercialSdr";
+import { SDR_KEYS, SDR_USAGE_KEY, brDay, buildFila, groupOf, sdrMetrics, type Round, type SdrConfig, type SdrResultsByDay } from "./comercialSdr";
 
-export const SDR_USAGE_KEY = "sdr_usage";
 /** Modelo da parte com IA (troca por variável de ambiente, sem deploy). */
 const MODEL = () => { const m = process.env.SDR_CLAUDE_MODEL?.trim() || ""; return m in PRICES ? m : "claude-opus-5-5"; }; // só modelos da tabela de preço
 /** US$ por milhão de tokens: entrada, saída, leitura de cache, escrita de cache (5 min). */
