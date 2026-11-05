@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Archive, FileText, ImagePlus, Loader2, Plus, Trash2, Video, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiGet, apiPost, apiPostMultipart, apiPut } from "@/lib/api";
-import { KB_PREFIX, KbCategory, KbContentView, KbError, KbLoading, KbShell, KbStepView, dateBr } from "./kbShared";
+import { AUDIENCE_LABEL, KB_PREFIX, KbAudience, KbCategory, KbContentView, KbError, KbLoading, KbShell, KbStepView, dateBr } from "./kbShared";
 import { STATUS_LABEL } from "./KbManage";
 
 interface EditView {
@@ -120,7 +120,7 @@ export default function KbEditor() {
           <h1 className="text-3xl font-extrabold tracking-tight">{d.version ? "Editar processo" : "Novo processo"}</h1>
           <span className={`rounded-full border px-2.5 py-1 text-xs font-bold ${dirty ? "border-amber-200 bg-amber-50 text-amber-800" : STATUS_LABEL[d.status].cls}`}>{status}</span>
           <div className="ml-auto flex flex-wrap gap-2.5">
-            <button type="button" onClick={preview} disabled={!!busy} className="min-h-[44px] rounded-lg border-[1.5px] border-[#DCE4F3] bg-white px-4 text-[15px] font-bold">Ver como o colaborador</button>
+            <button type="button" onClick={preview} disabled={!!busy} className="min-h-[44px] rounded-lg border-[1.5px] border-[#DCE4F3] bg-white px-4 text-[15px] font-bold">Ver como quem lê</button>
             <button type="button" onClick={() => save()} disabled={!!busy} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border-[1.5px] border-[#0840A5] bg-white px-4 text-[15px] font-bold text-[#0840A5]">{busy === "save" && <Loader2 className="h-4 w-4 animate-spin" />}Salvar rascunho</button>
             <button type="button" onClick={publish} disabled={!!busy} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0840A5] px-5 text-[15px] font-bold text-white hover:bg-[#062F7A]">{busy === "publish" && <Loader2 className="h-4 w-4 animate-spin" />}Publicar</button>
           </div>
@@ -130,6 +130,18 @@ export default function KbEditor() {
           <main className="flex min-w-0 flex-[999_1_680px] flex-col gap-4">
             <section className="rounded-2xl border-[1.5px] border-[#DCE4F3] bg-white p-5 sm:p-6">
               <h2 className="mb-4 text-[17px] font-extrabold">1. Sobre o processo</h2>
+              <fieldset className="mb-4">
+                <legend className="mb-1.5 text-sm font-bold">Quem pode ver</legend>
+                <div className="flex flex-wrap gap-2">
+                  {(["operacional", "clientes", "todos"] as KbAudience[]).map((a) => (
+                    <label key={a} className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border-[1.5px] px-3.5 text-[15px] font-semibold ${draft.audience === a ? "border-[#0840A5] bg-[#E6EEFF] text-[#0840A5]" : "border-[#DCE4F3] bg-white"}`}>
+                      <input type="radio" name="audience" value={a} checked={draft.audience === a} onChange={() => set({ audience: a })} className="h-4 w-4 accent-[#0840A5]" />
+                      {AUDIENCE_LABEL[a]}
+                    </label>
+                  ))}
+                </div>
+                <p className="mt-1.5 text-xs text-[#4A5873]">{draft.audience === "operacional" ? "Só o time Mercado Mind vê." : draft.audience === "clientes" ? "Clientes ativos veem (o time também)." : "O time e os clientes ativos veem."}</p>
+              </fieldset>
               <label htmlFor="ed-title" className="mb-1.5 block text-sm font-bold">Título</label>
               <input id="ed-title" value={draft.title} onChange={(e) => set({ title: e.target.value })} maxLength={120} placeholder="Ex.: Criação e publicação de anúncios" className={`${inputCls} h-12 text-[17px] font-bold`} />
               <div className="mt-3.5 grid grid-cols-1 gap-3.5 md:grid-cols-3">
@@ -151,7 +163,7 @@ export default function KbEditor() {
               <div className="mt-3 flex flex-wrap items-center gap-3 text-[15px] font-semibold">
                 <label className="flex items-center gap-2.5">
                   <input type="checkbox" checked={draft.trailPosition !== null} onChange={(e) => set({ trailPosition: e.target.checked ? 1 : null })} className="h-5 w-5 accent-[#0840A5]" />
-                  Incluir na trilha “Chegou agora? Comece por aqui”
+                  Incluir na trilha “Comece por aqui”
                 </label>
                 {draft.trailPosition !== null && (
                   <label className="flex items-center gap-2 text-sm">posição
@@ -163,7 +175,7 @@ export default function KbEditor() {
 
             <section className="rounded-2xl border-[1.5px] border-[#DCE4F3] bg-white p-5 sm:p-6">
               <h2 className="text-[17px] font-extrabold">2. Antes de começar</h2>
-              <p className="mb-3.5 mt-1 text-sm text-[#4A5873]">O que precisa estar pronto. Vira uma lista de conferência para o colaborador.</p>
+              <p className="mb-3.5 mt-1 text-sm text-[#4A5873]">O que precisa estar pronto. Aparece como lista no topo do processo.</p>
               {draft.prerequisites.map((p, i) => (
                 <div key={i} className="mb-2 flex items-center gap-2">
                   <input aria-label={`Item ${i + 1}`} value={p} onChange={(e) => set({ prerequisites: draft.prerequisites.map((x, j) => (j === i ? e.target.value : x)) })} className={`${inputCls} h-11`} />
@@ -203,7 +215,7 @@ export default function KbEditor() {
               <p className="text-sm leading-relaxed text-[#24324D]">
                 Situação: <strong>{STATUS_LABEL[d.status].label}</strong><br />
                 Versão publicada: {d.version ? `${d.version} (${dateBr(d.versions[0]?.published_at)})` : "nenhuma"}<br />
-                Quem vê: todo o time
+                Quem vê: {AUDIENCE_LABEL[draft.audience || "operacional"]}
               </p>
               <p className="mt-2.5 text-xs leading-relaxed text-[#4A5873]">O time só vê o que foi publicado. Salvar o rascunho não muda nada para eles.</p>
               <button type="button" onClick={archive} disabled={!!busy} className="mt-3.5 inline-flex min-h-[40px] items-center gap-1.5 text-sm font-bold text-[#4A5873] hover:text-red-700">

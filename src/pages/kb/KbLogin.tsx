@@ -10,7 +10,7 @@ const API_BASE_URL = import.meta.env.PROD
   ? (import.meta.env.VITE_API_URL || "")
   : (import.meta.env.VITE_API_URL_HOMOLOGACAO_2 || import.meta.env.VITE_API_URL || "http://localhost:3000");
 
-/** /base-de-conhecimento/login: o mesmo e-mail e senha do painel. Só o time interno entra. */
+/** /base-de-conhecimento/login: o mesmo e-mail e senha do painel. Entram o time e os clientes ativos. */
 export default function KbLogin() {
   const { login, role, roleData, loading: authLoading } = useAuth();
   const navigate = useNavigate();
@@ -37,7 +37,7 @@ export default function KbLogin() {
         if (response.status === 429) throw new Error("Muitas tentativas. Tente de novo em 1 minuto.");
         throw new Error(data.error || "E-mail ou senha inválidos.");
       }
-      if (!canReadKb(data.roleData?.role, data.roleData)) throw new Error("A Base de Conhecimento é só para o time Mercado Mind.");
+      if (!canReadKb(data.roleData?.role, data.roleData)) throw new Error("Seu acesso à Base de Conhecimento não está liberado. Fale com o seu consultor.");
       login({ session: data.session, user: data.user, roleData: data.roleData });
       navigate(next, { replace: true });
     } catch (error) {
@@ -52,10 +52,10 @@ export default function KbLogin() {
         <div className="flex items-center gap-3 text-xl font-extrabold"><MindMark color="#FFFFFF" size={34} /> Mercado Mind</div>
         <div>
           <span className="inline-block rounded-full border-2 border-[#A9C1FF] px-4 py-1.5 text-xs font-bold tracking-[0.18em] text-[#A9C1FF]">BASE DE CONHECIMENTO</span>
-          <h1 className="mt-5 max-w-xl text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl">Tudo o que o operacional faz, passo a passo.</h1>
-          <p className="mt-5 max-w-lg text-lg leading-relaxed text-[#DCE6FF]">Subir anúncio, precificar, enviar para o Full, otimizar Ads. Do jeito Mercado Mind, com prints e vídeos de cada etapa.</p>
+          <h1 className="mt-5 max-w-xl text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl">O passo a passo do Mercado Livre, do jeito Mercado Mind.</h1>
+          <p className="mt-5 max-w-lg text-lg leading-relaxed text-[#DCE6FF]">Anúncios, preço, Full, promoções e publicidade explicados passo a passo, com prints e vídeos de cada etapa.</p>
         </div>
-        <p className="text-sm text-[#DCE6FF]">Chegou agora no time? Comece pela trilha de entrada assim que entrar.</p>
+        <p className="text-sm text-[#DCE6FF]">Chegou agora? Comece pela trilha “Comece por aqui” assim que entrar.</p>
       </section>
       <section className="flex flex-[1_1_460px] items-center justify-center px-6 py-12">
         <form onSubmit={submit} className="w-full max-w-[420px] rounded-2xl border border-[#DCE4F3] bg-white p-8 shadow-[0_10px_30px_rgba(8,24,54,.06)] sm:p-10">
@@ -76,7 +76,7 @@ export default function KbLogin() {
           <button type="submit" disabled={sending} className="flex h-[50px] w-full items-center justify-center gap-2 rounded-lg bg-[#0840A5] text-base font-bold text-white hover:bg-[#062F7A] disabled:opacity-70">
             {sending && <Loader2 className="h-4 w-4 animate-spin" />} Entrar na base
           </button>
-          <p className="mt-5 text-center text-[13px] leading-relaxed text-[#4A5873]">Acesso para o time Mercado Mind. Cliente não entra aqui.</p>
+          <p className="mt-5 text-center text-[13px] leading-relaxed text-[#4A5873]">Acesso para o time Mercado Mind e para clientes ativos.</p>
         </form>
       </section>
     </div>

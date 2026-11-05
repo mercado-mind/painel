@@ -1,21 +1,21 @@
 import { Router } from "express";
 import multer from "multer";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { canEditKb, canReadKb } from "../middlewares/requireAdmin";
+import { canEditKb, canReadKb, kbViewerKind } from "../middlewares/requireAdmin";
 import { KbService, KbTablesMissingError } from "../services/kbService";
 
 /**
- * Base de Conhecimento (/base-de-conhecimento). Leitura: time interno ativo.
+ * Base de Conhecimento (/base-de-conhecimento). Leitura: time interno e clientes ativos (cliente só vê o que é para clientes).
  * /manage/*: cadastro e publicação, só admin ou quem tem o acesso extra "processos".
  */
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
 
 router.use(authenticateUser);
-router.use((req, res, next) => (canReadKb((req as AuthenticatedRequest).user) ? next() : res.status(403).json({ error: "A Base de Conhecimento é só para o time Mercado Mind." })));
+router.use((req, res, next) => (canReadKb((req as AuthenticatedRequest).user) ? next() : res.status(403).json({ error: "Seu acesso à Base de Conhecimento não está liberado." })));
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
 const editorOnly = (req: any, res: any, next: any) => (canEditKb((req as AuthenticatedRequest).user) ? next() : res.status(403).json({ error: "Só quem tem a função Processos pode cadastrar." }));
-const viewer = (req: any) => ({ id: String(req.user.id), canEdit: canEditKb(req.user) });
+const viewer = (req: any) => ({ id: String(req.user.id), canEdit: canEditKb(req.user), kind: kbViewerKind(req.user)! });
 
 const wrap = (label: string, fn: (req: any) => Promise<any> | any) => async (req: any, res: any) => {
     try {

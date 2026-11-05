@@ -4,10 +4,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
-import { KB_PREFIX, KbCategory, KbError, KbLoading, KbShell, dateBr } from "./kbShared";
+import { AUDIENCE_LABEL, KB_PREFIX, KbAudience, KbCategory, KbError, KbLoading, KbShell, dateBr } from "./kbShared";
 
-interface Row { id: string; slug: string; title: string; category: string; steps: number; version: number; archived: boolean; status: "rascunho" | "publicado" | "alterado"; publishedAt: string | null; updatedAt: string; updatedBy: string | null }
-interface Question { id: string; process_id: string | null; processTitle: string | null; step_id: string | null; kind: "duvida" | "correcao" | "pedido"; text: string; user_name: string | null; created_at: string }
+interface Row { id: string; slug: string; title: string; category: string; audience: KbAudience; steps: number; version: number; archived: boolean; status: "rascunho" | "publicado" | "alterado"; publishedAt: string | null; updatedAt: string; updatedBy: string | null }
+interface Question { id: string; process_id: string | null; processTitle: string | null; step_id: string | null; kind: "duvida" | "correcao" | "pedido"; text: string; user_name: string | null; from_client: boolean; created_at: string }
 interface Manage { categories: KbCategory[]; processes: Row[]; questions: Question[] }
 
 export const STATUS_LABEL: Record<Row["status"], { label: string; cls: string }> = {
@@ -77,15 +77,16 @@ function ProcessList({ rows, onCreate }: { rows: Row[]; onCreate: () => void }) 
     <>
       <label className="mb-3 flex items-center gap-2 text-sm font-semibold text-[#4A5873]"><input type="checkbox" checked={showArchived} onChange={() => setShowArchived(!showArchived)} className="h-4 w-4 accent-[#0840A5]" />Mostrar arquivados</label>
       <div className="overflow-x-auto rounded-2xl border border-[#DCE4F3] bg-white">
-        <table className="w-full min-w-[760px] text-left text-sm">
+        <table className="w-full min-w-[860px] text-left text-sm">
           <thead className="border-b border-[#DCE4F3] text-xs uppercase tracking-wider text-[#4A5873]">
-            <tr><th className="px-4 py-3">Processo</th><th className="px-4 py-3">Categoria</th><th className="px-4 py-3">Situação</th><th className="px-4 py-3">Passos</th><th className="px-4 py-3">Última alteração</th><th className="px-4 py-3" /></tr>
+            <tr><th className="px-4 py-3">Processo</th><th className="px-4 py-3">Categoria</th><th className="px-4 py-3">Quem vê</th><th className="px-4 py-3">Situação</th><th className="px-4 py-3">Passos</th><th className="px-4 py-3">Última alteração</th><th className="px-4 py-3" /></tr>
           </thead>
           <tbody className="divide-y divide-[#EEF2F9]">
             {list.map((r) => (
               <tr key={r.id} className={r.archived ? "opacity-60" : ""}>
                 <td className="px-4 py-3"><Link to={`${KB_PREFIX}/gerenciar/${r.id}`} className="font-bold text-[#081836] hover:text-[#0840A5] hover:underline">{r.title}</Link>{r.archived && <span className="ml-2 text-xs text-[#4A5873]">(arquivado)</span>}</td>
                 <td className="px-4 py-3">{r.category}</td>
+                <td className="px-4 py-3 whitespace-nowrap">{AUDIENCE_LABEL[r.audience || "operacional"]}</td>
                 <td className="px-4 py-3"><span className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-bold ${STATUS_LABEL[r.status].cls}`}>{STATUS_LABEL[r.status].label}</span>{r.version > 0 && <span className="ml-2 text-xs text-[#4A5873]">v{r.version}</span>}</td>
                 <td className="px-4 py-3">{r.steps}</td>
                 <td className="px-4 py-3 text-[#4A5873]">{dateBr(r.updatedAt)}{r.updatedBy ? ` · ${r.updatedBy}` : ""}</td>
@@ -116,7 +117,8 @@ function Questions({ items }: { items: Question[] }) {
         <div key={it.id} className="rounded-2xl border border-[#DCE4F3] bg-white p-5">
           <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
             <span className="rounded-full bg-[#E6EEFF] px-2.5 py-1 text-[#0840A5]">{KIND[it.kind]}</span>
-            <span className="text-[#4A5873]">{it.user_name || "Alguém do time"} · {dateBr(it.created_at)}</span>
+            {it.from_client && <span className="rounded-full bg-[#081226] px-2.5 py-1 text-white">Cliente</span>}
+            <span className="text-[#4A5873]">{it.user_name || "Alguém"} · {dateBr(it.created_at)}</span>
             {it.process_id && <Link to={`${KB_PREFIX}/gerenciar/${it.process_id}`} className="text-[#0840A5] hover:underline">{it.processTitle || "Abrir processo"}</Link>}
           </div>
           <p className="mt-2.5 text-[15px] leading-relaxed">{it.text}</p>
@@ -127,7 +129,7 @@ function Questions({ items }: { items: Question[] }) {
             </div>
           ) : (
             <div className="mt-3">
-              <textarea aria-label="Resposta" rows={2} value={answers[it.id] || ""} onChange={(e) => setAnswers({ ...answers, [it.id]: e.target.value })} placeholder={it.kind === "duvida" ? "Responda: a resposta aparece no passo para todo o time" : "O que foi feito com a sugestão"} className="w-full rounded-lg border-[1.5px] border-[#DCE4F3] p-2.5 text-sm outline-none focus:border-[#0840A5]" />
+              <textarea aria-label="Resposta" rows={2} value={answers[it.id] || ""} onChange={(e) => setAnswers({ ...answers, [it.id]: e.target.value })} placeholder={it.kind === "duvida" ? (it.from_client ? "Responda: a resposta aparece no passo para quem vê o processo" : "Responda: a resposta aparece no passo para o time") : "O que foi feito com a sugestão"} className="w-full rounded-lg border-[1.5px] border-[#DCE4F3] p-2.5 text-sm outline-none focus:border-[#0840A5]" />
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" disabled={!answers[it.id]?.trim()} onClick={() => answer(it.id)} className="min-h-[40px] rounded-lg bg-[#0840A5] px-4 text-sm font-bold text-white disabled:opacity-50">Responder</button>
                 {it.process_id && <Link to={`${KB_PREFIX}/gerenciar/${it.process_id}`} className="inline-flex min-h-[40px] items-center rounded-lg border-[1.5px] border-[#DCE4F3] px-4 text-sm font-bold">Atualizar o passo</Link>}

@@ -52,10 +52,20 @@ export function goalsViewOf(user: AuthenticatedRequest["user"]) {
 }
 export type GoalsView = ReturnType<typeof goalsViewOf>;
 
-/** Base de Conhecimento: leitura para o time interno ativo (admin, funcionário, acessos). */
+/**
+ * Base de Conhecimento: quem lê e o que vê.
+ * "time" = admin, funcionário e acessos ativos (vê tudo); "cliente" = cliente ativo (vê só o que é para clientes).
+ */
+export const KB_CLIENT_ROLES = ["cliente", "cliente_saas", "cliente_white_label"];
+export function kbViewerKind(user: AuthenticatedRequest["user"]): "time" | "cliente" | null {
+    if (isActiveAdmin(user)) return "time";
+    if (user?.isActive !== true) return null;
+    if (user.role === "funcionario" || user.role === "acessos") return "time";
+    if (KB_CLIENT_ROLES.includes(String(user.role))) return "cliente";
+    return null;
+}
 export function canReadKb(user: AuthenticatedRequest["user"]): boolean {
-    if (isActiveAdmin(user)) return true;
-    return user?.isActive === true && (user.role === "funcionario" || user.role === "acessos");
+    return kbViewerKind(user) !== null;
 }
 /** Base de Conhecimento: cadastrar e publicar processos = admin ou acesso extra "processos". */
 export function canEditKb(user: AuthenticatedRequest["user"]): boolean {
