@@ -6,7 +6,7 @@ import { parseMarketingPeriod, type Period } from "../services/marketingLeadsSer
 import { assertMarketingDevelopment } from "../services/marketingStore";
 import { internalPhoneKeys, lastComercialSync } from "../services/comercialSync";
 import { getComercialSyncQueue } from "../queues/comercialQueue";
-import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_STAGES, SDR_KEYS, ADMIN_ONLY_KEYS, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
+import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, ADMIN_ONLY_KEYS, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin, somente leitura do CRM). */
@@ -172,7 +172,8 @@ router.get("/sdr", async (req, res) => {
         const spendMonth = spendRows ? Math.round(spendRows.reduce((s: number, r: any) => s + Number(r.spend || 0), 0) * 100) / 100 : null;
         const metrics = sdrMetrics(d.leads as any, d.businesses as any, d.events as any, d.messages as any, results, cfg, spendMonth);
         const today = brDay();
-        const inFila = new Set(fila.map((f) => f.leadId));
+        metrics.conversations.awaitingUs = metrics.conversations.awaitingUs.map((a) => ({ ...a, url: leadUrl(a.leadId) }));
+        const inFila = new Set([...fila.map((f) => f.leadId), ...metrics.conversations.awaitingUs.map((a) => a.leadId)]);
         return res.json({
             config: cfg, history: history.slice(0, 50), fila, metrics, flows,
             corrections: Object.fromEntries(Object.entries(corrections).filter(([id]) => inFila.has(id))),
@@ -232,15 +233,15 @@ router.post("/sdr/resultado", async (req, res) => {
     } catch { return res.status(503).json({ error: "Não foi possível registrar o resultado." }); }
 });
 router.post("/sdr/rodada", async (req, res) => {
-    const scope = String(req.body?.scope || ""), stage = req.body?.stage ? String(req.body.stage) : null;
-    if (!ROUND_SCOPES[scope] || (stage && !ROUND_STAGES.includes(stage))) return res.status(400).json({ error: "Escopo inválido." });
+    const scope = String(req.body?.scope || ""), target = String(req.body?.target || "fila");
+    if (!ROUND_SCOPES[scope] || !ROUND_TARGETS[target]) return res.status(400).json({ error: "Escopo inválido." });
     try {
         assertMarketingDevelopment();
         const cfg = await sdrConfig();
         const rounds = await readCfg<Round[]>(SDR_KEYS.rounds, []);
         const gate = canRequestRound(rounds, cfg);
         if (gate.ok === false) return res.status(429).json({ error: gate.error });
-        const round: Round = { id: `r${Date.now()}`, at: new Date().toISOString(), by: who(req), scope, label: stage ? `Só a etapa ${stage}` : ROUND_SCOPES[scope], status: "pedido" };
+        const round: Round = { id: `r${Date.now()}`, at: new Date().toISOString(), by: who(req), scope, target, label: `${ROUND_SCOPES[scope]} · ${ROUND_TARGETS[target]}`, status: "pedido" };
         await writeCfg(SDR_KEYS.rounds, [...rounds, round].slice(-100));
         return res.status(202).json({ round });
     } catch { return res.status(503).json({ error: "Não foi possível pedir a rodada agora." }); }

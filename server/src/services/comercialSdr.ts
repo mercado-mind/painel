@@ -164,16 +164,20 @@ export function buildFila(leads: (Lead & { tags?: unknown })[], businesses: Busi
 
 export type SdrResult = "naoatendeu" | "atendeu" | "reuniao" | "perdido";
 export const RESULTS: SdrResult[] = ["naoatendeu", "atendeu", "reuniao", "perdido"];
-export const LOSS_REASONS = ["Sem caixa", "Fora do perfil", "Sumiu", "Decisor ausente", "Escolheu concorrente"];
+export const LIXO = "Lixo / não é lead";
+export const LOSS_REASONS = [LIXO, "Sem caixa", "Fora do perfil", "Sumiu", "Decisor ausente", "Escolheu concorrente"];
 export const ROUND_SCOPES: Record<string, string> = {
   geral: "Rodada completa", correcoes: "Só as correções do Henrique", cards: "Só cards (etapas e tags)", fila: "Só a fila do dia", metricas: "Só métricas e custos",
 };
-export const ROUND_STAGES = ["NOVO LEAD", "D1", "D2", "D3", "D5", "D7", "100k+"];
+/** Sobre quem a rodada age. Padrão: os leads da fila de hoje (misturam Grupo A, 100k+…). */
+export const ROUND_TARGETS: Record<string, string> = {
+  fila: "os leads da fila de hoje", esperando: "quem espera nosso retorno", "grupo-a": "todo o Grupo A", "100k": "todos os 100k+", "grupo-b": "todo o Grupo B", base: "toda a base aberta",
+};
 
 /** Dia de Brasília (AAAA-MM-DD) para separar os resultados por dia. */
 export const brDay = (now = Date.now()) => new Date(now - 3 * 3600_000).toISOString().slice(0, 10);
 
-export type Round = { id: string; at: string; by: string; scope: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro"; summary?: string };
+export type Round = { id: string; at: string; by: string; scope: string; target?: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro"; summary?: string };
 /** Regras do botão Atualizar: uma rodada por vez, intervalo mínimo de 10 min, limite diário da configuração. */
 export function canRequestRound(rounds: Round[], cfg: SdrConfig, now = Date.now()): { ok: true } | { ok: false; error: string } {
   const open = rounds.find((r) => (r.status === "pedido" || r.status === "andamento") && now - Date.parse(r.at) < 30 * 60_000);
@@ -238,7 +242,7 @@ export function sdrMetrics(
       { label: "Preencheu o quiz", count: cohort.length },
       { label: "Mensagem enviada", count: cohort.filter((x) => (outByLead.get(x.l.id) || []).some((t) => t >= x.l.created_at)).length },
       { label: "Respondeu", count: cohort.filter((x) => x.f.responded).length },
-      { label: "Ligação atendida", count: res.filter((r) => ["atendeu", "reuniao", "perdido"].includes(r.result)).length },
+      { label: "Ligação atendida", count: res.filter((r) => r.reason !== LIXO && ["atendeu", "reuniao", "perdido"].includes(r.result)).length },
       { label: "Reunião agendada", count: facts.filter((x) => inP(x.f.meetingAt)).length },
       { label: "Venda", count: facts.filter((x) => inP(x.f.wonAt)).length },
     ];
@@ -258,7 +262,8 @@ export function sdrMetrics(
   };
 
   // Conversas: estado de cada lead pela última mensagem; e mensagens por hora (lead × nós) nos últimos 7 dias.
-  const awaitingUs = facts.filter((x) => x.f.state === "aguardando_nos" && x.f.waitingSince)
+  const closedByHenrique = new Set(Object.values(results).flatMap((day) => Object.entries(day).filter(([, r]) => r.result === "perdido").map(([id]) => id)));
+  const awaitingUs = facts.filter((x) => x.f.state === "aguardando_nos" && x.f.waitingSince && !closedByHenrique.has(x.l.id) && !x.f.won)
     .map((x) => ({ leadId: x.l.id, name: x.l.name || "Sem nome", since: x.f.waitingSince as string }))
     .sort((a, b) => a.since.localeCompare(b.since));
   const byHour = Array.from({ length: 24 }, (_, h) => ({ hour: h, inbound: 0, outbound: 0 }));
@@ -270,11 +275,14 @@ export function sdrMetrics(
   };
 
   // Placar do dia e do mês.
-  const todayRes = Object.values(results[today] || {}), yRes = Object.values(results[yesterday] || {});
+  const isCall = (r: { reason: string | null }) => r.reason !== LIXO; // descartar como lixo não é ligação
+  const todayRes = Object.values(results[today] || {}).filter(isCall), yRes = Object.values(results[yesterday] || {}).filter(isCall);
   const count = (rs: { result: string }[], ...k: string[]) => rs.filter((r) => k.includes(r.result)).length;
   const monthStart = periodStart("mes", now);
-  const wonMonth = facts.filter((x) => x.f.wonAt && dayOf(x.f.wonAt) >= monthStart);
-  const meetingsMonth = facts.filter((x) => x.f.meetingAt && dayOf(x.f.meetingAt) >= monthStart).length;
+  // Só leads que ENTRARAM no mês contam para reunião, venda e custo (lead de mês anterior fica fora).
+  const cohortMonth = facts.filter((x) => dayOf(x.l.created_at) >= monthStart);
+  const wonMonth = cohortMonth.filter((x) => x.f.wonAt && dayOf(x.f.wonAt) >= monthStart);
+  const meetingsMonth = cohortMonth.filter((x) => x.f.meetingAt && dayOf(x.f.meetingAt) >= monthStart).length;
   const score = {
     calls: todayRes.length, answered: count(todayRes, "atendeu", "reuniao", "perdido"), meetings: count(todayRes, "reuniao"),
     yesterday: { calls: yRes.length, answered: count(yRes, "atendeu", "reuniao", "perdido"), meetings: count(yRes, "reuniao"), lost: count(yRes, "perdido") },
@@ -283,7 +291,7 @@ export function sdrMetrics(
 
   // Custos: só o gasto Meta do mês (fonte: painel de Marketing). Template e rotina ainda sem fonte → null.
   const costs = {
-    spendMonth, meetingsMonth, wonMonth: wonMonth.length,
+    spendMonth, leadsMonth: cohortMonth.length, meetingsMonth, wonMonth: wonMonth.length,
     perMeeting: spendMonth != null && meetingsMonth ? Math.round(spendMonth / meetingsMonth) : null,
     perSale: spendMonth != null && wonMonth.length ? Math.round(spendMonth / wonMonth.length) : null,
     templates: null as number | null, routines: null as number | null,

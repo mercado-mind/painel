@@ -116,3 +116,19 @@ test("sdr: grupo pela etiqueta da rotina e pelo Faturamento do formulário antes
   assert.equal(fat("Ainda não faturo"), "Grupo B");
   assert.equal(groupOf({ revenue: "Até 10k", tags: ["Grupo A"], commercial: [{ label: "Faturamento", value: "de_r$_100_mil_a_r$_300_mil" }] }), "100k+");
 });
+
+test("sdr: custo só com leads que entraram no mês; lixo sai da lista de retorno e não conta como ligação", async () => {
+  const { sdrMetrics, LIXO } = await import("../src/services/comercialSdr");
+  const leads = [lead("nov", "2026-11-02T12:00:00Z", "30–50k"), lead("out", "2026-10-20T12:00:00Z", "30–50k"), lead("lixo", "2026-11-03T12:00:00Z", "10–30k")];
+  const businesses = [biz("1", "nov", "Fechado", "2026-11-04T12:00:00Z", "Em contato", "won"), biz("2", "out", "Fechado", "2026-11-04T12:00:00Z", "Em contato", "won"), biz("3", "lixo", "D1", "2026-11-03T12:00:00Z")];
+  const messages = [{ lead_id: "lixo", created_at: "2026-11-03T12:05:00Z", inbound: false, auto_site: false }, { lead_id: "lixo", created_at: "2026-11-03T13:00:00Z", inbound: true, auto_site: false }];
+  const now = Date.parse("2026-11-05T18:00:00Z");
+  const sem = sdrMetrics(leads, businesses, [], messages, {}, DEFAULT_SDR_CONFIG, 900, now);
+  assert.equal(sem.costs.leadsMonth, 2);
+  assert.equal(sem.costs.wonMonth, 1); // a venda do lead de outubro fica fora
+  assert.equal(sem.costs.perSale, 900);
+  assert.deepEqual(sem.conversations.awaitingUs.map((x) => x.leadId), ["lixo"]);
+  const com = sdrMetrics(leads, businesses, [], messages, { "2026-11-05": { lixo: { result: "perdido", reason: LIXO, at: "2026-11-05T17:00:00Z" } } }, DEFAULT_SDR_CONFIG, 900, now);
+  assert.equal(com.conversations.awaitingUsTotal, 0);
+  assert.equal(com.score.calls, 0);
+});
