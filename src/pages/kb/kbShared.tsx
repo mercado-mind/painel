@@ -24,14 +24,10 @@ export const BRAND = {
 export const dateBr = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "—");
 export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("") || "MM";
 
+/** Logo oficial (Central › Marketing › Logo Mercado Mind), pintada na cor pedida (o PNG branco serve de máscara). */
 export function MindMark({ color = BRAND.royal, size = 28 }: { color?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true">
-      <path d="M18 32H8a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4h20a4 4 0 0 1 4 4v20a4 4 0 0 1-4 4h-6" stroke={color} strokeWidth="2.6" strokeLinecap="round" />
-      <path d="M18 10l8 8-8 8-8-8z" stroke={color} strokeWidth="2.4" strokeLinejoin="round" />
-      <circle cx="18" cy="10" r="3.2" fill={color} /><circle cx="10" cy="18" r="3.2" fill={color} /><circle cx="26" cy="18" r="3.2" fill={color} />
-    </svg>
-  );
+  const mask = "url(/kb/logo-mercado-mind.png) center / contain no-repeat";
+  return <span aria-hidden="true" className="inline-block shrink-0" style={{ width: size, height: size, backgroundColor: color, WebkitMask: mask, mask }} />;
 }
 
 /** Texto do passo: linhas, listas "1." e "-", citações ">" e **negrito**. Sem HTML: nada do texto vira código na página. */
