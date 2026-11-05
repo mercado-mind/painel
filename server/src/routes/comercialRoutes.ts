@@ -1,12 +1,12 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { requireSection } from "../middlewares/requireAdmin";
+import { isActiveAdmin, requireSection } from "../middlewares/requireAdmin";
 import { supabase } from "../config/supabase";
 import { parseMarketingPeriod, type Period } from "../services/marketingLeadsService";
 import { assertMarketingDevelopment } from "../services/marketingStore";
 import { internalPhoneKeys, lastComercialSync } from "../services/comercialSync";
 import { getComercialSyncQueue } from "../queues/comercialQueue";
-import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_STAGES, SDR_KEYS, brDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
+import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_STAGES, SDR_KEYS, ADMIN_ONLY_KEYS, brDay, pruneByAt, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin, somente leitura do CRM). */
@@ -154,7 +154,8 @@ async function writeCfg(key: string, value: unknown) {
     const { error } = await supabase.from("crm_config").upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: "key" });
     if (error) throw error;
 }
-const who = (req: any) => String(req.user?.user_metadata?.full_name || req.user?.email || "Painel").slice(0, 60);
+/** Autor vindo do token (id e e-mail), nunca do user_metadata, que o próprio usuário pode editar (R2). */
+const who = (req: any) => String(req.user?.email || req.user?.id || "Painel").slice(0, 80);
 const sdrConfig = async () => cleanSdrConfig(await readCfg<Partial<SdrConfig>>(SDR_KEYS.config, {}), DEFAULT_SDR_CONFIG);
 
 router.get("/sdr", async (_req, res) => {
@@ -167,8 +168,10 @@ router.get("/sdr", async (_req, res) => {
         ]);
         const fila = buildFila(d.leads as any, d.businesses as any, d.events as any, cfg).map((f) => ({ ...f, url: leadUrl(f.leadId) }));
         const today = brDay();
+        const inFila = new Set(fila.map((f) => f.leadId));
         return res.json({
-            config: cfg, history: history.slice(0, 50), fila, corrections, results: results[today] || {}, toggles,
+            config: cfg, history: history.slice(0, 50), fila, corrections: Object.fromEntries(Object.entries(corrections).filter(([id]) => inFila.has(id))),
+            results: results[today] || {}, toggles, isAdmin: isActiveAdmin((_req as any).user),
             rounds: rounds.filter((r) => brDay(Date.parse(r.at)) === today), ...(await meta()),
         });
     } catch { return res.status(503).json({ error: "Não foi possível ler a Operação SDR agora." }); }
@@ -177,7 +180,9 @@ router.put("/sdr/config", async (req, res) => {
     try {
         assertMarketingDevelopment();
         const before = await sdrConfig();
-        const after = cleanSdrConfig(req.body || {}, before);
+        const body = { ...(req.body || {}) };
+        if (!isActiveAdmin((req as any).user)) for (const k of ADMIN_ONLY_KEYS) delete body[k]; // quem aprova: só admin muda (R3)
+        const after = cleanSdrConfig(body, before);
         const changes = diffSdrConfig(before, after);
         if (!changes.length) return res.json({ config: before, changes });
         await writeCfg(SDR_KEYS.config, after);
@@ -188,15 +193,21 @@ router.put("/sdr/config", async (req, res) => {
     } catch { return res.status(503).json({ error: "Não foi possível salvar as configurações." }); }
 });
 const LEAD_ID = /^[\w-]{6,64}$/;
+async function leadExists(id: string) {
+    const { data, error } = await supabase.from("crm_leads").select("id").eq("id", id).maybeSingle();
+    if (error) throw error;
+    return !!data;
+}
 router.post("/sdr/correcao", async (req, res) => {
     const leadId = String(req.body?.leadId || ""), text = String(req.body?.text || "").trim();
     if (!LEAD_ID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
     if (!text || text.length > 1000) return res.status(400).json({ error: "Escreva a correção (até 1.000 caracteres)." });
     try {
         assertMarketingDevelopment();
+        if (!(await leadExists(leadId))) return res.status(404).json({ error: "Lead não encontrado no painel." });
         const all = await readCfg<Record<string, any>>(SDR_KEYS.corrections, {});
         all[leadId] = { text, at: new Date().toISOString(), by: who(req), status: "fila" };
-        await writeCfg(SDR_KEYS.corrections, all);
+        await writeCfg(SDR_KEYS.corrections, pruneByAt(all, 500));
         return res.json({ correction: all[leadId] });
     } catch { return res.status(503).json({ error: "Não foi possível salvar a correção." }); }
 });
@@ -206,6 +217,7 @@ router.post("/sdr/resultado", async (req, res) => {
     if (result === "perdido" && (!reason || !LOSS_REASONS.includes(reason))) return res.status(400).json({ error: "Escolha o motivo da perda." });
     try {
         assertMarketingDevelopment();
+        if (!(await leadExists(leadId))) return res.status(404).json({ error: "Lead não encontrado no painel." });
         const all = await readCfg<Record<string, Record<string, any>>>(SDR_KEYS.results, {});
         const today = brDay();
         const day = { ...(all[today] || {}), [leadId]: { result, reason, at: new Date().toISOString(), by: who(req) } };
@@ -234,10 +246,13 @@ router.put("/sdr/toggle", async (req, res) => {
     const group = String(req.body?.group || ""), id = String(req.body?.id || ""), value = req.body?.value;
     const okValue = group === "propostas" ? ["aprovada", "recusada"].includes(value) : typeof value === "boolean";
     if (!TOGGLE_GROUPS.includes(group) || !/^[\w.-]{1,60}$/.test(id) || !okValue) return res.status(400).json({ error: "Alteração inválida." });
+    if (group === "propostas" && !isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só quem aprova pode decidir as propostas." }); // R3
     try {
         assertMarketingDevelopment();
         const all = await readCfg<Record<string, Record<string, any>>>(SDR_KEYS.toggles, {});
-        all[group] = { ...(all[group] || {}), [id]: value };
+        const groupMap = { ...(all[group] || {}), [id]: value };
+        if (Object.keys(groupMap).length > 200) return res.status(400).json({ error: "Limite de itens atingido." }); // R4
+        all[group] = groupMap;
         await writeCfg(SDR_KEYS.toggles, all);
         return res.json({ toggles: all });
     } catch { return res.status(503).json({ error: "Não foi possível salvar a alteração." }); }
