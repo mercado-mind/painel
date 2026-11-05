@@ -208,3 +208,16 @@ test("sdr: lista do dia fica fixada pela rodada e só muda de tamanho na próxim
   assert.equal(ontem.fixedAt, null); // lista de outro dia não vale
   assert.equal(ontem.items.length, 2);
 });
+
+test("sdr: status do lead vem do CRM (venda > perdido > reunião), em qualquer funil", async () => {
+  const { crmStatusByLead } = await import("../src/services/comercialSdr");
+  const m = crmStatusByLead([
+    biz("1", "katia", "Em contato", "2026-10-27T12:00:00Z", "Em contato"), biz("2", "katia", "Fechado", "2026-11-05T18:16:00Z", "Em contato", "won"),
+    biz("3", "r", "Reunião agendada", "2026-11-05T12:00:00Z", "Em contato"), biz("4", "p", "Perdido", "2026-11-05T12:00:00Z", "Em contato", "lost"),
+    biz("5", "nada", "D1", "2026-11-05T12:00:00Z"),
+  ]);
+  assert.equal(m.get("katia")?.status, "venda");
+  assert.equal(m.get("r")?.status, "reuniao");
+  assert.equal(m.get("p")?.status, "perdido");
+  assert.equal(m.has("nada"), false);
+});

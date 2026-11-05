@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
 type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, boolean> };
-type FilaItem = { leadId: string; businessId: string; name: string; revenue: string; group: string; ad: string | null; campaign: string | null; stage: string; fromStage: string | null; movedToday: boolean; createdAt: string; tags: string[]; reason: string; url: string };
+type FilaItem = { crm: { status: "venda" | "reuniao" | "perdido"; stage: string; at: string | null } | null; leadId: string; businessId: string; name: string; revenue: string; group: string; ad: string | null; campaign: string | null; stage: string; fromStage: string | null; movedToday: boolean; createdAt: string; tags: string[]; reason: string; url: string };
 type Usage = { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; usd: number };
 type Proposal = { cenario: string; etapa: string; tags: string[]; proxima_acao: string; proxima_data: string | null; lixo: boolean; confianca: string };
 type Round = { id: string; at: string; by: string; scope: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro" | "cancelada"; summary?: string; progress?: { step: string; pct: number; at: string }; pickedAt?: string; doneAt?: string; usage?: Usage; details?: { moves?: { leadId: string; name: string; from: string; to: string }[] } };
@@ -37,7 +37,7 @@ type SdrData = {
 const TABS: [string, string][] = [["fila", "Fila do dia"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["aprendizado", "Aprendizado semanal"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
 const ST: Record<string, [string, string]> = {
   aligar: ["A ligar", "bg-slate-100 text-slate-600 border border-slate-200"], naoatendeu: ["Não atendeu", "bg-amber-50 text-amber-800"],
-  atendeu: ["Atendeu", "bg-indigo-50 text-indigo-700"], reuniao: ["Reunião agendada", "bg-emerald-100 text-emerald-800"], perdido: ["Perdido", "bg-red-50 text-red-700"],
+  atendeu: ["Atendeu", "bg-indigo-50 text-indigo-700"], reuniao: ["Reunião agendada", "bg-emerald-100 text-emerald-800"], venda: ["Venda", "bg-emerald-600 text-white"], perdido: ["Perdido", "bg-red-50 text-red-700"],
 };
 const RST: Record<string, [string, string]> = { pedido: ["Na fila do servidor", "bg-slate-100 text-slate-600"], andamento: ["Em andamento", "bg-amber-50 text-amber-800"], pronta: ["Pronta", "bg-emerald-100 text-emerald-800"], erro: ["Deu erro", "bg-red-50 text-red-700"], cancelada: ["Cancelada", "border border-slate-200 bg-white text-slate-500"] };
 const SCOPES: [string, string, string][] = [
@@ -50,7 +50,7 @@ const SCOPES: [string, string, string][] = [
 const ROUND_TARGETS: [string, string][] = [["fila", "Os leads da fila de hoje"], ["esperando", "Quem espera nosso retorno"], ["grupo-a", "Todo o Grupo A"], ["100k", "Todos os 100k+"], ["grupo-b", "Todo o Grupo B"], ["base", "Toda a base aberta"]];
 const LOSS = ["Lixo / não é lead", "Sem caixa", "Fora do perfil", "Sumiu", "Decisor ausente", "Escolheu concorrente"];
 const FILTROS: [string, string][] = [["todos", "Todos"], ["aligar", "A ligar"], ["naoatendeu", "Sem resposta"], ["feitos", "Concluídos"], ["correcao", "Com correção"]];
-const DONE = ["reuniao", "perdido"];
+const DONE = ["reuniao", "perdido", "venda"];
 /** Toque da cadência de cada etapa (copy aprovada em 05/11, nota "Copy do 1º contato…"). */
 const TOQUE: Record<string, string> = {
   "NOVO LEAD": "1º contato · T1", D0: "1º contato · T1", D1: "D1 · tentei te ligar", D2: "D2 · vídeo do Kaue", D3: "D3 · case de cliente",
@@ -107,7 +107,7 @@ function Bars({ rows, color }: { rows: { label: string; count: number; note?: st
 const th = "whitespace-nowrap border-b border-slate-200 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-400";
 const td = "border-b border-slate-100 px-3 py-2.5 align-middle";
 
-type Row = { id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string; move?: { to: string; at: string } };
+type Row = { fromCrm: boolean; id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string; move?: { to: string; at: string } };
 
 /** Comercial › Operação SDR: a fila do dia do Henrique e o controle das automações, lado a lado com o Claude. Só dados reais. */
 export default function ComercialSdr() {
@@ -128,7 +128,8 @@ export default function ComercialSdr() {
     const cor = d!.corrections[f.leadId], res = d!.results[f.leadId];
     return {
       id: f.leadId, url: f.url, n: f.name, c: `Entrou ${ddmmhh(f.createdAt)}`, g: f.group, fat: f.revenue, ad: f.ad || f.campaign || "—",
-      de: f.movedToday ? f.fromStage || f.stage : f.stage, para: moves.get(f.leadId)?.to || f.stage, moved: f.movedToday, st: res?.result || "aligar", reason: res?.reason || null, tags: f.tags,
+      // Status: o CRM manda em venda, reunião e perdido; o clique do Henrique cobre o resto (não atendeu, atendeu).
+      fromCrm: !!f.crm, de: f.movedToday ? f.fromStage || f.stage : f.stage, para: f.crm?.stage || moves.get(f.leadId)?.to || f.stage, moved: f.movedToday || !!f.crm, st: f.crm?.status || res?.result || "aligar", reason: res?.reason || null, tags: f.tags,
       q: f.reason, cor: cor?.text || "", corSt: cor?.status || "", prop: cor?.proposal, corErr: cor?.error, move: moves.get(f.leadId),
     };
   });
@@ -256,7 +257,7 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
       <span className="col-span-2 col-start-2 flex items-center gap-1.5 text-xs font-bold md:col-span-1 md:col-start-auto">{r.de !== r.para ? <><span className="font-semibold text-slate-400">{r.de}</span>→ <span className={r.move ? "text-violet-700" : undefined}>{r.para}</span></> : r.para}</span>
       <span className="col-span-2 col-start-2 truncate text-xs text-slate-500 md:col-span-1 md:col-start-auto">{TOQUE[r.para] || TOQUE[r.de] || r.q}</span>
       <span className="hidden md:block">{r.g === "100k+" && <Pill className="mr-1 bg-blue-50 text-blue-800">100k+</Pill>}{r.move && <Pill className="mr-1 bg-violet-50 text-violet-700">Rodada propôs {r.move.to}</Pill>}{corPill(r)}</span>
-      <span className="col-start-3 row-start-1 justify-self-end md:col-start-auto md:row-start-auto"><Pill className={ST[r.st]?.[1]}>{ST[r.st]?.[0] || r.st}</Pill></span>
+      <span className="col-start-3 row-start-1 justify-self-end md:col-start-auto md:row-start-auto" title={r.fromCrm ? "Situação lida do CRM" : "Marcado pelo Henrique no painel"}><Pill className={ST[r.st]?.[1]}>{ST[r.st]?.[0] || r.st}{r.fromCrm && " · CRM"}</Pill></span>
     </button>
     {open && <div className="grid gap-4 px-4 pb-4 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:pl-14">
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">

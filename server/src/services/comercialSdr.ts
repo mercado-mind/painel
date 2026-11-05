@@ -355,3 +355,18 @@ export function filaForToday(snapshot: FilaSnapshot | null, leads: Lead[], busin
   const items = snapshot.items.map((it) => live.get(it.leadId) || { ...it, stage: lastBiz.get(it.leadId)?.stage_name || it.stage, movedToday: false, reason: it.reason });
   return { items, fixedAt: snapshot.at };
 }
+
+/** Situação do lead no CRM, olhando todos os negócios dele (qualquer funil): venda > perdido > reunião. */
+export function crmStatusByLead(businesses: Business[]): Map<string, { status: "venda" | "reuniao" | "perdido"; stage: string; at: string | null }> {
+  const MEETING = ["Reunião agendada", "Proposta enviada"];
+  const rank = { venda: 3, perdido: 2, reuniao: 1 } as const;
+  const out = new Map<string, { status: "venda" | "reuniao" | "perdido"; stage: string; at: string | null }>();
+  for (const b of businesses) {
+    if (!b.lead_id) continue;
+    const st = b.status === "won" ? "venda" : b.status === "lost" || b.stage_name === "Perdido" ? "perdido" : MEETING.includes(b.stage_name || "") ? "reuniao" : null;
+    if (!st) continue;
+    const cur = out.get(b.lead_id);
+    if (!cur || rank[st] > rank[cur.status]) out.set(b.lead_id, { status: st, stage: b.stage_name || "", at: b.last_moved_at });
+  }
+  return out;
+}
