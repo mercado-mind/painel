@@ -79,7 +79,9 @@ export function maskNote(note: string): string {
     .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[e-mail]")
     .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, "[cpf]")
     .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, "[cnpj]")
-    .replace(/(\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}\b/g, "[telefone]")
+    .replace(/(\+?\d{1,3}[\s.-]?)?\(?\d{2}\)?[\s.-]?9?[\s.-]?\d{4}[\s.-]?\d{4}\b/g, "[telefone]")
+    .replace(/\b\d{5}-?\d{3}\b/g, "[cep]")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "[chave]")
     .replace(/https?:\/\/\S+/g, "[link]");
 }
 

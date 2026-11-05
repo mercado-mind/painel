@@ -239,3 +239,16 @@ test("monitor SDR: atividades de hoje, estado da conversa e texto que a IA lê",
   assert.ok(txt.indexOf("Oi, aqui é o Henrique") < txt.indexOf("mentoria")); // conversa em ordem cronológica
   assert.ok(txt.includes("[áudio sem transcrição]"));
 });
+
+test("monitor SDR: nome do lead some do texto, telefone/CEP mascarados e trava de ambiente", async () => {
+  const { hideName, monitorEnabled } = await import("../src/services/sdrMonitor");
+  const { maskNote } = await import("../src/services/sdrRobot");
+  assert.equal(hideName("Fala Leonardo, tudo bem? Leonardo Vaz aqui", "Leonardo Vaz Calodino"), "Fala [nome], tudo bem? [nome] [nome] aqui");
+  const m = maskNote("meu zap 19 9 8765 4321, cep 13010-111");
+  assert.ok(!/8765|13010/.test(m), m);
+  const old = { url: process.env.SUPABASE_URL, flag: process.env.SDR_MONITOR_ENABLED };
+  process.env.SUPABASE_URL = "https://dhgvskszxuhtbjldbkel.supabase.co"; delete process.env.SDR_MONITOR_ENABLED;
+  assert.equal(monitorEnabled(), false); // produção começa desligada
+  process.env.SDR_MONITOR_ENABLED = "true"; assert.equal(monitorEnabled(), true);
+  process.env.SUPABASE_URL = old.url; if (old.flag === undefined) delete process.env.SDR_MONITOR_ENABLED; else process.env.SDR_MONITOR_ENABLED = old.flag;
+});

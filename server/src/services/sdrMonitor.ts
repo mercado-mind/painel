@@ -6,6 +6,7 @@
  * Só leitura no DataCrazy. Grava apenas em crm_config.
  */
 import { supabase } from "../config/supabase";
+import { DEVELOPMENT_SUPABASE_REF } from "../config/supabaseProject";
 import { dcGet, listOf } from "./comercialSync";
 import { loadComercialData, readCfg, sdrConfig, writeCfg } from "./comercialData";
 import { SDR_KEYS, brDay, buildFila, groupOf, itemsForLeads, type FilaSnapshot } from "./comercialSdr";
@@ -19,6 +20,23 @@ export type ContextEntry = {
 };
 
 const MAX_LEADS = 30;
+/** Teto diário de gasto da IA no monitor (US$). Ao passar, a visão para de ser gerada até o dia seguinte. */
+const DAILY_USD = () => Number(process.env.SDR_AI_DAILY_USD) > 0 ? Number(process.env.SDR_AI_DAILY_USD) : 2;
+/** Liga/desliga: no banco de desenvolvimento roda sempre; fora dele só com SDR_MONITOR_ENABLED=true (produção começa desligada). */
+export function monitorEnabled(): boolean {
+  if (process.env.SDR_MONITOR_ENABLED === "true") return true;
+  if (process.env.SDR_MONITOR_ENABLED === "false") return false;
+  try { return new URL(process.env.SUPABASE_URL || "").hostname === `${DEVELOPMENT_SUPABASE_REF}.supabase.co`; } catch { return false; }
+}
+/** Campos do formulário que podem ir para a IA (lista do que pode passar). */
+const FIELD_ALLOW = /faturamento|marketplace|modelo|s[oó]cio|objetivo|afiliad|campanha|an[uú]ncio|iniciar|possui empresa|delegar|contratou|investe|ads|publicidade|nicho|categoria/i;
+/** Troca o nome do lead por [nome] em qualquer texto (nome completo e cada parte com 3+ letras). */
+export function hideName(text: string, name: string | null | undefined): string {
+  const parts = String(name || "").split(/[\s|]+/).map((p) => p.trim()).filter((p) => p.length >= 3 && !/^(empres|loja|ltda|me)/i.test(p));
+  let out = text;
+  for (const p of parts.sort((a, b) => b.length - a.length)) out = out.replace(new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[nome]");
+  return out;
+}
 const MAX_MESSAGES = 40;
 
 /** 00h de hoje e de amanhã em Brasília, em ISO (UTC). */
@@ -41,7 +59,7 @@ export const isResponder = (t: string) => /^\s*responder\s*:/i.test(t);
 /** Texto que a IA lê: campos do formulário, notas do CRM e a conversa (o mais antigo primeiro). */
 export function leadDataText(lead: any, stage: string, notes: any[], messages: any[]): string {
   const fields = (Array.isArray(lead?.commercial) ? lead.commercial : [])
-    .filter((f: any) => f?.label && f?.value && !/telefone|whats|e-?mail|cpf|cnpj/i.test(String(f.label)))
+    .filter((f: any) => f?.label && f?.value && FIELD_ALLOW.test(String(f.label)))
     .map((f: any) => `- ${String(f.label).slice(0, 60)}: ${String(f.value).replace(/_/g, " ").slice(0, 120)}`).join("\n");
   const ns = notes.slice(0, 10).map((n: any) => `- [${String(n?.createdAt || "").slice(0, 10)}] ${String(n?.history || "").slice(0, 400)}`).join("\n");
   const msgs = [...messages].reverse().map((m: any) => {
@@ -50,7 +68,7 @@ export function leadDataText(lead: any, stage: string, notes: any[], messages: a
     const audio = (m?.attachments || []).some((a: any) => /audio/i.test(String(a?.type || a?.mimeType || ""))) ? " [áudio sem transcrição]" : "";
     return `[${when}] ${who}: ${String(m?.body || "").slice(0, 500)}${audio}`;
   }).join("\n");
-  return `Etapa atual: ${stage}\nGrupo: ${groupOf(lead)}\n\nFormulário:\n${fields || "- sem campos"}\n\nNotas do CRM:\n${ns || "- sem notas"}\n\nConversa no WhatsApp:\n${msgs || "- sem mensagens"}`;
+  return hideName(`Etapa atual: ${stage}\nGrupo: ${groupOf(lead)}\n\nFormulário:\n${fields || "- sem campos"}\n\nNotas do CRM:\n${ns || "- sem notas"}\n\nConversa no WhatsApp:\n${msgs || "- sem mensagens"}`, lead?.name);
 }
 
 /** Estado da conversa pelas mensagens mais recentes (a API devolve da mais nova para a mais antiga). */
@@ -67,6 +85,7 @@ export function conversationState(messages: any[]) {
 }
 
 export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; summary: string; usage: Usage }> {
+  if (!monitorEnabled()) return { ok: false, summary: "monitor desligado neste ambiente", usage: emptyUsage() };
   const key = process.env.DATACRAZY_API_KEY?.trim();
   if (!key) return { ok: false, summary: "DataCrazy sem chave no servidor", usage: emptyUsage() };
   const deadline = Date.now() + 8 * 60_000;
@@ -102,6 +121,8 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
   const byLead = new Map(d.leads.map((l: any) => [String(l.id), l]));
   const context = await readCfg<Record<string, ContextEntry>>(SDR_KEYS.context, {});
   const budget = cfg.tok * 1000;
+  const usageAll = await readCfg<{ days: Record<string, Usage> }>("sdr_usage", { days: {} } as any);
+  const spentToday = usageAll.days?.[day]?.usd || 0;
   let read = 0, updated = 0, failed = 0;
   for (const it of items.slice(0, MAX_LEADS)) {
     if (Date.now() > deadline) break;
@@ -113,7 +134,8 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
     const prev = context[it.leadId];
     const entry: ContextEntry = { ...(prev || {}), checkedAt: new Date().toISOString(), ...st, messages: messages.length };
     const stale = !prev?.ctx || prev.lastMessageId !== st.lastMessageId || !prev.ctxAt || Date.now() - Date.parse(prev.ctxAt) > 24 * 3600_000;
-    if (stale && hasApiKey() && usage.input + usage.output + usage.cacheWrite < budget) {
+    const coolingDown = !!prev?.ctxError && Date.now() - Date.parse(prev.checkedAt) < 3600_000; // falhou há menos de 1 h: não paga de novo
+    if (stale && !coolingDown && hasApiKey() && usage.input + usage.output + usage.cacheWrite < budget && spentToday + usage.usd < DAILY_USD()) {
       let notes: any[] = [];
       try { notes = listOf(await dcGet(`leads/${it.leadId}/notes`, {}, key, deadline)); } catch { /* sem notas */ }
       const r = await summarizeLead(leadDataText(byLead.get(it.leadId), it.stage, notes, messages));
