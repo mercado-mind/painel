@@ -6,7 +6,7 @@ import { indexByLead, leadFacts, median, type Business, type Lead, type Message,
 
 /** Consumo da API do Claude gravado pelo robô (lido pela API do painel, que não carrega o SDK). */
 export const SDR_USAGE_KEY = "sdr_usage";
-export const SDR_KEYS = { config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
+export const SDR_KEYS = { fila: "sdr_fila", config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
 
 export type SdrConfig = {
   fila: number; lig: number; reun: number; vendas: number; meta: number; super: number;
@@ -338,4 +338,20 @@ export function sdrMetrics(
   const losses = [...lossMap.entries()].map(([reason, n]) => ({ reason, n })).sort((a, b) => b.n - a.n);
 
   return { funnel, speed, conversations, score, costs, losses, salesOrigin, salesByKind };
+}
+
+/** Lista do dia fixada por uma rodada: guarda os itens na ordem em que foram escolhidos. */
+export type FilaSnapshot = { day: string; at: string; roundId: string; size: number; items: FilaItem[] };
+
+/**
+ * Fila mostrada na tela: se houver lista fixada hoje, ela manda (mesma ordem e tamanho até a próxima rodada),
+ * com etapa e "mudou hoje" atualizados do CRM. Sem lista fixada, a fila é calculada na hora.
+ */
+export function filaForToday(snapshot: FilaSnapshot | null, leads: Lead[], businesses: Business[], events: StageEvent[], cfg: SdrConfig, now = Date.now()): { items: FilaItem[]; fixedAt: string | null } {
+  if (!snapshot || snapshot.day !== brDay(now)) return { items: buildFila(leads, businesses, events, cfg, now), fixedAt: null };
+  const live = new Map(buildFila(leads, businesses, events, { ...cfg, fila: 10_000, grupos: { "Grupo A": true, "100k+": true, "Grupo B": true, "Sem dado": true } }, now).map((f) => [f.leadId, f]));
+  const lastBiz = new Map<string, Business>();
+  for (const b of businesses) if (b.lead_id && (!lastBiz.get(b.lead_id) || String(b.last_moved_at) > String(lastBiz.get(b.lead_id)!.last_moved_at))) lastBiz.set(b.lead_id, b);
+  const items = snapshot.items.map((it) => live.get(it.leadId) || { ...it, stage: lastBiz.get(it.leadId)?.stage_name || it.stage, movedToday: false, reason: it.reason });
+  return { items, fixedAt: snapshot.at };
 }

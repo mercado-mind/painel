@@ -27,7 +27,7 @@ type Metrics = {
   salesByKind: Record<"pago-mes" | "pago-anterior" | "organico", { n: number; value: number }>;
 };
 type SdrData = {
-  config: Config; history: { at: string; by: string; change: string }[]; fila: FilaItem[]; metrics: Metrics; flows: Flow[];
+  config: Config; history: { at: string; by: string; change: string }[]; fila: FilaItem[]; filaFixedAt: string | null; metrics: Metrics; flows: Flow[];
   corrections: Record<string, { text: string; at: string; by: string; status: string; proposal?: Proposal; error?: string }>;
   aiUsage: { months: Record<string, Usage>; days: Record<string, Usage>; aiReady?: boolean; checkedAt?: string };
   results: Record<string, { result: string; reason: string | null; at: string }>;
@@ -51,6 +51,11 @@ const ROUND_TARGETS: [string, string][] = [["fila", "Os leads da fila de hoje"],
 const LOSS = ["Lixo / não é lead", "Sem caixa", "Fora do perfil", "Sumiu", "Decisor ausente", "Escolheu concorrente"];
 const FILTROS: [string, string][] = [["todos", "Todos"], ["aligar", "A ligar"], ["naoatendeu", "Sem resposta"], ["feitos", "Concluídos"], ["correcao", "Com correção"]];
 const DONE = ["reuniao", "perdido"];
+/** Toque da cadência de cada etapa (copy aprovada em 05/11, nota "Copy do 1º contato…"). */
+const TOQUE: Record<string, string> = {
+  "NOVO LEAD": "1º contato · T1", D0: "1º contato · T1", D1: "D1 · tentei te ligar", D2: "D2 · vídeo do Kaue", D3: "D3 · case de cliente",
+  D4: "sem toque (só ligação)", D5: "D5 · aula da comunidade", D6: "sem toque (só ligação)", D7: "D7 · encerramento",
+};
 /** Templates enviados à Meta em 05/11 (nota "Copy do 1º contato…" no CÉREBRO). Status, envios e custo ainda não chegam ao painel. */
 const TEMPLATES: [string, string][] = [
   ["mm_contato_expediente_v1", "1º contato · expediente"], ["mm_contato_fora_expediente_v1", "1º contato · fora do horário"], ["mm_quiz_abandonado_v1", "Quiz abandonado"],
@@ -123,7 +128,7 @@ export default function ComercialSdr() {
     const cor = d!.corrections[f.leadId], res = d!.results[f.leadId];
     return {
       id: f.leadId, url: f.url, n: f.name, c: `Entrou ${ddmmhh(f.createdAt)}`, g: f.group, fat: f.revenue, ad: f.ad || f.campaign || "—",
-      de: f.fromStage || f.stage, para: f.stage, moved: f.movedToday, st: res?.result || "aligar", reason: res?.reason || null, tags: f.tags,
+      de: f.movedToday ? f.fromStage || f.stage : f.stage, para: moves.get(f.leadId)?.to || f.stage, moved: f.movedToday, st: res?.result || "aligar", reason: res?.reason || null, tags: f.tags,
       q: f.reason, cor: cor?.text || "", corSt: cor?.status || "", prop: cor?.proposal, corErr: cor?.error, move: moves.get(f.leadId),
     };
   });
@@ -223,7 +228,7 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
       </div>
     </Box>
 
-    <Box title={`Fila de hoje · ${rows.length} de até ${cfg.fila}`} sub="Funil Leads Tráfego (NOVO LEAD e D0–D7), na ordem das Configurações" right={<div className="flex flex-wrap gap-1.5">{FILTROS.map(([k, t]) => <Chip key={k} on={filtro === k} onClick={() => setFiltro(k)}>{t}</Chip>)}</div>}>
+    <Box title={`Os ${rows.length} de hoje`} sub={d.filaFixedAt ? `Lista fixada na rodada das ${hhmm(d.filaFixedAt)} · ${cfg.fila} leads nas Configurações (muda na próxima rodada)` : `Ainda sem rodada hoje: lista calculada agora · ${cfg.fila} leads nas Configurações`} right={<div className="flex flex-wrap gap-1.5">{FILTROS.map(([k, t]) => <Chip key={k} on={filtro === k} onClick={() => setFiltro(k)}>{t}</Chip>)}</div>}>
       {!rows.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead na fila agora. Entram aqui os negócios abertos do funil Leads Tráfego nos grupos ligados em Configurações.</p>
         : !visiveis.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead neste filtro.</p>
         : visiveis.map((r) => <LeadRow key={r.id} r={r} pos={rows.indexOf(r) + 1} open={aberto === r.id} toggle={() => setAberto(aberto === r.id ? null : r.id)} onResult={resultado} onCorrect={corrigir} />)}
@@ -248,23 +253,28 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
       className="grid w-full grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 md:grid-cols-[28px_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.8fr)_130px]">
       <span className="font-extrabold tabular-nums text-slate-400">{pos}</span>
       <span className="min-w-0"><b className={cn("block truncate text-sm", done && "text-slate-400 line-through")}>{r.n}</b><span className="block truncate text-xs text-slate-500">{r.c} · {r.fat}</span></span>
-      <span className="col-span-2 col-start-2 flex items-center gap-1.5 text-xs font-bold md:col-span-1 md:col-start-auto">{r.moved ? <><span className="font-semibold text-slate-400">{r.de}</span>→ {r.para}</> : r.para}</span>
-      <span className="col-span-2 col-start-2 truncate text-xs text-slate-500 md:col-span-1 md:col-start-auto">{r.q}</span>
+      <span className="col-span-2 col-start-2 flex items-center gap-1.5 text-xs font-bold md:col-span-1 md:col-start-auto">{r.de !== r.para ? <><span className="font-semibold text-slate-400">{r.de}</span>→ <span className={r.move ? "text-violet-700" : undefined}>{r.para}</span></> : r.para}</span>
+      <span className="col-span-2 col-start-2 truncate text-xs text-slate-500 md:col-span-1 md:col-start-auto">{TOQUE[r.para] || TOQUE[r.de] || r.q}</span>
       <span className="hidden md:block">{r.g === "100k+" && <Pill className="mr-1 bg-blue-50 text-blue-800">100k+</Pill>}{r.move && <Pill className="mr-1 bg-violet-50 text-violet-700">Rodada propôs {r.move.to}</Pill>}{corPill(r)}</span>
       <span className="col-start-3 row-start-1 justify-self-end md:col-start-auto md:row-start-auto"><Pill className={ST[r.st]?.[1]}>{ST[r.st]?.[0] || r.st}</Pill></span>
     </button>
     {open && <div className="grid gap-4 px-4 pb-4 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:pl-14">
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Situação no CRM</h4>
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">O que mudou hoje</h4>
         <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
-          <dt className="font-semibold text-slate-500">Etapa</dt><dd>{r.moved ? <><span className="text-slate-500 line-through">{r.de}</span> → <b>{r.para}</b> <span className="text-xs text-slate-500">(mudou hoje)</span></> : <span>{r.para} <span className="text-xs text-slate-500">(sem mudança hoje)</span></span>}</dd>
-          {r.move && <><dt className="font-semibold text-violet-700">Rodada {hhmm(r.move.at)}</dt><dd className="text-violet-700">propôs mover {r.para} → <b>{r.move.to}</b> pela cadência <span className="text-xs">(simulação: ainda não movido no CRM)</span></dd></>}
-          <dt className="font-semibold text-slate-500">Tags</dt><dd>{r.tags.length ? r.tags.join(" · ") : <span className="text-slate-500">nenhuma</span>}</dd>
+          <dt className="font-semibold text-slate-500">Etapa</dt><dd>{r.moved
+            ? <><span className="text-red-700 line-through">{r.de}</span> → <b>{r.move ? r.para : r.para}</b> <span className="text-xs text-slate-500">(movido no CRM hoje)</span></>
+            : r.move ? <><span className="text-red-700 line-through">{r.de}</span> → <b className="text-violet-700">{r.move.to}</b> <span className="text-xs text-violet-700">(proposto na rodada {hhmm(r.move.at)}, ainda não gravado)</span></>
+            : <span>{r.para} <span className="text-xs text-slate-500">(sem mudança hoje)</span></span>}</dd>
+          <dt className="font-semibold text-slate-500">Tags</dt><dd>{r.tags.map((t) => <span key={t} className="mr-1">{t}</span>)}{r.prop?.tags.map((t) => <span key={`p-${t}`} className="mr-1 font-bold text-emerald-700">+{t}</span>)}{!r.tags.length && !r.prop?.tags.length && <span className="text-slate-500">nenhuma</span>}</dd>
           <dt className="font-semibold text-slate-500">Prioridade</dt><dd>{r.q}</dd>
           <dt className="font-semibold text-slate-500">Origem</dt><dd>{r.ad} · {r.g}</dd>
+          <dt className="font-semibold text-slate-500">Toque da etapa</dt><dd>{TOQUE[r.para] || "—"}</dd>
           {r.reason && <><dt className="font-semibold text-slate-500">Motivo da perda</dt><dd>{r.reason}</dd></>}
         </dl>
-        <p className="text-xs text-slate-500">O cenário escrito pelas rotinas fica na nota do card no DataCrazy. O texto do Henrique nunca é sobrescrito.</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Cenário [AUTO]</p>
+        <div className="rounded-md border border-slate-200 border-l-[3px] border-l-blue-700 bg-white px-2.5 py-2 text-[13px]">{r.prop?.cenario || <span className="text-slate-500">Sem cenário novo hoje. Escreva uma correção ao lado e a IA monta o cenário na próxima rodada.</span>}</div>
+        <p className="text-xs text-slate-500">O texto do Henrique no card nunca é sobrescrito.</p>
         <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-blue-700">Abrir no DataCrazy <ExternalLink className="h-3 w-3" /></a>
       </div>
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -597,7 +607,7 @@ function RodadasTab({ rounds }: { rounds: Round[] }) {
 
 /* ---------- Configurações ---------- */
 const FIELDS: { card: string; items: [string, string, "number" | "text" | "select", string[]?][] }[] = [
-  { card: "Metas", items: [["fila", "Leads na fila do dia", "number"], ["lig", "Ligações por dia", "number"], ["reun", "Reuniões por dia", "number"], ["vendas", "Vendas no mês", "number"], ["meta", "Meta do mês (R$)", "number"], ["super", "Super meta (R$)", "number"]] },
+  { card: "Metas", items: [["fila", "Leads na fila do dia (vale na próxima rodada)", "number"], ["lig", "Ligações por dia", "number"], ["reun", "Reuniões por dia", "number"], ["vendas", "Vendas no mês", "number"], ["meta", "Meta do mês (R$)", "number"], ["super", "Super meta (R$)", "number"]] },
   { card: "Horários", items: [["ini", "Expediente do Henrique começa", "text"], ["agora", 'Botão "Pode ser agora" a partir de', "text"], ["fim", "Expediente termina", "text"], ["dias", "Dias de trabalho", "select", ["Segunda a sexta", "Segunda a sábado"]], ["aula", "Aula da comunidade (toque D5)", "text"], ["rot", "Rodadas automáticas", "text"]] },
   { card: "Tempos e alertas", items: [["speed", "Meta de 1º contato (min)", "number"], ["alerta", "Avisar o Kaue se lead novo ficar sem ligação (min)", "number"], ["avisos", "Avisos antes da ligação (min)", "text"], ["parado", "Lead parado na etapa (dias)", "number"], ["cad", "Dias da cadência", "text"], ["sumiu", "Sai da lista após o último toque (dias)", "number"]] },
   { card: "Custos e limites", items: [["teto", "Teto de gasto com templates (R$/mês)", "number"], ["tetoal", "Alertar quando passar de (%)", "number"], ["tok", "Limite de tokens por rodada (mil)", "number"], ["manual", "Rodadas manuais por dia", "number"]] },

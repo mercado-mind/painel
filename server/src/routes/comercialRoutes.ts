@@ -7,7 +7,7 @@ import { assertMarketingDevelopment } from "../services/marketingStore";
 import { lastComercialSync } from "../services/comercialSync";
 import { loadComercialData as loadAll, readAll, readCfg, sdrConfig, writeCfg } from "../services/comercialData";
 import { getComercialSyncQueue, getSdrRoundQueue } from "../queues/comercialQueue";
-import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
+import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin, somente leitura do CRM). */
@@ -135,14 +135,16 @@ router.get("/sdr", async (req, res) => {
         // Nome da campanha e do anúncio quando o CRM guardou só o ID da Meta.
         const entities = await readAll("marketing_meta_entities", "id, name").catch(() => [] as any[]);
         const metaNames = Object.fromEntries(entities.map((e: any) => [String(e.id), String(e.name)]));
-        const fila = buildFila(d.leads as any, d.businesses as any, d.events as any, cfg).map((f) => ({ ...f, url: leadUrl(f.leadId) }));
+        const snap = await readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null);
+        const filaToday = filaForToday(snap, d.leads as any, d.businesses as any, d.events as any, cfg);
+        const fila = filaToday.items.map((f) => ({ ...f, url: leadUrl(f.leadId) }));
         const spendMonth = spendRows ? Math.round(spendRows.reduce((s: number, r: any) => s + Number(r.spend || 0), 0) * 100) / 100 : null;
         const metrics = sdrMetrics(d.leads as any, d.businesses as any, d.events as any, d.messages as any, results, cfg, spendMonth, Date.now(), metaNames);
         const today = brDay();
         metrics.conversations.awaitingUs = metrics.conversations.awaitingUs.map((a) => ({ ...a, url: leadUrl(a.leadId) }));
         const inFila = new Set([...fila.map((f) => f.leadId), ...metrics.conversations.awaitingUs.map((a) => a.leadId)]);
         return res.json({
-            config: cfg, history: history.slice(0, 50), fila, metrics, flows,
+            config: cfg, history: history.slice(0, 50), fila, filaFixedAt: filaToday.fixedAt, metrics, flows,
             aiUsage: await readCfg<any>(SDR_USAGE_KEY, { months: {}, days: {} }),
             corrections: Object.fromEntries(Object.entries(corrections).filter(([id]) => inFila.has(id))),
             results: results[today] || {}, isAdmin: isActiveAdmin((req as any).user),

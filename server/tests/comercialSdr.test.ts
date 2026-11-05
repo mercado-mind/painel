@@ -191,3 +191,20 @@ test("robô SDR: nota mascarada antes de ir para a API e campos de custo só par
   assert.ok(!/99876|joao@|123\.456|evil\.com/.test(m), m);
   assert.ok(["tok", "manual", "teto"].every((k) => ADMIN_ONLY_KEYS.includes(k)));
 });
+
+test("sdr: lista do dia fica fixada pela rodada e só muda de tamanho na próxima", async () => {
+  const { filaForToday } = await import("../src/services/comercialSdr");
+  const NOW2 = Date.parse("2026-11-05T17:00:00Z");
+  const leads = [lead("a", "2026-11-01T12:00:00Z", "30–50k"), lead("b", "2026-11-02T12:00:00Z", "30–50k"), lead("c", "2026-11-03T12:00:00Z", "30–50k")];
+  const businesses = [biz("1", "a", "D1", "2026-11-03T12:00:00Z"), biz("2", "b", "D1", "2026-11-03T12:00:00Z"), biz("3", "c", "Reunião agendada", "2026-11-05T15:00:00Z", "Em contato")];
+  const item = (id: string) => ({ leadId: id, businessId: id, name: id, revenue: "x", group: "Grupo A", ad: null, campaign: null, stage: "D1", fromStage: null, movedToday: false, createdAt: "2026-11-01T12:00:00Z", lastMovedAt: null, tags: [], reason: "Cadência D1 a D7, do mais antigo" });
+  const snap = { day: "2026-11-05", at: "2026-11-05T10:36:00Z", roundId: "r1", size: 2, items: [item("c"), item("a")] };
+  const cfg = cleanSdrConfig({ fila: 5 });
+  const r = filaForToday(snap, leads, businesses, [], cfg, NOW2);
+  assert.deepEqual(r.items.map((x) => x.leadId), ["c", "a"]); // mantém a lista e a ordem fixadas, mesmo com fila 5 nas Configurações
+  assert.equal(r.items[0].stage, "Reunião agendada"); // lead que saiu do funil continua na lista com a etapa atual
+  assert.equal(r.fixedAt, "2026-11-05T10:36:00Z");
+  const ontem = filaForToday({ ...snap, day: "2026-11-04" }, leads, businesses, [], cfg, NOW2);
+  assert.equal(ontem.fixedAt, null); // lista de outro dia não vale
+  assert.equal(ontem.items.length, 2);
+});
