@@ -71,6 +71,15 @@ type RobotAccountContext = {
     userRole: any;
 };
 
+/**
+ * Anúncio que não existe mais (400/404) vira "sem dado"; qualquer outro erro (limite do ML, 429, 5xx) sobe,
+ * para o check inteiro ser refeito mais tarde em vez de pular aquele anúncio em silêncio.
+ */
+const onlyMissing = (err: any) => {
+    if (err?.response?.status === 400 || err?.response?.status === 404) return null;
+    throw err;
+};
+
 export class MLRobotService {
     // Variáveis de qualidade que o usuário deseja monitorar
     private static readonly QUALITY_KEYS = [
@@ -309,7 +318,7 @@ export class MLRobotService {
                 const res = await Promise.all(chunk.map(itemId =>
                     MLApiClient.get(`https://api.mercadolibre.com/moderations/last_moderation/${itemId}-ITM`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
-                    }).then(r => ({ itemId, moderation: r.data })).catch(() => null)
+                    }).then(r => ({ itemId, moderation: r.data })).catch(onlyMissing)
                 ));
                 stats.push(...res.filter(r => r !== null));
                 await new Promise(r => setTimeout(r, 200));
@@ -331,7 +340,7 @@ export class MLRobotService {
                 const res = await Promise.all(chunk.map(itemId =>
                     MLApiClient.get(`https://api.mercadolibre.com/items/${itemId}/price_to_win?version=v2`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
-                    }).then(r => ({ itemId, data: r.data })).catch(() => null)
+                    }).then(r => ({ itemId, data: r.data })).catch(onlyMissing)
                 ));
                 stats.push(...res.filter(r => r !== null));
                 await new Promise(r => setTimeout(r, 200));
@@ -510,7 +519,7 @@ export class MLRobotService {
                     const priceResponse = await MLApiClient.get(`https://api.mercadolibre.com/items/${p.item_id}/prices`, { headers: { Authorization: `Bearer ${accessToken}` } });
                     const prices = priceResponse.data?.prices?.map((pr: any) => pr.amount)?.filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
                     return { itemId: p.item_id, dbPrice: p.final_price, mlPrice: prices.length > 0 ? Math.min(...prices) : null };
-                } catch { return null; }
+                } catch (err: any) { return onlyMissing(err); }
             }));
             mlPrices.forEach((res) => { if (res && res.mlPrice !== null && Math.abs(res.mlPrice - res.dbPrice) > diffAbove) divergences.push(res); });
             await new Promise(r => setTimeout(r, 300));
@@ -800,7 +809,7 @@ export class MLRobotService {
                 const res = await Promise.all(chunk.map(itemId =>
                     MLApiClient.get(`https://api.mercadolibre.com/moderations/last_moderation/${itemId}-ITM`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
-                    }).then(r => ({ itemId, moderation: r.data })).catch(() => null)
+                    }).then(r => ({ itemId, moderation: r.data })).catch(onlyMissing)
                 ));
                 stats.push(...res.filter(r => r !== null));
                 await new Promise(r => setTimeout(r, 200));
@@ -820,7 +829,7 @@ export class MLRobotService {
                 const res = await Promise.all(chunk.map(itemId =>
                     MLApiClient.get(`https://api.mercadolibre.com/items/${itemId}/price_to_win?version=v2`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
-                    }).then(r => ({ itemId, data: r.data })).catch(() => null)
+                    }).then(r => ({ itemId, data: r.data })).catch(onlyMissing)
                 ));
                 stats.push(...res.filter(r => r !== null));
                 await new Promise(r => setTimeout(r, 200));
