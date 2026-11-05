@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_SDR_CONFIG, buildFila, groupOf, pruneByAt, canRequestRound, cleanSdrConfig, diffSdrConfig, leadGroup, type Round } from "../src/services/comercialSdr";
+import { DEFAULT_SDR_CONFIG, buildFila, groupOf, isAbandoned, isPaidLead, pruneByAt, canRequestRound, cleanSdrConfig, diffSdrConfig, leadGroup, type Round } from "../src/services/comercialSdr";
 import type { Business, Lead, StageEvent } from "../src/services/comercialMetrics";
 
 const NOW = Date.parse("2026-11-05T17:00:00Z"); // 14h de Brasília
@@ -139,4 +139,26 @@ test("sdr: custo só com leads que entraram no mês; lixo sai da lista de retorn
   const com = sdrMetrics(leads, businesses, [], messages, { "2026-11-05": { lixo: { result: "perdido", reason: LIXO, at: "2026-11-05T17:00:00Z" } } }, DEFAULT_SDR_CONFIG, 900, now);
   assert.equal(com.conversations.awaitingUsTotal, 0);
   assert.equal(com.score.calls, 0);
+});
+
+test("sdr: quiz não concluído fica fora; custos do tráfego do mês com taxas e fechados de outros meses à parte", async () => {
+  const { sdrMetrics } = await import("../src/services/comercialSdr");
+  assert.equal(isAbandoned({ tags: ["Lead Site", "Quiz não concluído"] }), true);
+  assert.equal(isAbandoned({ tags: ["Grupo A"] }), false);
+  assert.equal(isPaidLead({ campaign: null, ad: null, tags: ["Leads Via Tráfego"] }), true);
+  assert.equal(isPaidLead({ campaign: null, ad: null, tags: ["Mensagem Comunidade"] }), false);
+  const L = (id: string, created: string, campaign: string | null) => ({ id, name: id, created_at: created, campaign, ad: null, revenue: null });
+  const leads = [L("p1", "2026-11-02T12:00:00Z", "C"), L("p2", "2026-11-03T12:00:00Z", "C"), L("p3", "2026-11-03T12:00:00Z", "C"), L("p4", "2026-11-04T12:00:00Z", "C"),
+    L("org", "2026-11-02T12:00:00Z", null), L("old", "2026-10-10T12:00:00Z", "C")];
+  const businesses = [biz("1", "p1", "Fechado", "2026-11-04T12:00:00Z", "Em contato", "won"), biz("2", "p2", "Reunião agendada", "2026-11-04T12:00:00Z", "Em contato"),
+    biz("3", "org", "Fechado", "2026-11-04T12:00:00Z", "Em contato", "won"), biz("4", "old", "Fechado", "2026-11-04T12:00:00Z", "Em contato", "won")];
+  const m = sdrMetrics(leads, businesses, [], [], {}, DEFAULT_SDR_CONFIG, 400, Date.parse("2026-11-05T18:00:00Z"));
+  assert.equal(m.costs.leadsMonth, 4); // só tráfego do mês (sem o orgânico e sem o de outubro)
+  assert.equal(m.costs.meetingsMonth, 2);
+  assert.equal(m.costs.wonMonth, 1);
+  assert.equal(m.costs.leadToMeeting, 50);
+  assert.equal(m.costs.meetingToSale, 50);
+  assert.equal(m.costs.perLead, 100);
+  assert.equal(m.costs.olderWon, 1);
+  assert.equal(m.score.wonMonth, 3); // todas as vendas do mês
 });

@@ -101,6 +101,11 @@ export function formRevenue(l: LeadExtra): string | null {
   const f = Array.isArray(l.commercial) ? (l.commercial as any[]).find((c) => /faturamento/i.test(String(c?.label || ""))) : null;
   return f?.value ? String(f.value) : null;
 }
+/** Quiz/formulário abandonado: não entra em nenhuma conta do Comercial (decisão do Kaue, 05/11). */
+export const isAbandoned = (l: LeadExtra) => tagNames(l).some((t) => /quiz n[aã]o conclu[ií]do|form(ul[aá]rio)? abandonado|quiz abandonado/i.test(t));
+/** Lead de tráfego pago: tem campanha ou anúncio da Meta, ou a etiqueta de tráfego. */
+export const isPaidLead = (l: LeadExtra & { campaign?: string | null; ad?: string | null }) => !!(l.campaign || l.ad) || tagNames(l).some((t) => /tr[aá]fego/i.test(t));
+
 /** "de_r$_10_mil_a_r$_30_mil" → "R$ 10 mil a R$ 30 mil". */
 export const prettyRevenue = (v: string) => v.replace(/_/g, " ").replace(/r\$/gi, "R$").replace(/^./, (c) => c.toUpperCase());
 /**
@@ -177,15 +182,20 @@ export const ROUND_TARGETS: Record<string, string> = {
 /** Dia de Brasília (AAAA-MM-DD) para separar os resultados por dia. */
 export const brDay = (now = Date.now()) => new Date(now - 3 * 3600_000).toISOString().slice(0, 10);
 
-export type Round = { id: string; at: string; by: string; scope: string; target?: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro"; summary?: string };
+export type Round = {
+  id: string; at: string; by: string; scope: string; target?: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro" | "cancelada"; summary?: string;
+  /** Preenchido por quem processa a rodada (robô no Mac): passo atual, % e quando pegou. */
+  progress?: { step: string; pct: number; at: string }; pickedAt?: string; doneAt?: string;
+};
 /** Regras do botão Atualizar: uma rodada por vez, intervalo mínimo de 10 min, limite diário da configuração. */
 export function canRequestRound(rounds: Round[], cfg: SdrConfig, now = Date.now()): { ok: true } | { ok: false; error: string } {
   const open = rounds.find((r) => (r.status === "pedido" || r.status === "andamento") && now - Date.parse(r.at) < 30 * 60_000);
   if (open) return { ok: false, error: "Já tem uma rodada em andamento." };
-  const last = rounds.at(-1);
+  const valid = rounds.filter((r) => r.status !== "cancelada"); // pedido cancelado não conta no intervalo nem no limite
+  const last = valid.at(-1);
   if (last && now - Date.parse(last.at) < 10 * 60_000) return { ok: false, error: "Espere 10 minutos entre uma rodada e outra." };
   const today = brDay(now);
-  const manualToday = rounds.filter((r) => r.by !== "Automática" && brDay(Date.parse(r.at)) === today).length;
+  const manualToday = valid.filter((r) => r.by !== "Automática" && brDay(Date.parse(r.at)) === today).length;
   if (manualToday >= cfg.manual) return { ok: false, error: "Limite de rodadas manuais de hoje atingido." };
   return { ok: true };
 }
@@ -288,7 +298,7 @@ export function sdrMetrics(
   const nameOf = (v: string | null | undefined) => (v ? metaNames[v] || v : null);
   const salesOrigin = allWonMonth.map((x) => {
     const l = x.l as Lead & LeadExtra & { source?: string | null };
-    const paid = !!(l.campaign || l.ad) || tagNames(l).some((t) => /tr[aá]fego/i.test(t));
+    const paid = isPaidLead(l);
     const leadThisMonth = dayOf(l.created_at) >= monthStart;
     return {
       leadId: l.id, name: l.name || "Sem nome", value: Number(x.f.wonValue || 0), wonAt: x.f.wonAt as string, leadAt: l.created_at,
@@ -305,11 +315,18 @@ export function sdrMetrics(
     wonMonth: allWonMonth.length, wonMonthValue: allWonMonth.reduce((s, x) => s + Number(x.f.wonValue || 0), 0), meetingsMonth,
   };
 
-  // Custos: só o gasto Meta do mês (fonte: painel de Marketing). Template e rotina ainda sem fonte → null.
+  // Custos: gasto Meta do mês sobre os leads de TRÁFEGO que entraram no mês (lead de outro mês fica fora; quiz abandonado já saiu antes).
+  const traffic = cohortMonth.filter((x) => isPaidLead(x.l as any));
+  const tMeetings = traffic.filter((x) => x.f.meetingAt && dayOf(x.f.meetingAt) >= monthStart).length;
+  const tWon = traffic.filter((x) => x.f.wonAt && dayOf(x.f.wonAt) >= monthStart);
+  const older = allWonMonth.filter((x) => dayOf(x.l.created_at) < monthStart);
   const costs = {
-    spendMonth, leadsMonth: cohortMonth.length, meetingsMonth, wonMonth: wonMonth.length,
-    perMeeting: spendMonth != null && meetingsMonth ? Math.round(spendMonth / meetingsMonth) : null,
-    perSale: spendMonth != null && wonMonth.length ? Math.round(spendMonth / wonMonth.length) : null,
+    spendMonth, leadsMonth: traffic.length, meetingsMonth: tMeetings, wonMonth: tWon.length, wonMonthValue: tWon.reduce((s, x) => s + Number(x.f.wonValue || 0), 0),
+    perLead: spendMonth != null && traffic.length ? Math.round((spendMonth / traffic.length) * 100) / 100 : null,
+    perMeeting: spendMonth != null && tMeetings ? Math.round(spendMonth / tMeetings) : null,
+    perSale: spendMonth != null && tWon.length ? Math.round(spendMonth / tWon.length) : null,
+    leadToMeeting: pctOf(tMeetings, traffic.length), meetingToSale: pctOf(tWon.length, tMeetings),
+    olderWon: older.length, olderWonValue: older.reduce((s, x) => s + Number(x.f.wonValue || 0), 0),
     templates: null as number | null, routines: null as number | null,
   };
 
