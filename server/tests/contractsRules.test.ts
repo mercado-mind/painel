@@ -234,3 +234,23 @@ test("pagamentos e custos como no financeiro antigo: previsto/pago/aberto, opera
     assert.equal(f.fixedCostActiveIn({ ...fc, status: "Inativo" }, "2026-07"), false);
     assert.equal(f.dueDateForMonth("2026-02", 31), "2026-02-28");
 });
+
+test("webhook do Asaas: excluída, restaurada e eventos que não são de cobrança", async () => {
+    const { asaasWebhookAction } = await import("../src/services/contractsRules");
+    assert.deepEqual(asaasWebhookAction({ event: "PAYMENT_DELETED", payment: { id: "pay_1" } }), { action: "save", deleted: true });
+    assert.deepEqual(asaasWebhookAction({ event: "PAYMENT_RESTORED", payment: { id: "pay_1", deleted: true } }), { action: "save", deleted: false });
+    assert.deepEqual(asaasWebhookAction({ event: "PAYMENT_RECEIVED", payment: { id: "pay_1" } }), { action: "save", deleted: false });
+    assert.equal(asaasWebhookAction({ event: "SUBSCRIPTION_CREATED", subscription: {} }).action, "ignore");
+    assert.equal(asaasWebhookAction({ event: "PAYMENT_UPDATED" }).action, "ignore");
+});
+
+test("sincronização: em aberto no painel e fora da listagem do Asaas = candidata a excluída", async () => {
+    const { missingFromAsaas } = await import("../src/services/contractsRules");
+    const local = [
+        { asaas_payment_id: "a", status: "pendente", due_date: "2026-11-10" },
+        { asaas_payment_id: "b", status: "vencido", due_date: "2026-10-20" },
+        { asaas_payment_id: "c", status: "recebido", due_date: "2026-11-10" },
+        { asaas_payment_id: "d", status: "pendente", due_date: "2025-01-01" },
+    ];
+    assert.deepEqual(missingFromAsaas(local, new Set(["a"]), { from: "2026-07-01", to: "2026-12-31" }).map((r) => r.asaas_payment_id), ["b"]);
+});

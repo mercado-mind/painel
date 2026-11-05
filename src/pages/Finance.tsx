@@ -18,7 +18,9 @@ import { CardsView } from "@/components/finance/CardsView";
 interface Overview {
   month: string;
   taxRate: number;
-  asaas: { configured: boolean; receipts: number; lastRun: { kind: string; started_at: string; finished_at: string | null; ok: boolean | null; rows_read: number; rows_written: number; error: string | null } | null };
+  asaas: { configured: boolean; receipts: number;
+    webhook?: { configured: boolean; lastEventAt: string | null };
+    lastRun: { kind: string; started_at: string; finished_at: string | null; ok: boolean | null; rows_read: number; rows_written: number; error: string | null } | null };
   kpis: {
     mrr: number; activeMensal: number; ticket: number; operationalCost: number; profit: number; margin: number | null;
     totalCost: number; variableCost: number; variableCategories: string[]; receivableThisMonth: number; overdue: number;
@@ -304,6 +306,11 @@ export default function Finance() {
                         ? `Última sincronização: ${dateTime(data.asaas.lastRun.finished_at || data.asaas.lastRun.started_at)} · ${data.asaas.lastRun.ok ? `${data.asaas.lastRun.rows_written} cobranças gravadas` : `erro: ${data.asaas.lastRun.error || "falhou"}`}`
                         : "Ainda não sincronizado."} · {data.asaas.receipts} cobranças no painel
                     </p>
+                    {data.asaas.webhook && (
+                      <p className="text-xs text-slate-500">
+                        Webhook: {!data.asaas.webhook.configured ? "falta o token neste ambiente" : data.asaas.webhook.lastEventAt ? `último aviso do Asaas ${dateTime(data.asaas.webhook.lastEventAt)}` : "configurado, nenhum aviso recebido ainda"}
+                      </p>
+                    )}
                   </div>
                   <Button type="button" variant="outline" onClick={sync} disabled={syncing || !data.asaas.configured}>{syncing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}Sincronizar Asaas</Button>
                 </CardContent>

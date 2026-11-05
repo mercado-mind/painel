@@ -285,6 +285,25 @@ export function receiptFromAsaas(payment: AsaasPayment, payerId: string | null) 
 }
 
 /**
+ * O que fazer com um evento do webhook do Asaas.
+ * PAYMENT_*: grava a cobrança; PAYMENT_DELETED (ou payment.deleted) marca como excluída; PAYMENT_RESTORED volta ao status real.
+ * Outros eventos (assinatura, transferência…): só registra.
+ */
+export function asaasWebhookAction(body: any): { action: "save"; deleted: boolean } | { action: "ignore"; reason: string } {
+    const event = String(body?.event || "");
+    if (!event.startsWith("PAYMENT_")) return { action: "ignore", reason: event ? `evento ${event} não é de cobrança` : "sem evento" };
+    if (!body?.payment?.id) return { action: "ignore", reason: "evento sem cobrança" };
+    if (event === "PAYMENT_RESTORED") return { action: "save", deleted: false };
+    return { action: "save", deleted: event === "PAYMENT_DELETED" || body.payment.deleted === true };
+}
+
+/** Cobranças em aberto no painel que não vieram na listagem do Asaas: candidatas a terem sido excluídas (a listagem não traz as excluídas). */
+export function missingFromAsaas(local: Array<{ asaas_payment_id: string | null; status: string; due_date: string | null }>, fetchedIds: Set<string>, range: { from: string; to: string }) {
+    return local.filter((r) => !!r.asaas_payment_id && (r.status === "pendente" || r.status === "vencido")
+        && !!r.due_date && r.due_date >= range.from && r.due_date <= range.to && !fetchedIds.has(String(r.asaas_payment_id)));
+}
+
+/**
  * Liga um recebimento ao contrato do pagador: o contrato ativo (ou o mais
  * recente) cujo período contém o vencimento. Pagador com várias lojas e
  * vencimento ambíguo → null (fica para conferência).
