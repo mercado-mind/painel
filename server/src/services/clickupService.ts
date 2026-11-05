@@ -52,6 +52,7 @@ export class ClickUpService {
                 const reset = Number(error.response?.headers?.["x-ratelimit-reset"]);
                 const untilReset = Number.isFinite(reset) && reset > 0 ? reset * 1000 - Date.now() + 500 : NaN;
                 const wait = Math.min(65_000, Math.max(delay, Number.isFinite(untilReset) ? untilReset : delay));
+                portaoClickup.pausar(Date.now() + wait); // todos os serviços esperam juntos
                 console.warn(`[ClickUpService] Rate limit hit (429). Retrying in ${wait}ms...`);
                 await new Promise(resolve => setTimeout(resolve, wait));
                 return this.requestWithRetry(fn, retries - 1, Math.min(delay * 2, 32_000));
