@@ -13,3 +13,8 @@ export async function registerComercialSchedule() {
     await getComercialSyncQueue().upsertJobScheduler(COMERCIAL_SYNC_SCHEDULER_ID, { pattern: "7 * * * *", tz: "America/Sao_Paulo" },
         { name: "comercial-sync", data: {}, opts: { attempts: 1, removeOnComplete: 50, removeOnFail: 50 } });
 }
+
+/** Rodadas da Operação SDR pedidas pelo botão Atualizar: o worker processa na hora (sem Mac). */
+export const SDR_ROUND_QUEUE = scopedQueueName("comercial-sdr-round-v1");
+let sdrQueue: Queue | null = null;
+export const getSdrRoundQueue = () => (sdrQueue ??= new Queue(SDR_ROUND_QUEUE, { connection: redisConnection }));

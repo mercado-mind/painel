@@ -4,8 +4,10 @@ import { isActiveAdmin, requireSection } from "../middlewares/requireAdmin";
 import { supabase } from "../config/supabase";
 import { parseMarketingPeriod, type Period } from "../services/marketingLeadsService";
 import { assertMarketingDevelopment } from "../services/marketingStore";
-import { internalPhoneKeys, lastComercialSync } from "../services/comercialSync";
-import { getComercialSyncQueue } from "../queues/comercialQueue";
+import { lastComercialSync } from "../services/comercialSync";
+import { loadComercialData as loadAll, readAll, readCfg, sdrConfig, writeCfg } from "../services/comercialData";
+import { getComercialSyncQueue, getSdrRoundQueue } from "../queues/comercialQueue";
+import { SDR_USAGE_KEY } from "../services/sdrRobot";
 import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, ADMIN_ONLY_KEYS, isAbandoned, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
@@ -21,38 +23,6 @@ const CAVEATS = [
     "Telefone cadastrado errado impede ligar a conversa ao lead.",
 ];
 
-async function readAll(table: string, columns: string, apply?: (q: any) => any) {
-    const rows: any[] = [];
-    for (let from = 0; ; from += 1000) {
-        let q = supabase.from(table).select(columns).range(from, from + 999);
-        if (apply) q = apply(q);
-        const { data, error } = await q;
-        if (error) throw error;
-        rows.push(...(data || []));
-        if (!data || data.length < 1000) break;
-    }
-    return rows;
-}
-const loadAll = async () => {
-    assertMarketingDevelopment();
-    const [leads, businesses, events, messages] = await Promise.all([
-        readAll("crm_leads", "id, name, created_at, campaign, ad, revenue, phone_key, tags, commercial, source"),
-        readAll("crm_businesses", "id, lead_id, lead_name, pipeline_name, stage_name, status, total, attendant_name, loss_reason, last_moved_at"),
-        readAll("crm_stage_events", "business_id, lead_id, from_stage, to_stage, to_status, observed_at"),
-        readAll("crm_messages", "lead_id, created_at, inbound, auto_site"),
-    ]);
-    // Só leads reais do CRM: tira conversas sem lead ligado (clientes, número errado) e números internos (Pedro, time).
-    const internal = await internalPhoneKeys();
-    // Quiz/formulário abandonado não entra em nenhuma conta do Comercial (decisão do Kaue, 05/11): estraga a métrica.
-    const realLeads = leads.filter((l: any) => (!l.phone_key || !internal.has(l.phone_key)) && !isAbandoned(l));
-    const ids = new Set(realLeads.map((l: any) => String(l.id)));
-    const abandoned = new Set(leads.filter((l: any) => isAbandoned(l)).map((l: any) => String(l.id)));
-    return {
-        leads: realLeads, businesses: businesses.filter((b: any) => !b.lead_id || !abandoned.has(String(b.lead_id))),
-        events: events.filter((e: any) => !e.lead_id || !abandoned.has(String(e.lead_id))),
-        messages: messages.filter((m: any) => m.lead_id && ids.has(String(m.lead_id))),
-    };
-};
 async function stallLimits(): Promise<Record<string, number>> {
     const { data } = await supabase.from("crm_config").select("value").eq("key", "stall_limits").maybeSingle();
     return { ...DEFAULT_STALL_LIMITS, ...(data?.value || {}) };
@@ -151,18 +121,7 @@ router.post("/refresh", async (_req, res) => {
 });
 
 /* ---------- Operação SDR (fila do Henrique e loop com o Claude). Grava só em crm_config; nada vai ao DataCrazy nem a lead. ---------- */
-async function readCfg<T>(key: string, fallback: T): Promise<T> {
-    const { data, error } = await supabase.from("crm_config").select("value").eq("key", key).maybeSingle();
-    if (error) throw error;
-    return (data?.value as T) ?? fallback;
-}
-async function writeCfg(key: string, value: unknown) {
-    const { error } = await supabase.from("crm_config").upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: "key" });
-    if (error) throw error;
-}
-/** Autor vindo do token (id e e-mail), nunca do user_metadata, que o próprio usuário pode editar (R2). */
 const who = (req: any) => String(req.user?.email || req.user?.id || "Painel").slice(0, 80);
-const sdrConfig = async () => cleanSdrConfig(await readCfg<Partial<SdrConfig>>(SDR_KEYS.config, {}), DEFAULT_SDR_CONFIG);
 
 router.get("/sdr", async (req, res) => {
     try {
@@ -185,6 +144,7 @@ router.get("/sdr", async (req, res) => {
         const inFila = new Set([...fila.map((f) => f.leadId), ...metrics.conversations.awaitingUs.map((a) => a.leadId)]);
         return res.json({
             config: cfg, history: history.slice(0, 50), fila, metrics, flows,
+            aiUsage: await readCfg<any>(SDR_USAGE_KEY, { months: {}, days: {} }),
             corrections: Object.fromEntries(Object.entries(corrections).filter(([id]) => inFila.has(id))),
             results: results[today] || {}, isAdmin: isActiveAdmin((req as any).user),
             rounds: rounds.filter((r) => brDay(Date.parse(r.at)) === today), ...(await meta()),
@@ -252,6 +212,9 @@ router.post("/sdr/rodada", async (req, res) => {
         if (gate.ok === false) return res.status(429).json({ error: gate.error });
         const round: Round = { id: `r${Date.now()}`, at: new Date().toISOString(), by: who(req), scope, target, label: `${ROUND_SCOPES[scope]} · ${ROUND_TARGETS[target]}`, status: "pedido" };
         await writeCfg(SDR_KEYS.rounds, [...rounds, round].slice(-100));
+        // Entrega ao worker na hora. Se a fila estiver fora do ar, o pedido fica salvo como "pedido".
+        await getSdrRoundQueue().add("sdr-round", { roundId: round.id }, { jobId: round.id, attempts: 1, removeOnComplete: 50, removeOnFail: 50 })
+            .catch((error: any) => console.error("[SDR] Não foi possível enfileirar a rodada:", error?.message));
         return res.status(202).json({ round });
     } catch { return res.status(503).json({ error: "Não foi possível pedir a rodada agora." }); }
 });
