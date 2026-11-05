@@ -182,7 +182,9 @@ export async function runSdrRound(roundId: string): Promise<void> {
     if (scope === "geral" || scope === "fila") {
       await step(roundId, "Montando a fila", 30);
       const fila = buildFila(d.leads as any, d.businesses as any, d.events as any, cfg);
-      parts.push(`fila com ${fila.length} leads`);
+      // A lista do dia fica fixada até a próxima rodada, com a quantidade das Configurações.
+      await writeCfg(SDR_KEYS.fila, { day: brDay(), at: new Date().toISOString(), roundId, size: cfg.fila, items: fila });
+      parts.push(`lista do dia fixada com ${fila.length} leads`);
     }
     if (scope === "geral" || scope === "cards") {
       await step(roundId, "Conferindo etapas pela cadência", 45);
