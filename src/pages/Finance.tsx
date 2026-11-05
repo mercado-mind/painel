@@ -18,7 +18,10 @@ import { CardsView } from "@/components/finance/CardsView";
 interface Overview {
   month: string;
   taxRate: number;
-  asaas: { configured: boolean; receipts: number; lastRun: { kind: string; started_at: string; finished_at: string | null; ok: boolean | null; rows_read: number; rows_written: number; error: string | null } | null };
+  asaas: { configured: boolean; receipts: number;
+    webhook?: { configured: boolean; lastEventAt: string | null };
+    deletedRecent?: Array<{ client: string | null; dueDate: string | null; amount: number; deletedAt: string }>;
+    lastRun: { kind: string; started_at: string; finished_at: string | null; ok: boolean | null; rows_read: number; rows_written: number; error: string | null } | null };
   kpis: {
     mrr: number; activeMensal: number; ticket: number; operationalCost: number; profit: number; margin: number | null;
     totalCost: number; variableCost: number; variableCategories: string[]; receivableThisMonth: number; overdue: number;
@@ -304,6 +307,11 @@ export default function Finance() {
                         ? `Última sincronização: ${dateTime(data.asaas.lastRun.finished_at || data.asaas.lastRun.started_at)} · ${data.asaas.lastRun.ok ? `${data.asaas.lastRun.rows_written} cobranças gravadas` : `erro: ${data.asaas.lastRun.error || "falhou"}`}`
                         : "Ainda não sincronizado."} · {data.asaas.receipts} cobranças no painel
                     </p>
+                    {data.asaas.webhook && (
+                      <p className="text-xs text-slate-500">
+                        Webhook: {!data.asaas.webhook.configured ? "falta o token neste ambiente" : data.asaas.webhook.lastEventAt ? `último aviso do Asaas ${dateTime(data.asaas.webhook.lastEventAt)}` : "configurado, nenhum aviso recebido ainda"}
+                      </p>
+                    )}
                   </div>
                   <Button type="button" variant="outline" onClick={sync} disabled={syncing || !data.asaas.configured}>{syncing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}Sincronizar Asaas</Button>
                 </CardContent>
@@ -339,6 +347,16 @@ export default function Finance() {
                   </CardContent>
                 </Card>
               </div>
+              <Card className="min-w-0 border-slate-200 shadow-sm">
+                <CardHeader><CardTitle className="flex items-center gap-1 text-base">Excluídas no Asaas · últimos 30 dias<HelpButton title="Excluídas no Asaas" help={HELP["fin.deleted"]} /></CardTitle></CardHeader>
+                <CardContent>
+                  {data.asaas.deletedRecent?.length ? (
+                    <ul className="divide-y divide-slate-100 text-sm">
+                      {data.asaas.deletedRecent.map((r, i) => <li key={i} className="flex flex-wrap justify-between gap-2 py-2"><span className="min-w-0 truncate">{r.client || "—"}</span><span className="whitespace-nowrap text-slate-600">venc. {date(r.dueDate)} · {brl(r.amount)} · excluída {dateTime(r.deletedAt)}</span></li>)}
+                    </ul>
+                  ) : <p className="text-sm text-slate-400">Nenhuma cobrança excluída nos últimos 30 dias.</p>}
+                </CardContent>
+              </Card>
             </div>
           )}
         </>
