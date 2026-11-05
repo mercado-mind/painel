@@ -12,7 +12,9 @@ import { cn } from "@/lib/utils";
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
 type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, boolean> };
 type FilaItem = { leadId: string; businessId: string; name: string; revenue: string; group: string; ad: string | null; campaign: string | null; stage: string; fromStage: string | null; movedToday: boolean; createdAt: string; tags: string[]; reason: string; url: string };
-type Round = { id: string; at: string; by: string; scope: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro" | "cancelada"; summary?: string; progress?: { step: string; pct: number; at: string }; pickedAt?: string; doneAt?: string };
+type Usage = { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; usd: number };
+type Proposal = { cenario: string; etapa: string; tags: string[]; proxima_acao: string; proxima_data: string | null; lixo: boolean; confianca: string };
+type Round = { id: string; at: string; by: string; scope: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro" | "cancelada"; summary?: string; progress?: { step: string; pct: number; at: string }; pickedAt?: string; doneAt?: string; usage?: Usage; details?: { moves?: { leadId: string; name: string; from: string; to: string }[] } };
 type Flow = { id: string; nome: string; gatilho: string; etapa: string; condicao: string; espera: number; mensagem: string; depois: string; status: string; at: string; by: string };
 type Metrics = {
   funnel: Record<"hoje" | "7d" | "mes", { label: string; count: number }[]>;
@@ -26,7 +28,8 @@ type Metrics = {
 };
 type SdrData = {
   config: Config; history: { at: string; by: string; change: string }[]; fila: FilaItem[]; metrics: Metrics; flows: Flow[];
-  corrections: Record<string, { text: string; at: string; by: string; status: string }>;
+  corrections: Record<string, { text: string; at: string; by: string; status: string; proposal?: Proposal; error?: string }>;
+  aiUsage: { months: Record<string, Usage>; days: Record<string, Usage>; aiReady?: boolean; checkedAt?: string };
   results: Record<string, { result: string; reason: string | null; at: string }>;
   rounds: Round[]; updatedAt?: string | null; isAdmin?: boolean;
 };
@@ -36,7 +39,7 @@ const ST: Record<string, [string, string]> = {
   aligar: ["A ligar", "bg-slate-100 text-slate-600 border border-slate-200"], naoatendeu: ["Não atendeu", "bg-amber-50 text-amber-800"],
   atendeu: ["Atendeu", "bg-indigo-50 text-indigo-700"], reuniao: ["Reunião agendada", "bg-emerald-100 text-emerald-800"], perdido: ["Perdido", "bg-red-50 text-red-700"],
 };
-const RST: Record<string, [string, string]> = { pedido: ["Aguardando o Mac", "bg-slate-100 text-slate-600"], andamento: ["Em andamento", "bg-amber-50 text-amber-800"], pronta: ["Pronta", "bg-emerald-100 text-emerald-800"], erro: ["Deu erro", "bg-red-50 text-red-700"], cancelada: ["Cancelada", "border border-slate-200 bg-white text-slate-500"] };
+const RST: Record<string, [string, string]> = { pedido: ["Na fila do servidor", "bg-slate-100 text-slate-600"], andamento: ["Em andamento", "bg-amber-50 text-amber-800"], pronta: ["Pronta", "bg-emerald-100 text-emerald-800"], erro: ["Deu erro", "bg-red-50 text-red-700"], cancelada: ["Cancelada", "border border-slate-200 bg-white text-slate-500"] };
 const SCOPES: [string, string, string][] = [
   ["geral", "Rodada completa", "Aplica correções do Henrique, atualiza cards, refaz a fila e as métricas"],
   ["correcoes", "Só as correções do Henrique", "Lê os campos livres e reescreve o cenário nos cards"],
@@ -54,6 +57,7 @@ const TEMPLATES: [string, string][] = [
   ["mm_contato_100k_v1", "1º contato · 100k+"], ["mm_cadencia_d1_v1", "D1 · tentei ligar"], ["mm_cadencia_d2_v1", "D2 · vídeo do Kaue"], ["mm_cadencia_d3_v1", "D3 · case de cliente"],
   ["mm_cadencia_d5_vespera_v1", "D5 · véspera da aula"], ["mm_cadencia_d5_dia_v1", "D5 · dia da aula"], ["mm_cadencia_d7_v1", "D7 · encerramento"],
 ];
+const usd = (n: number) => `US$ ${n.toLocaleString("pt-BR", { minimumFractionDigits: n < 1 ? 4 : 2, maximumFractionDigits: n < 1 ? 4 : 2 })}`;
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 const ddmmhh = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -98,7 +102,7 @@ function Bars({ rows, color }: { rows: { label: string; count: number; note?: st
 const th = "whitespace-nowrap border-b border-slate-200 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-400";
 const td = "border-b border-slate-100 px-3 py-2.5 align-middle";
 
-type Row = { id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string };
+type Row = { id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string };
 
 /** Comercial › Operação SDR: a fila do dia do Henrique e o controle das automações, lado a lado com o Claude. Só dados reais. */
 export default function ComercialSdr() {
@@ -116,7 +120,7 @@ export default function ComercialSdr() {
     return {
       id: f.leadId, url: f.url, n: f.name, c: `Entrou ${ddmmhh(f.createdAt)}`, g: f.group, fat: f.revenue, ad: f.ad || f.campaign || "—",
       de: f.fromStage || f.stage, para: f.stage, moved: f.movedToday, st: res?.result || "aligar", reason: res?.reason || null, tags: f.tags,
-      q: f.reason, cor: cor?.text || "", corSt: cor?.status || "",
+      q: f.reason, cor: cor?.text || "", corSt: cor?.status || "", prop: cor?.proposal, corErr: cor?.error,
     };
   }), [d]);
 
@@ -225,6 +229,7 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
 function corPill(r: Row) {
   if (r.corSt === "aplicada") return <Pill className="bg-emerald-100 text-emerald-800">Correção aplicada</Pill>;
   if (r.corSt === "fila") return <Pill className="bg-blue-50 text-blue-700">Correção na fila</Pill>;
+  if (r.corSt === "simulada") return <Pill className="bg-violet-50 text-violet-700">Proposta da IA pronta</Pill>;
   return null;
 }
 function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: number; open: boolean; toggle: () => void; onResult: (r: Row, st: string, reason?: string) => void; onCorrect: (r: Row, t: string, agora: boolean) => void }) {
@@ -272,8 +277,24 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
           <Button size="sm" variant="outline" className="h-8" onClick={() => onCorrect(r, text, true)}>Aplicar agora</Button>
           {corPill(r)}
         </div>
+        {r.corErr && <p className="text-xs text-red-700">{r.corErr}</p>}
+        {r.prop && <PropostaBox p={r.prop} />}
       </div>
     </div>}
+  </div>;
+}
+
+/** Proposta que a IA montou a partir da correção (modo simulação: ainda não gravada no DataCrazy). */
+function PropostaBox({ p }: { p: Proposal }) {
+  return <div className="rounded-md border border-violet-200 bg-violet-50/60 p-2.5 text-[13px]">
+    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-violet-700">Proposta da IA · simulação, nada gravado no CRM</p>
+    <p>{p.cenario}</p>
+    <dl className="mt-1.5 grid grid-cols-[90px_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs">
+      <dt className="text-slate-500">Etapa</dt><dd>{p.etapa === "manter" ? "manter como está" : p.etapa}{p.lixo && " · é lixo"}</dd>
+      {p.tags.length > 0 && <><dt className="text-slate-500">Tags</dt><dd>{p.tags.join(" · ")}</dd></>}
+      {p.proxima_acao && <><dt className="text-slate-500">Próxima ação</dt><dd>{p.proxima_acao}{p.proxima_data && ` · ${p.proxima_data}`}</dd></>}
+      <dt className="text-slate-500">Confiança</dt><dd>{p.confianca}</dd>
+    </dl>
   </div>;
 }
 
@@ -389,7 +410,7 @@ function CustosTab({ d }: { d: SdrData }) {
     <VendasOrigem d={d} />
     <div className="grid gap-4 lg:grid-cols-2">
       <Box title="Templates" sub={`Teto aprovado: ${brl(cfg.teto)} por mês · alerta em ${cfg.tetoal}%`}><SemFonte>O gasto com templates vem da cobrança da conta do WhatsApp Business na Meta, que o painel ainda não lê. Quando ler, este bloco mostra o gasto contra o teto e o custo por resposta de cada template.</SemFonte></Box>
-      <Box title="Rotinas do Claude" sub={`Limite configurado: ${cfg.tok} mil tokens por rodada`}><SemFonte>As rotinas rodam no Mac e ainda não informam ao painel quanto consumiram. Quando a rotina gravar o consumo de cada rodada, ele aparece aqui.</SemFonte></Box>
+      <ConsumoIA d={d} />
     </div>
   </div>;
 }
@@ -414,6 +435,23 @@ function VendasOrigem({ d }: { d: SdrData }) {
         <td className={cn(td, "tabular-nums")}>{ddmmhh(x.leadAt).slice(0, 5)}</td><td className={cn(td, "text-right tabular-nums")}>{x.days}</td><td className={cn(td, "text-right tabular-nums")}>{valor(x.value)}</td></tr>)}</tbody></table></div>
       : <p className="px-4 pb-4 text-sm text-slate-500">Nenhuma venda fechada neste mês ainda.</p>}
     <p className="px-4 pb-3 text-xs text-slate-500">Pago = o lead tem campanha ou anúncio da Meta no CRM. Orgânico = sem campanha. O custo por venda acima usa só o pago com lead do mês.</p>
+  </Box>;
+}
+
+/** Consumo real da API do Claude (gravado pelo servidor a cada rodada). */
+function ConsumoIA({ d }: { d: SdrData }) {
+  const u = d.aiUsage || { months: {}, days: {} };
+  const now = new Date(Date.now() - 3 * 3600_000).toISOString();
+  const mes = u.months[now.slice(0, 7)], hoje = u.days[now.slice(0, 10)];
+  const ready = u.aiReady;
+  return <Box title="IA do Claude (API)" sub="Consumo real, gravado pelo servidor a cada rodada · confira com o console da Anthropic"
+    right={ready === true ? <Pill className="bg-emerald-100 text-emerald-800">Chave ativa no servidor</Pill> : ready === false ? <Pill className="bg-amber-50 text-amber-800">Servidor sem a chave da API</Pill> : <Pill className="border border-slate-200 bg-slate-100 text-slate-500">Ainda não rodou</Pill>}>
+    <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))]">
+      <Kpi title="Gasto no mês" value={mes ? usd(mes.usd) : "US$ 0"} sub={mes ? `${mes.calls} chamadas` : "nenhuma chamada"} />
+      <Kpi title="Gasto hoje" value={hoje ? usd(hoje.usd) : "US$ 0"} sub={hoje ? `${hoje.calls} chamadas` : "nenhuma chamada"} />
+      <Kpi title="Custo por correção" value={mes?.calls ? usd(mes.usd / mes.calls) : "—"} sub="média do mês" />
+      <Kpi title="Tokens no mês" value={mes ? (mes.input + mes.output + mes.cacheRead + mes.cacheWrite).toLocaleString("pt-BR") : "0"} sub={mes ? `${mes.cacheRead.toLocaleString("pt-BR")} lidos do cache` : "—"} />
+    </div>
   </Box>;
 }
 
@@ -451,7 +489,7 @@ function ConversasTab({ d }: { d: SdrData }) {
 }
 
 /** Lead que respondeu e espera retorno: abrir no DataCrazy, contexto para a IA ou descartar como lixo. */
-function AguardandoRow({ a, cor }: { a: Metrics["conversations"]["awaitingUs"][number]; cor?: { text: string; status: string } }) {
+function AguardandoRow({ a, cor }: { a: Metrics["conversations"]["awaitingUs"][number]; cor?: { text: string; status: string; proposal?: Proposal; error?: string } }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState(cor?.text || "");
@@ -463,7 +501,7 @@ function AguardandoRow({ a, cor }: { a: Metrics["conversations"]["awaitingUs"][n
   return <div className="border-b border-slate-100 last:border-0">
     <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm hover:bg-slate-50">
       <span className="min-w-0 truncate">{a.name}</span>
-      <span className="flex items-center gap-2">{cor?.status === "fila" && <Pill className="bg-blue-50 text-blue-700">Na fila da IA</Pill>}<span className="tabular-nums text-slate-600">{since(a.since)}</span><ChevronDown className={cn("h-4 w-4 text-slate-400 transition", open && "rotate-180")} /></span>
+      <span className="flex items-center gap-2">{cor?.status === "fila" && <Pill className="bg-blue-50 text-blue-700">Na fila da IA</Pill>}{cor?.status === "simulada" && <Pill className="bg-violet-50 text-violet-700">Proposta da IA pronta</Pill>}<span className="tabular-nums text-slate-600">{since(a.since)}</span><ChevronDown className={cn("h-4 w-4 text-slate-400 transition", open && "rotate-180")} /></span>
     </button>
     {open && <div className="flex flex-col gap-2 px-4 pb-3">
       <a href={a.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 self-start text-xs font-bold text-blue-700">Abrir no DataCrazy <ExternalLink className="h-3 w-3" /></a>
@@ -474,6 +512,8 @@ function AguardandoRow({ a, cor }: { a: Metrics["conversations"]["awaitingUs"][n
         <Button size="sm" className="h-8" disabled={busy || !text.trim()} onClick={() => run(() => apiPost("/api/comercial/sdr/correcao", { leadId: a.leadId, text }), "Salvo. A IA atualiza na próxima rodada.")}>Salvar para a IA</Button>
         <Button size="sm" variant="outline" className="h-8" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/resultado", { leadId: a.leadId, result: "perdido", reason: "Lixo / não é lead" }), `${a.name} descartado como lixo.`)}>Descartar: é lixo</Button>
       </div>
+      {cor?.error && <p className="text-xs text-red-700">{cor.error}</p>}
+      {cor?.proposal && <PropostaBox p={cor.proposal} />}
     </div>}
   </div>;
 }
@@ -502,7 +542,7 @@ function Elapsed({ from }: { from: string }) {
   const s = Math.max(0, Math.floor((Date.now() - Date.parse(from)) / 1000));
   return <span className="tabular-nums"> · {s < 60 ? `${s}s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")}s`}</span>;
 }
-const STEPS = ["Pedido criado", "Mac pegou o pedido", "Processando", "Pronta"];
+const STEPS = ["Pedido criado", "Servidor pegou", "Processando", "Pronta"];
 function RoundProgress({ r }: { r: Round }) {
   const qc = useQueryClient();
   const idx = r.status === "pronta" ? 3 : r.status === "andamento" ? 2 : r.pickedAt ? 1 : 0;
@@ -521,8 +561,9 @@ function RoundProgress({ r }: { r: Round }) {
     <ol className="grid gap-2 text-xs [grid-template-columns:repeat(4,minmax(0,1fr))]">{STEPS.map((s, i) => <li key={s} className={cn("flex items-center gap-1.5", i <= idx ? "font-semibold text-slate-900" : "text-slate-400")}>
       <span className={cn("grid h-4 w-4 flex-none place-items-center rounded-full text-[10px] text-white", i < idx || r.status === "pronta" ? "bg-emerald-600" : i === idx ? "bg-blue-700" : "bg-slate-300")}>{i < idx || r.status === "pronta" ? "✓" : i + 1}</span>{s}</li>)}</ol>
     {r.progress?.step && r.status === "andamento" && <p className="text-xs text-slate-600">Agora: {r.progress.step}</p>}
+    {r.usage?.calls ? <p className="text-xs text-slate-600">IA: {r.usage.calls} chamadas · {usd(r.usage.usd)}</p> : null}
     {r.status === "pedido" && waitingMin > 3 && <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-      O Mac ainda não pegou este pedido ({Math.floor(waitingMin)} min). O robô que processa as rodadas da Operação SDR ainda não está ligado no Mac, então o pedido fica parado aqui. Você pode cancelar e as rotinas das 07:36, 09:45 e 16:05 continuam rodando normalmente.</div>}
+      O servidor ainda não pegou este pedido ({Math.floor(waitingMin)} min). Normalmente leva segundos. Se continuar parado, cancele e peça de novo; se repetir, avise o TI.</div>}
     {r.summary && <p className="text-xs text-slate-600">{r.summary}</p>}
   </div>;
 }
@@ -530,14 +571,18 @@ function RodadasTab({ rounds }: { rounds: Round[] }) {
   const ativa = [...rounds].reverse().find((r) => r.status === "pedido" || r.status === "andamento");
   return <div className="space-y-4">
     {ativa && <Box title="Rodada em andamento"><RoundProgress r={ativa} /></Box>}
+    {(() => { const ult = [...rounds].reverse().find((r) => r.status === "pronta" && r.details?.moves?.length); return ult ? <Box title="Avanços de etapa propostos na última rodada" sub={`Rodada das ${hhmm(ult.at)} · simulação, nada movido no CRM`}>
+      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Lead</th><th className={th}>De</th><th className={th}>Para</th></tr></thead>
+        <tbody>{ult.details!.moves!.map((m) => <tr key={m.leadId}><td className={td}>{m.name}</td><td className={td}>{m.from}</td><td className={cn(td, "font-semibold")}>{m.to}</td></tr>)}</tbody></table></div></Box> : null; })()}
     <Box title="Rodadas de hoje" sub="Pedidas pelo botão Atualizar">
-      {rounds.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Hora</th><th className={th}>Quem pediu</th><th className={th}>O quê</th><th className={th}>Estado</th><th className={th}>Resultado</th></tr></thead>
+      {rounds.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Hora</th><th className={th}>Quem pediu</th><th className={th}>O quê</th><th className={th}>Estado</th><th className={cn(th, "text-right")}>Custo IA</th><th className={th}>Resultado</th></tr></thead>
         <tbody>{[...rounds].reverse().map((r) => <tr key={r.id}><td className={cn(td, "font-bold tabular-nums")}>{hhmm(r.at)}</td><td className={td}>{r.by}</td><td className={td}>{r.label}</td>
-          <td className={td}><Pill className={RST[r.status][1]}>{(r.status === "pedido" || r.status === "andamento") && <Loader2 className="h-3 w-3 animate-spin" />}{RST[r.status][0]}</Pill></td><td className={cn(td, "text-slate-500")}>{r.summary || "—"}</td></tr>)}</tbody></table></div>
+          <td className={td}><Pill className={RST[r.status][1]}>{(r.status === "pedido" || r.status === "andamento") && <Loader2 className="h-3 w-3 animate-spin" />}{RST[r.status][0]}</Pill></td><td className={cn(td, "text-right tabular-nums")}>{r.usage?.calls ? usd(r.usage.usd) : "—"}</td><td className={cn(td, "text-slate-500")}>{r.summary || "—"}</td></tr>)}</tbody></table></div>
         : <p className="p-4 text-sm text-slate-500">Nenhuma rodada pedida hoje. Use o botão Atualizar no topo.</p>}
     </Box>
     <Box title="Como o botão funciona"><div className="space-y-1.5 p-4 text-sm text-slate-600">
-      <p>O botão cria um pedido. O robô no Mac pega o pedido, roda e devolve "pronta" com o resumo do que mudou. A barra acima mostra cada passo e o tempo.</p>
+      <p>O botão cria um pedido e o servidor do painel processa na hora, sem depender de nenhum computador ligado. A barra acima mostra cada passo e o tempo.</p>
+      <p>Parte fixa (fila, métricas, avanço de etapa pela cadência) não usa IA. A IA do Claude só lê as correções do Henrique e devolve uma proposta. Por enquanto tudo roda em simulação: as propostas aparecem aqui e nada é gravado no DataCrazy.</p>
       <p>A rodada só lê e atualiza cards. Nenhuma rodada manda mensagem para lead.</p>
       <p>Proteção: uma rodada por vez, no mínimo 10 min entre rodadas e o limite diário das Configurações. Pedido cancelado não conta.</p>
     </div></Box>

@@ -57,6 +57,7 @@
         "test:listings:payload": "tsx --test tests/traditionalVariationPayload.test.ts"
     },
     "dependencies": {
+        "@anthropic-ai/sdk": "^1.6.0",
         "@supabase/supabase-js": "^2.107.0",
         "axios": "^1.20.0",
         "axios-retry": "^4.5.0",
@@ -70,7 +71,8 @@
         "ioredis": "^5.10.0",
         "multer": "^1.4.5-lts.1",
         "openai": "^4.28.0",
-        "resend": "^6.25.0"
+        "resend": "^6.25.0",
+        "zod": "^3.25.76"
     },
     "devDependencies": {
         "@types/cors": "^2.8.17",

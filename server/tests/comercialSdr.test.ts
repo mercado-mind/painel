@@ -162,3 +162,24 @@ test("sdr: quiz não concluído fica fora; custos do tráfego do mês com taxas 
   assert.equal(m.costs.olderWon, 1);
   assert.equal(m.score.wonMonth, 3); // todas as vendas do mês
 });
+
+test("robô SDR: avanço pela cadência, custo exato por modelo e proposta da IA limpa antes de usar", async () => {
+  const { nextCadenceStage, usageCost, addUsage, cleanProposal, ProposalSchema } = await import("../src/services/sdrRobot");
+  const cad = "1, 2, 3, 5, 7";
+  assert.equal(nextCadenceStage("D1", 1, cad), "D2");
+  assert.equal(nextCadenceStage("D1", 0, cad), null);
+  assert.equal(nextCadenceStage("D3", 1, cad), null); // D3 → D5 precisa de 2 dias
+  assert.equal(nextCadenceStage("D3", 2, cad), "D5");
+  assert.equal(nextCadenceStage("D7", 9, cad), null);
+  assert.equal(nextCadenceStage("NOVO LEAD", 5, cad), null);
+  const u = usageCost("claude-opus-5-5", { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 2000, cache_creation_input_tokens: 0 });
+  assert.equal(u.usd, 0.0144); // 1000×4 + 500×20 + 2000×0,2 = 14.400 / 1M
+  assert.equal(addUsage(u, u).calls, 2);
+  const raw = ProposalSchema.parse({ cenario: "x".repeat(900), etapa: "D2", tags: ["a", "b", "c", "d"], proxima_acao: "ligar", proxima_data: "amanhã", lixo: false, confianca: "alta" });
+  const p = cleanProposal(raw);
+  assert.equal(p.cenario.length, 600);
+  assert.equal(p.tags.length, 3);
+  assert.equal(p.proxima_data, null); // formato inválido não passa
+  assert.equal(cleanProposal({ ...raw, proxima_data: "2026-11-06 10:00" }).proxima_data, "2026-11-06 10:00");
+  assert.throws(() => ProposalSchema.parse({ ...raw, etapa: "Apagar tudo" }));
+});
