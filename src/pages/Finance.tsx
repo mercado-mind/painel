@@ -20,7 +20,6 @@ interface Overview {
   taxRate: number;
   asaas: { configured: boolean; receipts: number;
     webhook?: { configured: boolean; lastEventAt: string | null };
-    deletedRecent?: Array<{ client: string | null; dueDate: string | null; amount: number; deletedAt: string }>;
     lastRun: { kind: string; started_at: string; finished_at: string | null; ok: boolean | null; rows_read: number; rows_written: number; error: string | null } | null };
   kpis: {
     mrr: number; activeMensal: number; ticket: number; operationalCost: number; profit: number; margin: number | null;
@@ -347,16 +346,6 @@ export default function Finance() {
                   </CardContent>
                 </Card>
               </div>
-              <Card className="min-w-0 border-slate-200 shadow-sm">
-                <CardHeader><CardTitle className="flex items-center gap-1 text-base">Excluídas no Asaas · últimos 30 dias<HelpButton title="Excluídas no Asaas" help={HELP["fin.deleted"]} /></CardTitle></CardHeader>
-                <CardContent>
-                  {data.asaas.deletedRecent?.length ? (
-                    <ul className="divide-y divide-slate-100 text-sm">
-                      {data.asaas.deletedRecent.map((r, i) => <li key={i} className="flex flex-wrap justify-between gap-2 py-2"><span className="min-w-0 truncate">{r.client || "—"}</span><span className="whitespace-nowrap text-slate-600">venc. {date(r.dueDate)} · {brl(r.amount)} · excluída {dateTime(r.deletedAt)}</span></li>)}
-                    </ul>
-                  ) : <p className="text-sm text-slate-400">Nenhuma cobrança excluída nos últimos 30 dias.</p>}
-                </CardContent>
-              </Card>
             </div>
           )}
         </>

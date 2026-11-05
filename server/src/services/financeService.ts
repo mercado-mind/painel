@@ -537,25 +537,17 @@ export class FinanceService {
 
     /** Última sincronização do Asaas (para mostrar na tela). */
     static async asaasStatus() {
-        const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
-        const [{ data: runs }, { count }, events, deleted] = await Promise.all([
+        const [{ data: runs }, { count }, events] = await Promise.all([
             supabase.from("integration_runs").select("kind, started_at, finished_at, ok, rows_read, rows_written, error").eq("integration", "asaas").eq("kind", "sync").order("id", { ascending: false }).limit(1),
             supabase.from("contract_receipts").select("id", { count: "exact", head: true }).eq("source", "asaas"),
             supabase.from("asaas_webhook_events").select("received_at, ok").order("id", { ascending: false }).limit(1),
-            supabase.from("contract_receipts").select("id, payer_id, description, due_date, amount, deleted_at").not("deleted_at", "is", null).gte("deleted_at", since).order("deleted_at", { ascending: false }).limit(50),
         ]);
-        const payerIds = [...new Set((deleted.data || []).map((r: any) => r.payer_id).filter(Boolean))];
-        const { data: payers } = payerIds.length ? await supabase.from("payers").select("id, name").in("id", payerIds) : { data: [] as any[] };
-        const payerName = new Map((payers || []).map((p: any) => [String(p.id), String(p.name)]));
         return {
             configured: Boolean(process.env.ASAAS_API_KEY?.trim()), lastRun: runs?.[0] || null, receipts: count || 0,
             webhook: {
                 configured: Boolean(process.env.ASAAS_CONTRACTS_WEBHOOK_TOKEN?.trim()),
                 lastEventAt: events.error ? null : (events.data?.[0] as any)?.received_at || null,
             },
-            deletedRecent: (deleted.error ? [] : deleted.data || []).map((r: any) => ({
-                client: (r.payer_id && payerName.get(String(r.payer_id))) || r.description || null, dueDate: r.due_date, amount: Number(r.amount), deletedAt: r.deleted_at,
-            })),
         };
     }
 
