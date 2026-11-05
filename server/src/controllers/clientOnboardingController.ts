@@ -7,10 +7,38 @@ import { isTransientError, withRetry } from "../utils/retry";
 import {
     ClientContractType,
     ClientPlanType,
-    createClientOnboardingToken,
     hashClientOnboardingToken,
     verifyClientOnboardingToken,
+    type ClientOnboardingTokenPayload,
 } from "../utils/onboardingToken";
+import { contractTypeOf, isShortLinkCode, parseOnboardingContract, shortLinkCode } from "../services/onboardingContractRules";
+import { ContractsService } from "../services/contractsService";
+
+const LINK_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Link novo: código curto (só letras e números), com plano, quantidades e contrato guardados na linha do link.
+ * Link antigo (token longo assinado): continua valendo até expirar.
+ */
+async function resolveLinkToken(token: string): Promise<{ payload: ClientOnboardingTokenPayload; tokenHash: string }> {
+    const tokenHash = hashClientOnboardingToken(token);
+    if (!isShortLinkCode(token)) return { payload: verifyClientOnboardingToken(token), tokenHash };
+    const { data: link, error } = await supabase.from("client_onboarding_links")
+        .select("plan_type, contract_type, generated_by, created_at, expires_at, market_research_quantity, advertising_quantity")
+        .eq("token_hash", tokenHash).maybeSingle();
+    if (error) throw error;
+    if (!link) throw new Error("Link de cadastro inválido");
+    const expiresAt = Math.floor(new Date(link.expires_at).getTime() / 1000);
+    if (expiresAt <= Math.floor(Date.now() / 1000)) throw new Error("Este link expirou. Solicite um novo formulário à Mercado Mind.");
+    return {
+        tokenHash,
+        payload: {
+            planType: link.plan_type as ClientPlanType, contractType: link.contract_type as ClientContractType,
+            issuedBy: String(link.generated_by || ""), issuedAt: Math.floor(new Date(link.created_at).getTime() / 1000), expiresAt, nonce: "",
+            marketResearchQuantity: Number(link.market_research_quantity || 0), advertisingQuantity: Number(link.advertising_quantity || 0),
+        },
+    };
+}
 
 const PLAN_LABELS: Record<ClientPlanType, string> = {
     market_research: "Pesquisa de mercado",
@@ -317,18 +345,23 @@ export class ClientOnboardingController {
                 return res.status(403).json({ error: "Apenas administradores e funcionários podem gerar formulários" });
             }
             const planType = String(req.body?.plan_type || "") as ClientPlanType;
-            const contractType = String(req.body?.contract_type || "") as ClientContractType;
             if (!PLAN_LABELS[planType]) return res.status(400).json({ error: "Selecione um plano válido" });
-            if (!CONTRACT_LABELS[contractType]) return res.status(400).json({ error: "Selecione D0 ou Mensal" });
+            const parsed = parseOnboardingContract(req.body);
+            if (!parsed.contract) return res.status(400).json({ error: parsed.error });
+            const contract = parsed.contract;
+            const contractType = contractTypeOf(contract.format);
             const researchQuantity = requiredInteger(req.body?.market_research_quantity, "Quantidade de pesquisas");
             const adsQuantity = requiredInteger(req.body?.advertising_quantity, "Quantidade de anúncios");
             validatePlanQuantities(planType, researchQuantity, adsQuantity);
 
-            const { token, payload } = createClientOnboardingToken(planType, contractType, user.id, researchQuantity, adsQuantity);
+            const token = shortLinkCode();
+            const expiresAtIso = new Date(Date.now() + LINK_LIFETIME_MS).toISOString();
             const { error: linkError } = await supabase.from("client_onboarding_links").insert({
                 token_hash: hashClientOnboardingToken(token), plan_type: planType, contract_type: contractType,
                 market_research_quantity: researchQuantity, advertising_quantity: adsQuantity,
-                generated_by: user.id, expires_at: new Date(payload.expiresAt * 1000).toISOString(),
+                generated_by: user.id, expires_at: expiresAtIso,
+                contract_format: contract.format, contract_value: contract.value,
+                contract_start: contract.startDate, contract_end: contract.endDate,
             });
             if (linkError) throw linkError;
             const frontendUrl = (process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
@@ -336,8 +369,10 @@ export class ClientOnboardingController {
                 success: true, plan_type: planType, plan_label: PLAN_LABELS[planType],
                 contract_type: contractType, contract_label: CONTRACT_LABELS[contractType],
                 market_research_quantity: researchQuantity, advertising_quantity: adsQuantity,
-                expires_at: new Date(payload.expiresAt * 1000).toISOString(),
-                form_url: `${frontendUrl}/cadastro-cliente/${encodeURIComponent(token)}`,
+                contract_format: contract.format, contract_value: contract.value,
+                contract_start: contract.startDate, contract_end: contract.endDate,
+                expires_at: expiresAtIso,
+                form_url: `${frontendUrl}/cadastro-cliente/${token}`,
             });
         } catch (error) {
             console.error("[ClientOnboarding] Error generating form:", error);
@@ -347,8 +382,7 @@ export class ClientOnboardingController {
 
     async getForm(req: Request, res: Response) {
         try {
-            const payload = verifyClientOnboardingToken(req.params.token);
-            const tokenHash = hashClientOnboardingToken(req.params.token);
+            const { payload, tokenHash } = await resolveLinkToken(req.params.token);
             const { data: link, error } = await supabase.from("client_onboarding_links")
                 .select("status, expires_at, market_research_quantity, advertising_quantity")
                 .eq("token_hash", tokenHash).maybeSingle();
@@ -375,8 +409,9 @@ export class ClientOnboardingController {
         let tokenHash: string | null = null;
         let submissionAccepted = false;
         try {
-            const payload = verifyClientOnboardingToken(req.params.token);
-            tokenHash = hashClientOnboardingToken(req.params.token);
+            const resolved = await resolveLinkToken(req.params.token);
+            const payload = resolved.payload;
+            tokenHash = resolved.tokenHash;
             const logo = req.file;
             if (!logo) return res.status(400).json({ error: "Logo da empresa é obrigatória" });
             if (!ALLOWED_LOGO_TYPES.has(logo.mimetype)) return res.status(400).json({ error: "A logo deve ser PNG, JPG ou WEBP" });
@@ -472,15 +507,32 @@ export class ClientOnboardingController {
                 "Supabase find client record"
             );
             if (mlLookupError) throw mlLookupError;
+            let mlTokenId = (existingMlToken?.id as string | undefined) || null;
             if (!existingMlToken) {
-                const contractEndAt = payload.contractType === "d0" ? addMonths(now, 3) : null;
-                const { error: mlError } = await withSupabaseRetry(() => supabase.from("ml_tokens").insert({
+                const startDay = claimedLink.contract_start || toDateOnly(now);
+                const contractEndAt = payload.contractType === "d0"
+                    ? (claimedLink.contract_end || toDateOnly(addMonths(now, 3)))
+                    : null;
+                const { data: createdMl, error: mlError } = await withSupabaseRetry(() => supabase.from("ml_tokens").insert({
                     owner_id: authUserId, client_name: storeName, tax_rate: taxRate, reunioes: 0,
                     anuncios: adsQuantity, pesquisa_mercado: researchQuantity, plano: PLAN_LABELS[payload.planType],
                     list_id: folderId, format_contrat: payload.contractType === "d0" ? "contrato" : "mensal",
-                    data_inicio: toDateOnly(now), data_conclusao: contractEndAt ? toDateOnly(contractEndAt) : null,
-                }), "Supabase create client record");
+                    data_inicio: startDay, data_conclusao: contractEndAt,
+                }).select("id").single(), "Supabase create client record");
                 if (mlError) throw mlError;
+                mlTokenId = createdMl?.id || null;
+            }
+
+            // Depois do cliente criado: o contrato em Jurídico › Contratos (uma vez só, mesmo se o envio for repetido).
+            if (claimedLink.contract_format && !claimedLink.contract_id && mlTokenId) {
+                const saved = await ContractsService.save({
+                    format: claimedLink.contract_format, value: Number(claimedLink.contract_value),
+                    startDate: claimedLink.contract_start, endDate: claimedLink.contract_end,
+                    mlTokenId, storeName, kind: "novo",
+                    notes: "Criado pelo formulário de cadastro do cliente.",
+                }, claimedLink.generated_by || null);
+                if ("errors" in saved && saved.errors) throw new Error(`Contrato não criado: ${saved.errors.join(" ")}`);
+                await updateLink(tokenHash, { contract_id: (saved as any).id, ml_token_id: mlTokenId });
             }
             const { error: subscriptionError } = await withSupabaseRetry(() => supabase.from("subscriptions").upsert({
                 user_id: authUserId, tier: "full", status: "active", updated_at: new Date().toISOString(),
