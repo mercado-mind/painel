@@ -37,7 +37,23 @@ export function indexByLead(businesses: Business[], events: StageEvent[], messag
     for (const b of businesses) if (b.lead_id) (byLead.get(b.lead_id) || byLead.set(b.lead_id, []).get(b.lead_id)!).push(b);
     const msgs = new Map<string, Message[]>();
     for (const m of messages) if (m.lead_id) (msgs.get(m.lead_id) || msgs.set(m.lead_id, []).get(m.lead_id)!).push(m);
-    return { stages, byLead, msgs };
+    // Quando o lead ENTROU em cada etapa (histórico de etapas; o mais antigo vale).
+    const leadOfBusiness = new Map(businesses.map((b) => [b.id, b.lead_id]));
+    const enteredAt = new Map<string, Map<string, string>>();
+    const mark = (lead: string | null | undefined, stage: string | null, at: string | null) => {
+        if (!lead || !stage || !at) return;
+        const m = enteredAt.get(lead) || enteredAt.set(lead, new Map()).get(lead)!;
+        const prev = m.get(stage);
+        if (!prev || at < prev) m.set(stage, at);
+    };
+    for (const e of events) {
+        const lead = e.lead_id || leadOfBusiness.get(e.business_id);
+        mark(lead, e.to_stage, e.observed_at);
+        mark(lead, e.from_stage, e.observed_at); // saiu dessa etapa aqui: se não sabemos quando entrou, vale como "até esta data"
+    }
+    // Sem histórico (antes do registro de etapas começar): usa a última movimentação do negócio na etapa atual.
+    for (const b of businesses) if (!enteredAt.get(b.lead_id || "")?.has(b.stage_name || "")) mark(b.lead_id, b.stage_name, b.last_moved_at);
+    return { stages, byLead, msgs, enteredAt };
 }
 type Index = ReturnType<typeof indexByLead>;
 
@@ -57,20 +73,37 @@ export function leadFacts(lead: Lead, ix: Index) {
     const lastMsg = real[real.length - 1];
     const state: ConversationState = !ms.length ? "sem_conversa" : !lastMsg ? "aguardando_nos" : lastMsg.inbound ? "aguardando_nos" : "aguardando_lead";
     const waitingSince = state === "sem_conversa" ? null : (lastMsg ?? ms[ms.length - 1]).created_at;
+    const at = ix.enteredAt.get(lead.id) || new Map<string, string>();
+    const first = (list: string[]) => list.map((s) => at.get(s)).filter((v): v is string => !!v).sort()[0] ?? null;
+    const wonDeal = deals.filter(isWon).sort((a, b) => String(b.last_moved_at).localeCompare(String(a.last_moved_at)))[0];
+    const wonAt = won ? (at.get("Fechado") || wonDeal?.last_moved_at || null) : null;
+    const respondedAt = ms.find((m) => m.inbound && !m.auto_site)?.created_at ?? null;
     return {
         meeting, attended, won, responded, hasConversation: ms.length > 0, owner,
+        // Datas de cada passo (o funil do período conta pela data em que o passo aconteceu, não pela entrada do lead).
+        respondedAt, meetingAt: first(MEETING) ?? (won ? wonAt : null), attendedAt: first(ATTENDED) ?? (won ? wonAt : null), wonAt,
+        wonValue: wonDeal?.total ?? null,
         speedMinutes: firstOut ? Math.round((Date.parse(firstOut.created_at) - created) / 60_000) : null,
         inbound: ms.filter((m) => m.inbound && !m.auto_site).length, outbound: ms.filter((m) => !m.inbound).length,
         state, waitingSince, lastDirection: lastMsg ? (lastMsg.inbound ? "lead" : "nos") : null, firstContactAt: ms.find((m) => !m.inbound)?.created_at ?? null,
     };
 }
 
-function funnelOf(leads: Lead[], ix: Index) {
-    const f = leads.map((l) => leadFacts(l, ix));
-    const tracked = leads.filter((l) => spDay(l.created_at) >= RESPONSE_TRACKING_SINCE);
-    const respondedTracked = tracked.filter((l) => leadFacts(l, ix).responded).length;
-    const n = leads.length, responded = f.filter((x) => x.responded).length, meeting = f.filter((x) => x.meeting).length,
-        attended = f.filter((x) => x.attended).length, won = f.filter((x) => x.won).length;
+/**
+ * Funil do período (Pedro, 05/11/2026): cada passo conta pela DATA EM QUE ACONTECEU no período, não pela data de
+ * entrada do lead. Lead = entrou no período; Respondeu = primeira resposta no período; Reunião = entrou na etapa de
+ * reunião no período; Compareceu = proposta/fechado no período; Fechou = fechou no período (mesmo que tenha entrado antes).
+ */
+function funnelOf(leads: Lead[], ix: Index, p: Period) {
+    const all = leads.map((l) => ({ l, f: leadFacts(l, ix) }));
+    const cohort = all.filter((x) => inPeriod(x.l.created_at, p));
+    const tracked = cohort.filter((x) => spDay(x.l.created_at) >= RESPONSE_TRACKING_SINCE);
+    const respondedTracked = tracked.filter((x) => x.f.responded).length;
+    const n = cohort.length,
+        responded = all.filter((x) => inPeriod(x.f.respondedAt, p)).length,
+        meeting = all.filter((x) => inPeriod(x.f.meetingAt, p)).length,
+        attended = all.filter((x) => inPeriod(x.f.attendedAt, p)).length,
+        won = all.filter((x) => inPeriod(x.f.wonAt, p)).length;
     return {
         steps: [
             { key: "lead", label: "Lead entrou", count: n, pct: n ? 100 : null },
@@ -88,18 +121,23 @@ function funnelOf(leads: Lead[], ix: Index) {
 export function overview(p: Period, leads: Lead[], businesses: Business[], events: StageEvent[], messages: Message[]) {
     const ix = indexByLead(businesses, events, messages);
     const cohort = leads.filter((l) => inPeriod(l.created_at, p));
-    const funnel = funnelOf(cohort, ix);
-    const leadById = new Map(leads.map((l) => [l.id, l]));
-    // Ciclo: negócios ganhos no período (data do ganho = última movimentação) − criação do lead.
-    const cycles = businesses.filter((b) => isWon(b) && inPeriod(b.last_moved_at, p) && b.lead_id && leadById.has(b.lead_id))
-        .map((b) => (Date.parse(b.last_moved_at!) - Date.parse(leadById.get(b.lead_id!)!.created_at)) / 86_400_000).filter((d) => d >= 0);
+    const funnel = funnelOf(leads, ix, p);
+    const allFacts = leads.map((l) => ({ l, f: leadFacts(l, ix) }));
+    // Fechamentos do período (pela data do fechamento) e ciclo = do dia em que o lead entrou até o fechamento.
+    const closings = allFacts.filter((x) => inPeriod(x.f.wonAt, p)).map((x) => ({
+        leadId: x.l.id, name: x.l.name, owner: x.f.owner, value: x.f.wonValue, leadAt: x.l.created_at, wonAt: x.f.wonAt!,
+        days: Math.max(0, Math.round(((Date.parse(x.f.wonAt!) - Date.parse(x.l.created_at)) / 86_400_000) * 10) / 10),
+        campaign: x.l.campaign,
+    })).sort((a, b) => b.wonAt.localeCompare(a.wonAt));
+    const cycles = closings.map((c) => c.days);
     const speeds = cohort.map((l) => leadFacts(l, ix).speedMinutes).filter((v): v is number => v !== null && v >= 0);
+    // Por dia: cada coisa no dia em que aconteceu.
     const daily = new Map<string, { day: string; leads: number; meetings: number; won: number }>();
-    for (const l of cohort) {
-        const d = spDay(l.created_at), f = leadFacts(l, ix);
-        const row = daily.get(d) || { day: d, leads: 0, meetings: 0, won: 0 };
-        row.leads++; if (f.meeting) row.meetings++; if (f.won) row.won++; daily.set(d, row);
-    }
+    const bump = (iso: string | null, key: "leads" | "meetings" | "won") => {
+        if (!inPeriod(iso, p)) return;
+        const d = spDay(iso!); const row = daily.get(d) || { day: d, leads: 0, meetings: 0, won: 0 }; row[key]++; daily.set(d, row);
+    };
+    for (const { l, f } of allFacts) { bump(l.created_at, "leads"); bump(f.meetingAt, "meetings"); bump(f.wonAt, "won"); }
     // Não responderam: leads do período com conversa e sem nenhuma resposta do lead.
     const facts = cohort.map((l) => leadFacts(l, ix));
     const withConv = facts.filter((f) => f.hasConversation);
@@ -110,7 +148,8 @@ export function overview(p: Period, leads: Lead[], businesses: Business[], event
     const awaitingUs = leads.map((l) => leadFacts(l, ix)).filter((f) => f.state === "aguardando_nos").length;
     return {
         notResponded, notRespondedPct: pct(notResponded, withConv.length), withConversation: withConv.length, waitingLead3d, awaitingUs,
-        funnel, cycleDays: cycles.length ? Math.round(median(cycles)! * 10) / 10 : null, cycleBase: cycles.length,
+        funnel, cycleDays: cycles.length ? Math.round(median(cycles)! * 10) / 10 : null, cycleBase: cycles.length, closings,
+        wonValue: closings.reduce((t, c) => t + (Number(c.value) || 0), 0),
         speedToLeadMinutes: median(speeds), speedBase: speeds.length, under5min: pct(speeds.filter((s) => s <= 5).length, speeds.length),
         daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
     };
@@ -119,15 +158,16 @@ export function overview(p: Period, leads: Lead[], businesses: Business[], event
 /** Funil por responsável. */
 export function funnelByOwner(p: Period, leads: Lead[], businesses: Business[], events: StageEvent[], messages: Message[]) {
     const ix = indexByLead(businesses, events, messages);
-    const cohort = leads.filter((l) => inPeriod(l.created_at, p));
+    // Todos os leads (o funil de cada um conta cada passo pela data em que aconteceu no período).
     const groups = new Map<string, Lead[]>();
-    for (const l of cohort) { const o = leadFacts(l, ix).owner; (groups.get(o) || groups.set(o, []).get(o)!).push(l); }
+    for (const l of leads) { const o = leadFacts(l, ix).owner; (groups.get(o) || groups.set(o, []).get(o)!).push(l); }
     // Etapa atual dos negócios abertos (retrato de hoje).
     const current = new Map<string, number>();
     for (const b of businesses) if (!isWon(b) && !isLost(b) && b.stage_name) current.set(`${b.pipeline_name} › ${b.stage_name}`, (current.get(`${b.pipeline_name} › ${b.stage_name}`) || 0) + 1);
     return {
-        total: funnelOf(cohort, ix),
-        owners: [...groups.entries()].map(([owner, ls]) => ({ owner, ...funnelOf(ls, ix) })).sort((a, b) => b.steps[0].count - a.steps[0].count),
+        total: funnelOf(leads, ix, p),
+        owners: [...groups.entries()].map(([owner, ls]) => ({ owner, ...funnelOf(ls, ix, p) }))
+            .filter((o) => o.steps.some((s) => s.count > 0)).sort((a, b) => b.steps[0].count - a.steps[0].count),
         openByStage: [...current.entries()].map(([stage, count]) => ({ stage, count })).sort((a, b) => b.count - a.count),
     };
 }
@@ -143,14 +183,17 @@ export function stalled(businesses: Business[], limits: Record<string, number>, 
 /** Origem: Campanha/Anúncio × faixa de faturamento, com custo da Meta por campanha. */
 export function origin(p: Period, leads: Lead[], businesses: Business[], events: StageEvent[], spendByCampaign: Record<string, number>, by: "campaign" | "ad" = "campaign") {
     const ix = indexByLead(businesses, events, []);
-    const cohort = leads.filter((l) => inPeriod(l.created_at, p));
+    // Leads pela entrada no período; reuniões e vendas pela data em que aconteceram no período (na campanha do lead).
     const rows = new Map<string, { name: string; revenue: Record<string, number>; leads: number; meetings: number; won: number }>();
-    for (const l of cohort) {
-        const name = (by === "ad" ? l.ad : l.campaign) || "Sem campanha/anúncio";
+    for (const l of leads) {
         const f = leadFacts(l, ix);
+        const isLead = inPeriod(l.created_at, p), isMeeting = inPeriod(f.meetingAt, p), isWonNow = inPeriod(f.wonAt, p);
+        if (!isLead && !isMeeting && !isWonNow) continue;
+        const name = (by === "ad" ? l.ad : l.campaign) || "Sem campanha/anúncio";
         const r = rows.get(name) || { name, revenue: {}, leads: 0, meetings: 0, won: 0 };
-        r.leads++; if (f.meeting) r.meetings++; if (f.won) r.won++;
-        const rev = l.revenue || "Não informado"; r.revenue[rev] = (r.revenue[rev] || 0) + 1;
+        if (isLead) { r.leads++; const rev = l.revenue || "Não informado"; r.revenue[rev] = (r.revenue[rev] || 0) + 1; }
+        if (isMeeting) r.meetings++;
+        if (isWonNow) r.won++;
         rows.set(name, r);
     }
     const spend = new Map(Object.entries(spendByCampaign).map(([k, v]) => [fold(k), v]));

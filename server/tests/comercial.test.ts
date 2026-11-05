@@ -19,9 +19,12 @@ test("comercial: funil, resposta real (sem a mensagem do site), speed to lead e 
     { lead_id: "b", created_at: "2026-10-27T15:00:00Z", inbound: false, auto_site: false },
   ];
   const o = overview(P, leads, businesses, events, messages);
-  assert.deepEqual(o.funnel.steps.map((s) => s.count), [3, 1, 2, 1, 0]); // b passou por Reunião agendada (evento observado)
-  assert.equal(o.funnel.leadToMeeting, 66.7);
-  assert.equal(o.funnel.meetingToWon, 0);
+  // Cada passo pela data em que aconteceu no período: "old" entrou em 01/10 e FECHOU em 28/10 → conta como reunião,
+  // compareceu e fechou neste período (Pedro, 05/11/2026). b passou por Reunião agendada (evento observado em 28/10).
+  assert.deepEqual(o.funnel.steps.map((s) => s.count), [3, 1, 3, 2, 1]);
+  assert.equal(o.funnel.leadToMeeting, 100);
+  assert.equal(o.funnel.meetingToWon, 33.3);
+  assert.deepEqual(o.closings.map((c) => [c.leadId, c.days]), [["old", 27]]);
   assert.equal(o.speedToLeadMinutes, 35); // mediana de 10 e 60 min
   assert.equal(o.cycleDays, 27); // old: criado 01/10, ganho 28/10
   const a = activity(P, leads, businesses, messages);
@@ -120,4 +123,25 @@ test("datacrazy: contador global por minuto segura a chamada além do teto", asy
   assert.equal(store.get("datacrazy:rate:2"), DATACRAZY_GLOBAL_PER_MINUTE + 1);
   t = 180_000;
   await acquireDataCrazySlot(undefined, counter, () => t); // minuto novo: libera
+});
+
+test("comercial: fechou em novembro conta em novembro, mesmo tendo entrado em outubro (Fábio e Elias)", () => {
+  const NOV = { since: "2026-11-01", until: "2026-11-30" };
+  const leads = [lead("fabio", "2026-10-31T15:00:00Z"), lead("elias", "2026-10-13T15:00:00Z"), lead("novo", "2026-11-02T15:00:00Z")];
+  const businesses = [
+    biz("f", "fabio", "Fechado", "won", "2026-11-04T18:00:00Z", { total: 1800 }),
+    biz("e", "elias", "Fechado", "won", "2026-11-04T19:00:00Z", { total: 2000 }),
+    biz("n", "novo", "Reunião agendada", "in_process", "2026-11-03T12:00:00Z"),
+  ];
+  const events: StageEvent[] = [
+    { business_id: "f", lead_id: "fabio", from_stage: "Em contato", to_stage: "Reunião agendada", to_status: "in_process", observed_at: "2026-10-31T20:00:00Z" },
+    { business_id: "f", lead_id: "fabio", from_stage: "Reunião agendada", to_stage: "Fechado", to_status: "won", observed_at: "2026-11-04T18:00:00Z" },
+  ];
+  const o = overview(NOV, leads, businesses, events, []);
+  const [entrou, , reuniao, , fechou] = o.funnel.steps.map((s) => s.count);
+  assert.equal(entrou, 1); // só o "novo" entrou em novembro
+  assert.equal(reuniao, 2); // novo (03/11) + elias (sem histórico: vale a data do fechamento); fabio agendou em 31/10
+  assert.equal(fechou, 2); // fabio e elias fecharam em 04/11
+  assert.equal(o.wonValue, 3800);
+  assert.deepEqual(o.closings.map((c) => [c.leadId, Math.round(c.days)]), [["elias", 22], ["fabio", 4]]);
 });

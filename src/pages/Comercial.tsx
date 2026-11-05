@@ -92,6 +92,7 @@ function useMeta<T extends Base>(q: { data?: T }, onMeta: (m: Base) => void) {
 
 function OverviewView({ params, onMeta }: ViewProps) {
   const q = useComercial<{ funnel: Funnel; cycleDays: number | null; cycleBase: number; speedToLeadMinutes: number | null; speedBase: number; under5min: number | null; daily: Array<{ day: string; leads: number; meetings: number; won: number }>;
+    closings: Array<{ leadId: string; name: string | null; owner: string | null; value: number | null; leadAt: string; wonAt: string; days: number; campaign: string | null }>; wonValue: number;
     notResponded: number; notRespondedPct: number | null; withConversation: number; waitingLead3d: number; awaitingUs: number; stalledDeals: number }>("overview", params);
   useMeta(q, onMeta);
   if (q.isLoading) return <Loading />;
@@ -102,6 +103,7 @@ function OverviewView({ params, onMeta }: ViewProps) {
       <Kpi help="com.leadMeeting" title="Lead → Reunião" value={pctTxt(f.leadToMeeting)} sub={`${int(f.steps[2].count)} de ${int(f.steps[0].count)} leads`} />
       <Kpi help="com.meetingWon" title="Reunião → Fechamento" value={pctTxt(f.meetingToWon)} sub={`Lead → Fechamento: ${pctTxt(f.leadToWon)}`} />
       <Kpi help="com.cycle" title="Ciclo de venda" value={d.cycleDays == null ? "—" : `${d.cycleDays.toLocaleString("pt-BR")} dias`} sub={`Mediana, ${d.cycleBase} venda(s) no período`} />
+      <Kpi help="com.closings" title="Fechamentos no período" value={int(d.closings.length)} sub={`${d.wonValue.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 })} fechados`} />
       <Kpi help="com.responded" title="Respondeu" value={pctTxt(f.respondedPct)} sub={`Speed to lead: ${duration(d.speedToLeadMinutes)} (mediana)`} />
     </div>
     <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
@@ -110,9 +112,9 @@ function OverviewView({ params, onMeta }: ViewProps) {
       <Kpi help="com.awaitingUs" title="Aguardando nós" value={int(d.awaitingUs)} tone={d.awaitingUs ? "text-red-600" : undefined} sub="Lead falou por último · ver lista" to="/comercial/atividade?filtro=aguardando_nos" />
     </div>
     <div className="grid gap-5 lg:grid-cols-2">
-      <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="pb-2"><CardTitle className="flex items-center gap-1 text-sm">Funil do período<HelpButton title="Funil do período" help={HELP["com.funnel"]} /></CardTitle><p className="text-xs text-slate-500">Leads que entraram no período e até onde chegaram. % sobre o total de leads.</p></CardHeader>
+      <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="pb-2"><CardTitle className="flex items-center gap-1 text-sm">Funil do período<HelpButton title="Funil do período" help={HELP["com.funnel"]} /></CardTitle><p className="text-xs text-slate-500">Cada etapa conta no dia em que aconteceu, mesmo que o lead tenha entrado antes. % sobre os leads que entraram no período.</p></CardHeader>
         <CardContent><FunnelBars steps={f.steps} /></CardContent></Card>
-      <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="pb-1"><CardTitle className="flex items-center gap-1 text-sm">Leads, reuniões e vendas por dia de entrada<HelpButton title="Leads, reuniões e vendas por dia de entrada" help={HELP["com.daily"]} /></CardTitle></CardHeader>
+      <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="pb-1"><CardTitle className="flex items-center gap-1 text-sm">Leads, reuniões e vendas por dia em que aconteceram<HelpButton title="Leads, reuniões e vendas por dia" help={HELP["com.daily"]} /></CardTitle></CardHeader>
         <CardContent className="h-64">{d.daily.length ? <ResponsiveContainer width="100%" height="100%">
           <BarChart data={d.daily.map((x) => ({ ...x, name: short(x.day) }))} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" /><XAxis dataKey="name" tick={tick} minTickGap={16} /><YAxis tick={tick} width={28} allowDecimals={false} />
@@ -120,6 +122,16 @@ function OverviewView({ params, onMeta }: ViewProps) {
             <Bar dataKey="leads" name="Leads" fill={C.lead} radius={[3, 3, 0, 0]} /><Bar dataKey="meetings" name="Reuniões" fill={C.meeting} radius={[3, 3, 0, 0]} /><Bar dataKey="won" name="Vendas" fill={C.won} radius={[3, 3, 0, 0]} />
           </BarChart></ResponsiveContainer> : <p className="flex h-full items-center justify-center text-sm text-slate-400">Nenhum lead no período.</p>}</CardContent></Card>
     </div>
+    <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="pb-2"><CardTitle className="flex items-center gap-1 text-sm">Fechamentos no período<HelpButton title="Fechamentos no período" help={HELP["com.closings"]} /></CardTitle><p className="text-xs text-slate-500">Quem fechou no período, não importa quando entrou.</p></CardHeader>
+      <CardContent>{d.closings.length ? <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm">
+        <thead className="border-b text-xs uppercase tracking-wide text-slate-400"><tr><th className="pb-2 pr-3">Lead</th><th className="pb-2 pr-3">Responsável</th><th className="pb-2 pr-3">Entrou</th><th className="pb-2 pr-3">Fechou</th><th className="pb-2 pr-3">Dias</th><th className="pb-2 text-right">Valor</th></tr></thead>
+        <tbody className="divide-y divide-slate-100">{[...d.closings].sort((a, b) => b.wonAt.localeCompare(a.wonAt)).map((c) => <tr key={c.leadId}>
+          <td className="py-2 pr-3 font-medium text-slate-900">{c.name || "—"}</td><td className="py-2 pr-3">{c.owner || "—"}</td>
+          <td className="py-2 pr-3">{new Date(c.leadAt).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</td>
+          <td className="py-2 pr-3">{new Date(c.wonAt).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</td>
+          <td className="py-2 pr-3">{c.days.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}</td>
+          <td className="py-2 text-right">{c.value ? c.value.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) : "—"}</td>
+        </tr>)}</tbody></table></div> : <p className="py-6 text-center text-sm text-slate-400">Nenhum fechamento no período.</p>}</CardContent></Card>
   </div>;
 }
 
