@@ -15,6 +15,8 @@ import {
     monthlyRecurring,
     onlyDigits,
     receiptFromAsaas,
+    asaasWebhookAction,
+    missingFromAsaas,
     FORMAT_LABEL,
     addDays,
     daysUntil,
@@ -269,7 +271,8 @@ export class ContractsService {
                 const receipt = receiptFromAsaas(payment, payerByCustomer.get(String(payment.customer)) || null);
                 receipt.description = customerName.get(String(payment.customer)) || receipt.description;
                 const contract = matchReceiptToContract(receipt, contracts);
-                return { ...receipt, contract_id: contract ? contract.id : null, raw: payment, updated_at: new Date().toISOString() };
+                // Veio na listagem = não está excluída (a listagem do Asaas não traz excluídas).
+                return { ...receipt, contract_id: contract ? contract.id : null, raw: payment, updated_at: new Date().toISOString(), deleted_at: null };
             });
             const result = {
                 customers: customers.length,
@@ -286,6 +289,7 @@ export class ContractsService {
                     const { error: upsertError } = await supabase.from("contract_receipts").upsert(rows.slice(index, index + 200), { onConflict: "asaas_payment_id" });
                     if (upsertError) throw upsertError;
                 }
+                (result as any).deletedFound = await this.markDeletedMissing(new Set(payments.map((p) => String(p.id))), range);
             }
             await this.finishRun(run, true, customers.length + payments.length, options.dryRun ? 0 : rows.length);
             return result;
@@ -295,19 +299,75 @@ export class ContractsService {
         }
     }
 
-    /** Webhook de cobrança (PAYMENT_*): grava/atualiza o recebimento. */
-    static async handleAsaasWebhook(body: any) {
-        const payment: AsaasPayment | undefined = body?.payment;
-        if (!payment?.id) return { ignored: true };
-        const run = await this.startRun("webhook");
-        const { data: payers } = await supabase.from("payers").select("id").contains("asaas_customer_ids", [String(payment.customer)]);
-        const payerId = payers?.[0]?.id ? String(payers[0].id) : null;
-        const receipt = receiptFromAsaas({ ...payment, deleted: String(body?.event) === "PAYMENT_DELETED" || payment.deleted }, payerId);
-        const contract = matchReceiptToContract(receipt, await this.loadContracts());
-        const { error } = await supabase.from("contract_receipts").upsert({ ...receipt, contract_id: contract ? contract.id : null, raw: body, updated_at: new Date().toISOString() }, { onConflict: "asaas_payment_id" });
-        await this.finishRun(run, !error, 1, error ? 0 : 1, error?.message);
+    /**
+     * A listagem do Asaas não traz cobranças excluídas. As que estão em aberto no painel e sumiram da listagem
+     * são consultadas uma a uma (GET, até 60 por vez): excluída (ou não encontrada) vira "cancelado" com deleted_at.
+     */
+    private static async markDeletedMissing(fetchedIds: Set<string>, range: { from: string; to: string }) {
+        const { data, error } = await supabase.from("contract_receipts").select("id, asaas_payment_id, status, due_date")
+            .eq("source", "asaas").in("status", ["pendente", "vencido"]).gte("due_date", range.from).lte("due_date", range.to);
         if (error) throw error;
-        return { saved: true, contractId: contract ? contract.id : null };
+        let found = 0;
+        for (const row of missingFromAsaas((data || []) as any[], fetchedIds, range).slice(0, 60)) {
+            let deleted = false;
+            try {
+                const response = await AsaasService.api.get(`/payments/${row.asaas_payment_id}`);
+                deleted = response.data?.deleted === true;
+            } catch (err: any) {
+                deleted = err?.response?.status === 404;
+                if (!deleted) continue; // falha de rede: tenta de novo na próxima sincronização
+            }
+            if (!deleted) continue;
+            const { error: upError } = await supabase.from("contract_receipts").update({ status: "cancelado", deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", (row as any).id);
+            if (upError) throw upError;
+            found += 1;
+        }
+        return found;
+    }
+
+    /**
+     * Webhook do Asaas: registra todo evento (o mesmo evento reenviado entra uma vez só) e grava as cobranças.
+     * Excluída no Asaas → status "cancelado" + deleted_at; restaurada → volta ao status real.
+     */
+    static async handleAsaasWebhook(body: any) {
+        const eventId = body?.id ? String(body.id) : null;
+        const event = String(body?.event || "desconhecido");
+        const payment: AsaasPayment | undefined = body?.payment;
+        // Registra o evento. Reenvio do mesmo evento: se já foi processado com sucesso, não faz de novo.
+        let logged: { id: number } | null = null;
+        const inserted = await supabase.from("asaas_webhook_events")
+            .insert({ event_id: eventId, event, payment_id: payment?.id ? String(payment.id) : null, payload: body }).select("id").single();
+        if (inserted.error?.code === "23505" && eventId) {
+            const { data: previous } = await supabase.from("asaas_webhook_events").select("id, ok").eq("event_id", eventId).maybeSingle();
+            if ((previous as any)?.ok === true) return { duplicate: true };
+            logged = previous ? { id: Number((previous as any).id) } : null;
+        } else if (inserted.error) {
+            if (!isMissingTableError(inserted.error)) throw inserted.error;
+        } else logged = inserted.data as any;
+        const markLog = async (ok: boolean, error?: string) => {
+            if (logged?.id) await supabase.from("asaas_webhook_events").update({ ok, error: error || null }).eq("id", logged.id);
+        };
+        const decision = asaasWebhookAction(body);
+        if (decision.action === "ignore") { await markLog(true, decision.reason); return { ignored: true, reason: decision.reason }; }
+        const run = await this.startRun("webhook");
+        try {
+            const { data: payers } = await supabase.from("payers").select("id").contains("asaas_customer_ids", [String(payment!.customer)]);
+            const payerId = payers?.[0]?.id ? String(payers[0].id) : null;
+            const receipt = receiptFromAsaas({ ...payment!, deleted: decision.deleted }, payerId);
+            const contract = matchReceiptToContract(receipt, await this.loadContracts());
+            const now = new Date().toISOString();
+            const { error } = await supabase.from("contract_receipts").upsert({
+                ...receipt, contract_id: contract ? contract.id : null, raw: body, updated_at: now, deleted_at: decision.deleted ? now : null,
+            }, { onConflict: "asaas_payment_id" });
+            if (error) throw error;
+            await this.finishRun(run, true, 1, 1);
+            await markLog(true);
+            return { saved: true, deleted: decision.deleted, contractId: contract ? contract.id : null };
+        } catch (error: any) {
+            await this.finishRun(run, false, 1, 0, error?.message);
+            await markLog(false, String(error?.message || error).slice(0, 500));
+            throw error;
+        }
     }
 
     private static async startRun(kind: string) {
