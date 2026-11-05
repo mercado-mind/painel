@@ -102,7 +102,7 @@ function Bars({ rows, color }: { rows: { label: string; count: number; note?: st
 const th = "whitespace-nowrap border-b border-slate-200 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-400";
 const td = "border-b border-slate-100 px-3 py-2.5 align-middle";
 
-type Row = { id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string };
+type Row = { id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string; move?: { to: string; at: string } };
 
 /** Comercial › Operação SDR: a fila do dia do Henrique e o controle das automações, lado a lado com o Claude. Só dados reais. */
 export default function ComercialSdr() {
@@ -115,14 +115,19 @@ export default function ComercialSdr() {
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => { const f = (e: MouseEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false); }; document.addEventListener("mousedown", f); return () => document.removeEventListener("mousedown", f); }, []);
 
-  const rows: Row[] = useMemo(() => (d?.fila || []).map((f) => {
+  const rows: Row[] = useMemo(() => {
+    // Avanço de etapa que a última rodada pronta propôs para cada lead (simulação).
+    const last = [...(d?.rounds || [])].reverse().find((r) => r.status === "pronta" && r.details?.moves);
+    const moves = new Map((last?.details?.moves || []).map((m) => [m.leadId, { to: m.to, at: last!.at }]));
+    return (d?.fila || []).map((f) => {
     const cor = d!.corrections[f.leadId], res = d!.results[f.leadId];
     return {
       id: f.leadId, url: f.url, n: f.name, c: `Entrou ${ddmmhh(f.createdAt)}`, g: f.group, fat: f.revenue, ad: f.ad || f.campaign || "—",
       de: f.fromStage || f.stage, para: f.stage, moved: f.movedToday, st: res?.result || "aligar", reason: res?.reason || null, tags: f.tags,
-      q: f.reason, cor: cor?.text || "", corSt: cor?.status || "", prop: cor?.proposal, corErr: cor?.error,
+      q: f.reason, cor: cor?.text || "", corSt: cor?.status || "", prop: cor?.proposal, corErr: cor?.error, move: moves.get(f.leadId),
     };
-  }), [d]);
+  });
+  }, [d]);
 
   const lastRound = d?.rounds.at(-1);
   const running = lastRound && (lastRound.status === "pedido" || lastRound.status === "andamento");
@@ -245,7 +250,7 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
       <span className="min-w-0"><b className={cn("block truncate text-sm", done && "text-slate-400 line-through")}>{r.n}</b><span className="block truncate text-xs text-slate-500">{r.c} · {r.fat}</span></span>
       <span className="col-span-2 col-start-2 flex items-center gap-1.5 text-xs font-bold md:col-span-1 md:col-start-auto">{r.moved ? <><span className="font-semibold text-slate-400">{r.de}</span>→ {r.para}</> : r.para}</span>
       <span className="col-span-2 col-start-2 truncate text-xs text-slate-500 md:col-span-1 md:col-start-auto">{r.q}</span>
-      <span className="hidden md:block">{r.g === "100k+" && <Pill className="mr-1 bg-blue-50 text-blue-800">100k+</Pill>}{corPill(r)}</span>
+      <span className="hidden md:block">{r.g === "100k+" && <Pill className="mr-1 bg-blue-50 text-blue-800">100k+</Pill>}{r.move && <Pill className="mr-1 bg-violet-50 text-violet-700">Rodada propôs {r.move.to}</Pill>}{corPill(r)}</span>
       <span className="col-start-3 row-start-1 justify-self-end md:col-start-auto md:row-start-auto"><Pill className={ST[r.st]?.[1]}>{ST[r.st]?.[0] || r.st}</Pill></span>
     </button>
     {open && <div className="grid gap-4 px-4 pb-4 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:pl-14">
@@ -253,6 +258,7 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
         <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Situação no CRM</h4>
         <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
           <dt className="font-semibold text-slate-500">Etapa</dt><dd>{r.moved ? <><span className="text-slate-500 line-through">{r.de}</span> → <b>{r.para}</b> <span className="text-xs text-slate-500">(mudou hoje)</span></> : <span>{r.para} <span className="text-xs text-slate-500">(sem mudança hoje)</span></span>}</dd>
+          {r.move && <><dt className="font-semibold text-violet-700">Rodada {hhmm(r.move.at)}</dt><dd className="text-violet-700">propôs mover {r.para} → <b>{r.move.to}</b> pela cadência <span className="text-xs">(simulação: ainda não movido no CRM)</span></dd></>}
           <dt className="font-semibold text-slate-500">Tags</dt><dd>{r.tags.length ? r.tags.join(" · ") : <span className="text-slate-500">nenhuma</span>}</dd>
           <dt className="font-semibold text-slate-500">Prioridade</dt><dd>{r.q}</dd>
           <dt className="font-semibold text-slate-500">Origem</dt><dd>{r.ad} · {r.g}</dd>
