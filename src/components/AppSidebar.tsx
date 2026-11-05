@@ -123,6 +123,7 @@ const allItems = [
       { title: "Origem", url: "/comercial/origem", value: "comercial_origin" },
       { title: "Atividade/SDR", url: "/comercial/atividade", value: "comercial_activity" },
       { title: "Perdas", url: "/comercial/perdas", value: "comercial_losses" },
+      { title: "Operação SDR", url: "/comercial/operacao-sdr", value: "comercial_sdr" },
     ],
   },
   // Configurações da Central: por último, abaixo do Comercial (Financeiro e Meta separados).
