@@ -21,3 +21,8 @@ test("espera com folga aleatória para não voltarem todos juntos", () => {
     const d = robotRequeueDelay(new Error("Cliente abc ocupado; retry via BullMQ."), fresh, now, () => 1)!;
     assert.equal(d, ROBOT_REQUEUE.busyDelayMs + ROBOT_REQUEUE.jitterMs);
 });
+
+test("auditoria geral com check derrubado pelo limite do ML é reagendada", () => {
+    const err = new Error("Orçamento global do Mercado Livre indisponível na auditoria (catalog, fullInventory); reagendando.");
+    assert.equal(robotRequeueDelay(err, fresh, now, noJitter), ROBOT_REQUEUE.gatewayDelayMs);
+});

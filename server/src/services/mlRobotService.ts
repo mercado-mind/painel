@@ -318,6 +318,7 @@ export class MLRobotService {
             console.log(`[ROBOT] ⚠️ ${ownerId}: ${stats.length} moderações identificadas.`);
         } catch (err: any) {
             result.moderations.status = 'error';
+            result.moderations.error = err?.message;
         }
 
         // 3. Competição
@@ -339,6 +340,7 @@ export class MLRobotService {
             console.log(`[ROBOT] 🏆 ${ownerId}: ${stats.length} anúncios perdendo no catálogo.`);
         } catch (err: any) {
             result.competition.status = 'error';
+            result.competition.error = err?.message;
         }
 
         // 5. Categoria Incorreta (Domain Discovery)
@@ -388,6 +390,7 @@ export class MLRobotService {
             console.log(`[ROBOT] 📂 ${ownerId}: ${categoryDivergences.length} divergências de categoria.`);
         } catch (err: any) {
             result.categoryCheck.status = 'error';
+            result.categoryCheck.error = err?.message;
         }
 
         // 6. Estoque Parado no FULL (Fulfillment) — limite de saúde configurável (padrão 30%)
@@ -433,12 +436,20 @@ export class MLRobotService {
             console.log(`[ROBOT] 🚛 ${ownerId}: ${lowHealthItems.length} itens com baixa saúde no FULL.`);
         } catch (err: any) {
             result.fullInventory.status = 'error';
+            result.fullInventory.error = err?.message;
         }
 
         // 7. Preço painel × Mercado Livre (preço calculado no painel vs. preço atual no ML)
         if (await RobotSettings.on("PRICE_PANEL_VS_ML")) {
             try { result.pricingCheck.data = await this.computePricingDivergence(ownerId, accessToken); }
-            catch { result.pricingCheck.status = 'error'; }
+            catch (err: any) { result.pricingCheck.status = 'error'; result.pricingCheck.error = err?.message; }
+        }
+
+        // Se algum check falhou por limite do Mercado Livre, refaz a auditoria inteira mais tarde (o worker reagenda),
+        // em vez de seguir com o resultado incompleto e o cliente ficar sem os problemas daquele dia.
+        const gatewayFailures = Object.entries(result).filter(([, v]: any) => v && v.status === 'error' && /Orçamento global do Mercado Livre|Gateway distribuído indisponível|status code 429/i.test(String(v.error || '')));
+        if (gatewayFailures.length) {
+            throw new Error(`Orçamento global do Mercado Livre indisponível na auditoria (${gatewayFailures.map(([k]) => k).join(', ')}); reagendando.`);
         }
 
         const isGestao = this.shouldCreateClickUpTasks(account, userRole);

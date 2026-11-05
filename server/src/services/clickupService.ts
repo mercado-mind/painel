@@ -39,15 +39,22 @@ export class ClickUpService {
         };
     }
 
-    private static async requestWithRetry(fn: () => Promise<any>, retries = 3, delay = 2000): Promise<any> {
+    /**
+     * 429 do ClickUp (limite por minuto): espera até o limite renovar (cabeçalho X-RateLimit-Reset) e tenta de novo.
+     * Antes eram 3 tentativas em ~14 s, menos que a janela de 1 minuto: a criação de tarefas do robô falhava.
+     */
+    private static async requestWithRetry(fn: () => Promise<any>, retries = 5, delay = 2000): Promise<any> {
         try {
             await portaoClickup.vaga();
             return await fn();
         } catch (error: any) {
             if (error.response?.status === 429 && retries > 0) {
-                console.warn(`[ClickUpService] Rate limit hit (429). Retrying in ${delay}ms...`);
-                await new Promise(resolve => setTimeout(resolve, delay));
-                return this.requestWithRetry(fn, retries - 1, delay * 2);
+                const reset = Number(error.response?.headers?.["x-ratelimit-reset"]);
+                const untilReset = Number.isFinite(reset) && reset > 0 ? reset * 1000 - Date.now() + 500 : NaN;
+                const wait = Math.min(65_000, Math.max(delay, Number.isFinite(untilReset) ? untilReset : delay));
+                console.warn(`[ClickUpService] Rate limit hit (429). Retrying in ${wait}ms...`);
+                await new Promise(resolve => setTimeout(resolve, wait));
+                return this.requestWithRetry(fn, retries - 1, Math.min(delay * 2, 32_000));
             }
             throw error;
         }

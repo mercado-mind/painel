@@ -190,10 +190,21 @@ async function runWorker() {
     }
 
     if (workerType === "robot" || workerType === "all") {
-        clientWorker = manageWorker(new Worker(CLIENT_AUDIT_QUEUE, async (job: any) => {
+        clientWorker = manageWorker(new Worker(CLIENT_AUDIT_QUEUE, async (job: any, token?: string) => {
             const { ownerId } = job.data;
             console.log(`[WORKER] Processando Auditoria Geral: ${ownerId}`);
-            await MLRobotService.checkGeneralMetadata(ownerId);
+            try {
+                await MLRobotService.checkGeneralMetadata(ownerId);
+            } catch (err: any) {
+                // Limite do ML durante a auditoria: refaz mais tarde sem gastar tentativa (não fica com resultado incompleto).
+                const delay = robotRequeueDelay(err, Number(job.timestamp));
+                if (delay !== null && token) {
+                    console.log(`[WORKER] Auditoria ${job.id} reagendada em ${Math.round(delay / 1000)}s: ${err.message}`);
+                    await job.moveToDelayed(Date.now() + delay, token);
+                    throw new DelayedError();
+                }
+                throw err;
+            }
         }, { connection: redisConnection, concurrency: 1 }));
 
         performanceWorker = manageWorker(new Worker(PERFORMANCE_BATCH_QUEUE, async (job: any, token?: string) => {
