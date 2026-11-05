@@ -183,3 +183,11 @@ test("robô SDR: avanço pela cadência, custo exato por modelo e proposta da IA
   assert.equal(cleanProposal({ ...raw, proxima_data: "2026-11-06 10:00" }).proxima_data, "2026-11-06 10:00");
   assert.throws(() => ProposalSchema.parse({ ...raw, etapa: "Apagar tudo" }));
 });
+
+test("robô SDR: nota mascarada antes de ir para a API e campos de custo só para admin", async () => {
+  const { maskNote } = await import("../src/services/sdrRobot");
+  const { ADMIN_ONLY_KEYS } = await import("../src/services/comercialSdr");
+  const m = maskNote("ligar 19 99876-5432, mail joao@x.com.br, cpf 123.456.789-00, link https://evil.com/x");
+  assert.ok(!/99876|joao@|123\.456|evil\.com/.test(m), m);
+  assert.ok(["tok", "manual", "teto"].every((k) => ADMIN_ONLY_KEYS.includes(k)));
+});

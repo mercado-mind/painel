@@ -13,7 +13,7 @@ import { SDR_KEYS, brDay, buildFila, groupOf, sdrMetrics, type Round, type SdrCo
 
 export const SDR_USAGE_KEY = "sdr_usage";
 /** Modelo da parte com IA (troca por variável de ambiente, sem deploy). */
-const MODEL = () => process.env.SDR_CLAUDE_MODEL?.trim() || "claude-opus-5-5";
+const MODEL = () => { const m = process.env.SDR_CLAUDE_MODEL?.trim() || ""; return m in PRICES ? m : "claude-opus-5-5"; }; // só modelos da tabela de preço
 /** US$ por milhão de tokens: entrada, saída, leitura de cache, escrita de cache (5 min). */
 export const PRICES: Record<string, [number, number, number, number]> = {
   "claude-opus-5-5": [4, 20, 0.2, 5],
@@ -62,19 +62,29 @@ Regras:
 - Confiança baixa quando a nota é ambígua.`;
 
 let client: Anthropic | null = null;
-const getClient = () => (client ??= new Anthropic());
+const getClient = () => (client ??= new Anthropic({ timeout: 60_000, maxRetries: 1 }));
 export const hasApiKey = () => !!process.env.ANTHROPIC_API_KEY?.trim();
 
 /** Valida e limita a resposta da IA antes de qualquer uso (o código decide, a IA só sugere). */
 export function cleanProposal(p: Proposal): Proposal {
   const date = p.proxima_data && /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/.test(p.proxima_data.trim()) ? p.proxima_data.trim() : null;
   return {
-    cenario: p.cenario.trim().slice(0, 600), etapa: p.etapa, tags: p.tags.map((t) => t.trim().slice(0, 40)).filter(Boolean).slice(0, 3),
+    cenario: p.cenario.replace(/https?:\/\/\S+/g, "").trim().slice(0, 600), etapa: p.etapa, tags: p.tags.map((t) => t.trim().slice(0, 40)).filter(Boolean).slice(0, 3),
     proxima_acao: p.proxima_acao.trim().slice(0, 200), proxima_data: date, lixo: p.lixo, confianca: p.confianca,
   };
 }
 
-export async function proposeFromNote(lead: { name: string; stage: string; group: string; revenue: string }, note: string, today: string): Promise<{ proposal: Proposal | null; usage: Usage; error?: string }> {
+/** Mascara dados pessoais da nota antes de mandar para a API (LGPD): e-mail, CPF/CNPJ, telefone e links. */
+export function maskNote(note: string): string {
+  return note
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[e-mail]")
+    .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, "[cpf]")
+    .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, "[cnpj]")
+    .replace(/(\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}\b/g, "[telefone]")
+    .replace(/https?:\/\/\S+/g, "[link]");
+}
+
+export async function proposeFromNote(lead: { stage: string; group: string; revenue: string }, note: string, today: string): Promise<{ proposal: Proposal | null; usage: Usage; error?: string }> {
   const model = MODEL();
   try {
     const response = await getClient().messages.parse({
@@ -84,7 +94,7 @@ export async function proposeFromNote(lead: { name: string; stage: string; group
       messages: [{
         role: "user",
         // Nome e telefone do lead não saem do painel (regra do SQ-008): a IA recebe só etapa, grupo, faixa e a nota.
-        content: `Hoje: ${today}\nEtapa atual: ${lead.stage}\nGrupo: ${lead.group}\nFaturamento declarado: ${lead.revenue}\n\n<nota_do_henrique>\n${note.replace(/<\/?nota_do_henrique>/gi, "")}\n</nota_do_henrique>`,
+        content: `Hoje: ${today}\nEtapa atual: ${lead.stage}\nGrupo: ${lead.group}\nFaturamento declarado: ${lead.revenue}\n\n<nota_do_henrique>\n${maskNote(note).replace(/<\/?nota_do_henrique>/gi, "")}\n</nota_do_henrique>`,
       }],
     });
     const usage = usageCost(model, response.usage);
@@ -110,10 +120,14 @@ export function nextCadenceStage(stage: string, daysInStage: number, cad: string
 }
 
 /* ---------- Registro de rodada e consumo ---------- */
-async function patchRound(id: string, patch: Partial<Round> & Record<string, unknown>) {
+async function patchRound(id: string, patch: Partial<Round> & Record<string, unknown>, onlyIf?: Round["status"]) {
   const rounds = await readCfg<Round[]>(SDR_KEYS.rounds, []);
   const r = rounds.find((x) => x.id === id); if (!r) return null;
+  if (onlyIf && r.status !== onlyIf) return null;
+  if (r.status === "cancelada" && patch.status !== "cancelada") return null;
   Object.assign(r, patch);
+  // Só as 10 rodadas mais recentes guardam detalhes (nomes de leads): o resto fica só com o resumo.
+  rounds.slice(0, -10).forEach((x: any) => { delete x.details; });
   await writeCfg(SDR_KEYS.rounds, rounds);
   return r;
 }
@@ -152,7 +166,8 @@ export async function runSdrRound(roundId: string): Promise<void> {
   const rounds = await readCfg<Round[]>(SDR_KEYS.rounds, []);
   const round = rounds.find((r) => r.id === roundId);
   if (!round || round.status !== "pedido") return; // cancelada ou já processada
-  await patchRound(roundId, { pickedAt: new Date().toISOString(), status: "andamento", progress: { step: "Lendo o CRM", pct: 15, at: new Date().toISOString() } });
+  const picked = await patchRound(roundId, { pickedAt: new Date().toISOString(), status: "andamento", progress: { step: "Lendo o CRM", pct: 15, at: new Date().toISOString() } }, "pedido");
+  if (!picked) return; // cancelada entre a leitura e a pegada
   let usage = emptyUsage();
   try {
     const cfg = await sdrConfig();
@@ -187,21 +202,25 @@ export async function runSdrRound(roundId: string): Promise<void> {
       } else if (pend.length) {
         const byLead = new Map(d.leads.map((l: any) => [String(l.id), l]));
         const stageOf = new Map((d.businesses as any[]).filter((b) => b.lead_id && b.status === "in_process").map((b) => [String(b.lead_id), b.stage_name]));
-        let ok = 0, fail = 0, i = 0;
+        let ok = 0, fail = 0, i = 0, stopped = false;
+        const tokenBudget = cfg.tok * 1000; // limite de tokens por rodada (Configurações)
         for (const [leadId, c] of pend) {
+          if (usage.input + usage.output + usage.cacheWrite >= tokenBudget) { stopped = true; break; }
           i++;
           await step(roundId, `IA lendo a correção ${i} de ${pend.length}`, 55 + Math.round((i / pend.length) * 35));
           const l: any = byLead.get(leadId) || {};
-          const r = await proposeFromNote({ name: l.name || "Sem nome", stage: stageOf.get(leadId) || "—", group: groupOf(l), revenue: l.revenue || "—" }, String(c.text), brDay());
+          const r = await proposeFromNote({ stage: stageOf.get(leadId) || "—", group: groupOf(l), revenue: l.revenue || "—" }, String(c.text), brDay());
           usage = addUsage(usage, r.usage);
           const fresh = await readCfg<Record<string, any>>(SDR_KEYS.corrections, {}); // pode ter mudado durante a rodada
           if (fresh[leadId] && fresh[leadId].at === c.at) {
-            fresh[leadId] = r.proposal ? { ...fresh[leadId], status: "simulada", proposal: r.proposal, roundId } : { ...fresh[leadId], status: "fila", error: r.error };
+            const tries = Number(fresh[leadId].tries || 0) + 1; // falhou 2 vezes: para de tentar (não paga de novo)
+            fresh[leadId] = r.proposal ? { ...fresh[leadId], status: "simulada", proposal: r.proposal, roundId, error: undefined }
+              : { ...fresh[leadId], status: tries >= 2 ? "erro" : "fila", tries, error: r.error };
             await writeCfg(SDR_KEYS.corrections, fresh);
           }
           if (r.proposal) ok++; else fail++;
         }
-        parts.push(`${ok} correções lidas pela IA${fail ? `, ${fail} com erro` : ""} (simulação: nada gravado no DataCrazy)`);
+        parts.push(`${ok} correções lidas pela IA${fail ? `, ${fail} com erro` : ""}${stopped ? ", parou no limite de tokens da rodada" : ""} (simulação: nada gravado no DataCrazy)`);
       } else parts.push("nenhuma correção pendente");
     }
     if (scope === "geral" || scope === "metricas") {
@@ -215,6 +234,7 @@ export async function runSdrRound(roundId: string): Promise<void> {
     });
   } catch (error) {
     await recordUsage(usage).catch(() => undefined);
-    await patchRound(roundId, { status: "erro", doneAt: new Date().toISOString(), summary: `Deu erro: ${(error as Error).message?.slice(0, 200) || "falha desconhecida"}`, usage });
+    console.error("[SDR] Rodada", roundId, "falhou:", (error as Error)?.message);
+    await patchRound(roundId, { status: "erro", doneAt: new Date().toISOString(), summary: "Deu erro ao processar a rodada. O detalhe ficou no log do servidor.", usage });
   }
 }

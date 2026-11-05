@@ -182,6 +182,8 @@ router.post("/sdr/correcao", async (req, res) => {
         if (!(await leadExists(leadId))) return res.status(404).json({ error: "Lead não encontrado no painel." });
         const all = await readCfg<Record<string, any>>(SDR_KEYS.corrections, {});
         all[leadId] = { text, at: new Date().toISOString(), by: who(req), status: "fila" };
+        const cutoff = new Date(Date.now() - 14 * 86_400_000).toISOString(); // propostas simuladas antigas saem (só guardam histórico)
+        for (const [k, v] of Object.entries(all)) if (v?.status === "simulada" && String(v.at) < cutoff) delete all[k];
         await writeCfg(SDR_KEYS.corrections, pruneByAt(all, 500));
         return res.json({ correction: all[leadId] });
     } catch { return res.status(503).json({ error: "Não foi possível salvar a correção." }); }
