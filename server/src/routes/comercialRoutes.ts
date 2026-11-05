@@ -6,6 +6,7 @@ import { parseMarketingPeriod, type Period } from "../services/marketingLeadsSer
 import { assertMarketingDevelopment } from "../services/marketingStore";
 import { internalPhoneKeys, lastComercialSync } from "../services/comercialSync";
 import { getComercialSyncQueue } from "../queues/comercialQueue";
+import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_STAGES, SDR_KEYS, brDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin, somente leitura do CRM). */
@@ -141,6 +142,105 @@ router.post("/refresh", async (_req, res) => {
         await getComercialSyncQueue().add("comercial-refresh", { trigger: "refresh" }, { jobId: `comercial-refresh-${Math.floor(Date.now() / 60_000)}`, removeOnComplete: 50, removeOnFail: 50 });
         return res.status(202).json({ ok: true, queued: true, refreshAvailableIn: 60, message: "Atualização na fila. Os números novos aparecem em 1 a 3 minutos." });
     } catch { return res.status(503).json({ error: "Não foi possível pedir a atualização agora. Os dados já salvos foram preservados." }); }
+});
+
+/* ---------- Operação SDR (fila do Henrique e loop com o Claude). Grava só em crm_config; nada vai ao DataCrazy nem a lead. ---------- */
+async function readCfg<T>(key: string, fallback: T): Promise<T> {
+    const { data, error } = await supabase.from("crm_config").select("value").eq("key", key).maybeSingle();
+    if (error) throw error;
+    return (data?.value as T) ?? fallback;
+}
+async function writeCfg(key: string, value: unknown) {
+    const { error } = await supabase.from("crm_config").upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: "key" });
+    if (error) throw error;
+}
+const who = (req: any) => String(req.user?.user_metadata?.full_name || req.user?.email || "Painel").slice(0, 60);
+const sdrConfig = async () => cleanSdrConfig(await readCfg<Partial<SdrConfig>>(SDR_KEYS.config, {}), DEFAULT_SDR_CONFIG);
+
+router.get("/sdr", async (_req, res) => {
+    try {
+        assertMarketingDevelopment();
+        const cfg = await sdrConfig();
+        const [d, history, corrections, results, rounds, toggles] = await Promise.all([
+            loadAll(), readCfg<any[]>(SDR_KEYS.history, []), readCfg<Record<string, any>>(SDR_KEYS.corrections, {}),
+            readCfg<Record<string, any>>(SDR_KEYS.results, {}), readCfg<Round[]>(SDR_KEYS.rounds, []), readCfg<Record<string, any>>(SDR_KEYS.toggles, {}),
+        ]);
+        const fila = buildFila(d.leads as any, d.businesses as any, d.events as any, cfg).map((f) => ({ ...f, url: leadUrl(f.leadId) }));
+        const today = brDay();
+        return res.json({
+            config: cfg, history: history.slice(0, 50), fila, corrections, results: results[today] || {}, toggles,
+            rounds: rounds.filter((r) => brDay(Date.parse(r.at)) === today), ...(await meta()),
+        });
+    } catch { return res.status(503).json({ error: "Não foi possível ler a Operação SDR agora." }); }
+});
+router.put("/sdr/config", async (req, res) => {
+    try {
+        assertMarketingDevelopment();
+        const before = await sdrConfig();
+        const after = cleanSdrConfig(req.body || {}, before);
+        const changes = diffSdrConfig(before, after);
+        if (!changes.length) return res.json({ config: before, changes });
+        await writeCfg(SDR_KEYS.config, after);
+        const history = await readCfg<any[]>(SDR_KEYS.history, []);
+        const at = new Date().toISOString(), by = who(req);
+        await writeCfg(SDR_KEYS.history, [...changes.map((c) => ({ at, by, change: c })), ...history].slice(0, 200));
+        return res.json({ config: after, changes });
+    } catch { return res.status(503).json({ error: "Não foi possível salvar as configurações." }); }
+});
+const LEAD_ID = /^[\w-]{6,64}$/;
+router.post("/sdr/correcao", async (req, res) => {
+    const leadId = String(req.body?.leadId || ""), text = String(req.body?.text || "").trim();
+    if (!LEAD_ID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    if (!text || text.length > 1000) return res.status(400).json({ error: "Escreva a correção (até 1.000 caracteres)." });
+    try {
+        assertMarketingDevelopment();
+        const all = await readCfg<Record<string, any>>(SDR_KEYS.corrections, {});
+        all[leadId] = { text, at: new Date().toISOString(), by: who(req), status: "fila" };
+        await writeCfg(SDR_KEYS.corrections, all);
+        return res.json({ correction: all[leadId] });
+    } catch { return res.status(503).json({ error: "Não foi possível salvar a correção." }); }
+});
+router.post("/sdr/resultado", async (req, res) => {
+    const leadId = String(req.body?.leadId || ""), result = String(req.body?.result || ""), reason = req.body?.reason ? String(req.body.reason) : null;
+    if (!LEAD_ID.test(leadId) || !RESULTS.includes(result as any)) return res.status(400).json({ error: "Resultado inválido." });
+    if (result === "perdido" && (!reason || !LOSS_REASONS.includes(reason))) return res.status(400).json({ error: "Escolha o motivo da perda." });
+    try {
+        assertMarketingDevelopment();
+        const all = await readCfg<Record<string, Record<string, any>>>(SDR_KEYS.results, {});
+        const today = brDay();
+        const day = { ...(all[today] || {}), [leadId]: { result, reason, at: new Date().toISOString(), by: who(req) } };
+        const keep = Object.keys(all).sort().slice(-13); // guarda só os últimos 14 dias
+        await writeCfg(SDR_KEYS.results, { ...Object.fromEntries(keep.map((k) => [k, all[k]])), [today]: day });
+        return res.json({ result: day[leadId] });
+    } catch { return res.status(503).json({ error: "Não foi possível registrar o resultado." }); }
+});
+router.post("/sdr/rodada", async (req, res) => {
+    const scope = String(req.body?.scope || ""), stage = req.body?.stage ? String(req.body.stage) : null;
+    if (!ROUND_SCOPES[scope] || (stage && !ROUND_STAGES.includes(stage))) return res.status(400).json({ error: "Escopo inválido." });
+    try {
+        assertMarketingDevelopment();
+        const cfg = await sdrConfig();
+        const rounds = await readCfg<Round[]>(SDR_KEYS.rounds, []);
+        const gate = canRequestRound(rounds, cfg);
+        if (gate.ok === false) return res.status(429).json({ error: gate.error });
+        const round: Round = { id: `r${Date.now()}`, at: new Date().toISOString(), by: who(req), scope, label: stage ? `Só a etapa ${stage}` : ROUND_SCOPES[scope], status: "pedido" };
+        await writeCfg(SDR_KEYS.rounds, [...rounds, round].slice(-100));
+        return res.status(202).json({ round });
+    } catch { return res.status(503).json({ error: "Não foi possível pedir a rodada agora." }); }
+});
+/** Liga/desliga de template, rotina, regra de sinal e decisão das propostas: só o estado salvo na tela (a execução é das rotinas). */
+const TOGGLE_GROUPS = ["templates", "rotinas", "sinais", "propostas"];
+router.put("/sdr/toggle", async (req, res) => {
+    const group = String(req.body?.group || ""), id = String(req.body?.id || ""), value = req.body?.value;
+    const okValue = group === "propostas" ? ["aprovada", "recusada"].includes(value) : typeof value === "boolean";
+    if (!TOGGLE_GROUPS.includes(group) || !/^[\w.-]{1,60}$/.test(id) || !okValue) return res.status(400).json({ error: "Alteração inválida." });
+    try {
+        assertMarketingDevelopment();
+        const all = await readCfg<Record<string, Record<string, any>>>(SDR_KEYS.toggles, {});
+        all[group] = { ...(all[group] || {}), [id]: value };
+        await writeCfg(SDR_KEYS.toggles, all);
+        return res.json({ toggles: all });
+    } catch { return res.status(503).json({ error: "Não foi possível salvar a alteração." }); }
 });
 
 export default router;
