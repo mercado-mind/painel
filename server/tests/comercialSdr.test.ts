@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_SDR_CONFIG, buildFila, pruneByAt, canRequestRound, cleanSdrConfig, diffSdrConfig, leadGroup, type Round } from "../src/services/comercialSdr";
+import { DEFAULT_SDR_CONFIG, buildFila, groupOf, pruneByAt, canRequestRound, cleanSdrConfig, diffSdrConfig, leadGroup, type Round } from "../src/services/comercialSdr";
 import type { Business, Lead, StageEvent } from "../src/services/comercialMetrics";
 
 const NOW = Date.parse("2026-11-05T17:00:00Z"); // 14h de Brasília
@@ -70,4 +70,49 @@ test("sdr: poda mantém só as entradas mais recentes (R4)", () => {
   const m = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`l${i}`, { at: `2026-11-0${i + 1}T00:00:00Z` }]));
   assert.deepEqual(Object.keys(pruneByAt(m, 2)).sort(), ["l3", "l4"]);
   assert.equal(pruneByAt(m, 10), m);
+});
+
+test("sdr: números reais — funil, velocidade, quem espera retorno, placar e custo (nada inventado)", async () => {
+  const { sdrMetrics } = await import("../src/services/comercialSdr");
+  const leads = [lead("a", "2026-11-05T12:00:00Z", "30–50k"), lead("b", "2026-11-05T23:30:00Z", "10–30k"), lead("c", "2026-11-01T12:00:00Z", "10–30k")];
+  const businesses = [biz("1", "a", "D1", "2026-11-05T12:00:00Z"), biz("2", "b", "NOVO LEAD", "2026-11-05T23:30:00Z"), biz("3", "c", "Fechado", "2026-11-04T12:00:00Z", "Em contato", "won")];
+  const messages = [
+    { lead_id: "a", created_at: "2026-11-05T12:02:00Z", inbound: false, auto_site: false },
+    { lead_id: "a", created_at: "2026-11-05T12:30:00Z", inbound: true, auto_site: false },
+    { lead_id: "c", created_at: "2026-11-01T12:10:00Z", inbound: false, auto_site: false },
+  ];
+  const results = { "2026-11-05": { a: { result: "atendeu", reason: null, at: "2026-11-05T13:00:00Z" } }, "2026-11-04": { c: { result: "perdido", reason: "Sem caixa", at: "2026-11-04T13:00:00Z" } } };
+  const now = Date.parse("2026-11-06T00:30:00Z"); // 05/11 21h30 em Brasília
+  const m = sdrMetrics(leads, businesses, [], messages, results, DEFAULT_SDR_CONFIG, 1000, now);
+  assert.deepEqual(m.funnel.hoje.map((x) => x.count), [2, 1, 1, 1, 0, 0]);
+  assert.equal(m.funnel.mes[5].count, 1); // venda do lead c
+  assert.equal(m.speed.medianShift, 6); // a (2 min) e c (10 min) entraram no expediente nos últimos 7 dias
+  assert.equal(m.speed.noContact, 1); // lead b sem mensagem nossa
+  assert.deepEqual(m.conversations.awaitingUs.map((x) => x.leadId), ["a"]);
+  assert.equal(m.score.calls, 1);
+  assert.equal(m.score.wonMonth, 1);
+  assert.equal(m.costs.perSale, 1000);
+  assert.equal(m.costs.perMeeting, 1000);
+  assert.deepEqual(m.losses, [{ reason: "Sem caixa", n: 1 }]);
+  const m2 = sdrMetrics(leads, businesses, [], messages, results, DEFAULT_SDR_CONFIG, null, now);
+  assert.equal(m2.costs.perSale, null); // sem gasto Meta, sem custo (nunca estimado)
+});
+
+test("sdr: grupo pela etiqueta da rotina e pelo Faturamento do formulário antes da coluna revenue", () => {
+  assert.equal(groupOf({ revenue: "Até 10k", tags: ["Leads Via Tráfego", "Grupo A"] }), "Grupo A");
+  assert.equal(groupOf({ revenue: "Até 10k", commercial: [{ label: "Faturamento", value: "de_r$_30_mil_a_r$_60_mil" }] }), "Grupo A");
+  assert.equal(groupOf({ revenue: "Até 10k", tags: ["Presencial 100k+"] }), "100k+");
+  assert.equal(groupOf({ revenue: "Não informado", commercial: [{ label: "Faturamento", value: "ainda_não_faturo" }] }), "Grupo B");
+  assert.equal(groupOf({ revenue: "Até 10k" }), "Grupo B");
+  const fat = (value: string) => groupOf({ revenue: "Até 10k", commercial: [{ label: "Faturamento", value }] });
+  assert.equal(fat("de_r$_100_mil_a_r$_300_mil"), "100k+");
+  assert.equal(fat("acima_de_r$_300_mil"), "100k+");
+  assert.equal(fat("Acima de R$ 500.000"), "100k+");
+  assert.equal(fat("R$ 100.000 - R$ 300.000"), "100k+");
+  assert.equal(fat("R$ 10.000 - R$ 30.000"), "Grupo A");
+  assert.equal(fat("de_r$_60_mil_a_r$_100_mil"), "Grupo A");
+  assert.equal(fat("até_r$_10_mil"), "Grupo B");
+  assert.equal(fat("Até R$ 10.000"), "Grupo B");
+  assert.equal(fat("Ainda não faturo"), "Grupo B");
+  assert.equal(groupOf({ revenue: "Até 10k", tags: ["Grupo A"], commercial: [{ label: "Faturamento", value: "de_r$_100_mil_a_r$_300_mil" }] }), "100k+");
 });

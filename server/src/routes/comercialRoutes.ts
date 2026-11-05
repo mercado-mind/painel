@@ -6,7 +6,7 @@ import { parseMarketingPeriod, type Period } from "../services/marketingLeadsSer
 import { assertMarketingDevelopment } from "../services/marketingStore";
 import { internalPhoneKeys, lastComercialSync } from "../services/comercialSync";
 import { getComercialSyncQueue } from "../queues/comercialQueue";
-import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_STAGES, SDR_KEYS, ADMIN_ONLY_KEYS, brDay, pruneByAt, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
+import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_STAGES, SDR_KEYS, ADMIN_ONLY_KEYS, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin, somente leitura do CRM). */
@@ -36,7 +36,7 @@ async function readAll(table: string, columns: string, apply?: (q: any) => any) 
 const loadAll = async () => {
     assertMarketingDevelopment();
     const [leads, businesses, events, messages] = await Promise.all([
-        readAll("crm_leads", "id, name, created_at, campaign, ad, revenue, phone_key"),
+        readAll("crm_leads", "id, name, created_at, campaign, ad, revenue, phone_key, tags, commercial"),
         readAll("crm_businesses", "id, lead_id, lead_name, pipeline_name, stage_name, status, total, attendant_name, loss_reason, last_moved_at"),
         readAll("crm_stage_events", "business_id, lead_id, from_stage, to_stage, to_status, observed_at"),
         readAll("crm_messages", "lead_id, created_at, inbound, auto_site"),
@@ -158,20 +158,25 @@ async function writeCfg(key: string, value: unknown) {
 const who = (req: any) => String(req.user?.email || req.user?.id || "Painel").slice(0, 80);
 const sdrConfig = async () => cleanSdrConfig(await readCfg<Partial<SdrConfig>>(SDR_KEYS.config, {}), DEFAULT_SDR_CONFIG);
 
-router.get("/sdr", async (_req, res) => {
+router.get("/sdr", async (req, res) => {
     try {
         assertMarketingDevelopment();
         const cfg = await sdrConfig();
-        const [d, history, corrections, results, rounds, toggles] = await Promise.all([
+        const monthStart = periodStart("mes");
+        const [d, history, corrections, results, rounds, flows, spendRows] = await Promise.all([
             loadAll(), readCfg<any[]>(SDR_KEYS.history, []), readCfg<Record<string, any>>(SDR_KEYS.corrections, {}),
-            readCfg<Record<string, any>>(SDR_KEYS.results, {}), readCfg<Round[]>(SDR_KEYS.rounds, []), readCfg<Record<string, any>>(SDR_KEYS.toggles, {}),
+            readCfg<SdrResultsByDay>(SDR_KEYS.results, {}), readCfg<Round[]>(SDR_KEYS.rounds, []), readCfg<any[]>(SDR_KEYS.flows, []),
+            readAll("marketing_meta_daily", "spend", (q) => q.eq("level", "campaign").gte("day", monthStart)).catch(() => null),
         ]);
         const fila = buildFila(d.leads as any, d.businesses as any, d.events as any, cfg).map((f) => ({ ...f, url: leadUrl(f.leadId) }));
+        const spendMonth = spendRows ? Math.round(spendRows.reduce((s: number, r: any) => s + Number(r.spend || 0), 0) * 100) / 100 : null;
+        const metrics = sdrMetrics(d.leads as any, d.businesses as any, d.events as any, d.messages as any, results, cfg, spendMonth);
         const today = brDay();
         const inFila = new Set(fila.map((f) => f.leadId));
         return res.json({
-            config: cfg, history: history.slice(0, 50), fila, corrections: Object.fromEntries(Object.entries(corrections).filter(([id]) => inFila.has(id))),
-            results: results[today] || {}, toggles, isAdmin: isActiveAdmin((_req as any).user),
+            config: cfg, history: history.slice(0, 50), fila, metrics, flows,
+            corrections: Object.fromEntries(Object.entries(corrections).filter(([id]) => inFila.has(id))),
+            results: results[today] || {}, isAdmin: isActiveAdmin((req as any).user),
             rounds: rounds.filter((r) => brDay(Date.parse(r.at)) === today), ...(await meta()),
         });
     } catch { return res.status(503).json({ error: "Não foi possível ler a Operação SDR agora." }); }
@@ -240,22 +245,28 @@ router.post("/sdr/rodada", async (req, res) => {
         return res.status(202).json({ round });
     } catch { return res.status(503).json({ error: "Não foi possível pedir a rodada agora." }); }
 });
-/** Liga/desliga de template, rotina, regra de sinal e decisão das propostas: só o estado salvo na tela (a execução é das rotinas). */
-const TOGGLE_GROUPS = ["templates", "rotinas", "sinais", "propostas"];
-router.put("/sdr/toggle", async (req, res) => {
-    const group = String(req.body?.group || ""), id = String(req.body?.id || ""), value = req.body?.value;
-    const okValue = group === "propostas" ? ["aprovada", "recusada"].includes(value) : typeof value === "boolean";
-    if (!TOGGLE_GROUPS.includes(group) || !/^[\w.-]{1,60}$/.test(id) || !okValue) return res.status(400).json({ error: "Alteração inválida." });
-    if (group === "propostas" && !isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só quem aprova pode decidir as propostas." }); // R3
+/** Rascunho de fluxo novo: só fica guardado (nasce inativo). Quem executa fluxo é o motor da fase 2, nunca esta tela. */
+const FLOW_FIELDS: Record<string, string[]> = {
+    gatilho: ["Lead entrou na etapa", "Lead tocou num botão", "Lead sem resposta há X dias", "Preencheu o quiz"],
+    etapa: ["NOVO LEAD", "D1", "D2", "D3", "D5", "D7", "Remarketing"],
+    condicao: ["Grupo A", "100k+", "Todos"],
+    mensagem: ["mm_cadencia_d2_v1", "mm_cadencia_d3_v1", "mm_cadencia_d5_vespera_v1", "Novo template (vai para a Meta)"],
+    depois: ["Criar atividade Ligar para o Henrique", "Mover para a etapa seguinte", "Avisar o Kaue"],
+};
+router.post("/sdr/fluxo", async (req, res) => {
+    const b = req.body || {};
+    const nome = String(b.nome || "").trim(), espera = Number(b.espera);
+    if (!nome || nome.length > 80) return res.status(400).json({ error: "Dê um nome ao fluxo (até 80 caracteres)." });
+    if (!Number.isInteger(espera) || espera < 0 || espera > 30) return res.status(400).json({ error: "Espera inválida (0 a 30 dias)." });
+    for (const [k, opts] of Object.entries(FLOW_FIELDS)) if (!opts.includes(b[k])) return res.status(400).json({ error: "Fluxo inválido." });
     try {
         assertMarketingDevelopment();
-        const all = await readCfg<Record<string, Record<string, any>>>(SDR_KEYS.toggles, {});
-        const groupMap = { ...(all[group] || {}), [id]: value };
-        if (Object.keys(groupMap).length > 200) return res.status(400).json({ error: "Limite de itens atingido." }); // R4
-        all[group] = groupMap;
-        await writeCfg(SDR_KEYS.toggles, all);
-        return res.json({ toggles: all });
-    } catch { return res.status(503).json({ error: "Não foi possível salvar a alteração." }); }
+        const flows = await readCfg<any[]>(SDR_KEYS.flows, []);
+        if (flows.length >= 50) return res.status(400).json({ error: "Limite de 50 rascunhos." });
+        const flow = { id: `f${Date.now()}`, nome, ...Object.fromEntries(Object.keys(FLOW_FIELDS).map((k) => [k, b[k]])), espera, status: "rascunho", at: new Date().toISOString(), by: who(req) };
+        await writeCfg(SDR_KEYS.flows, [...flows, flow]);
+        return res.status(201).json({ flow });
+    } catch { return res.status(503).json({ error: "Não foi possível salvar o rascunho." }); }
 });
 
 export default router;
