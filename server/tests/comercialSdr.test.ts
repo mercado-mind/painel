@@ -221,3 +221,21 @@ test("sdr: status do lead vem do CRM (venda > perdido > reunião), em qualquer f
   assert.equal(m.get("p")?.status, "perdido");
   assert.equal(m.has("nada"), false);
 });
+
+test("monitor SDR: atividades de hoje, estado da conversa e texto que a IA lê", async () => {
+  const { toAct, isLigar, isResponder, conversationState, leadDataText, brDayRange } = await import("../src/services/sdrMonitor");
+  assert.deepEqual(brDayRange(Date.parse("2026-11-05T23:30:00Z")), { day: "2026-11-05", start: "2026-11-05T03:00:00.000Z", end: "2026-11-06T03:00:00.000Z" });
+  const a = toAct({ id: "1", title: "Ligar: Leonardo (D0)", lead: { id: "L1", name: "Leonardo" }, isCompleted: true, completedAt: "2026-11-05T12:13:41Z" });
+  assert.equal(a.leadId, "L1"); assert.equal(a.done, true); assert.equal(isLigar(a.title), true); assert.equal(isResponder("Responder: x"), true);
+  const msgs = [ // da mais nova para a mais antiga
+    { id: "m3", createdAt: "2026-11-05T14:00:00Z", received: true, body: "tô numa mentoria que termina esse mês" },
+    { id: "m2", createdAt: "2026-11-05T13:00:00Z", received: true, attachments: [{ type: "AUDIO" }] },
+    { id: "m1", createdAt: "2026-11-05T12:00:00Z", received: false, body: "Oi, aqui é o Henrique" },
+  ];
+  const st = conversationState(msgs);
+  assert.equal(st.lastFrom, "lead"); assert.equal(st.waitingSince, "2026-11-05T13:00:00Z"); assert.equal(st.audios, 1); assert.equal(st.lastMessageId, "m3");
+  const txt = leadDataText({ commercial: [{ label: "Faturamento", value: "de_r$_30_mil_a_r$_60_mil" }, { label: "Telefone", value: "19999999999" }] }, "D1", [{ createdAt: "2026-11-04", history: "pediu retorno" }], msgs);
+  assert.ok(txt.includes("Faturamento: de r$ 30 mil a r$ 60 mil")); assert.ok(!txt.includes("19999999999")); // telefone do formulário não vai
+  assert.ok(txt.indexOf("Oi, aqui é o Henrique") < txt.indexOf("mentoria")); // conversa em ordem cronológica
+  assert.ok(txt.includes("[áudio sem transcrição]"));
+});

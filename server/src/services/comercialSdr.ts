@@ -6,7 +6,7 @@ import { indexByLead, leadFacts, median, type Business, type Lead, type Message,
 
 /** Consumo da API do Claude gravado pelo robô (lido pela API do painel, que não carrega o SDK). */
 export const SDR_USAGE_KEY = "sdr_usage";
-export const SDR_KEYS = { fila: "sdr_fila", config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
+export const SDR_KEYS = { activities: "sdr_activities", context: "sdr_context", fila: "sdr_fila", config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
 
 export type SdrConfig = {
   fila: number; lig: number; reun: number; vendas: number; meta: number; super: number;
@@ -341,7 +341,7 @@ export function sdrMetrics(
 }
 
 /** Lista do dia fixada por uma rodada: guarda os itens na ordem em que foram escolhidos. */
-export type FilaSnapshot = { day: string; at: string; roundId: string; size: number; items: FilaItem[] };
+export type FilaSnapshot = { day: string; at: string; roundId: string; size: number; items: FilaItem[]; fromRoutine?: number };
 
 /**
  * Fila mostrada na tela: se houver lista fixada hoje, ela manda (mesma ordem e tamanho até a próxima rodada),
@@ -367,6 +367,29 @@ export function crmStatusByLead(businesses: Business[]): Map<string, { status: "
     if (!st) continue;
     const cur = out.get(b.lead_id);
     if (!cur || rank[st] > rank[cur.status]) out.set(b.lead_id, { status: st, stage: b.stage_name || "", at: b.last_moved_at });
+  }
+  return out;
+}
+
+/** Monta itens da fila para leads escolhidos (ex.: a lista da rotina), em qualquer funil, na ordem dada. */
+export function itemsForLeads(ids: string[], leads: (Lead & { tags?: unknown })[], businesses: Business[], events: StageEvent[], reason: string, now = Date.now()): FilaItem[] {
+  const byLead = new Map(leads.map((l) => [String(l.id), l]));
+  const dayStart = new Date(now - 3 * 3600_000); dayStart.setUTCHours(3, 0, 0, 0);
+  const todayIso = dayStart.toISOString();
+  const out: FilaItem[] = [];
+  for (const id of ids) {
+    const l = byLead.get(id); if (!l) continue;
+    const deals = businesses.filter((b) => b.lead_id === id);
+    const b = deals.find((x) => x.pipeline_name === "Leads Tráfego" && x.status === "in_process")
+      || deals.sort((x, y) => String(y.last_moved_at).localeCompare(String(x.last_moved_at)))[0];
+    const ev = b ? events.filter((e) => e.business_id === b.id && e.observed_at >= todayIso).sort((x, y) => y.observed_at.localeCompare(x.observed_at))[0] : undefined;
+    const fr = formRevenue(l as any);
+    out.push({
+      leadId: id, businessId: b?.id || "", name: l.name || b?.lead_name || "Sem nome", revenue: fr ? prettyRevenue(fr) : l.revenue || "Não informado",
+      group: groupOf(l as any), ad: l.ad ?? null, campaign: l.campaign ?? null, stage: b?.stage_name || "—", fromStage: ev?.from_stage ?? null,
+      movedToday: !!ev, createdAt: l.created_at, lastMovedAt: b?.last_moved_at ?? null,
+      tags: (Array.isArray((l as any).tags) ? (l as any).tags : []).map((t: any) => String(t?.name ?? t).slice(0, 40)).filter(Boolean).slice(0, 6), reason,
+    });
   }
   return out;
 }

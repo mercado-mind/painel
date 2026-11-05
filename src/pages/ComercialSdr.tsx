@@ -12,6 +12,9 @@ import { cn } from "@/lib/utils";
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
 type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, boolean> };
 type FilaItem = { crm: { status: "venda" | "reuniao" | "perdido"; stage: string; at: string | null } | null; leadId: string; businessId: string; name: string; revenue: string; group: string; ad: string | null; campaign: string | null; stage: string; fromStage: string | null; movedToday: boolean; createdAt: string; tags: string[]; reason: string; url: string };
+type Act = { id: string; leadId: string | null; leadName: string; title: string; description: string; startDate: string | null; done: boolean; completedAt: string | null };
+type Ctx = { checkedAt: string; lastAt: string | null; lastFrom: "lead" | "nos" | null; waitingSince: string | null; messages: number; audios: number; ctxAt?: string; ctxError?: string;
+  ctx?: { cenario: string; situacao: string; sinais: { sinal: string; evidencia: string }[]; abordagem: string; temperatura: "fria" | "morna" | "quente" } };
 type Usage = { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; usd: number };
 type Proposal = { cenario: string; etapa: string; tags: string[]; proxima_acao: string; proxima_data: string | null; lixo: boolean; confianca: string };
 type Round = { id: string; at: string; by: string; scope: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro" | "cancelada"; summary?: string; progress?: { step: string; pct: number; at: string }; pickedAt?: string; doneAt?: string; usage?: Usage; details?: { moves?: { leadId: string; name: string; from: string; to: string }[] } };
@@ -27,7 +30,8 @@ type Metrics = {
   salesByKind: Record<"pago-mes" | "pago-anterior" | "organico", { n: number; value: number }>;
 };
 type SdrData = {
-  config: Config; history: { at: string; by: string; change: string }[]; fila: FilaItem[]; filaFixedAt: string | null; metrics: Metrics; flows: Flow[];
+  config: Config; history: { at: string; by: string; change: string }[]; fila: FilaItem[]; filaFixedAt: string | null; filaFromRoutine: number | null; metrics: Metrics; flows: Flow[];
+  activities: { day: string; at: string; ligar: Act[]; responder: Act[] } | null; metaUntil: string | null; context: Record<string, Ctx>;
   corrections: Record<string, { text: string; at: string; by: string; status: string; proposal?: Proposal; error?: string }>;
   aiUsage: { months: Record<string, Usage>; days: Record<string, Usage>; aiReady?: boolean; checkedAt?: string };
   results: Record<string, { result: string; reason: string | null; at: string }>;
@@ -107,7 +111,7 @@ function Bars({ rows, color }: { rows: { label: string; count: number; note?: st
 const th = "whitespace-nowrap border-b border-slate-200 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-400";
 const td = "border-b border-slate-100 px-3 py-2.5 align-middle";
 
-type Row = { fromCrm: boolean; id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string; move?: { to: string; at: string } };
+type Row = { call?: Act; c2?: Ctx; fromCrm: boolean; id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string; move?: { to: string; at: string } };
 
 /** Comercial › Operação SDR: a fila do dia do Henrique e o controle das automações, lado a lado com o Claude. Só dados reais. */
 export default function ComercialSdr() {
@@ -130,6 +134,7 @@ export default function ComercialSdr() {
       id: f.leadId, url: f.url, n: f.name, c: `Entrou ${ddmmhh(f.createdAt)}`, g: f.group, fat: f.revenue, ad: f.ad || f.campaign || "—",
       // Status: o CRM manda em venda, reunião e perdido; o clique do Henrique cobre o resto (não atendeu, atendeu).
       fromCrm: !!f.crm, de: f.movedToday ? f.fromStage || f.stage : f.stage, para: f.crm?.stage || moves.get(f.leadId)?.to || f.stage, moved: f.movedToday || !!f.crm, st: f.crm?.status || res?.result || "aligar", reason: res?.reason || null, tags: f.tags,
+      call: (d!.activities?.ligar || []).find((a) => a.leadId === f.leadId), c2: d!.context?.[f.leadId],
       q: f.reason, cor: cor?.text || "", corSt: cor?.status || "", prop: cor?.proposal, corErr: cor?.error, move: moves.get(f.leadId),
     };
   });
@@ -196,6 +201,13 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   const novos = rows.filter((r) => r.q.startsWith("Lead novo")).length;
   const pend = rows.filter((r) => r.st === "aligar").length;
   const corPend = rows.filter((r) => r.corSt === "fila").length;
+  // Ligação feita = atividade "Ligar" concluída no DataCrazy ou resultado marcado no painel.
+  const ligarDone = (d.activities?.ligar || []).filter((a) => a.done).length;
+  const called = new Set([...(d.activities?.ligar || []).filter((a) => a.done).map((a) => a.leadId), ...Object.keys(d.results)]);
+  const calls = Math.max(called.size, sc.calls);
+  const semResultado = rows.filter((r) => r.call?.done && !d.results[r.id] && !r.fromCrm).length;
+  const perguntas = [...(d.activities?.responder || [])].sort((a, b) => Number(a.done) - Number(b.done));
+  const perguntasAbertas = perguntas.filter((q) => !q.done).length;
 
   async function resultado(r: Row, st: string, reason?: string) {
     try { await apiPost("/api/comercial/sdr/resultado", { leadId: r.id, result: st, reason }); toast.success(`${r.n}: ${ST[st][0]}`); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }
@@ -210,8 +222,8 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
 
   return <div className="space-y-4">
     <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(160px,1fr))]">
-      <Kpi title="Ligações registradas hoje" value={`${sc.calls} / ${cfg.lig}`} sub={`meta do dia: ${cfg.lig}`} bar={(sc.calls / Math.max(1, cfg.lig)) * 100} />
-      <Kpi title="Atenderam" value={String(sc.answered)} sub={sc.calls ? `${Math.round((sc.answered / sc.calls) * 100)}% das ligações` : "nenhuma ligação registrada"} />
+      <Kpi title="Ligações hoje" value={`${calls} / ${cfg.lig}`} sub={`${ligarDone} atividades Ligar concluídas · meta ${cfg.lig}`} bar={(calls / Math.max(1, cfg.lig)) * 100} />
+      <Kpi title="Atenderam" value={String(sc.answered)} sub={calls ? `${Math.round((sc.answered / calls) * 100)}% das ligações · ${semResultado} sem resultado` : "nenhuma ligação ainda"} tone={semResultado ? "text-amber-700" : undefined} />
       <Kpi title="Reuniões hoje" value={String(sc.meetings)} sub={`meta: ${cfg.reun} por dia útil`} tone={sc.meetings >= cfg.reun ? "text-emerald-700" : "text-amber-700"} />
       <Kpi title="Vendas no mês" value={`${sc.wonMonth} / ${cfg.vendas}`} sub={`pago e orgânico${sc.wonMonthValue ? ` · ${brl(sc.wonMonthValue)}` : ""}`} tone={sc.wonMonth ? "text-emerald-700" : undefined} />
       <Kpi title="A ligar agora" value={String(pend)} sub={`de ${rows.length} na fila`} />
@@ -224,12 +236,19 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
         <div><p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Hoje</p><ul className="list-disc space-y-1 pl-4">
           <li>{novos} leads novos do quiz na fila</li><li>{d.metrics.conversations.awaitingUsTotal} leads responderam e esperam nosso retorno</li><li>{d.metrics.speed.noContact} leads dos últimos 7 dias ainda sem nenhuma mensagem nossa</li></ul></div>
         <div><p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Correções do Henrique</p>
-          <p>{corPend ? `${corPend} esperando a próxima rodada do Claude.` : "Nenhuma correção pendente."}</p>
-          <p className="mt-1 text-xs text-slate-500">As perguntas do Claude para o Henrique aparecem aqui quando a rotina das 07:36 passar a gravar no painel.</p></div>
+          <p>{corPend ? `${corPend} esperando a próxima rodada do Claude.` : "Nenhuma correção pendente."}</p></div>
       </div>
     </Box>
 
-    <Box title={`Os ${rows.length} de hoje`} sub={d.filaFixedAt ? `Lista fixada na rodada das ${hhmm(d.filaFixedAt)} · ${cfg.fila} leads nas Configurações (muda na próxima rodada)` : `Ainda sem rodada hoje: lista calculada agora · ${cfg.fila} leads nas Configurações`} right={<div className="flex flex-wrap gap-1.5">{FILTROS.map(([k, t]) => <Chip key={k} on={filtro === k} onClick={() => setFiltro(k)}>{t}</Chip>)}</div>}>
+    <Box title="Perguntas para o Henrique" sub={d.activities ? `Atividades "Responder" de hoje no DataCrazy · lidas às ${hhmm(d.activities.at)}` : "Aparecem quando o monitor ler as atividades de hoje no DataCrazy"}
+      right={perguntas.length ? <Pill className={perguntasAbertas ? "bg-amber-50 text-amber-800" : "bg-emerald-100 text-emerald-800"}>{perguntasAbertas ? `${perguntasAbertas} abertas` : "Todas respondidas"}</Pill> : undefined}>
+      {perguntas.length ? <div>{perguntas.map((q) => <div key={q.id} className="flex gap-3 border-b border-slate-100 px-4 py-2.5 text-sm last:border-0">
+        <Pill className={cn("mt-0.5 self-start", q.done ? "bg-emerald-100 text-emerald-800" : "bg-amber-50 text-amber-800")}>{q.done ? "Respondida" : "Aberta"}</Pill>
+        <div className="min-w-0"><b className="block">{q.title.replace(/^\s*responder\s*:\s*/i, "")}</b><span className="text-xs text-slate-500">{q.description}</span></div>
+      </div>)}</div> : <p className="p-4 text-sm text-slate-500">Nenhuma pergunta para hoje.</p>}
+    </Box>
+
+    <Box title={`Os ${rows.length} de hoje`} sub={d.filaFixedAt ? `${d.filaFromRoutine ?? 0} da rotina (atividades Ligar) + ${rows.length - (d.filaFromRoutine ?? 0)} pela prioridade, até a meta de ${cfg.fila} · atualizada às ${hhmm(d.filaFixedAt)}` : `Ainda sem leitura hoje: lista calculada agora · meta de ${cfg.fila} leads`} right={<div className="flex flex-wrap gap-1.5">{FILTROS.map(([k, t]) => <Chip key={k} on={filtro === k} onClick={() => setFiltro(k)}>{t}</Chip>)}</div>}>
       {!rows.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead na fila agora. Entram aqui os negócios abertos do funil Leads Tráfego nos grupos ligados em Configurações.</p>
         : !visiveis.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead neste filtro.</p>
         : visiveis.map((r) => <LeadRow key={r.id} r={r} pos={rows.indexOf(r) + 1} open={aberto === r.id} toggle={() => setAberto(aberto === r.id ? null : r.id)} onResult={resultado} onCorrect={corrigir} />)}
@@ -256,11 +275,15 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
       <span className="min-w-0"><b className={cn("block truncate text-sm", done && "text-slate-400 line-through")}>{r.n}</b><span className="block truncate text-xs text-slate-500">{r.c} · {r.fat}</span></span>
       <span className="col-span-2 col-start-2 flex items-center gap-1.5 text-xs font-bold md:col-span-1 md:col-start-auto">{r.de !== r.para ? <><span className="font-semibold text-slate-400">{r.de}</span>→ <span className={r.move ? "text-violet-700" : undefined}>{r.para}</span></> : r.para}</span>
       <span className="col-span-2 col-start-2 truncate text-xs text-slate-500 md:col-span-1 md:col-start-auto">{TOQUE[r.para] || TOQUE[r.de] || r.q}</span>
-      <span className="hidden md:block">{r.g === "100k+" && <Pill className="mr-1 bg-blue-50 text-blue-800">100k+</Pill>}{r.move && <Pill className="mr-1 bg-violet-50 text-violet-700">Rodada propôs {r.move.to}</Pill>}{corPill(r)}</span>
+      <span className="hidden flex-wrap gap-1 md:flex">{r.call?.done && <Pill className={r.st === "aligar" ? "bg-amber-50 text-amber-800" : "bg-emerald-100 text-emerald-800"}>{r.call.completedAt ? `Ligou ${hhmm(r.call.completedAt)}` : "Ligou"}{r.st === "aligar" && " · falta resultado"}</Pill>}
+        {r.c2?.lastFrom === "lead" && r.c2.waitingSince && <Pill className="bg-red-50 text-red-700">Esperando há {since(r.c2.waitingSince)}</Pill>}
+        {r.c2?.ctx && <Pill className={r.c2.ctx.temperatura === "quente" ? "bg-orange-100 text-orange-800" : r.c2.ctx.temperatura === "morna" ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-700"}>{r.c2.ctx.temperatura}</Pill>}
+        {r.g === "100k+" && <Pill className="bg-blue-50 text-blue-800">100k+</Pill>}{r.move && <Pill className="mr-1 bg-violet-50 text-violet-700">Rodada propôs {r.move.to}</Pill>}{corPill(r)}</span>
       <span className="col-start-3 row-start-1 justify-self-end md:col-start-auto md:row-start-auto" title={r.fromCrm ? "Situação lida do CRM" : "Marcado pelo Henrique no painel"}><Pill className={ST[r.st]?.[1]}>{ST[r.st]?.[0] || r.st}{r.fromCrm && " · CRM"}</Pill></span>
     </button>
     {open && <div className="grid gap-4 px-4 pb-4 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:pl-14">
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <VisaoIA c={r.c2} />
         <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">O que mudou hoje</h4>
         <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
           <dt className="font-semibold text-slate-500">Etapa</dt><dd>{r.moved
@@ -298,6 +321,23 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
         {r.prop && <PropostaBox p={r.prop} />}
       </div>
     </div>}
+  </div>;
+}
+
+/** Visão do lead montada pela IA a partir da conversa, das notas e do formulário. */
+function VisaoIA({ c }: { c?: Ctx }) {
+  if (!c) return <p className="text-xs text-slate-500">A IA ainda não leu este lead. O monitor lê a cada 10 minutos.</p>;
+  const x = c.ctx;
+  return <div className="rounded-md border border-sky-200 bg-sky-50/60 p-2.5 text-[13px]">
+    <div className="mb-1 flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold uppercase tracking-wide text-sky-800">Visão da IA</p>
+      <span className="text-xs text-slate-500">{c.lastAt ? `última msg ${c.lastFrom === "lead" ? "do lead" : "nossa"} há ${since(c.lastAt)}` : "sem conversa"}{c.ctxAt ? ` · lida às ${hhmm(c.ctxAt)}` : ""}</span></div>
+    {x ? <>
+      <p>{x.cenario}</p>
+      <p className="mt-1 text-slate-600"><b>Agora:</b> {x.situacao}</p>
+      {x.sinais.length > 0 && <div className="mt-1.5 space-y-1">{x.sinais.map((g, i) => <div key={i} className="rounded border border-sky-100 bg-white px-2 py-1 text-xs"><b>{g.sinal}</b><span className="text-slate-500"> · "{g.evidencia}"</span></div>)}</div>}
+      <p className="mt-1.5"><b>Como abrir a ligação:</b> {x.abordagem}</p>
+    </> : <p className="text-slate-500">{c.ctxError || "Ainda sem visão: aparece na próxima leitura."}</p>}
+    {c.audios > 0 && <p className="mt-1 text-xs text-amber-800">{c.audios} áudio(s) na conversa ainda sem transcrição.</p>}
   </div>;
 }
 
@@ -411,7 +451,7 @@ function CustosTab({ d }: { d: SdrData }) {
   return <div className="space-y-4">
     <Box title="Tráfego deste mês" sub="Só leads de tráfego pago que entraram neste mês. Quiz não concluído não entra em nenhuma conta.">
       <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
-        <Kpi title="Gasto Meta Ads" value={c.spendMonth == null ? "—" : brl(c.spendMonth)} sub="campanhas, no mês" />
+        <Kpi title="Gasto Meta Ads" value={c.spendMonth == null ? "—" : brl(c.spendMonth)} sub={d.metaUntil ? `campanhas, até ${d.metaUntil.split("-").reverse().slice(0, 2).join("/")}` : "campanhas, no mês"} />
         <Kpi title="Leads de tráfego" value={String(c.leadsMonth)} sub={c.perLead == null ? "entraram no mês" : `custo por lead ${c.perLead.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`} />
         <Kpi title="Reuniões" value={String(c.meetingsMonth)} sub="desses leads" />
         <Kpi title="Lead → reunião" value={c.leadToMeeting == null ? "—" : `${c.leadToMeeting.toLocaleString("pt-BR")}%`} sub="reuniões ÷ leads de tráfego" />

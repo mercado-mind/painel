@@ -18,3 +18,9 @@ export async function registerComercialSchedule() {
 export const SDR_ROUND_QUEUE = scopedQueueName("comercial-sdr-round-v1");
 let sdrQueue: Queue | null = null;
 export const getSdrRoundQueue = () => (sdrQueue ??= new Queue(SDR_ROUND_QUEUE, { connection: redisConnection }));
+
+/** Monitor da Operação SDR: a cada 10 min, de 7h às 19h, segunda a sábado (horário de São Paulo). Idempotente. */
+export async function registerSdrMonitorSchedule() {
+    await getSdrRoundQueue().upsertJobScheduler("sdr-monitor-v1", { pattern: "*/10 7-19 * * 1-6", tz: "America/Sao_Paulo" },
+        { name: "sdr-monitor", data: {}, opts: { attempts: 1, removeOnComplete: 50, removeOnFail: 50 } });
+}
