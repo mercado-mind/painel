@@ -16,7 +16,7 @@ export type SdrConfig = {
 };
 
 export const DEFAULT_SDR_CONFIG: SdrConfig = {
-  fila: 20, lig: 20, reun: 1, vendas: 5, meta: 80000, super: 100000,
+  fila: 20, lig: 20, reun: 1, vendas: 11, meta: 80000, super: 100000,
   ini: "08:00", agora: "08:15", fim: "17:30", dias: "Segunda a sexta", aula: "Quinta 14:00", rot: "07:36 · 09:45 · 16:05",
   speed: 3, alerta: 10, avisos: "30 e 5", parado: 3, cad: "1, 2, 3, 5, 7", sumiu: 1,
   teto: 500, tetoal: 80, tok: 30, manual: 12,
@@ -223,7 +223,7 @@ export function periodStart(key: SdrPeriodKey, now = Date.now()): string {
  */
 export function sdrMetrics(
   leads: Lead[], businesses: Business[], events: StageEvent[], messages: Message[], results: SdrResultsByDay,
-  cfg: SdrConfig, spendMonth: number | null, now = Date.now(),
+  cfg: SdrConfig, spendMonth: number | null, now = Date.now(), metaNames: Record<string, string> = {},
 ) {
   const ix = indexByLead(businesses, events, messages);
   const facts = leads.map((l) => ({ l, f: leadFacts(l, ix) }));
@@ -283,10 +283,26 @@ export function sdrMetrics(
   const cohortMonth = facts.filter((x) => dayOf(x.l.created_at) >= monthStart);
   const wonMonth = cohortMonth.filter((x) => x.f.wonAt && dayOf(x.f.wonAt) >= monthStart);
   const meetingsMonth = cohortMonth.filter((x) => x.f.meetingAt && dayOf(x.f.meetingAt) >= monthStart).length;
+  // Todas as vendas fechadas no mês (pago e orgânico, lead de qualquer mês) e de onde cada uma veio.
+  const allWonMonth = facts.filter((x) => x.f.wonAt && dayOf(x.f.wonAt) >= monthStart);
+  const nameOf = (v: string | null | undefined) => (v ? metaNames[v] || v : null);
+  const salesOrigin = allWonMonth.map((x) => {
+    const l = x.l as Lead & LeadExtra & { source?: string | null };
+    const paid = !!(l.campaign || l.ad) || tagNames(l).some((t) => /tr[aá]fego/i.test(t));
+    const leadThisMonth = dayOf(l.created_at) >= monthStart;
+    return {
+      leadId: l.id, name: l.name || "Sem nome", value: Number(x.f.wonValue || 0), wonAt: x.f.wonAt as string, leadAt: l.created_at,
+      kind: !paid ? "organico" : leadThisMonth ? "pago-mes" : "pago-anterior",
+      campaign: nameOf(l.campaign), ad: nameOf(l.ad), source: l.source ?? null, tags: tagNames(l).slice(0, 6),
+      days: Math.max(0, Math.round((Date.parse(x.f.wonAt as string) - Date.parse(l.created_at)) / 86_400_000)),
+    };
+  }).sort((a, b) => b.wonAt.localeCompare(a.wonAt));
+  const sumKind = (k: string) => ({ n: salesOrigin.filter((v) => v.kind === k).length, value: salesOrigin.filter((v) => v.kind === k).reduce((s, v) => s + v.value, 0) });
+  const salesByKind = { "pago-mes": sumKind("pago-mes"), "pago-anterior": sumKind("pago-anterior"), organico: sumKind("organico") };
   const score = {
     calls: todayRes.length, answered: count(todayRes, "atendeu", "reuniao", "perdido"), meetings: count(todayRes, "reuniao"),
     yesterday: { calls: yRes.length, answered: count(yRes, "atendeu", "reuniao", "perdido"), meetings: count(yRes, "reuniao"), lost: count(yRes, "perdido") },
-    wonMonth: wonMonth.length, wonMonthValue: wonMonth.reduce((s, x) => s + Number(x.f.wonValue || 0), 0), meetingsMonth,
+    wonMonth: allWonMonth.length, wonMonthValue: allWonMonth.reduce((s, x) => s + Number(x.f.wonValue || 0), 0), meetingsMonth,
   };
 
   // Custos: só o gasto Meta do mês (fonte: painel de Marketing). Template e rotina ainda sem fonte → null.
@@ -302,5 +318,5 @@ export function sdrMetrics(
   for (const r of resultsFrom(monthStart)) if (r.result === "perdido" && r.reason) lossMap.set(r.reason, (lossMap.get(r.reason) || 0) + 1);
   const losses = [...lossMap.entries()].map(([reason, n]) => ({ reason, n })).sort((a, b) => b.n - a.n);
 
-  return { funnel, speed, conversations, score, costs, losses };
+  return { funnel, speed, conversations, score, costs, losses, salesOrigin, salesByKind };
 }

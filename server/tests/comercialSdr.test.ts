@@ -127,6 +127,14 @@ test("sdr: custo só com leads que entraram no mês; lixo sai da lista de retorn
   assert.equal(sem.costs.leadsMonth, 2);
   assert.equal(sem.costs.wonMonth, 1); // a venda do lead de outubro fica fora
   assert.equal(sem.costs.perSale, 900);
+  // Vendas do mês: todas (lead do mês e de mês anterior), cada uma com a origem.
+  assert.equal(sem.score.wonMonth, 2);
+  assert.equal(sem.salesByKind["pago-mes"].n, 1);
+  assert.equal(sem.salesByKind["pago-anterior"].n, 1);
+  const org = sdrMetrics([...leads, { id: "org", name: "ORG", created_at: "2026-11-01T12:00:00Z", campaign: null, ad: null, revenue: null }],
+    [...businesses, biz("9", "org", "Fechado", "2026-11-05T12:00:00Z", "Em contato", "won")], [], messages, {}, DEFAULT_SDR_CONFIG, 900, now, { C: "Campanha C" });
+  assert.equal(org.salesByKind.organico.n, 1);
+  assert.equal(org.salesOrigin.find((x) => x.leadId === "nov")?.campaign, "Campanha C");
   assert.deepEqual(sem.conversations.awaitingUs.map((x) => x.leadId), ["lixo"]);
   const com = sdrMetrics(leads, businesses, [], messages, { "2026-11-05": { lixo: { result: "perdido", reason: LIXO, at: "2026-11-05T17:00:00Z" } } }, DEFAULT_SDR_CONFIG, 900, now);
   assert.equal(com.conversations.awaitingUsTotal, 0);
