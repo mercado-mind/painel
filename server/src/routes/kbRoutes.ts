@@ -31,7 +31,6 @@ const wrap = (label: string, fn: (req: any) => Promise<any> | any) => async (req
 
 router.get("/home", wrap("carregar a base", (req) => KbService.home(viewer(req))));
 router.get("/processes/:slug", wrap("carregar o processo", (req) => KbService.process(String(req.params.slug), viewer(req), req.query.preview === "1")));
-router.put("/processes/:id/progress", wrap("salvar o progresso", (req) => KbService.setProgress(viewer(req), String(req.params.id), String(req.body?.stepId || ""), req.body?.done === true)));
 router.post("/questions", wrap("enviar a dúvida", (req) => KbService.ask(viewer(req), req.body)));
 
 router.get("/manage", editorOnly, wrap("carregar os processos", () => KbService.manage()));

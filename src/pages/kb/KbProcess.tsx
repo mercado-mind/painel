@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, ExternalLink, Lightbulb, Loader2, PlayCircle } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle, ExternalLink, Lightbulb, PlayCircle } from "lucide-react";
 import { toast } from "sonner";
-import { apiGet, apiPost, apiPut } from "@/lib/api";
-import { KB_PREFIX, KbContentView, KbError, KbLoading, KbShell, KbStepView, RichText, dateBr, initials } from "./kbShared";
+import { apiGet, apiPost } from "@/lib/api";
+import { KB_PREFIX, KbContentView, KbError, KbLoading, KbShell, RichText, dateBr, initials } from "./kbShared";
 
 interface ProcessView {
   id: string; slug: string; preview: boolean; canEdit: boolean; category: string; version: number; publishedAt: string | null; publishedBy: string | null;
-  content: KbContentView; doneSteps: string[]; related: Array<{ slug: string; title: string }>;
+  content: KbContentView; related: Array<{ slug: string; title: string }>;
   answered: Array<{ id: string; step_id: string | null; text: string; answer: string; answered_by_name: string | null; answered_at: string }>;
 }
 
@@ -16,37 +16,13 @@ export default function KbProcess() {
   const { slug = "" } = useParams();
   const [params] = useSearchParams();
   const preview = params.get("preview") === "1";
-  const qc = useQueryClient();
-  const key = ["kb", "process", slug, preview];
-  const q = useQuery<ProcessView>({ queryKey: key, queryFn: () => apiGet(`/api/kb/processes/${encodeURIComponent(slug)}${preview ? "?preview=1" : ""}`) as Promise<ProcessView> });
-  const [saving, setSaving] = useState<string | null>(null);
+  const q = useQuery<ProcessView>({ queryKey: ["kb", "process", slug, preview], queryFn: () => apiGet(`/api/kb/processes/${encodeURIComponent(slug)}${preview ? "?preview=1" : ""}`) as Promise<ProcessView> });
   const [asking, setAsking] = useState<{ stepId: string | null; kind: "duvida" | "correcao" } | null>(null);
   const [askText, setAskText] = useState("");
 
   if (q.isLoading) return <KbShell><KbLoading /></KbShell>;
   if (!q.data) return <KbShell><KbError error={q.error} /></KbShell>;
   const d = q.data, c = d.content;
-  const done = new Set(d.doneSteps);
-  const current = c.steps.find((s) => !done.has(s.id))?.id;
-  const count = c.steps.filter((s) => done.has(s.id)).length;
-
-  const toggle = async (step: KbStepView, next: boolean) => {
-    if (d.preview) { toast.info("Na pré-visualização o progresso não é salvo."); return; }
-    setSaving(step.id);
-    try {
-      const r = await apiPut(`/api/kb/processes/${d.id}/progress`, { stepId: step.id, done: next }) as { doneSteps: string[] };
-      qc.setQueryData<ProcessView>(key, (old) => (old ? { ...old, doneSteps: r.doneSteps } : old));
-      qc.invalidateQueries({ queryKey: ["kb", "home"] });
-      if (next) {
-        const idx = c.steps.findIndex((s) => s.id === step.id);
-        const nextStep = c.steps.slice(idx + 1).find((s) => !r.doneSteps.includes(s.id));
-        if (nextStep) document.getElementById(`passo-${nextStep.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-        else if (c.steps.every((s) => r.doneSteps.includes(s.id))) toast.success("Processo concluído!");
-      }
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível salvar."); }
-    finally { setSaving(null); }
-  };
-
   const sendQuestion = async () => {
     if (!asking) return;
     try {
@@ -79,26 +55,19 @@ export default function KbProcess() {
         <p className="text-sm text-[#4A5873]"><Link to={KB_PREFIX} className="text-[#0840A5] hover:underline">Início</Link> › {d.category} › {c.title}</p>
         <div className="mt-4 flex flex-wrap gap-7">
           <aside aria-label="Passos" className="w-full flex-[1_1_250px] lg:max-w-[280px]">
-            <div className="rounded-2xl border-[1.5px] border-[#DCE4F3] bg-white p-[18px] lg:sticky lg:top-4">
-              <p className="text-xs font-bold tracking-[0.14em] text-[#4A5873]">SEU PROGRESSO</p>
-              <p className="mb-2.5 mt-1.5 text-[22px] font-extrabold">{count} de {c.steps.length} passos</p>
-              <div className="h-2 rounded-full bg-[#E6EEFF]"><div className="h-2 rounded-full bg-[#0840A5]" style={{ width: `${c.steps.length ? (count / c.steps.length) * 100 : 0}%` }} /></div>
-              <ol className="mt-4 flex flex-col gap-1">
-                {c.steps.map((s, i) => {
-                  const isDone = done.has(s.id), isNow = s.id === current;
-                  return (
-                    <li key={s.id}>
-                      <a href={`#passo-${s.id}`} className={`flex min-h-[40px] items-center gap-2.5 rounded-lg px-2 text-sm ${isNow ? "bg-[#E6EEFF] font-bold" : "font-medium hover:bg-[#F3F6FB]"}`}>
-                        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-[1.5px] text-xs font-bold ${isDone ? "border-[#0840A5] bg-[#0840A5] text-white" : isNow ? "border-[#0840A5] bg-white text-[#0840A5]" : "border-[#B9C6DE] bg-white text-[#0840A5]"}`}>
-                          {isDone ? <Check className="h-3.5 w-3.5" /> : i + 1}
-                        </span>
-                        <span className="leading-snug">{s.title}</span>
-                      </a>
-                    </li>
-                  );
-                })}
+            <nav className="rounded-2xl border-[1.5px] border-[#DCE4F3] bg-white p-[18px] lg:sticky lg:top-4">
+              <p className="text-xs font-bold tracking-[0.14em] text-[#4A5873]">NESTE PROCESSO</p>
+              <ol className="mt-3 flex flex-col gap-1">
+                {c.steps.map((s, i) => (
+                  <li key={s.id}>
+                    <a href={`#passo-${s.id}`} className="flex min-h-[40px] items-center gap-2.5 rounded-lg px-2 text-sm font-medium hover:bg-[#F3F6FB]">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-[1.5px] border-[#B9C6DE] bg-white text-xs font-bold text-[#0840A5]">{i + 1}</span>
+                      <span className="leading-snug">{s.title}</span>
+                    </a>
+                  </li>
+                ))}
               </ol>
-            </div>
+            </nav>
           </aside>
 
           <main className="min-w-0 flex-[999_1_620px]">
@@ -115,8 +84,10 @@ export default function KbProcess() {
             {(c.prerequisites.length > 0 || c.warning) && (
               <section className="mt-6 rounded-2xl border-[1.5px] border-[#DCE4F3] bg-white p-5 sm:p-6">
                 {c.prerequisites.length > 0 && <>
-                  <h2 className="text-lg font-extrabold">Antes de começar, confira</h2>
-                  <PrereqChecklist items={c.prerequisites} />
+                  <h2 className="text-lg font-extrabold">Antes de começar</h2>
+                  <ul className="mt-3 flex flex-col gap-2 text-[15px] leading-relaxed text-[#24324D]">
+                    {c.prerequisites.map((p, i) => <li key={i} className="flex gap-2.5"><span className="mt-[0.6em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#0840A5]" />{p}</li>)}
+                  </ul>
                 </>}
                 {c.warning && (
                   <div className="mt-4 flex gap-2.5 rounded-xl border-[1.5px] border-[#F5C9A0] bg-[#FFF3E6] p-4 text-[15px] leading-relaxed text-[#6B3A0A]">
@@ -127,15 +98,12 @@ export default function KbProcess() {
             )}
 
             {c.steps.map((s, i) => {
-              const isDone = done.has(s.id), isNow = s.id === current;
               const answered = d.answered.filter((a) => a.step_id === s.id);
               return (
-                <article key={s.id} id={`passo-${s.id}`} className={`mt-4 scroll-mt-4 rounded-2xl border-[1.5px] bg-white p-5 sm:p-6 ${isNow ? "border-[#0840A5]" : "border-[#DCE4F3]"}`}>
+                <article key={s.id} id={`passo-${s.id}`} className="mt-4 scroll-mt-4 rounded-2xl border-[1.5px] border-[#DCE4F3] bg-white p-5 sm:p-6">
                   <div className="flex flex-wrap items-center gap-3.5">
-                    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[17px] font-extrabold ${isDone ? "bg-[#E6EEFF] text-[#0840A5]" : isNow ? "bg-[#0840A5] text-white" : "bg-[#F3F6FB] text-[#0840A5]"}`}>{i + 1}</span>
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0840A5] text-[17px] font-extrabold text-white">{i + 1}</span>
                     <h2 className="min-w-0 flex-[1_1_260px] text-xl font-extrabold">{s.title}</h2>
-                    {isDone ? <span className="flex items-center gap-1 text-[13px] font-bold text-emerald-700"><Check className="h-4 w-4" /> Feito</span>
-                      : isNow && <span className="text-[13px] font-bold text-[#0840A5]">Você está aqui</span>}
                   </div>
                   {s.body && <RichText text={s.body} className="mt-3.5 text-base leading-relaxed text-[#24324D]" />}
                   {s.media.length > 0 && (
@@ -152,11 +120,6 @@ export default function KbProcess() {
                     </div>
                   ))}
                   <div className="mt-4 flex flex-wrap gap-2.5">
-                    <button type="button" disabled={saving === s.id} onClick={() => toggle(s, !isDone)}
-                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg px-4 text-[15px] font-bold ${isDone ? "border-[1.5px] border-[#DCE4F3] bg-white text-[#081836]" : "bg-[#0840A5] text-white hover:bg-[#062F7A]"}`}>
-                      {saving === s.id && <Loader2 className="h-4 w-4 animate-spin" />}
-                      {isDone ? "Desmarcar como feito" : i < c.steps.length - 1 ? `Marcar como feito e ir para o passo ${i + 2}` : "Marcar como feito e concluir"}
-                    </button>
                     <button type="button" onClick={() => { setAsking({ stepId: s.id, kind: "duvida" }); setAskText(""); }} className="min-h-[44px] rounded-lg border-[1.5px] border-[#DCE4F3] bg-white px-4 text-[15px] font-semibold">Tenho uma dúvida neste passo</button>
                   </div>
                   {askBox(s.id)}
@@ -186,19 +149,6 @@ export default function KbProcess() {
         </div>
       </div>
     </KbShell>
-  );
-}
-
-function PrereqChecklist({ items }: { items: string[] }) {
-  const [checked, setChecked] = useState<boolean[]>(() => items.map(() => false));
-  return (
-    <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-      {items.map((p, i) => (
-        <label key={i} className="flex cursor-pointer items-start gap-2.5 text-[15px] leading-snug">
-          <input type="checkbox" checked={checked[i]} onChange={() => setChecked(checked.map((v, j) => (j === i ? !v : v)))} className="mt-0.5 h-5 w-5 shrink-0 accent-[#0840A5]" />{p}
-        </label>
-      ))}
-    </div>
   );
 }
 
