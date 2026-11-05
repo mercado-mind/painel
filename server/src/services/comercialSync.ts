@@ -71,8 +71,9 @@ export function leadRow(raw: Row) {
 }
 
 let deadline = Infinity;
-async function dcGet(path: string, params: Record<string, string>, key: string): Promise<Row> {
-    if (Date.now() > deadline) throw new Error("tempo da rodada esgotado; continua na próxima");
+/** Leitura do DataCrazy na fila única de chamadas. `ownDeadline` é para quem não é o sync (ex.: monitor da Operação SDR). */
+export async function dcGet(path: string, params: Record<string, string>, key: string, ownDeadline?: number): Promise<Row> {
+    if (Date.now() > (ownDeadline ?? deadline)) throw new Error("tempo da rodada esgotado; continua na próxima");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 100_000);
     try {

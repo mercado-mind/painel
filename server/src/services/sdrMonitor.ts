@@ -1,0 +1,132 @@
+/**
+ * Monitor da Operação SDR (worker, a cada 10 min no expediente e em toda rodada de fila):
+ * 1. Lê no DataCrazy as atividades de hoje: "Ligar: …" (a lista real do Henrique) e "Responder: …" (perguntas do briefing).
+ * 2. Fixa a lista do dia: leads da rotina primeiro e, se faltar para a meta, completa pela prioridade das Configurações.
+ * 3. Para cada lead da lista, lê a conversa (e as notas, quando houve novidade) e atualiza a visão da IA.
+ * Só leitura no DataCrazy. Grava apenas em crm_config.
+ */
+import { supabase } from "../config/supabase";
+import { dcGet, listOf } from "./comercialSync";
+import { loadComercialData, readCfg, sdrConfig, writeCfg } from "./comercialData";
+import { SDR_KEYS, brDay, buildFila, groupOf, itemsForLeads, type FilaSnapshot } from "./comercialSdr";
+import { addUsage, emptyUsage, hasApiKey, recordUsage, summarizeLead, type LeadContext, type Usage } from "./sdrRobot";
+
+type Act = { id: string; leadId: string | null; leadName: string; title: string; description: string; startDate: string | null; done: boolean; completedAt: string | null };
+export type SdrActivities = { day: string; at: string; ligar: Act[]; responder: Act[] };
+export type ContextEntry = {
+  checkedAt: string; lastMessageId: string | null; lastAt: string | null; lastFrom: "lead" | "nos" | null; waitingSince: string | null;
+  messages: number; audios: number; ctx?: LeadContext; ctxAt?: string; ctxError?: string;
+};
+
+const MAX_LEADS = 30;
+const MAX_MESSAGES = 40;
+
+/** 00h de hoje e de amanhã em Brasília, em ISO (UTC). */
+export function brDayRange(now = Date.now()) {
+  const day = brDay(now);
+  const start = new Date(`${day}T03:00:00.000Z`);
+  return { day, start: start.toISOString(), end: new Date(start.getTime() + 86_400_000).toISOString() };
+}
+
+export function toAct(a: any): Act {
+  return {
+    id: String(a?.id || ""), leadId: a?.lead?.id ? String(a.lead.id) : a?.leadId ? String(a.leadId) : null, leadName: String(a?.lead?.name || a?.leadName || ""),
+    title: String(a?.title || "").slice(0, 200), description: String(a?.description || "").slice(0, 600), startDate: a?.startDate || null,
+    done: !!a?.isCompleted, completedAt: a?.completedAt || (a?.isCompleted ? a?.updatedAt || null : null),
+  };
+}
+export const isLigar = (t: string) => /^\s*ligar\s*:/i.test(t);
+export const isResponder = (t: string) => /^\s*responder\s*:/i.test(t);
+
+/** Texto que a IA lê: campos do formulário, notas do CRM e a conversa (o mais antigo primeiro). */
+export function leadDataText(lead: any, stage: string, notes: any[], messages: any[]): string {
+  const fields = (Array.isArray(lead?.commercial) ? lead.commercial : [])
+    .filter((f: any) => f?.label && f?.value && !/telefone|whats|e-?mail|cpf|cnpj/i.test(String(f.label)))
+    .map((f: any) => `- ${String(f.label).slice(0, 60)}: ${String(f.value).replace(/_/g, " ").slice(0, 120)}`).join("\n");
+  const ns = notes.slice(0, 10).map((n: any) => `- [${String(n?.createdAt || "").slice(0, 10)}] ${String(n?.history || "").slice(0, 400)}`).join("\n");
+  const msgs = [...messages].reverse().map((m: any) => {
+    const who = m?.received ? "Lead" : "Nós";
+    const when = m?.createdAt ? new Date(Date.parse(m.createdAt) - 3 * 3600_000).toISOString().slice(5, 16).replace("T", " ") : "";
+    const audio = (m?.attachments || []).some((a: any) => /audio/i.test(String(a?.type || a?.mimeType || ""))) ? " [áudio sem transcrição]" : "";
+    return `[${when}] ${who}: ${String(m?.body || "").slice(0, 500)}${audio}`;
+  }).join("\n");
+  return `Etapa atual: ${stage}\nGrupo: ${groupOf(lead)}\n\nFormulário:\n${fields || "- sem campos"}\n\nNotas do CRM:\n${ns || "- sem notas"}\n\nConversa no WhatsApp:\n${msgs || "- sem mensagens"}`;
+}
+
+/** Estado da conversa pelas mensagens mais recentes (a API devolve da mais nova para a mais antiga). */
+export function conversationState(messages: any[]) {
+  const real = messages.filter((m) => !m?.isInternal && !m?.deleted && !/^\s*ol[aá][\s,!.]*vim atrav[eé]s do site/i.test(String(m?.body || "")));
+  const last = real[0];
+  const lastFrom: "lead" | "nos" | null = last ? (last.received ? "lead" : "nos") : null;
+  let waitingSince: string | null = null;
+  if (lastFrom === "lead") { // desde a primeira mensagem do lead depois da nossa última resposta
+    for (const m of real) { if (!m.received) break; waitingSince = m.createdAt; }
+  }
+  const audios = real.filter((m) => (m?.attachments || []).some((a: any) => /audio/i.test(String(a?.type || a?.mimeType || "")))).length;
+  return { lastMessageId: last?.id ? String(last.id) : null, lastAt: last?.createdAt || null, lastFrom, waitingSince, audios };
+}
+
+export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; summary: string; usage: Usage }> {
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (!key) return { ok: false, summary: "DataCrazy sem chave no servidor", usage: emptyUsage() };
+  const deadline = Date.now() + 8 * 60_000;
+  let usage = emptyUsage();
+  const { day, start, end } = brDayRange(now);
+
+  // 1. Atividades de hoje.
+  const acts: Act[] = [];
+  for (let skip = 0; skip < 600; skip += 100) {
+    const page = listOf(await dcGet("activities", { take: "100", skip: String(skip), "filter[startDate]": start, "filter[startDateLessThan]": end }, key, deadline));
+    acts.push(...page.map(toAct));
+    if (page.length < 100) break;
+  }
+  const activities: SdrActivities = { day, at: new Date(now).toISOString(), ligar: acts.filter((a) => isLigar(a.title)), responder: acts.filter((a) => isResponder(a.title)) };
+  await writeCfg(SDR_KEYS.activities, activities);
+
+  // 2. Lista do dia: rotina primeiro, completa até a meta pela prioridade.
+  const cfg = await sdrConfig();
+  const d = await loadComercialData();
+  const routineIds = [...new Set(activities.ligar.map((a) => a.leadId).filter((x): x is string => !!x))];
+  const fromRoutine = itemsForLeads(routineIds, d.leads as any, d.businesses as any, d.events as any, "Lista da rotina (atividade Ligar)", now);
+  const have = new Set(fromRoutine.map((i) => i.leadId));
+  const fill = buildFila(d.leads as any, d.businesses as any, d.events as any, { ...cfg, fila: 10_000 }, now).filter((f) => !have.has(f.leadId)).slice(0, Math.max(0, cfg.fila - fromRoutine.length));
+  const items = [...fromRoutine, ...fill];
+  const snap: FilaSnapshot = { day, at: new Date(now).toISOString(), roundId: "monitor", size: cfg.fila, items, fromRoutine: fromRoutine.length };
+  await writeCfg(SDR_KEYS.fila, snap);
+
+  // 3. Conversa e visão da IA de cada lead da lista.
+  const ids = items.slice(0, MAX_LEADS).map((i) => i.leadId);
+  const { data: convs } = await supabase.from("crm_conversations").select("id, lead_id, last_message_at").in("lead_id", ids);
+  const convOf = new Map<string, string>();
+  for (const c of (convs || []) as any[]) if (!convOf.has(c.lead_id)) convOf.set(c.lead_id, String(c.id));
+  const byLead = new Map(d.leads.map((l: any) => [String(l.id), l]));
+  const context = await readCfg<Record<string, ContextEntry>>(SDR_KEYS.context, {});
+  const budget = cfg.tok * 1000;
+  let read = 0, updated = 0, failed = 0;
+  for (const it of items.slice(0, MAX_LEADS)) {
+    if (Date.now() > deadline) break;
+    const convId = convOf.get(it.leadId);
+    let messages: any[] = [];
+    try { if (convId) messages = listOf(await dcGet(`conversations/${convId}/messages`, { take: String(MAX_MESSAGES), skip: "0" }, key, deadline)); read++; }
+    catch { failed++; continue; }
+    const st = conversationState(messages);
+    const prev = context[it.leadId];
+    const entry: ContextEntry = { ...(prev || {}), checkedAt: new Date().toISOString(), ...st, messages: messages.length };
+    const stale = !prev?.ctx || prev.lastMessageId !== st.lastMessageId || !prev.ctxAt || Date.now() - Date.parse(prev.ctxAt) > 24 * 3600_000;
+    if (stale && hasApiKey() && usage.input + usage.output + usage.cacheWrite < budget) {
+      let notes: any[] = [];
+      try { notes = listOf(await dcGet(`leads/${it.leadId}/notes`, {}, key, deadline)); } catch { /* sem notas */ }
+      const r = await summarizeLead(leadDataText(byLead.get(it.leadId), it.stage, notes, messages));
+      usage = addUsage(usage, r.usage);
+      if (r.context) { entry.ctx = r.context; entry.ctxAt = new Date().toISOString(); entry.ctxError = undefined; updated++; }
+      else entry.ctxError = r.error;
+    }
+    context[it.leadId] = entry;
+  }
+  // Guarda só os leads da lista e os 100 mais recentes (nada cresce sem limite).
+  const keep = Object.entries(context).sort((a, b) => b[1].checkedAt.localeCompare(a[1].checkedAt)).slice(0, 100);
+  await writeCfg(SDR_KEYS.context, Object.fromEntries(keep));
+  await recordUsage(usage);
+  const summary = `lista com ${items.length} leads (${fromRoutine.length} da rotina) · ${read} conversas lidas · ${updated} visões da IA atualizadas${failed ? ` · ${failed} falhas de leitura` : ""}`;
+  return { ok: true, summary, usage };
+}

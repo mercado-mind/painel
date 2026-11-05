@@ -135,7 +135,10 @@ router.get("/sdr", async (req, res) => {
         // Nome da campanha e do anúncio quando o CRM guardou só o ID da Meta.
         const entities = await readAll("marketing_meta_entities", "id, name").catch(() => [] as any[]);
         const metaNames = Object.fromEntries(entities.map((e: any) => [String(e.id), String(e.name)]));
-        const snap = await readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null);
+        const [snap, activities, contextAll, metaUntilRows] = await Promise.all([
+            readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null), readCfg<any>(SDR_KEYS.activities, null), readCfg<Record<string, any>>(SDR_KEYS.context, {}),
+            supabase.from("marketing_meta_daily").select("day").eq("level", "campaign").order("day", { ascending: false }).limit(1).then((r: any) => r.data || [], () => []),
+        ]);
         const filaToday = filaForToday(snap, d.leads as any, d.businesses as any, d.events as any, cfg);
         const crm = crmStatusByLead(d.businesses as any);
         const fila = filaToday.items.map((f) => ({ ...f, url: leadUrl(f.leadId), crm: crm.get(f.leadId) || null }));
@@ -145,7 +148,9 @@ router.get("/sdr", async (req, res) => {
         metrics.conversations.awaitingUs = metrics.conversations.awaitingUs.map((a) => ({ ...a, url: leadUrl(a.leadId) }));
         const inFila = new Set([...fila.map((f) => f.leadId), ...metrics.conversations.awaitingUs.map((a) => a.leadId)]);
         return res.json({
-            config: cfg, history: history.slice(0, 50), fila, filaFixedAt: filaToday.fixedAt, metrics, flows,
+            config: cfg, history: history.slice(0, 50), fila, filaFixedAt: filaToday.fixedAt, filaFromRoutine: snap?.day === today ? snap.fromRoutine ?? null : null, metrics, flows,
+            activities: activities?.day === today ? activities : null, metaUntil: metaUntilRows[0]?.day ?? null,
+            context: Object.fromEntries(fila.map((f) => [f.leadId, contextAll[f.leadId]]).filter(([, v]) => v)),
             aiUsage: await readCfg<any>(SDR_USAGE_KEY, { months: {}, days: {} }),
             corrections: Object.fromEntries(Object.entries(corrections).filter(([id]) => inFila.has(id))),
             results: results[today] || {}, isAdmin: isActiveAdmin((req as any).user),
