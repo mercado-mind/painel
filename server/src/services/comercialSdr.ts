@@ -52,7 +52,7 @@ const TEXT_FORMATS: Record<string, RegExp> = {
   cad: /^\d{1,2}(, \d{1,2}){0,9}$/,
 };
 /** Campos que só admin pode mudar (R3 do parecer de segurança). */
-export const ADMIN_ONLY_KEYS = ["apfluxo", "apaprend", "apsinal"];
+export const ADMIN_ONLY_KEYS = ["apfluxo", "apaprend", "apsinal", "tok", "manual", "teto", "tetoal"]; // custo e aprovação: só admin
 
 /** Valida e limpa a configuração enviada pela tela. Campo inválido mantém o valor anterior. */
 export function cleanSdrConfig(input: any, base: SdrConfig = DEFAULT_SDR_CONFIG): SdrConfig {
