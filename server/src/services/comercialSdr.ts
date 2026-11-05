@@ -42,7 +42,17 @@ const CHOICES: Record<string, string[]> = {
   apfluxo: ["Kaue", "Pedro", "Kaue e Pedro"], apaprend: ["Kaue", "Pedro", "Kaue e Pedro"],
   apsinal: ["Automático, Henrique revisa", "Henrique confirma antes"],
 };
-const TEXT_KEYS = ["ini", "agora", "fim", "aula", "rot", "avisos", "cad"];
+/** Campos de texto validados por formato (vão para a rotina do Claude: nada de texto livre aqui). */
+const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+const TEXT_FORMATS: Record<string, RegExp> = {
+  ini: HORA, agora: HORA, fim: HORA,
+  aula: /^(Segunda|Terça|Quarta|Quinta|Sexta|Sábado|Domingo) ([01]\d|2[0-3]):[0-5]\d$/,
+  rot: /^([01]\d|2[0-3]):[0-5]\d( · ([01]\d|2[0-3]):[0-5]\d){0,5}$/,
+  avisos: /^\d{1,3}( e \d{1,3})?$/,
+  cad: /^\d{1,2}(, \d{1,2}){0,9}$/,
+};
+/** Campos que só admin pode mudar (R3 do parecer de segurança). */
+export const ADMIN_ONLY_KEYS = ["apfluxo", "apaprend", "apsinal"];
 
 /** Valida e limpa a configuração enviada pela tela. Campo inválido mantém o valor anterior. */
 export function cleanSdrConfig(input: any, base: SdrConfig = DEFAULT_SDR_CONFIG): SdrConfig {
@@ -54,7 +64,7 @@ export function cleanSdrConfig(input: any, base: SdrConfig = DEFAULT_SDR_CONFIG)
     if (Number.isFinite(n) && n >= min && n <= max) (out as any)[k] = Math.round(n * 2) / 2;
   }
   for (const [k, opts] of Object.entries(CHOICES)) if (opts.includes(src[k])) (out as any)[k] = src[k];
-  for (const k of TEXT_KEYS) if (typeof src[k] === "string" && src[k].trim() && src[k].length <= 40) (out as any)[k] = src[k].trim();
+  for (const [k, re] of Object.entries(TEXT_FORMATS)) if (typeof src[k] === "string" && re.test(src[k].trim())) (out as any)[k] = src[k].trim();
   if (Array.isArray(src.ordem)) {
     const known = new Set(DEFAULT_SDR_CONFIG.ordem);
     const ordem = src.ordem.filter((o: unknown) => typeof o === "string" && known.has(o));
@@ -113,7 +123,7 @@ export function buildFila(leads: (Lead & { tags?: unknown })[], businesses: Busi
     let reason = "Cadência D1 a D7, do mais antigo";
     if (group === "100k+") reason = "100k+";
     if (ageH < 24 || b.stage_name === "NOVO LEAD") reason = "Lead novo do quiz (menos de 24 h)";
-    const tags = Array.isArray((l as any).tags) ? ((l as any).tags as unknown[]).map((t: any) => String(t?.name ?? t)).filter(Boolean).slice(0, 6) : [];
+    const tags = Array.isArray((l as any).tags) ? ((l as any).tags as unknown[]).map((t: any) => String(t?.name ?? t).slice(0, 40)).filter(Boolean).slice(0, 6) : [];
     items.push({
       leadId: String(l.id), businessId: b.id, name: l.name || b.lead_name || "Sem nome", revenue: l.revenue || "Não informado", group,
       ad: l.ad ?? null, campaign: l.campaign ?? null, stage: b.stage_name ?? "", fromStage: ev?.from_stage ?? null, movedToday: !!ev,
@@ -147,4 +157,11 @@ export function canRequestRound(rounds: Round[], cfg: SdrConfig, now = Date.now(
   const manualToday = rounds.filter((r) => r.by !== "Automática" && brDay(Date.parse(r.at)) === today).length;
   if (manualToday >= cfg.manual) return { ok: false, error: "Limite de rodadas manuais de hoje atingido." };
   return { ok: true };
+}
+
+/** Mantém só as N entradas mais recentes de um mapa { id: { at } } (R4: chaves não crescem sem limite). */
+export function pruneByAt<T extends { at: string }>(map: Record<string, T>, max: number): Record<string, T> {
+  const entries = Object.entries(map);
+  if (entries.length <= max) return map;
+  return Object.fromEntries(entries.sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, max));
 }

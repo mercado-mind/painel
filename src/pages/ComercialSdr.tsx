@@ -21,7 +21,7 @@ type SdrData = {
   config: Config; history: { at: string; by: string; change: string }[]; fila: FilaItem[];
   corrections: Record<string, { text: string; at: string; by: string; status: string }>;
   results: Record<string, { result: string; reason: string | null; at: string }>;
-  toggles: Record<string, Record<string, any>>; rounds: Round[]; updatedAt?: string | null;
+  toggles: Record<string, Record<string, any>>; rounds: Round[]; updatedAt?: string | null; isAdmin?: boolean;
 };
 type Row = ExLead & { url?: string; real: boolean };
 
@@ -155,9 +155,9 @@ export default function ComercialSdr() {
           {tab === "automacoes" && <AutomacoesTab toggles={d.toggles} />}
           {tab === "custos" && <CustosTab cfg={cfg} />}
           {tab === "conversas" && <ConversasTab toggles={d.toggles} />}
-          {tab === "aprendizado" && <AprendizadoTab toggles={d.toggles} />}
+          {tab === "aprendizado" && <AprendizadoTab toggles={d.toggles} isAdmin={!!d.isAdmin} />}
           {tab === "rodadas" && <RodadasTab rounds={d.rounds} />}
-          {tab === "config" && <ConfigTab cfg={cfg} history={d.history} />}
+          {tab === "config" && <ConfigTab cfg={cfg} history={d.history} isAdmin={!!d.isAdmin} />}
         </>}
     </div>
   );
@@ -439,7 +439,7 @@ function ConversasTab({ toggles }: { toggles: SdrData["toggles"] }) {
 }
 
 /* ---------- Aprendizado semanal ---------- */
-function AprendizadoTab({ toggles }: { toggles: SdrData["toggles"] }) {
+function AprendizadoTab({ toggles, isAdmin }: { toggles: SdrData["toggles"]; isAdmin: boolean }) {
   const pr = useToggle("propostas", toggles);
   const props = EX_PROPOSTAS.map((p) => ({ ...p, st: p.st === "aplicada" ? "aplicada" : (pr.get(p.id, "pendente") as string) }));
   const n = props.filter((p) => p.st === "pendente").length;
@@ -455,7 +455,7 @@ function AprendizadoTab({ toggles }: { toggles: SdrData["toggles"] }) {
       {props.map((p) => <div key={p.id} className="grid items-start gap-3 border-b border-slate-100 px-4 py-3 last:border-0 md:grid-cols-[minmax(0,1fr)_auto]">
         <div><b className="text-sm">{p.t}</b> <Pill className="border border-slate-200 bg-slate-100 text-slate-500">{p.tipo}</Pill><p className="mt-1 text-[13px] text-slate-500">{p.d}</p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">{p.ev.map((e) => <Pill key={e} className="bg-blue-50 text-blue-700">{e}</Pill>)}</div></div>
-        <div className="flex flex-wrap justify-end gap-1.5">{p.st === "pendente" ? <><Button size="sm" variant="outline" className="h-8" onClick={() => pr.set(p.id, "recusada", "Recusada. O Claude não propõe de novo sem fato novo.")}>Recusar</Button><Button size="sm" className="h-8" onClick={() => pr.set(p.id, "aprovada", "Aprovada. Entra no playbook na próxima rodada.")}>Aprovar</Button></>
+        <div className="flex flex-wrap justify-end gap-1.5">{p.st === "pendente" ? !isAdmin ? <Pill className="bg-amber-50 text-amber-800">Aguardando quem aprova</Pill> : <><Button size="sm" variant="outline" className="h-8" onClick={() => pr.set(p.id, "recusada", "Recusada. O Claude não propõe de novo sem fato novo.")}>Recusar</Button><Button size="sm" className="h-8" onClick={() => pr.set(p.id, "aprovada", "Aprovada. Entra no playbook na próxima rodada.")}>Aprovar</Button></>
           : p.st === "aplicada" ? <Pill className="bg-emerald-100 text-emerald-800">Aplicada no playbook v1.4</Pill> : p.st === "aprovada" ? <Pill className="bg-emerald-100 text-emerald-800">Aprovada · entra na v1.5</Pill> : <Pill className="border border-slate-200 bg-slate-100 text-slate-500">Recusada</Pill>}</div>
       </div>)}
     </Box>
@@ -497,7 +497,7 @@ const FIELDS: { card: string; items: [string, string, "number" | "text" | "selec
   { card: "Custos e limites", items: [["teto", "Teto de gasto com templates (R$/mês)", "number"], ["tetoal", "Alertar quando passar de (%)", "number"], ["tok", "Limite de tokens por rodada (mil)", "number"], ["manual", "Rodadas manuais por dia", "number"]] },
   { card: "Quem aprova", items: [["apfluxo", "Ativar fluxo ou template novo", "select", ["Kaue", "Pedro", "Kaue e Pedro"]], ["apaprend", "Mudanças do aprendizado semanal", "select", ["Kaue", "Pedro", "Kaue e Pedro"]], ["apsinal", "Sinal de conversa que move etapa", "select", ["Automático, Henrique revisa", "Henrique confirma antes"]]] },
 ];
-function ConfigTab({ cfg, history }: { cfg: Config; history: SdrData["history"] }) {
+function ConfigTab({ cfg, history, isAdmin }: { cfg: Config; history: SdrData["history"]; isAdmin: boolean }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<Config>(cfg);
   const [saving, setSaving] = useState(false);
@@ -513,7 +513,7 @@ function ConfigTab({ cfg, history }: { cfg: Config; history: SdrData["history"] 
   const inp = "w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm font-normal text-slate-900";
   const fieldCard = (c: (typeof FIELDS)[number]) => <Box key={c.card} title={c.card}><div className="flex flex-col gap-2.5 p-4">{c.items.map(([k, label, type, opts]) =>
     <label key={k} htmlFor={`cfg-${k}`} className="flex flex-col gap-1 text-xs font-semibold text-slate-600">{label}
-      {type === "select" ? <select id={`cfg-${k}`} className={inp} value={form[k]} onChange={(e) => set(k, e.target.value)}>{opts!.map((o) => <option key={o}>{o}</option>)}</select>
+      {type === "select" ? <select id={`cfg-${k}`} disabled={c.card === "Quem aprova" && !isAdmin} title={c.card === "Quem aprova" && !isAdmin ? "Só administrador muda quem aprova" : undefined} className={cn(inp, "disabled:bg-slate-100 disabled:text-slate-500")} value={form[k]} onChange={(e) => set(k, e.target.value)}>{opts!.map((o) => <option key={o}>{o}</option>)}</select>
         : <input id={`cfg-${k}`} className={inp} type={type} value={form[k] ?? ""} onChange={(e) => set(k, type === "number" ? Number(e.target.value) : e.target.value)} />}
     </label>)}</div></Box>;
   return <div className="space-y-4">
