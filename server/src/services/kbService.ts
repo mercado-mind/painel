@@ -5,7 +5,7 @@
 import crypto from "crypto";
 import { supabase } from "../config/supabase";
 import { isMissingTableError } from "./capacityRules";
-import { KB_IMAGE_PATH, KbContent, parseMarkdownSop, progressOf, sameContent, sanitizeContent, uniqueSlug, videoEmbedUrl } from "./kbRules";
+import { KB_IMAGE_PATH, KbContent, parseMarkdownSop, sameContent, sanitizeContent, uniqueSlug, videoEmbedUrl } from "./kbRules";
 
 export const KB_BUCKET = "base-conhecimento";
 export class KbTablesMissingError extends Error {
@@ -57,16 +57,14 @@ export class KbService {
         return chk(await supabase.from("kb_categories").select("id, name, position").order("position").order("name")) as Array<{ id: string; name: string; position: number }>;
     }
 
-    /** Início: categorias, todos os publicados, trilha de entrada e o progresso de quem está vendo. */
+    /** Início: categorias, todos os publicados e a trilha de entrada. */
     static async home(viewer: Viewer) {
-        const [cats, rows, progress] = await Promise.all([
+        const [cats, rows] = await Promise.all([
             this.categories(),
             supabase.from("kb_processes").select("id, slug, category_id, published, published_at").eq("archived", false).not("published", "is", null).then(chk),
-            supabase.from("kb_progress").select("process_id, done_steps").eq("user_id", viewer.id).then(chk),
         ]);
         const catName = new Map(cats.map((c) => [c.id, c.name]));
-        const done = new Map((progress as any[]).map((p) => [p.process_id, p.done_steps]));
-        const cards = (rows as any[]).map((p) => ({ ...cardOf(p, catName), progress: progressOf((p.published as KbContent).steps, done.get(p.id)) }))
+        const cards = (rows as any[]).map((p) => cardOf(p, catName))
             .sort((a, b) => a.title.localeCompare(b.title, "pt-BR"));
         const trail = cards.filter((c) => c.trailPosition !== null).sort((a, b) => (a.trailPosition! - b.trailPosition!) || a.title.localeCompare(b.title, "pt-BR"));
         return {
@@ -85,8 +83,7 @@ export class KbService {
         const usePreview = preview && viewer.canEdit;
         const content = (usePreview ? row.draft : row.published) as KbContent | null;
         if (!content) return null;
-        const [progress, related, questions, cats] = await Promise.all([
-            supabase.from("kb_progress").select("done_steps").eq("user_id", viewer.id).eq("process_id", row.id).maybeSingle().then(chk),
+        const [related, questions, cats] = await Promise.all([
             row.category_id
                 ? supabase.from("kb_processes").select("slug, published").eq("category_id", row.category_id).eq("archived", false).not("published", "is", null).neq("id", row.id).limit(4).then(chk)
                 : Promise.resolve([]),
@@ -98,22 +95,9 @@ export class KbService {
             category: cats.find((c) => c.id === (content.categoryId || row.category_id))?.name || "Sem categoria",
             version: row.version, publishedAt: row.published_at, publishedBy: row.published_by_name,
             content: await withMedia(content),
-            doneSteps: ((progress as any)?.done_steps || []) as string[],
             related: (related as any[]).map((r) => ({ slug: r.slug, title: (r.published as KbContent).title })),
             answered: questions,
         };
-    }
-
-    static async setProgress(viewer: Viewer, processId: string, stepId: string, done: boolean) {
-        const row: any = chk(await supabase.from("kb_processes").select("published").eq("id", processId).maybeSingle());
-        if (!row?.published) return { errors: ["Processo não encontrado."] };
-        const ids = new Set((row.published as KbContent).steps.map((s) => s.id));
-        if (!ids.has(stepId)) return { errors: ["Passo não encontrado."] };
-        const current: any = chk(await supabase.from("kb_progress").select("done_steps").eq("user_id", viewer.id).eq("process_id", processId).maybeSingle());
-        const next = new Set(((current?.done_steps || []) as string[]).filter((id) => ids.has(id)));
-        if (done) next.add(stepId); else next.delete(stepId);
-        chk(await supabase.from("kb_progress").upsert({ user_id: viewer.id, process_id: processId, done_steps: [...next], updated_at: new Date().toISOString() }, { onConflict: "user_id,process_id" }));
-        return { doneSteps: [...next] };
     }
 
     /** Dúvida num passo, sugestão de correção ou pedido de processo novo. */

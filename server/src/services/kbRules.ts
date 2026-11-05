@@ -95,13 +95,6 @@ export function uniqueSlug(title: string, taken: Iterable<string>): string {
     return `${base}-${stepId()}`;
 }
 
-/** Progresso de uma pessoa num processo: só contam passos que ainda existem. */
-export function progressOf(steps: Array<{ id: string }>, doneSteps: string[] | null | undefined) {
-    const done = new Set(doneSteps || []);
-    const count = steps.filter((s) => done.has(s.id)).length;
-    return { done: count, total: steps.length, complete: steps.length > 0 && count === steps.length };
-}
-
 export const sameContent = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /**

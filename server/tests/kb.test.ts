@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseMarkdownSop, progressOf, sanitizeContent, slugify, uniqueSlug, videoEmbedUrl } from "../src/services/kbRules";
+import { parseMarkdownSop, sanitizeContent, slugify, uniqueSlug, videoEmbedUrl } from "../src/services/kbRules";
 import { canEditKb, canReadKb } from "../src/middlewares/requireAdmin";
 
 test("acesso: leitura para o time interno, cadastro para admin ou função processos", () => {
@@ -52,11 +52,6 @@ test("publicar exige título, categoria e passos com título", () => {
 test("endereço do processo: sem acento e sem repetir", () => {
     assert.equal(slugify("Criação e Publicação de Anúncios"), "criacao-e-publicacao-de-anuncios");
     assert.equal(uniqueSlug("Full", ["full", "full-2"]), "full-3");
-});
-
-test("progresso só conta passos que ainda existem", () => {
-    assert.deepEqual(progressOf([{ id: "a" }, { id: "b" }], ["a", "x"]), { done: 1, total: 2, complete: false });
-    assert.equal(progressOf([{ id: "a" }], ["a"]).complete, true);
 });
 
 test("importa SOP do Cérebro: título, objetivo, pré-requisitos, aviso e passos", () => {
