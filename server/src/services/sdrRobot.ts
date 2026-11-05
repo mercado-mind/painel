@@ -195,7 +195,8 @@ export async function runSdrRound(roundId: string): Promise<void> {
       parts.push(`${moves.length} avanços de etapa propostos`);
     }
     if (scope === "geral" || scope === "correcoes") {
-      const pend = Object.entries(corrections).filter(([id, c]) => c?.status === "fila" && ids.has(id)).slice(0, MAX_CORRECTIONS_PER_ROUND);
+      // Correção escrita pelo Henrique é sempre lida, esteja ou não no grupo escolhido (o grupo só limita os cards).
+      const pend = Object.entries(corrections).filter(([, c]) => c?.status === "fila").sort((a, b) => String(a[1].at).localeCompare(String(b[1].at))).slice(0, MAX_CORRECTIONS_PER_ROUND);
       if (pend.length && !hasApiKey()) {
         parts.push(`${pend.length} correções esperando a chave da API do Claude`);
       } else if (pend.length) {
