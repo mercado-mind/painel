@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiGet, apiPost } from "@/lib/api";
 import { KB_PREFIX, KbCategory, KbError, KbLoading, KbShell, dateBr } from "./kbShared";
 
 interface Card {
   id: string; slug: string; title: string; summary: string; category: string; categoryId: string | null; steps: number; minutes: number | null;
-  publishedAt: string | null; trailPosition: number | null; progress: { done: number; total: number; complete: boolean };
+  publishedAt: string | null; trailPosition: number | null;
 }
 interface Home { canEdit: boolean; name: string; categories: KbCategory[]; processes: Card[]; trail: Card[] }
 
@@ -20,7 +20,7 @@ export default function KbHome() {
   const q = useQuery<Home>({ queryKey: ["kb", "home"], queryFn: () => apiGet("/api/kb/home") as Promise<Home> });
   const [term, setTerm] = useState("");
   const [cat, setCat] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"todos" | "andamento" | "atualizados">("todos");
+  const [filter, setFilter] = useState<"todos" | "atualizados">("todos");
   const [asking, setAsking] = useState(false);
   const [request, setRequest] = useState("");
 
@@ -29,7 +29,7 @@ export default function KbHome() {
     return (q.data?.processes || [])
       .filter((p) => !cat || p.categoryId === cat)
       .filter((p) => !t || norm(`${p.title} ${p.summary} ${p.category}`).includes(t))
-      .filter((p) => filter === "todos" || (filter === "andamento" ? p.progress.done > 0 && !p.progress.complete : !!p.publishedAt && Date.now() - Date.parse(p.publishedAt) < RECENT_MS));
+      .filter((p) => filter === "todos" || (!!p.publishedAt && Date.now() - Date.parse(p.publishedAt) < RECENT_MS));
   }, [q.data, term, cat, filter]);
 
   const sendRequest = async () => {
@@ -72,24 +72,14 @@ export default function KbHome() {
 
             {q.data.trail.length > 0 && (
               <section className="mt-6 rounded-2xl bg-[#0840A5] p-6 text-white sm:p-7">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h2 className="text-xl font-extrabold">Chegou agora? Comece por esta trilha</h2>
-                  <span className="text-sm font-semibold text-[#DCE6FF]">{q.data.trail.filter((t) => t.progress.complete).length} de {q.data.trail.length} concluídos</span>
-                </div>
-                <div className="mb-5 mt-3.5 h-2 rounded-full bg-white/20">
-                  <div className="h-2 rounded-full bg-[#A9C1FF]" style={{ width: `${(q.data.trail.filter((t) => t.progress.complete).length / q.data.trail.length) * 100}%` }} />
-                </div>
+                <h2 className="mb-4 text-xl font-extrabold">Chegou agora? Comece por esta trilha, nesta ordem</h2>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-                  {q.data.trail.map((t, i) => {
-                    const firstOpen = q.data!.trail.findIndex((x) => !x.progress.complete);
-                    const state = t.progress.complete ? "Concluído" : i === firstOpen ? "Próximo" : t.progress.done ? `${t.progress.done} de ${t.progress.total} passos` : "A fazer";
-                    return (
-                      <Link key={t.id} to={`${KB_PREFIX}/p/${t.slug}`} className={`block rounded-xl border-[1.5px] border-white/20 p-3.5 text-white hover:bg-white/20 ${i === firstOpen ? "bg-white/20" : "bg-white/[0.08]"}`}>
-                        <div className="flex items-center gap-1 text-xs font-bold text-[#A9C1FF]">{t.progress.complete && <Check className="h-3.5 w-3.5" />}{state}</div>
-                        <div className="mt-1.5 text-[15px] font-bold leading-snug">{t.title}</div>
-                      </Link>
-                    );
-                  })}
+                  {q.data.trail.map((t, i) => (
+                    <Link key={t.id} to={`${KB_PREFIX}/p/${t.slug}`} className="block rounded-xl border-[1.5px] border-white/20 bg-white/[0.08] p-3.5 text-white hover:bg-white/20">
+                      <div className="text-xs font-bold text-[#A9C1FF]">{i + 1}º</div>
+                      <div className="mt-1.5 text-[15px] font-bold leading-snug">{t.title}</div>
+                    </Link>
+                  ))}
                 </div>
               </section>
             )}
@@ -97,7 +87,7 @@ export default function KbHome() {
             <div className="mb-3.5 mt-8 flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-xl font-extrabold">{cat ? q.data.categories.find((c) => c.id === cat)?.name : "Todos os processos"}{term && ` · busca: “${term}”`}</h2>
               <div className="flex flex-wrap gap-2">
-                {([["todos", "Todos"], ["andamento", "Em andamento"], ["atualizados", "Atualizados"]] as const).map(([k, label]) => (
+                {([["todos", "Todos"], ["atualizados", "Atualizados recentemente"]] as const).map(([k, label]) => (
                   <button key={k} type="button" onClick={() => setFilter(k)} aria-pressed={filter === k}
                     className={`min-h-[40px] rounded-full border-[1.5px] px-3.5 text-sm ${filter === k ? "border-[#0840A5] bg-[#0840A5] font-bold text-white" : "border-[#DCE4F3] bg-white font-semibold"}`}>{label}</button>
                 ))}
@@ -115,8 +105,6 @@ export default function KbHome() {
                   <Link key={p.id} to={`${KB_PREFIX}/p/${p.slug}`} className="flex flex-col gap-2.5 rounded-2xl border-[1.5px] border-[#DCE4F3] bg-white p-[18px] text-[#081836] transition hover:border-[#0840A5]">
                     <div className="flex flex-wrap gap-2">
                       <span className="rounded-full bg-[#E6EEFF] px-2.5 py-1 text-xs font-bold text-[#0840A5]">{p.category}</span>
-                      {p.progress.complete ? <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700">Concluído</span>
-                        : p.progress.done > 0 && <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800">{p.progress.done} de {p.progress.total}</span>}
                     </div>
                     <span className="text-[17px] font-bold leading-snug">{p.title}</span>
                     {p.summary && <span className="text-[13px] leading-relaxed text-[#4A5873]">{p.summary}</span>}

@@ -49,15 +49,6 @@ create table if not exists public.kb_versions (
     unique (process_id, version)
 );
 
--- Progresso de cada colaborador: ids dos passos marcados como feitos.
-create table if not exists public.kb_progress (
-    user_id uuid not null,
-    process_id uuid not null references public.kb_processes(id) on delete cascade,
-    done_steps text[] not null default '{}',
-    updated_at timestamptz not null default now(),
-    primary key (user_id, process_id)
-);
-
 -- Dúvidas num passo, sugestões de correção e pedidos de processo novo (process_id null).
 create table if not exists public.kb_questions (
     id uuid primary key default gen_random_uuid(),
@@ -77,9 +68,8 @@ create index if not exists kb_questions_open_idx on public.kb_questions (created
 alter table public.kb_categories enable row level security;
 alter table public.kb_processes enable row level security;
 alter table public.kb_versions enable row level security;
-alter table public.kb_progress enable row level security;
 alter table public.kb_questions enable row level security;
-revoke all on table public.kb_categories, public.kb_processes, public.kb_versions, public.kb_progress, public.kb_questions from anon, authenticated;
+revoke all on table public.kb_categories, public.kb_processes, public.kb_versions, public.kb_questions from anon, authenticated;
 
 -- Prints dos passos: bucket privado, servido por URL assinada pelo backend.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
