@@ -22,7 +22,19 @@ import {
 } from "@/components/ui/select";
 
 type PlanType = "market_research" | "management" | "advertising";
-type ContractType = "d0" | "monthly";
+type ContractFormat = "TCV" | "MRR";
+
+const today = () => new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10);
+/** Fim padrão: 6 meses depois do início, menos 1 dia (contrato mínimo de 6 meses). */
+function sixMonthsAfter(start: string) {
+  const d = new Date(`${start}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return "";
+  d.setUTCMonth(d.getUTCMonth() + 6);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const dateBr = (d: string) => d.split("-").reverse().join("/");
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Erro inesperado";
@@ -35,6 +47,10 @@ interface GeneratedForm {
   expires_at: string;
   market_research_quantity: number;
   advertising_quantity: number;
+  contract_format: ContractFormat;
+  contract_value: number;
+  contract_start: string;
+  contract_end: string;
 }
 
 interface Props {
@@ -46,7 +62,10 @@ interface Props {
 export function GenerateClientOnboardingDialog({ open, onOpenChange, onGenerated }: Props) {
   const { toast } = useToast();
   const [planType, setPlanType] = useState<PlanType>("management");
-  const [contractType, setContractType] = useState<ContractType>("monthly");
+  const [contractFormat, setContractFormat] = useState<ContractFormat>("MRR");
+  const [contractValue, setContractValue] = useState("");
+  const [contractStart, setContractStart] = useState(today);
+  const [contractEnd, setContractEnd] = useState(() => sixMonthsAfter(today()));
   const [marketResearchQuantity, setMarketResearchQuantity] = useState("0");
   const [advertisingQuantity, setAdvertisingQuantity] = useState("0");
   const [generating, setGenerating] = useState(false);
@@ -76,11 +95,23 @@ export function GenerateClientOnboardingDialog({ open, onOpenChange, onGenerated
       toast({ title: "Quantidades obrigatórias", description: "Gestão exige pesquisas e anúncios maiores que zero.", variant: "destructive" });
       return;
     }
+    const value = Number(contractValue.replace(/\./g, "").replace(",", "."));
+    if (!Number.isFinite(value) || value <= 0) {
+      toast({ title: "Valor do contrato", description: contractFormat === "TCV" ? "Informe o valor total do contrato." : "Informe o valor da mensalidade.", variant: "destructive" });
+      return;
+    }
+    if (!contractStart || !contractEnd || contractEnd <= contractStart) {
+      toast({ title: "Datas do contrato", description: "Informe o início e um fim depois do início.", variant: "destructive" });
+      return;
+    }
     setGenerating(true);
     try {
       const result = await apiPost("/api/client-onboarding/forms", {
         plan_type: planType,
-        contract_type: contractType,
+        contract_format: contractFormat,
+        contract_value: value,
+        contract_start: contractStart,
+        contract_end: contractEnd,
         market_research_quantity: researchQuantity,
         advertising_quantity: adsQuantity,
       });
@@ -106,7 +137,7 @@ export function GenerateClientOnboardingDialog({ open, onOpenChange, onGenerated
         <DialogHeader>
           <DialogTitle>Gerar formulário de cliente</DialogTitle>
           <DialogDescription>
-            Escolha o plano antes de gerar. O cliente não poderá alterá-lo e o link expirará em 24 horas.
+            Escolha o plano e informe o contrato antes de gerar. O cliente não poderá alterar nada disso, e o link expira em 24 horas.
           </DialogDescription>
         </DialogHeader>
 
@@ -117,7 +148,9 @@ export function GenerateClientOnboardingDialog({ open, onOpenChange, onGenerated
                 <Check className="h-5 w-5" /> Link pronto
               </div>
               <p className="mt-1 text-sm text-emerald-700">Plano: {generatedForm.plan_label}</p>
-              <p className="text-sm text-emerald-700">Tipo: {generatedForm.contract_label}</p>
+              <p className="text-sm text-emerald-700">
+                Contrato: {generatedForm.contract_format} · {brl(generatedForm.contract_value)}{generatedForm.contract_format === "MRR" ? "/mês" : " total"} · {dateBr(generatedForm.contract_start)} a {dateBr(generatedForm.contract_end)}
+              </p>
               <p className="text-sm text-emerald-700">Pesquisas: {generatedForm.market_research_quantity}</p>
               <p className="text-sm text-emerald-700">Anúncios: {generatedForm.advertising_quantity}</p>
               <p className="text-xs text-emerald-700">
@@ -149,18 +182,33 @@ export function GenerateClientOnboardingDialog({ open, onOpenChange, onGenerated
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
-              <Label>Formato do contrato</Label>
-              <Select value={contractType} onValueChange={(value) => setContractType(value as ContractType)}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione o formato" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="d0">D0</SelectItem>
-                  <SelectItem value="monthly">Mensal</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label>Formato do contrato</Label>
+                <Select value={contractFormat} onValueChange={(value) => setContractFormat(value as ContractFormat)}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Selecione o formato" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="MRR">MRR (mensal)</SelectItem>
+                    <SelectItem value="TCV">TCV (pagamento único)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="contract-value">{contractFormat === "TCV" ? "Valor total do contrato (R$)" : "Valor da mensalidade (R$)"}</Label>
+                <Input id="contract-value" inputMode="decimal" placeholder={contractFormat === "TCV" ? "Ex.: 13.800" : "Ex.: 2.800"} value={contractValue} onChange={(event) => setContractValue(event.target.value)} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="contract-start">Início do contrato</Label>
+                <Input id="contract-start" type="date" value={contractStart} onChange={(event) => { setContractStart(event.target.value); setContractEnd(sixMonthsAfter(event.target.value)); }} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="contract-end">Fim do contrato</Label>
+                <Input id="contract-end" type="date" value={contractEnd} onChange={(event) => setContractEnd(event.target.value)} />
+              </div>
             </div>
+            <p className="text-xs text-slate-500">Quando o cliente enviar o formulário, o painel cria o cliente e, em seguida, o contrato em Jurídico › Contratos.</p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="market-research-quantity">Qntd. pesquisas de mercado</Label>
