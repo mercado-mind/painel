@@ -12,14 +12,14 @@ import { cn } from "@/lib/utils";
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
 type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, boolean> };
 type FilaItem = { leadId: string; businessId: string; name: string; revenue: string; group: string; ad: string | null; campaign: string | null; stage: string; fromStage: string | null; movedToday: boolean; createdAt: string; tags: string[]; reason: string; url: string };
-type Round = { id: string; at: string; by: string; scope: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro"; summary?: string };
+type Round = { id: string; at: string; by: string; scope: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro" | "cancelada"; summary?: string; progress?: { step: string; pct: number; at: string }; pickedAt?: string; doneAt?: string };
 type Flow = { id: string; nome: string; gatilho: string; etapa: string; condicao: string; espera: number; mensagem: string; depois: string; status: string; at: string; by: string };
 type Metrics = {
   funnel: Record<"hoje" | "7d" | "mes", { label: string; count: number }[]>;
   speed: { medianShift: number | null; medianOff: number | null; base: number; underTarget: number | null; noContact: number };
   conversations: { withConversation: number; responded: number; awaitingLead3d: number; awaitingUs: { leadId: string; name: string; since: string; url: string }[]; awaitingUsTotal: number; byHour: { hour: number; inbound: number; outbound: number }[] };
   score: { calls: number; answered: number; meetings: number; yesterday: { calls: number; answered: number; meetings: number; lost: number }; wonMonth: number; wonMonthValue: number; meetingsMonth: number };
-  costs: { spendMonth: number | null; leadsMonth: number; meetingsMonth: number; wonMonth: number; perMeeting: number | null; perSale: number | null };
+  costs: { spendMonth: number | null; leadsMonth: number; meetingsMonth: number; wonMonth: number; wonMonthValue: number; perLead: number | null; perMeeting: number | null; perSale: number | null; leadToMeeting: number | null; meetingToSale: number | null; olderWon: number; olderWonValue: number };
   losses: { reason: string; n: number }[];
   salesOrigin: { leadId: string; name: string; value: number; wonAt: string; leadAt: string; kind: "pago-mes" | "pago-anterior" | "organico"; campaign: string | null; ad: string | null; source: string | null; tags: string[]; days: number }[];
   salesByKind: Record<"pago-mes" | "pago-anterior" | "organico", { n: number; value: number }>;
@@ -36,7 +36,7 @@ const ST: Record<string, [string, string]> = {
   aligar: ["A ligar", "bg-slate-100 text-slate-600 border border-slate-200"], naoatendeu: ["Não atendeu", "bg-amber-50 text-amber-800"],
   atendeu: ["Atendeu", "bg-indigo-50 text-indigo-700"], reuniao: ["Reunião agendada", "bg-emerald-100 text-emerald-800"], perdido: ["Perdido", "bg-red-50 text-red-700"],
 };
-const RST: Record<string, [string, string]> = { pedido: ["Aguardando o Mac", "bg-slate-100 text-slate-600"], andamento: ["Em andamento", "bg-amber-50 text-amber-800"], pronta: ["Pronta", "bg-emerald-100 text-emerald-800"], erro: ["Deu erro", "bg-red-50 text-red-700"] };
+const RST: Record<string, [string, string]> = { pedido: ["Aguardando o Mac", "bg-slate-100 text-slate-600"], andamento: ["Em andamento", "bg-amber-50 text-amber-800"], pronta: ["Pronta", "bg-emerald-100 text-emerald-800"], erro: ["Deu erro", "bg-red-50 text-red-700"], cancelada: ["Cancelada", "border border-slate-200 bg-white text-slate-500"] };
 const SCOPES: [string, string, string][] = [
   ["geral", "Rodada completa", "Aplica correções do Henrique, atualiza cards, refaz a fila e as métricas"],
   ["correcoes", "Só as correções do Henrique", "Lê os campos livres e reescreve o cenário nos cards"],
@@ -135,7 +135,7 @@ export default function ComercialSdr() {
         <h1 className="text-lg font-bold text-slate-900">Comercial · Operação SDR</h1>
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
           {d?.updatedAt && <span>CRM atualizado {ddmmhh(d.updatedAt)}</span>}
-          {lastRound ? <Pill className={RST[lastRound.status][1]}>{running && <Loader2 className="h-3 w-3 animate-spin" />}Rodada {hhmm(lastRound.at)} · {RST[lastRound.status][0]}</Pill> : <span>Nenhuma rodada manual hoje</span>}
+          {lastRound ? <button type="button" onClick={() => setParams({ aba: "rodadas" }, { replace: true })} title="Ver o progresso da rodada"><Pill className={RST[lastRound.status][1]}>{running && <Loader2 className="h-3 w-3 animate-spin" />}Rodada {hhmm(lastRound.at)} · {RST[lastRound.status][0]}{running && <Elapsed from={lastRound.at} />}</Pill></button> : <span>Nenhuma rodada manual hoje</span>}
           <div className="relative" ref={menuRef}>
             <Button size="sm" onClick={() => setMenu((m) => !m)} disabled={!!running} aria-expanded={menu}>Atualizar <ChevronDown className="ml-1 h-3.5 w-3.5" /></Button>
             {menu && <div className="absolute right-0 top-[calc(100%+6px)] z-20 w-80 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
@@ -371,14 +371,20 @@ function NovoFluxo({ open, onClose, onSaved }: { open: boolean; onClose: () => v
 function CustosTab({ d }: { d: SdrData }) {
   const c = d.metrics.costs, cfg = d.config;
   return <div className="space-y-4">
-    <p className="text-xs text-slate-500">Só contam reuniões e vendas de leads que entraram neste mês. Lead de mês anterior que fechou agora fica fora da conta.</p>
-    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
-      <Kpi title="Gasto Meta Ads no mês" value={c.spendMonth == null ? "—" : brl(c.spendMonth)} sub="campanhas, do painel de Marketing" />
-      <Kpi title="Leads do mês" value={String(c.leadsMonth)} sub="entraram no CRM neste mês" />
-      <Kpi title="Reuniões" value={String(c.meetingsMonth)} sub="desses leads, agendadas no mês" />
-      <Kpi title="Custo por reunião" value={c.perMeeting == null ? "—" : brl(c.perMeeting)} sub="gasto Meta ÷ reuniões" />
-      <Kpi title="Vendas" value={String(c.wonMonth)} sub="desses leads, fechadas no mês" />
-      <Kpi title="Custo por venda" value={c.perSale == null ? "—" : brl(c.perSale)} sub="gasto Meta ÷ vendas" />
+    <Box title="Tráfego deste mês" sub="Só leads de tráfego pago que entraram neste mês. Quiz não concluído não entra em nenhuma conta.">
+      <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
+        <Kpi title="Gasto Meta Ads" value={c.spendMonth == null ? "—" : brl(c.spendMonth)} sub="campanhas, no mês" />
+        <Kpi title="Leads de tráfego" value={String(c.leadsMonth)} sub={c.perLead == null ? "entraram no mês" : `custo por lead ${c.perLead.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`} />
+        <Kpi title="Reuniões" value={String(c.meetingsMonth)} sub="desses leads" />
+        <Kpi title="Lead → reunião" value={c.leadToMeeting == null ? "—" : `${c.leadToMeeting.toLocaleString("pt-BR")}%`} sub="reuniões ÷ leads de tráfego" />
+        <Kpi title="Vendas" value={String(c.wonMonth)} sub={c.wonMonthValue ? brl(c.wonMonthValue) : "desses leads"} />
+        <Kpi title="Reunião → venda" value={c.meetingToSale == null ? "—" : `${c.meetingToSale.toLocaleString("pt-BR")}%`} sub="vendas ÷ reuniões" />
+        <Kpi title="Custo por reunião" value={c.perMeeting == null ? "—" : brl(c.perMeeting)} sub="gasto ÷ reuniões" />
+        <Kpi title="Custo por venda" value={c.perSale == null ? "—" : brl(c.perSale)} sub="gasto ÷ vendas" />
+      </div>
+    </Box>
+    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(220px,1fr))]">
+      <Kpi title="Fecharam este mês · leads de outros meses" value={String(c.olderWon)} sub={c.olderWonValue ? `${brl(c.olderWonValue)} · fora da conta acima` : "fora da conta acima"} tone={c.olderWon ? "text-indigo-700" : undefined} />
     </div>
     <VendasOrigem d={d} />
     <div className="grid gap-4 lg:grid-cols-2">
@@ -490,18 +496,50 @@ function AprendizadoTab() {
 }
 
 /* ---------- Rodadas ---------- */
+function Elapsed({ from }: { from: string }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  const s = Math.max(0, Math.floor((Date.now() - Date.parse(from)) / 1000));
+  return <span className="tabular-nums"> · {s < 60 ? `${s}s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")}s`}</span>;
+}
+const STEPS = ["Pedido criado", "Mac pegou o pedido", "Processando", "Pronta"];
+function RoundProgress({ r }: { r: Round }) {
+  const qc = useQueryClient();
+  const idx = r.status === "pronta" ? 3 : r.status === "andamento" ? 2 : r.pickedAt ? 1 : 0;
+  const pct = r.status === "pronta" ? 100 : r.status === "andamento" ? Math.max(40, Math.min(95, r.progress?.pct ?? 50)) : r.pickedAt ? 30 : 10;
+  const waitingMin = (Date.now() - Date.parse(r.at)) / 60_000;
+  const [busy, setBusy] = useState(false);
+  async function cancelar() {
+    setBusy(true);
+    try { await apiPost(`/api/comercial/sdr/rodada/${r.id}/cancelar`); toast.success("Pedido cancelado."); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  }
+  return <div className="space-y-3 p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2"><div><b className="text-sm">{r.label}</b><p className="text-xs text-slate-500">Pedida às {hhmm(r.at)} por {r.by}<Elapsed from={r.at} /></p></div>
+      {r.status === "pedido" && <Button size="sm" variant="outline" className="h-8" disabled={busy} onClick={cancelar}>Cancelar pedido</Button>}</div>
+    <div className="h-2.5 overflow-hidden rounded-full border border-slate-200 bg-slate-100"><div className={cn("h-full rounded-full transition-all", r.status === "erro" ? "bg-red-600" : "bg-blue-700", r.status !== "pronta" && r.status !== "erro" && "animate-pulse")} style={{ width: `${pct}%` }} /></div>
+    <ol className="grid gap-2 text-xs [grid-template-columns:repeat(4,minmax(0,1fr))]">{STEPS.map((s, i) => <li key={s} className={cn("flex items-center gap-1.5", i <= idx ? "font-semibold text-slate-900" : "text-slate-400")}>
+      <span className={cn("grid h-4 w-4 flex-none place-items-center rounded-full text-[10px] text-white", i < idx || r.status === "pronta" ? "bg-emerald-600" : i === idx ? "bg-blue-700" : "bg-slate-300")}>{i < idx || r.status === "pronta" ? "✓" : i + 1}</span>{s}</li>)}</ol>
+    {r.progress?.step && r.status === "andamento" && <p className="text-xs text-slate-600">Agora: {r.progress.step}</p>}
+    {r.status === "pedido" && waitingMin > 3 && <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+      O Mac ainda não pegou este pedido ({Math.floor(waitingMin)} min). O robô que processa as rodadas da Operação SDR ainda não está ligado no Mac, então o pedido fica parado aqui. Você pode cancelar e as rotinas das 07:36, 09:45 e 16:05 continuam rodando normalmente.</div>}
+    {r.summary && <p className="text-xs text-slate-600">{r.summary}</p>}
+  </div>;
+}
 function RodadasTab({ rounds }: { rounds: Round[] }) {
+  const ativa = [...rounds].reverse().find((r) => r.status === "pedido" || r.status === "andamento");
   return <div className="space-y-4">
-    <Box title="Rodadas de hoje" sub="Automáticas às 07:36, 09:45 e 16:05 · manuais pelo botão Atualizar">
-      {rounds.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Hora</th><th className={th}>Quem pediu</th><th className={th}>Escopo</th><th className={th}>Estado</th><th className={th}>O que mudou</th></tr></thead>
+    {ativa && <Box title="Rodada em andamento"><RoundProgress r={ativa} /></Box>}
+    <Box title="Rodadas de hoje" sub="Pedidas pelo botão Atualizar">
+      {rounds.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Hora</th><th className={th}>Quem pediu</th><th className={th}>O quê</th><th className={th}>Estado</th><th className={th}>Resultado</th></tr></thead>
         <tbody>{[...rounds].reverse().map((r) => <tr key={r.id}><td className={cn(td, "font-bold tabular-nums")}>{hhmm(r.at)}</td><td className={td}>{r.by}</td><td className={td}>{r.label}</td>
           <td className={td}><Pill className={RST[r.status][1]}>{(r.status === "pedido" || r.status === "andamento") && <Loader2 className="h-3 w-3 animate-spin" />}{RST[r.status][0]}</Pill></td><td className={cn(td, "text-slate-500")}>{r.summary || "—"}</td></tr>)}</tbody></table></div>
         : <p className="p-4 text-sm text-slate-500">Nenhuma rodada pedida hoje. Use o botão Atualizar no topo.</p>}
     </Box>
     <Box title="Como o botão funciona"><div className="space-y-1.5 p-4 text-sm text-slate-600">
-      <p>O botão cria um pedido de rodada. O Claude no Mac pega o pedido, roda e devolve "pronta" com o resumo do que mudou.</p>
+      <p>O botão cria um pedido. O robô no Mac pega o pedido, roda e devolve "pronta" com o resumo do que mudou. A barra acima mostra cada passo e o tempo.</p>
       <p>A rodada só lê e atualiza cards. Nenhuma rodada manda mensagem para lead.</p>
-      <p>Proteção: uma rodada por vez, no mínimo 10 min entre rodadas e o limite diário das Configurações.</p>
+      <p>Proteção: uma rodada por vez, no mínimo 10 min entre rodadas e o limite diário das Configurações. Pedido cancelado não conta.</p>
     </div></Box>
   </div>;
 }

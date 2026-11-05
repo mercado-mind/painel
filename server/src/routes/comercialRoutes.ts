@@ -6,7 +6,7 @@ import { parseMarketingPeriod, type Period } from "../services/marketingLeadsSer
 import { assertMarketingDevelopment } from "../services/marketingStore";
 import { internalPhoneKeys, lastComercialSync } from "../services/comercialSync";
 import { getComercialSyncQueue } from "../queues/comercialQueue";
-import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, ADMIN_ONLY_KEYS, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
+import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, ADMIN_ONLY_KEYS, isAbandoned, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin, somente leitura do CRM). */
@@ -43,9 +43,15 @@ const loadAll = async () => {
     ]);
     // Só leads reais do CRM: tira conversas sem lead ligado (clientes, número errado) e números internos (Pedro, time).
     const internal = await internalPhoneKeys();
-    const realLeads = leads.filter((l: any) => !l.phone_key || !internal.has(l.phone_key));
+    // Quiz/formulário abandonado não entra em nenhuma conta do Comercial (decisão do Kaue, 05/11): estraga a métrica.
+    const realLeads = leads.filter((l: any) => (!l.phone_key || !internal.has(l.phone_key)) && !isAbandoned(l));
     const ids = new Set(realLeads.map((l: any) => String(l.id)));
-    return { leads: realLeads, businesses, events, messages: messages.filter((m: any) => m.lead_id && ids.has(String(m.lead_id))) };
+    const abandoned = new Set(leads.filter((l: any) => isAbandoned(l)).map((l: any) => String(l.id)));
+    return {
+        leads: realLeads, businesses: businesses.filter((b: any) => !b.lead_id || !abandoned.has(String(b.lead_id))),
+        events: events.filter((e: any) => !e.lead_id || !abandoned.has(String(e.lead_id))),
+        messages: messages.filter((m: any) => m.lead_id && ids.has(String(m.lead_id))),
+    };
 };
 async function stallLimits(): Promise<Record<string, number>> {
     const { data } = await supabase.from("crm_config").select("value").eq("key", "stall_limits").maybeSingle();
@@ -248,6 +254,20 @@ router.post("/sdr/rodada", async (req, res) => {
         await writeCfg(SDR_KEYS.rounds, [...rounds, round].slice(-100));
         return res.status(202).json({ round });
     } catch { return res.status(503).json({ error: "Não foi possível pedir a rodada agora." }); }
+});
+router.post("/sdr/rodada/:id/cancelar", async (req, res) => {
+    const id = String(req.params.id);
+    if (!/^r\d{10,16}$/.test(id)) return res.status(400).json({ error: "Rodada inválida." });
+    try {
+        assertMarketingDevelopment();
+        const rounds = await readCfg<Round[]>(SDR_KEYS.rounds, []);
+        const r = rounds.find((x) => x.id === id);
+        if (!r) return res.status(404).json({ error: "Rodada não encontrada." });
+        if (r.status !== "pedido") return res.status(409).json({ error: "Essa rodada já foi pega pelo Mac e não pode ser cancelada." });
+        r.status = "cancelada"; r.summary = `Cancelada por ${who(req)}`; r.doneAt = new Date().toISOString();
+        await writeCfg(SDR_KEYS.rounds, rounds);
+        return res.json({ round: r });
+    } catch { return res.status(503).json({ error: "Não foi possível cancelar a rodada." }); }
 });
 /** Rascunho de fluxo novo: só fica guardado (nasce inativo). Quem executa fluxo é o motor da fase 2, nunca esta tela. */
 const FLOW_FIELDS: Record<string, string[]> = {
