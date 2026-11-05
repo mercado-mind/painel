@@ -20,7 +20,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     // Pages that don't should show the sidebar
     const noSidebarPaths = ["/", "/login", "/forgot-password", "/reset-password", "/obrigado", "/checkout", "/checkout-licenca", "/faq", "/assets"];
     const isNoSidebarPath = noSidebarPaths.some(path => location.pathname === path || location.pathname.startsWith("/assets/")) ||
-        location.pathname.startsWith("/cadastro-cliente/");
+        location.pathname.startsWith("/cadastro-cliente/") ||
+        location.pathname === "/base-de-conhecimento" || location.pathname.startsWith("/base-de-conhecimento/");
     const requiresOnboarding = !loading && isCliente(role) && roleData?.onboarding_completed === false;
     const isMarketResearchOnly =
         (role === "cliente" || role === "cliente_saas") &&

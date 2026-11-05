@@ -941,7 +941,7 @@ export class AuthController {
             let normalizedRole = rawRole === 'cliente' ? 'cliente' : rawRole === 'admin' ? 'admin' : 'funcionario';
             // Só áreas (sem cargo): vê apenas as áreas marcadas. Só o admin cria.
             if (rawRole === 'acessos' && userRoleData.role === 'admin') normalizedRole = 'acessos';
-            if (normalizedRole === 'acessos' && !cleanExtraAccess(requestBody.extra_access).length) return res.status(400).json({ error: "Marque pelo menos uma área (Marketing, Comercial ou Meta)." });
+            if (normalizedRole === 'acessos' && !cleanExtraAccess(requestBody.extra_access).length) return res.status(400).json({ error: "Marque pelo menos uma área (Marketing, Comercial, Meta ou Processos)." });
             let linkedOwnerId = (requestBody.linked_owner_id ?? requestBody.linkedOwnerId ?? requestBody.linkedOwner ?? requestBody.owner_id) || null;
 
             // Aluno White Label restrictions
@@ -1623,7 +1623,7 @@ export class AuthController {
             if (name !== undefined) roleUpdates.user_name = name;
             if (extra_access !== undefined) roleUpdates.extra_access = cleanExtraAccess(extra_access);
             if (role === 'admin') roleUpdates.extra_access = []; // admin já vê tudo
-            if (role === 'acessos' && !(roleUpdates.extra_access || []).length) return res.status(400).json({ error: "Marque pelo menos uma área (Marketing, Comercial ou Meta)." });
+            if (role === 'acessos' && !(roleUpdates.extra_access || []).length) return res.status(400).json({ error: "Marque pelo menos uma área (Marketing, Comercial, Meta ou Processos)." });
 
             if (Object.keys(roleUpdates).length > 0) {
                 const { error: roleError } = await supabase
