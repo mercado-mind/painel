@@ -180,7 +180,7 @@ router.get("/sdr", async (req, res) => {
         const chegando = cheg.items.filter((i) => Date.now() - Date.parse(i.createdAt) < NEW_WINDOW_H * 3600_000).map((i) => {
             const mirror = firstOutMirror.get(i.leadId), call = dayResults[i.leadId]?.at;
             const firstContactAt = minIso(i.firstOutAt, mirror && mirror >= i.createdAt ? mirror : null, call && call >= i.createdAt ? call : null);
-            return { ...i, firstContactAt, contactBy: !firstContactAt ? null : firstContactAt === call ? "ligação" : "mensagem", url: leadUrl(i.leadId), crm: crm.get(i.leadId) || null };
+            return { ...i, campaign: i.campaign ? metaNames[i.campaign] || i.campaign : null, ad: i.ad ? metaNames[i.ad] || i.ad : null, firstContactAt, contactBy: !firstContactAt ? null : firstContactAt === call ? "ligação" : "mensagem", url: leadUrl(i.leadId), crm: crm.get(i.leadId) || null };
         });
         const chegIds = new Set(chegando.map((c) => c.leadId));
         const fila0 = filaToday.items.filter((f) => !chegIds.has(f.leadId)).map((f) => ({ ...f, url: leadUrl(f.leadId), crm: crm.get(f.leadId) || null }));
