@@ -253,3 +253,24 @@ test("monitor SDR: nome do lead some do texto, telefone/CEP mascarados e trava d
   process.env.SDR_MONITOR_ENABLED = "true"; assert.equal(monitorEnabled(), true);
   process.env.SUPABASE_URL = old.url; if (old.flag === undefined) delete process.env.SDR_MONITOR_ENABLED; else process.env.SDR_MONITOR_ENABLED = old.flag;
 });
+
+test("sdr: retirados pela rotina e reuniões/fechamentos de hoje (caminho do closer)", async () => {
+  const { isRetirado, isLigar } = await import("../src/services/sdrMonitor");
+  const { closerToday } = await import("../src/services/comercialSdr");
+  assert.equal(isRetirado("NÃO LIGAR — já contratou mentoria, sem interesse (Kátia Pereira)"), true);
+  assert.equal(isRetirado("Nao responder - numero errado"), true);
+  assert.equal(isLigar("NÃO LIGAR — x"), false);
+  const NOW3 = Date.parse("2026-11-05T22:00:00Z");
+  const leads = [lead("paulo", "2026-11-01T12:00:00Z", "30–50k"), lead("katia", "2026-08-19T12:00:00Z", "30–50k"), lead("velho", "2026-10-01T12:00:00Z", "30–50k")];
+  const businesses = [biz("p", "paulo", "Fechado", "2026-11-05T18:15:00Z", "Em contato", "won"), biz("k", "katia", "Fechado", "2026-11-05T18:16:00Z", "Em contato", "won"), biz("v", "velho", "Reunião agendada", "2026-11-03T12:00:00Z", "Em contato")];
+  businesses[0].total = 2100;
+  const events = [
+    { business_id: "p", lead_id: "paulo", from_stage: "Reunião agendada", to_stage: "Proposta enviada", to_status: "in_process", observed_at: "2026-11-05T14:07:00Z" },
+    { business_id: "p", lead_id: "paulo", from_stage: "Proposta enviada", to_stage: "Fechado", to_status: "won", observed_at: "2026-11-05T19:07:00Z" },
+    { business_id: "k", lead_id: "katia", from_stage: "D1", to_stage: "Reunião agendada", to_status: "in_process", observed_at: "2026-11-05T14:07:00Z" },
+    { business_id: "v", lead_id: "velho", from_stage: "D1", to_stage: "Reunião agendada", to_status: "in_process", observed_at: "2026-11-03T14:07:00Z" },
+  ];
+  const c = closerToday(leads, businesses, events as any, NOW3);
+  assert.deepEqual(c.map((x) => [x.leadId, x.to]), [["paulo", "Fechado"], ["katia", "Reunião agendada"]]); // só o que andou hoje, o mais recente por lead
+  assert.equal(c[0].value, 2100); assert.equal(c[0].won, true);
+});
