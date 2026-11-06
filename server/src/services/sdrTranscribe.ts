@@ -8,13 +8,15 @@ import { readCfg, writeCfg } from "./comercialData";
 export const SDR_TRANSCRIPTS_KEY = "sdr_transcripts";
 const MAX_BYTES = 15 * 1024 * 1024;
 const MODEL = () => process.env.SDR_TRANSCRIBE_MODEL?.trim() || "gpt-4o-mini-transcribe";
-export const hasTranscriber = () => !!process.env.OPENAI_API_KEY?.trim();
+/** Aceita a chave própria (OPENAI_API_KEY) ou a mesma chave de texto que a API do painel já usa (OPENAI_KEY_TEXT). */
+const openAiKey = () => process.env.OPENAI_API_KEY?.trim() || process.env.OPENAI_KEY_TEXT?.trim() || "";
+export const hasTranscriber = () => !!openAiKey();
 
 /** Só baixa áudio do CDN do DataCrazy (evita o servidor buscar endereço qualquer). */
 export const isAllowedAudioUrl = (u: string) => { try { const h = new URL(u).hostname; return /(^|\.)datacrazy\.io$/.test(h) && u.startsWith("https://"); } catch { return false; } };
 
 let client: OpenAI | null = null;
-const getClient = () => (client ??= new OpenAI({ timeout: 90_000, maxRetries: 1 }));
+const getClient = () => (client ??= new OpenAI({ apiKey: openAiKey(), timeout: 90_000, maxRetries: 1 }));
 
 export type TranscriptCache = Record<string, { text: string; at: string }>;
 
