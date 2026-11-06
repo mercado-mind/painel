@@ -13,6 +13,7 @@ import {
 } from "../utils/onboardingToken";
 import { contractTypeOf, isShortLinkCode, parseOnboardingContract, shortLinkCode } from "../services/onboardingContractRules";
 import { ContractsService } from "../services/contractsService";
+import { OnboardingStepsService } from "../services/onboardingStepsService";
 
 const LINK_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
@@ -279,7 +280,7 @@ export class ClientOnboardingController {
 
             const { data, error, count } = await supabase
                 .from("client_onboarding_links")
-                .select("id, plan_type, contract_type, status, expires_at, processing_started_at, completed_at, failed_at, attempt_count, last_error, clickup_folder_id, clickup_advertising_list_id, clickup_general_list_id, created_user_id, panel_created_at, clickup_tasks_created_at, sheets_synced_at, sheets_clients_synced_at, sheets_access_synced_at, submitted_client_name, submitted_responsible_name, submitted_responsible_phone, created_at, updated_at", { count: "exact" })
+                .select("id, plan_type, contract_type, status, expires_at, processing_started_at, completed_at, failed_at, attempt_count, last_error, clickup_folder_id, clickup_advertising_list_id, clickup_general_list_id, created_user_id, panel_created_at, clickup_tasks_created_at, sheets_synced_at, sheets_clients_synced_at, sheets_access_synced_at, submitted_client_name, submitted_responsible_name, submitted_responsible_phone, created_at, updated_at, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_at, cost_sheet_later_at", { count: "exact" })
                 .order("created_at", { ascending: false })
                 .range(from, to);
             if (error) throw error;
@@ -289,10 +290,12 @@ export class ClientOnboardingController {
                 ? await supabase.from("ml_tokens").select("owner_id, client_name").in("owner_id", ownerIds)
                 : { data: [] as any[] };
             const names = new Map((clients || []).map((client: any) => [client.owner_id, client.client_name]));
+            const stepStatus = await OnboardingStepsService.statusForLinks((data || []) as any[]);
 
             return res.json({
                 forms: (data || []).map((row: any) => ({
                     ...row,
+                    ...(stepStatus.get(row.id) || {}),
                     client_name: (row.created_user_id ? names.get(row.created_user_id) : null) || row.submitted_client_name || null,
                 })),
                 pagination: {
@@ -382,6 +385,12 @@ export class ClientOnboardingController {
 
     async getForm(req: Request, res: Response) {
         try {
+            // Formulário já enviado (link novo): o link vira a página das próximas etapas.
+            if (isShortLinkCode(req.params.token)) {
+                const { data: done } = await supabase.from("client_onboarding_links").select("status")
+                    .eq("token_hash", hashClientOnboardingToken(req.params.token)).maybeSingle();
+                if ((done as any)?.status === "completed") return res.json({ valid: true, completed: true });
+            }
             const { payload, tokenHash } = await resolveLinkToken(req.params.token);
             const { data: link, error } = await supabase.from("client_onboarding_links")
                 .select("status, expires_at, market_research_quantity, advertising_quantity")
@@ -419,7 +428,8 @@ export class ClientOnboardingController {
 
             const storeName = requiredText(req.body.store_name, "Nome da loja");
             const responsibleName = requiredText(req.body.responsible_name, "Nome do responsável");
-            const responsiblePhone = requiredText(req.body.responsible_phone, "Telefone do responsável");
+            const responsiblePhone = requiredText(req.body.responsible_phone, "Telefone do responsável").replace(/\D/g, "");
+            if (!/^\d{10,13}$/.test(responsiblePhone)) return res.status(400).json({ error: "Telefone do responsável: informe só números, com DDD (ex.: 16992253558)." });
             const storeNiche = requiredText(req.body.store_niche, "Nicho da loja");
             const taxRate = requiredNumber(req.body.tax_rate, "Alíquota de imposto");
             const researchQuantity = payload.marketResearchQuantity;

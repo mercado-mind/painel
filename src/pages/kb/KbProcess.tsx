@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ExternalLink, Lightbulb, PlayCircle } from "lucide-react";
+import { AlertTriangle, Lightbulb } from "lucide-react";
 import { toast } from "sonner";
 import { apiGet, apiPost } from "@/lib/api";
-import { AUDIENCE_LABEL, KB_PREFIX, KbAudience, KbContentView, KbError, KbLoading, KbShell, RichText, dateBr, initials } from "./kbShared";
+import { AUDIENCE_LABEL, KB_PREFIX, KbAudience, KbContentView, KbError, KbLoading, KbShell, MediaView, RichText, dateBr, initials } from "./kbShared";
 
 interface ProcessView {
   id: string; slug: string; preview: boolean; canEdit: boolean; kind: "time" | "cliente"; audience: KbAudience; category: string; version: number; publishedAt: string | null; publishedBy: string | null;
@@ -152,31 +152,5 @@ export default function KbProcess() {
         </div>
       </div>
     </KbShell>
-  );
-}
-
-function MediaView({ m }: { m: KbContentView["steps"][number]["media"][number] }) {
-  if (m.kind === "image") {
-    return (
-      <figure className="m-0">
-        {m.src ? <a href={m.src} target="_blank" rel="noreferrer"><img src={m.src} alt={m.caption || "Print do passo"} loading="lazy" className="w-full rounded-xl border border-[#DCE4F3] bg-[#EEF2F9] object-contain" /></a>
-          : <div className="flex h-40 items-center justify-center rounded-xl bg-[#EEF2F9] text-sm text-[#4A5873]">Imagem indisponível</div>}
-        {m.caption && <figcaption className="mt-1.5 text-[13px] text-[#4A5873]">{m.caption}</figcaption>}
-      </figure>
-    );
-  }
-  return (
-    <figure className="m-0">
-      {m.embed ? (
-        <div className="relative w-full overflow-hidden rounded-xl bg-[#081226]" style={{ paddingTop: "56.25%" }}>
-          <iframe src={m.embed} title={m.caption || "Vídeo do passo"} className="absolute inset-0 h-full w-full" allow="autoplay; fullscreen; picture-in-picture" allowFullScreen loading="lazy" referrerPolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups" />
-        </div>
-      ) : (
-        <a href={m.url} target="_blank" rel="noreferrer" className="flex h-40 flex-col items-center justify-center gap-2 rounded-xl bg-[#081226] text-sm font-semibold text-[#DCE6FF] hover:text-white">
-          <PlayCircle className="h-10 w-10" /> Abrir o vídeo <ExternalLink className="h-3.5 w-3.5" />
-        </a>
-      )}
-      {m.caption && <figcaption className="mt-1.5 text-[13px] text-[#4A5873]">{m.caption}</figcaption>}
-    </figure>
   );
 }
