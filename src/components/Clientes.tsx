@@ -701,7 +701,7 @@ export function Clientes() {
                               </span>
                             ))}
                           </div>
-                          {link.status === "completed" ? (
+                          {link.status !== "cancelled" && link.status !== "expired" ? (
                             <div className="mt-2 flex flex-wrap items-center gap-1 border-t pt-2">
                               <span className="mr-1 text-[11px] font-semibold text-muted-foreground">Cliente:</span>
                               <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", link.ml_connected ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500")}>
