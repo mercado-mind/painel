@@ -418,7 +418,7 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   </div>;
 }
 
-type Chegou = { leadId: string; name: string; createdAt: string; revenue: string; group: string; campaign: string | null; ad: string | null; firstContactAt: string | null; contactBy: string | null; url?: string | null; form?: { label: string; value: string }[] };
+type Chegou = { leadId: string; name: string; createdAt: string; revenue: string; group: string; campaign: string | null; ad: string | null; firstContactAt: string | null; contactBy: string | null; url?: string | null; form?: { label: string; value: string }[]; lastIn?: { at: string; text: string } | null; lastOut?: { at: string; text: string } | null; inCount?: number; outCount?: number };
 const primeiroNome = (n: string) => n.trim().split(/\s+/)[0] || "";
 /** Mensagem do 1º contato pronta para o Henrique copiar enquanto o template não é aprovado (texto do rascunho T1/T2). */
 const msgT = (nome: string, fora: boolean) => fora
@@ -465,6 +465,11 @@ function AcabouDeChegar({ d }: { d: SdrData }) {
               <span className="font-normal text-slate-500">{c.revenue}</span></p>
             <p className="text-xs text-slate-500">Chegou às {hhmm(c.createdAt)} · <b className="tabular-nums text-slate-700">há {dur(Math.max(0, Math.floor((now - Date.parse(c.createdAt)) / 1000)))}</b>{c.campaign ? ` · ${c.campaign}` : ""} · vai para a lista em {c.restaH} h</p>
             {c.group === "100k+" && <p className="mt-1 text-xs font-semibold text-violet-700">100k+: fluxo do Kaue (prioridade, reunião presencial ou por vídeo). O Henrique entra na ligação.</p>}
+            <div className="mt-1.5 max-w-2xl text-xs">
+              {c.lastIn ? <p className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-blue-900"><b>Respondeu às {hhmm(c.lastIn.at)}:</b> “{c.lastIn.text}”{(c.inCount || 0) > 1 ? ` · ${c.inCount} mensagens dele` : ""}</p>
+                : c.lastOut || (c.outCount || 0) > 0 || c.firstContactAt ? <p className="rounded-md bg-slate-50 px-2.5 py-1.5 text-slate-600">{c.lastOut ? <>Última mensagem nossa às {hhmm(c.lastOut.at)}: “{c.lastOut.text.slice(0, 120)}”. </> : "Já houve contato. "}<b>Ele ainda não respondeu.</b></p>
+                : Date.now() - Date.parse(c.createdAt) > 10 * 60_000 ? <p className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 font-semibold text-red-700">Nenhuma mensagem saiu para este lead (a automação de 1º contato não disparou). Use “Copiar 1ª mensagem” e mande pelo celular.</p> : null}
+            </div>
             {!!c.form?.length && <dl className="mt-1.5 grid max-w-2xl grid-cols-[minmax(0,11rem)_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-md bg-slate-50 px-2.5 py-1.5 text-xs">
               {c.form.map((f) => <Fragment key={f.label}><dt className="truncate text-slate-500" title={f.label}>{f.label}</dt><dd className="font-medium text-slate-800">{f.value}</dd></Fragment>)}</dl>}
           </div>
@@ -473,7 +478,7 @@ function AcabouDeChegar({ d }: { d: SdrData }) {
               : c.naoComecou ? <Pill className="bg-slate-100 text-slate-600">chegou fora do horário · retorno a partir das {cfg.ini}</Pill>
               : <span title="Conta só o horário comercial" className={cn("rounded-md px-2.5 py-1 text-sm font-bold tabular-nums", late ? "animate-pulse bg-red-600 text-white" : "bg-amber-100 text-amber-900")}>Aguardando retorno · {dur(c.espera)}</span>}
             {!ok && c.group !== "100k+" && <Button size="sm" className="h-8" onClick={() => navigator.clipboard.writeText(msgT(c.name, c.fora || c.naoComecou)).then(() => toast.success("Mensagem copiada. Cole no WhatsApp do lead."), () => toast.error("Não consegui copiar."))}>Copiar 1ª mensagem</Button>}
-            <Button size="sm" variant="outline" className="h-8" onClick={() => abrirFicha({ id: c.leadId, name: c.name })}>Abrir ficha</Button>
+            <Button size="sm" variant="outline" className="h-8" onClick={() => abrirFicha({ id: c.leadId, name: c.name })}>Abrir ficha e conversa</Button>
           </div>
         </div>;
       })}

@@ -34,8 +34,45 @@ const hhmm = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString("p
 const ddmmhh = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }) : "");
 const waLink = (phone: string) => `https://wa.me/${phone.replace(/\D/g, "")}`;
 
+/** Tela larga: ficha à esquerda e a conversa sempre à vista à direita. */
+function useWide() {
+  const q = "(min-width: 1024px)";
+  const [w, setW] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+  useEffect(() => { const m = window.matchMedia(q); const f = () => setW(m.matches); m.addEventListener("change", f); return () => m.removeEventListener("change", f); }, []);
+  return w;
+}
+type ConvEntry = { at: string; items: Msg[] } | null;
+/** Conversa do lead, atualizada sozinha (a cada 4 s no começo, depois a cada 15 s). */
+function useConversa(leadId: string | undefined) {
+  const [entry, setEntry] = useState<ConvEntry>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    if (!leadId) return;
+    let alive = true, timer: ReturnType<typeof setTimeout>, tick = 0;
+    setEntry(null); setLoading(true);
+    const load = async () => {
+      try {
+        const r = await apiRequest(`/api/comercial/sdr/mensagens/${leadId}`, { noCache: true }) as any;
+        if (alive && r?.entry) setEntry(r.entry);
+        const fresh = r?.entry && Date.now() - Date.parse(r.entry.at) < 60_000;
+        if (!fresh) await apiPost("/api/comercial/sdr/mensagens", { leadId }).catch(() => undefined);
+      } catch { /* tenta de novo no próximo ciclo */ }
+      if (alive) { setLoading(false); timer = setTimeout(load, tick++ < 6 ? 4000 : 15_000); }
+    };
+    load();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [leadId]);
+  return { entry, loading };
+}
+const janelaDe = (items: Msg[]) => {
+  const lastIn = [...items].reverse().find((m) => m.from === "lead");
+  const resta = lastIn ? 24 * 3600_000 - (Date.now() - Date.parse(lastIn.at)) : 0;
+  return { lastIn, aberta: !!lastIn && resta > 60_000, resta: Math.max(0, resta) };
+};
+
 export function LeadFicha({ lead, onClose }: { lead: { id: string; name: string } | null; onClose: () => void }) {
-  const [tab, setTab] = useState<"ligacao" | "conversa" | "crm" | "form">("ligacao");
+  const [tab, setTab] = useState<"resumo" | "ligacao" | "conversa" | "crm">("resumo");
+  const wide = useWide();
   const qc = useQueryClient();
   const id = lead?.id;
   const [tries, setTries] = useState(0);
@@ -44,22 +81,25 @@ export function LeadFicha({ lead, onClose }: { lead: { id: string; name: string 
     queryFn: () => apiRequest(`/api/comercial/sdr/lead/${id}`, { noCache: true }) as Promise<FichaData>,
     refetchInterval: (query) => (query.state.data && !query.state.data.fresh && tries < 12 ? 3000 : 20_000),
   });
+  const conv = useConversa(id);
   const asked = useRef<string | null>(null);
   async function atualizar(manual = false) {
     if (!id) return;
     try { await apiPost(`/api/comercial/sdr/lead/${id}/ficha`); setTries(0); asked.current = id; if (manual) toast.success("Buscando no DataCrazy…"); qc.invalidateQueries({ queryKey: ["sdr-ficha", id] }); }
     catch (e) { if (manual) toast.error((e as Error).message || "Não foi possível atualizar."); }
   }
-  useEffect(() => { setTab("ligacao"); setTries(0); asked.current = null; }, [id]);
+  useEffect(() => { setTab("resumo"); setTries(0); asked.current = null; }, [id]);
+  useEffect(() => { if (wide && tab === "conversa") setTab("resumo"); }, [wide]);
   useEffect(() => { if (id && q.data && !q.data.fresh && asked.current !== id) atualizar(); }, [id, q.data?.fresh]);
   useEffect(() => { if (q.data && !q.data.fresh) setTries((n) => n + 1); }, [q.dataUpdatedAt]);
 
   const d = q.data, f = d?.ficha;
   const phone = f?.phone || null;
-  const TABS: [typeof tab, string][] = [["ligacao", "Ligação"], ["conversa", "Conversa"], ["crm", `Notas do CRM${f?.notes.length ? ` (${f.notes.length})` : ""}`], ["form", "Formulário"]];
+  const nNotas = (f?.notes.length || 0) + (d?.notas.length || 0);
+  const TABS: [typeof tab, string][] = [["resumo", "Resumo"], ...(wide ? [] : [["conversa", "Conversa"] as [typeof tab, string]]), ["ligacao", "Ligação e qualificação"], ["crm", `Notas${nNotas ? ` (${nNotas})` : ""}`]];
   return <Sheet open={!!lead} onOpenChange={(o) => !o && onClose()}>
-    <SheetContent className="flex w-full flex-col gap-0 overflow-y-auto p-0 sm:max-w-2xl">
-      <SheetHeader className="border-b border-slate-200 p-4 pr-12 text-left">
+    <SheetContent className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl lg:max-w-[1180px]">
+      <SheetHeader className="border-b border-slate-200 bg-white p-4 pr-12 text-left">
         <SheetTitle className="text-lg">{f?.name || lead?.name}</SheetTitle>
         <SheetDescription asChild>
           <div className="space-y-2">
@@ -68,35 +108,97 @@ export function LeadFicha({ lead, onClose }: { lead: { id: string; name: string 
                 <span className="rounded-md bg-slate-900 px-2.5 py-1 text-sm font-bold tabular-nums text-white">{phone}</span>
                 <Button size="sm" variant="outline" className="h-8" onClick={() => navigator.clipboard.writeText(phone.replace(/\s/g, "")).then(() => toast.success("Telefone copiado."), () => toast.error("Não consegui copiar."))}><Copy className="mr-1 h-3.5 w-3.5" />Copiar</Button>
                 <a href={`tel:${phone.replace(/\s/g, "")}`} className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-sm font-medium hover:bg-slate-50"><Phone className="h-3.5 w-3.5" />Ligar</a>
-                <a href={waLink(phone)} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-sm font-medium hover:bg-slate-50"><MessageCircle className="h-3.5 w-3.5" />WhatsApp</a>
+                <a href={waLink(phone)} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-sm font-medium hover:bg-slate-50"><MessageCircle className="h-3.5 w-3.5" />Abrir no celular</a>
               </> : <span className="inline-flex items-center gap-1.5 text-sm text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" />Buscando o telefone no DataCrazy…</span>}
               <Button size="sm" variant="ghost" className="ml-auto h-8" onClick={() => atualizar(true)} title="Ler de novo no DataCrazy"><RefreshCw className="mr-1 h-3.5 w-3.5" />Atualizar</Button>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               {f?.businesses.map((b) => <span key={b.id} className="rounded-full bg-blue-50 px-2 py-0.5 font-semibold text-blue-800">{b.pipeline ? `${b.pipeline} · ` : ""}{b.stage}</span>)}
               {f?.tags.map((t) => <span key={t} className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">{t}</span>)}
-              {d?.lead?.revenue && <span className="text-slate-500">Faturamento: {d.lead.revenue}</span>}
               {f && <span className="text-slate-400">· lido do DataCrazy às {hhmm(f.at)}</span>}
             </div>
           </div>
         </SheetDescription>
       </SheetHeader>
-      <nav className="flex gap-1 overflow-x-auto border-b border-slate-200 px-3" role="tablist">
-        {TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-          className={cn("whitespace-nowrap border-b-2 px-3 py-2 text-sm font-bold", tab === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>{t}</button>)}
-      </nav>
-      <div className="flex-1 p-4">
-        {q.isLoading ? <Loader2 className="mx-auto mt-8 h-6 w-6 animate-spin text-blue-600" />
-          : q.error ? <p className="text-sm text-red-700">{(q.error as Error).message || "Não foi possível abrir a ficha."}</p>
-          : d && id && <>
-            {tab === "ligacao" && <Ligacao leadId={id} d={d} />}
-            {tab === "conversa" && <Conversa leadId={id} />}
-            {tab === "crm" && <NotasCrm f={f} />}
-            {tab === "form" && <Formulario f={f} />}
-          </>}
+      <div className={cn("min-h-0 flex-1", wide ? "grid grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" : "flex flex-col")}>
+        <div className={cn("flex min-h-0 flex-col", wide && "border-r border-slate-200")}>
+          <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-slate-200 bg-white px-3" role="tablist">
+            {TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+              className={cn("whitespace-nowrap border-b-2 px-3 py-2 text-sm font-bold", tab === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>{t}</button>)}
+          </nav>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {q.isLoading ? <Loader2 className="mx-auto mt-8 h-6 w-6 animate-spin text-blue-600" />
+              : q.error ? <p className="text-sm text-red-700">{(q.error as Error).message || "Não foi possível abrir a ficha."}</p>
+              : d && id && <>
+                {tab === "resumo" && <Resumo d={d} conv={conv.entry} wide={wide} goConversa={() => setTab("conversa")} goLigacao={() => setTab("ligacao")} />}
+                {tab === "conversa" && !wide && <Conversa leadId={id} conv={conv} />}
+                {tab === "ligacao" && <Ligacao leadId={id} d={d} />}
+                {tab === "crm" && <Notas f={f} d={d} />}
+              </>}
+          </div>
+        </div>
+        {wide && id && <div className="flex min-h-0 flex-col bg-slate-50/60"><div className="min-h-0 flex-1 overflow-y-auto p-4"><Conversa leadId={id} conv={conv} /></div></div>}
       </div>
     </SheetContent>
   </Sheet>;
+}
+
+/* ---------- Resumo: tudo o que o lead preencheu, a situação e o próximo passo ---------- */
+function Resumo({ d, conv, wide, goConversa, goLigacao }: { d: FichaData; conv: ConvEntry; wide: boolean; goConversa: () => void; goLigacao: () => void }) {
+  const f = d.ficha;
+  const items = conv?.items || [];
+  const j = janelaDe(items);
+  const proxima = d.agenda.find((a) => a.status === "agendada");
+  const respondidas = Object.values(d.qualificacao.answers || {}).filter((v) => v?.trim()).length;
+  const form = f?.form || [];
+  const fat = form.find((x) => /fatura/i.test(x.label))?.value || d.lead?.revenue || null;
+  const outros = form.filter((x) => !/fatura/i.test(x.label));
+  const resta = `${Math.floor(j.resta / 3600_000)}h${String(Math.floor((j.resta % 3600_000) / 60_000)).padStart(2, "0")}`;
+  const ultimas = [...items].sort((a, b) => a.at.localeCompare(b.at)).slice(-4);
+  return <div className="space-y-5">
+    <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(160px,1fr))]">
+      <Card t="Faturamento" v={fat || "Não informado"} tone={fat && !/n[aã]o fatur|at[eé] 10|sem dado/i.test(fat) ? "ok" : "mute"} />
+      <Card t="WhatsApp" v={!conv ? "Lendo…" : !items.length ? "Sem conversa ainda" : j.aberta ? `Janela aberta · ${resta}` : j.lastIn ? "Janela fechada" : "Lead não respondeu"} tone={j.aberta ? "ok" : items.length ? "warn" : "mute"}
+        s={j.aberta ? "pode responder aqui, sem custo" : items.length ? "só template (a cadência faz)" : "mande pelo celular"} />
+      <Card t="Próxima ligação" v={proxima ? ddmmhh(proxima.at) : "Nenhuma marcada"} tone={proxima ? "ok" : "warn"} s={proxima?.source === "lead_botao" ? "o lead escolheu pelo botão" : undefined}
+        action={!proxima ? <button onClick={goLigacao} className="text-xs font-bold text-blue-700">Marcar</button> : undefined} />
+      <Card t="Qualificação" v={`${respondidas}/${d.questions.length}`} tone={respondidas ? "ok" : "mute"} s="perguntas da ligação" action={<button onClick={goLigacao} className="text-xs font-bold text-blue-700">{respondidas ? "Editar" : "Preencher"}</button>} />
+    </div>
+
+    <section>
+      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">O que ele respondeu no quiz</h3>
+      {!f && !form.length ? <p className="text-sm text-slate-500">Lendo o DataCrazy…</p>
+        : !form.length ? <p className="text-sm text-slate-500">Este lead não tem respostas de formulário.</p>
+        : <div className="grid gap-x-4 gap-y-2 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-2">
+          {fat && <div className="sm:col-span-2"><p className="text-[11px] text-slate-500">Faturamento mensal</p><p className="text-base font-bold text-slate-900">{fat}</p></div>}
+          {outros.map((x) => <div key={x.label}><p className="text-[11px] text-slate-500">{x.label}</p><p className="text-[13px] font-semibold text-slate-800">{x.value}</p></div>)}
+        </div>}
+      {d.lead && <p className="mt-1.5 text-[11px] text-slate-500">Chegou {ddmmhh(d.lead.createdAt)}{d.lead.campaign ? ` · campanha ${d.lead.campaign}` : ""}{d.lead.ad ? ` · anúncio ${d.lead.ad}` : ""}{f?.source ? ` · origem ${f.source}` : ""}</p>}
+    </section>
+
+    {!wide && <section>
+      <div className="mb-1.5 flex items-center justify-between"><h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Últimas mensagens</h3><button onClick={goConversa} className="text-xs font-bold text-blue-700">Abrir conversa e responder</button></div>
+      {!ultimas.length ? <p className="text-sm text-slate-500">{conv ? "Ainda não há mensagens com este lead." : "Buscando as mensagens…"}</p>
+        : <div className="flex flex-col gap-1.5">{ultimas.map((m, i) => <Bolha key={i} m={m} />)}</div>}
+    </section>}
+
+    {(d.notas.length > 0 || (f?.notes.length || 0) > 0) && <section>
+      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Anotações recentes</h3>
+      <ul className="space-y-1.5">{[...d.notas.map((n) => ({ text: n.text, by: n.by?.split("@")[0] || "painel", at: n.at })), ...(f?.notes || []).map((n) => ({ text: n.text, by: n.by || "DataCrazy", at: n.at || "" }))].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3).map((n, i) =>
+        <li key={i} className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[13px]"><p className="line-clamp-4 whitespace-pre-wrap">{n.text}</p><p className="mt-0.5 text-[11px] text-slate-400">{n.by}{n.at ? ` · ${ddmmhh(n.at)}` : ""}</p></li>)}</ul>
+    </section>}
+  </div>;
+}
+function Card({ t, v, s, tone, action }: { t: string; v: string; s?: string; tone: "ok" | "warn" | "mute"; action?: React.ReactNode }) {
+  return <div className={cn("rounded-lg border px-3 py-2", tone === "ok" ? "border-emerald-200 bg-emerald-50/60" : tone === "warn" ? "border-amber-200 bg-amber-50/70" : "border-slate-200 bg-white")}>
+    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{t}</p>
+    <p className="text-sm font-bold leading-tight text-slate-900">{v}</p>
+    <div className="flex items-center justify-between gap-2">{s && <p className="text-[11px] text-slate-500">{s}</p>}{action}</div>
+  </div>;
+}
+function Bolha({ m }: { m: Msg }) {
+  return <div className={cn("max-w-[88%] rounded-lg px-3 py-2 text-sm", m.from === "nos" ? "self-end bg-emerald-50 text-slate-800" : "self-start border border-slate-200 bg-white")}>
+    <p className="whitespace-pre-wrap break-words">{m.text}</p><p className="mt-0.5 text-right text-[10px] text-slate-400">{m.from === "nos" ? "Henrique" : "Lead"} · {ddmmhh(m.at)}</p></div>;
 }
 
 /* ---------- Ligação: anotações + qualificação (10 perguntas) ---------- */
@@ -168,47 +270,25 @@ function Ligacao({ leadId, d }: { leadId: string; d: FichaData }) {
 }
 
 /* ---------- Conversa (atualiza sozinha) ---------- */
-function Conversa({ leadId }: { leadId: string }) {
-  const [entry, setEntry] = useState<{ at: string; items: Msg[] } | null>(null);
-  const [loading, setLoading] = useState(true);
+function Conversa({ leadId, conv }: { leadId: string; conv: { entry: ConvEntry; loading: boolean } }) {
+  const { entry, loading } = conv;
   const endRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    let alive = true, timer: ReturnType<typeof setTimeout>, tick = 0;
-    setEntry(null); setLoading(true);
-    const load = async () => {
-      try {
-        const r = await apiRequest(`/api/comercial/sdr/mensagens/${leadId}`, { noCache: true }) as any;
-        if (alive && r?.entry) setEntry(r.entry);
-        const fresh = r?.entry && Date.now() - Date.parse(r.entry.at) < 60_000;
-        if (!fresh) await apiPost("/api/comercial/sdr/mensagens", { leadId }).catch(() => undefined);
-      } catch { /* tenta de novo no próximo ciclo */ }
-      if (alive) { setLoading(false); timer = setTimeout(load, tick++ < 6 ? 4000 : 15_000); }
-    };
-    load();
-    return () => { alive = false; clearTimeout(timer); };
-  }, [leadId]);
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [entry?.items.length]);
-  return <div>
-    <p className="mb-2 text-xs text-slate-500">{entry ? `Mensagens lidas do DataCrazy às ${hhmm(entry.at)}. Esta conversa atualiza sozinha.` : "Buscando as mensagens no DataCrazy…"}{loading && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}</p>
-    <div className="flex flex-col gap-2">{entry?.items.length ? [...entry.items].sort((a, b) => a.at.localeCompare(b.at)).map((m, i) =>
-      <div key={i} className={cn("max-w-[85%] rounded-lg px-3 py-2 text-sm", m.from === "nos" ? "self-end bg-emerald-50 text-slate-800" : "self-start border border-slate-200 bg-white")}>
-        <p className="whitespace-pre-wrap">{m.text}</p><p className="mt-0.5 text-right text-[10px] text-slate-400">{m.from === "nos" ? "Henrique" : "Lead"} · {ddmmhh(m.at)}</p></div>)
-      : !loading && <p className="text-sm text-slate-500">Sem mensagens.</p>}</div>
+  const sorted = entry ? [...entry.items].sort((a, b) => a.at.localeCompare(b.at)) : [];
+  return <div className="flex min-h-full flex-col">
+    <p className="mb-2 text-xs text-slate-500">{entry ? `Conversa do WhatsApp · lida às ${hhmm(entry.at)} · atualiza sozinha.` : "Buscando as mensagens no DataCrazy…"}{loading && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}</p>
+    <div className="flex flex-1 flex-col gap-2">{sorted.length ? sorted.map((m, i) => <Bolha key={i} m={m} />)
+      : !loading && <p className="rounded-md border border-dashed border-slate-300 bg-white p-3 text-sm text-slate-600">Ainda não há mensagens com este lead. Se a automação de 1º contato não saiu, chame pelo celular (botão <b>Abrir no celular</b> no topo) ou use a mensagem pronta da lista "Acabou de chegar".</p>}</div>
     <div ref={endRef} />
     <Composer leadId={leadId} items={entry?.items || []} />
   </div>;
 }
 
-/* ---------- Notas do CRM e formulário ---------- */
-function NotasCrm({ f }: { f: Ficha | null | undefined }) {
-  if (!f) return <p className="text-sm text-slate-500">Lendo o DataCrazy…</p>;
-  return f.notes.length ? <ul className="space-y-2">{f.notes.map((n, i) => <li key={i} className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[13px]">
-    <p className="whitespace-pre-wrap">{n.text}</p><p className="mt-1 text-[11px] text-slate-400">{n.by || "DataCrazy"}{n.at ? ` · ${ddmmhh(n.at)}` : ""}</p></li>)}</ul>
-    : <p className="text-sm text-slate-500">Este lead não tem notas no DataCrazy.</p>;
-}
-function Formulario({ f }: { f: Ficha | null | undefined }) {
-  if (!f) return <p className="text-sm text-slate-500">Lendo o DataCrazy…</p>;
-  return f.form.length ? <dl className="grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]">
-    {f.form.map((x) => <div key={x.label} className="contents"><dt className="text-slate-500">{x.label}</dt><dd className="font-medium text-slate-800">{x.value}</dd></div>)}</dl>
-    : <p className="text-sm text-slate-500">Sem respostas de formulário neste lead.</p>;
+/* ---------- Notas (painel + DataCrazy) ---------- */
+function Notas({ f, d }: { f: Ficha | null | undefined; d: FichaData }) {
+  const all = [...d.notas.map((n) => ({ text: n.text, by: n.by?.split("@")[0] || "painel", at: n.at })), ...(f?.notes || []).map((n) => ({ text: n.text, by: n.by || "DataCrazy", at: n.at || "" }))].sort((a, b) => b.at.localeCompare(a.at));
+  if (!f && !all.length) return <p className="text-sm text-slate-500">Lendo o DataCrazy…</p>;
+  return all.length ? <ul className="space-y-2">{all.map((n, i) => <li key={i} className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[13px]">
+    <p className="whitespace-pre-wrap">{n.text}</p><p className="mt-1 text-[11px] text-slate-400">{n.by}{n.at ? ` · ${ddmmhh(n.at)}` : ""}</p></li>)}</ul>
+    : <p className="text-sm text-slate-500">Este lead não tem anotações.</p>;
 }
