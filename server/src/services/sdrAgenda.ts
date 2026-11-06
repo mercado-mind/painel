@@ -1,0 +1,146 @@
+/**
+ * Agenda de ligações e envio de mensagem da Operação SDR (worker).
+ * - Mensagem de texto só dentro da janela de 24 h do WhatsApp (o lead respondeu há menos de 24 h); fora dela, só template (fluxos do DataCrazy).
+ * - Lembretes: 30 min e 5 min antes, e "já tô te ligando" na hora, em texto livre (a janela está aberta porque o lead acabou de tocar num botão).
+ * - Lê o botão que o lead tocou ("Em 1 hora", "9h", "Logo cedo"...) e cria a ligação na agenda sozinho.
+ * Só o worker fala com o DataCrazy.
+ */
+import { supabase } from "../config/supabase";
+import { dcGet, listOf } from "./comercialSync";
+import { paceCrmRequest } from "./marketingLeadsService";
+import { readCfg } from "./comercialData";
+import { SDR_KEYS, brDay } from "./comercialSdr";
+import { cacheMessages } from "./sdrMonitor";
+import { bumpPulse } from "./sdrLead";
+
+const BASE = "https://api.g1.datacrazy.io/api/v1";
+const WINDOW_MS = 24 * 3600_000;
+const BR = 3 * 3600_000; // Brasília = UTC-3 (sem horário de verão)
+
+/** Início do expediente do Henrique (primeira ligação do dia). */
+export const START_H = 8, START_M = 15;
+
+const brParts = (t: number) => { const d = new Date(t - BR); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes(), dow: d.getUTCDay() }; };
+const brDate = (y: number, m: number, d: number, h: number, mi: number) => Date.UTC(y, m, d, h, mi) + BR;
+/** Próximo dia útil (seg a sex) depois do dia de `t`; se `incluirHoje` e hoje é útil, devolve hoje. */
+function diaUtil(t: number, incluirHoje: boolean) {
+  const p = brParts(t); let base = Date.UTC(p.y, p.m, p.d); if (!incluirHoje) base += 86_400_000;
+  for (;;) { const dow = new Date(base).getUTCDay(); if (dow >= 1 && dow <= 5) break; base += 86_400_000; }
+  const d = new Date(base); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate() };
+}
+const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+
+/**
+ * Horário combinado a partir do botão que o lead tocou, contado da hora da resposta (`ref`).
+ * Devolve null para respostas que ainda não fecham um horário ("Mais tarde hoje", "Amanhã").
+ */
+export function parseSlot(text: string, ref: number): { at: number; label: string } | null {
+  const t = fold(text);
+  const hoje = (h: number, mi: number) => { const p = brParts(ref); return brDate(p.y, p.m, p.d, h, mi); };
+  // Respondeu antes das 8h15 de um dia útil ("hoje cedo"): o horário é hoje. Senão, o próximo dia útil.
+  const cedo = (() => { const p = brParts(ref); return p.dow >= 1 && p.dow <= 5 && p.h * 60 + p.mi < START_H * 60 + START_M; })();
+  const util = (h: number, mi: number) => { const d = diaUtil(ref, cedo); return brDate(d.y, d.m, d.d, h, mi); };
+  let m: RegExpMatchArray | null;
+  if (/^pode ser agora|pode ligar agora|^agora$/.test(t)) return { at: ref + 5 * 60_000, label: "agora" };
+  if ((m = t.match(/^em (\d) hora/))) return { at: ref + Number(m[1]) * 3600_000, label: `em ${m[1]} h` };
+  if (/^fim da tarde/.test(t)) return { at: Math.max(hoje(16, 30), ref + 15 * 60_000), label: "fim da tarde" };
+  if ((m = t.match(/^(\d{1,2})\s*h(\d{2})?$/)) || (m = t.match(/^amanha.*?(\d{1,2})\s*h/))) return { at: util(Number(m[1]), Number(m[2] || 0)), label: `${m[1]}h` };
+  if (/^logo cedo/.test(t)) return { at: util(START_H, START_M), label: "logo cedo" };
+  if (/^fim da manha/.test(t)) return { at: util(11, 0), label: "fim da manhã" };
+  if (/^(a|à) tarde$|^a tarde$/.test(t)) return { at: util(14, 0), label: "à tarde" };
+  return null;
+}
+
+/** Janela de 24 h e conversa do lead, lidas ao vivo. */
+async function conversationOf(leadId: string, key: string) {
+  const { data: convs } = await supabase.from("crm_conversations").select("id").eq("lead_id", leadId).limit(1);
+  const convId = convs?.[0]?.id || (await readCfg<{ items: { leadId: string; convId: string | null }[] }>(SDR_KEYS.chegando, { items: [] })).items.find((i) => i.leadId === leadId)?.convId || null;
+  if (!convId) return null;
+  const messages = listOf(await dcGet(`conversations/${convId}/messages`, { take: "20", skip: "0" }, key, Date.now() + 40_000));
+  const lastIn = messages.find((m: any) => m?.received && !m?.isInternal && !m?.deleted);
+  const lastInAt = lastIn?.createdAt ? Date.parse(lastIn.createdAt) : null;
+  return { convId: String(convId), lastInAt, open: !!lastInAt && Date.now() - lastInAt < WINDOW_MS - 60_000, messages };
+}
+
+async function post(path: string, body: unknown, key: string) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  try {
+    await paceCrmRequest(controller.signal);
+    const res = await fetch(`${BASE}/${path}`, { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body), signal: controller.signal });
+    if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? "DataCrazy: credencial não autorizada." : `DataCrazy: erro ${res.status} ao enviar.`);
+    return await res.json().catch(() => ({}));
+  } finally { clearTimeout(timer); }
+}
+
+/** Texto limpo para WhatsApp: sem caracteres de controle, até 1.000 caracteres. */
+export const messageSafe = (s: string) => String(s || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, 1000);
+
+/** Envia texto ao lead (só com a janela de 24 h aberta). Nunca envia template. */
+export async function sendLeadText(leadId: string, text: string): Promise<{ ok: boolean; error?: string; windowClosed?: boolean }> {
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (!key) return { ok: false, error: "Sem chave do DataCrazy." };
+  const body = messageSafe(text);
+  if (!body) return { ok: false, error: "Mensagem vazia." };
+  const conv = await conversationOf(leadId, key);
+  if (!conv) return { ok: false, error: "Não achei a conversa deste lead no WhatsApp." };
+  if (!conv.open) return { ok: false, windowClosed: true, error: "A janela de 24 h do WhatsApp está fechada: o lead não respondeu nas últimas 24 h. Só dá para chamar com template (a cadência faz isso)." };
+  await post(`conversations/${conv.convId}/messages`, { body }, key);
+  // Atualiza a conversa que a ficha mostra, sem esperar o próximo ciclo.
+  try { const fresh = listOf(await dcGet(`conversations/${conv.convId}/messages`, { take: "40", skip: "0" }, key, Date.now() + 40_000)); await cacheMessages(leadId, fresh); } catch { /* a ficha atualiza no próximo ciclo */ }
+  return { ok: true };
+}
+
+type Row = { id: number; lead_id: string; lead_name: string | null; at: string; status: string; remind30_at: string | null; remind5_at: string | null; calling_at: string | null };
+const first = (n: string | null) => (n || "").trim().split(/\s+/)[0] || "";
+
+/** Roda a cada minuto: lembretes da agenda e leitura dos horários que os leads escolheram pelos botões. */
+export async function runSdrAgenda(now = Date.now()): Promise<{ ok: boolean; summary: string }> {
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (!key) return { ok: false, summary: "sem chave do DataCrazy" };
+  let sent = 0, created = 0, errors = 0;
+  // 1) Lembretes.
+  const from = new Date(now - 20 * 60_000).toISOString(), to = new Date(now + 31 * 60_000).toISOString();
+  const { data: rows } = await supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, status, remind30_at, remind5_at, calling_at").eq("status", "agendada").gte("at", from).lte("at", to);
+  for (const r of (rows || []) as Row[]) {
+    const at = Date.parse(r.at), min = (at - now) / 60_000;
+    const due: [keyof Row, string][] = [];
+    if (!r.remind30_at && min <= 30 && min > 6) due.push(["remind30_at", `Oi ${first(r.lead_name)}, daqui a uns 30 minutos eu te ligo, combinado? Se precisar mudar o horário, é só me avisar por aqui.`]);
+    if (!r.remind5_at && min <= 5 && min > -2) due.push(["remind5_at", `${first(r.lead_name)}, em 5 minutinhos eu te ligo! Pode deixar o celular por perto.`]);
+    if (!r.calling_at && min <= 0 && min > -15) due.push(["calling_at", `Oi ${first(r.lead_name)}, já tô te ligando agora!`]);
+    // Só manda o lembrete mais recente (se o worker ficou parado, não manda os três de uma vez).
+    const pick = due.at(-1);
+    if (!pick) continue;
+    try {
+      const out = await sendLeadText(r.lead_id, pick[1]);
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      for (const [k] of due) patch[k] = new Date().toISOString();
+      if (!out.ok) { patch.remind_error = String(out.error || "falha").slice(0, 200); errors++; }
+      else { patch.remind_error = null; sent++; }
+      await supabase.from("sdr_agenda").update(patch).eq("id", r.id);
+    } catch (e: any) { errors++; await supabase.from("sdr_agenda").update({ remind_error: String(e?.message || "falha").slice(0, 200), updated_at: new Date().toISOString() }).eq("id", r.id); }
+  }
+  // 2) Horários escolhidos pelos botões: leads das últimas 24 h que ainda não têm ligação na agenda.
+  const cheg = await readCfg<{ items: { leadId: string; name: string; createdAt: string; convId: string | null }[] }>(SDR_KEYS.chegando, { items: [] });
+  const { data: have } = await supabase.from("sdr_agenda").select("lead_id").gte("created_at", new Date(now - 36 * 3600_000).toISOString());
+  const haveSet = new Set((have || []).map((h: any) => String(h.lead_id)));
+  let reads = 0;
+  for (const it of cheg.items) {
+    if (reads >= 4) break;
+    if (!it.convId || haveSet.has(it.leadId)) continue;
+    reads++;
+    try {
+      const messages = listOf(await dcGet(`conversations/${it.convId}/messages`, { take: "15", skip: "0" }, key, now + 40_000));
+      const reply = messages.find((m: any) => m?.received && !m?.isInternal && !m?.deleted && String(m?.body || "").trim().length <= 40 && parseSlot(String(m.body), Date.parse(m.createdAt)));
+      if (!reply) continue;
+      const slot = parseSlot(String(reply.body), Date.parse(reply.createdAt))!;
+      if (slot.at < now - 30 * 60_000) continue; // horário que já passou: o Henrique decide
+      await supabase.from("sdr_agenda").insert({ lead_id: it.leadId, lead_name: it.name, at: new Date(slot.at).toISOString(), source: "lead_botao", note: `Escolhido pelo lead: ${slot.label}`, created_by: "botão do lead" });
+      haveSet.add(it.leadId); created++;
+    } catch { /* tenta de novo no próximo minuto */ }
+  }
+  if (sent || created) await bumpPulse("agenda");
+  return { ok: true, summary: `${sent} lembretes enviados · ${created} ligações criadas pelos botões · ${errors} erros` };
+}
+
+export const agendaDay = (iso: string) => brDay(Date.parse(iso));

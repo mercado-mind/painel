@@ -6,21 +6,24 @@ import { apiPost, apiPut, apiRequest } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { Acoes, Composer } from "./LeadAcoes";
 
 /** Ficha do lead da Operação SDR: o Henrique trabalha o lead aqui, sem abrir o DataCrazy. */
-type Ficha = {
+export type Ficha = {
   leadId: string; at: string; name: string; phone: string | null; source: string | null; tags: string[]; attendant: string | null;
   form: { label: string; value: string }[];
   notes: { at: string | null; by: string | null; text: string }[];
   businesses: { id: string; pipeline: string; stage: string; status: string; movedAt: string | null }[];
 };
-type FichaData = {
+export type FichaData = {
   ficha: Ficha | null; fresh: boolean; questions: string[];
+  writes: { id: string; at: string; by: string; kind: string; status: string; mode: string; error: string | null; note: string | null }[];
+  agenda: { id: number; at: string; status: string; source: string; note: string | null; remind30_at: string | null; remind5_at: string | null; calling_at: string | null; remind_error: string | null }[];
   qualificacao: { answers: Record<string, string>; by: string | null; at: string | null };
   notas: { id: number; text: string; by: string | null; at: string }[];
   lead: { id: string; name: string; createdAt: string; campaign: string | null; ad: string | null; revenue: string | null; marketplace: string | null } | null;
 };
-type Msg = { at: string; from: "lead" | "nos"; text: string };
+export type Msg = { at: string; from: "lead" | "nos"; text: string };
 
 const Ctx = createContext<(lead: { id: string; name: string }) => void>(() => undefined);
 /** Abre a ficha de um lead de qualquer lista da tela. */
@@ -133,6 +136,7 @@ function Ligacao({ leadId, d }: { leadId: string; d: FichaData }) {
   }
   const respondidas = Object.values(answers).filter((v) => v?.trim()).length;
   return <div className="space-y-6">
+    <Acoes leadId={leadId} d={d} />
     <section>
       <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Anotações da ligação</h3>
       <textarea value={nota} onChange={(e) => setNota(e.target.value)} maxLength={2000} placeholder="Anote aqui enquanto fala com o lead (ex.: pediu retorno quinta às 15h; sócio decide junto)."
@@ -191,6 +195,7 @@ function Conversa({ leadId }: { leadId: string }) {
         <p className="whitespace-pre-wrap">{m.text}</p><p className="mt-0.5 text-right text-[10px] text-slate-400">{m.from === "nos" ? "Henrique" : "Lead"} · {ddmmhh(m.at)}</p></div>)
       : !loading && <p className="text-sm text-slate-500">Sem mensagens.</p>}</div>
     <div ref={endRef} />
+    <Composer leadId={leadId} items={entry?.items || []} />
   </div>;
 }
 

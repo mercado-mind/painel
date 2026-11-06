@@ -9,6 +9,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { FichaProvider, LeadFicha, useFicha } from "@/components/sdr/LeadFicha";
+import { AgendaTab } from "@/components/sdr/AgendaTab";
+import { MetasTab } from "@/components/sdr/MetasTab";
 
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
 type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, boolean> };
@@ -55,7 +57,7 @@ type SdrData = {
   rounds: Round[]; updatedAt?: string | null; isAdmin?: boolean; crmWrites?: CrmWrite[]; chegando?: Chegou[]; chegandoAt?: string | null;
 };
 
-const TABS: [string, string][] = [["fila", "Fila do dia"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["aprendizado", "Aprendizado semanal"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
+const TABS: [string, string][] = [["fila", "Fila do dia"], ["agenda", "Agenda de ligações"], ["metas", "Metas"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["aprendizado", "Aprendizado semanal"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
 const ST: Record<string, [string, string]> = {
   aligar: ["A ligar", "bg-slate-100 text-slate-600 border border-slate-200"], naoatendeu: ["Não atendeu", "bg-amber-50 text-amber-800"],
   atendeu: ["Atendeu", "bg-indigo-50 text-indigo-700"], reuniao: ["Reunião agendada", "bg-emerald-100 text-emerald-800"], venda: ["Venda", "bg-emerald-600 text-white"], perdido: ["Perdido", "bg-red-50 text-red-700"],
@@ -183,7 +185,7 @@ export default function ComercialSdr() {
         const r = await apiRequest("/api/comercial/sdr/pulso", { noCache: true }) as { v: string };
         if (!alive) return;
         setLive("ok");
-        if (pulse.current !== null && pulse.current !== r.v) qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
+        if (pulse.current !== null && pulse.current !== r.v) { qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); qc.invalidateQueries({ queryKey: ["sdr-agenda"] }); qc.invalidateQueries({ queryKey: ["sdr-ficha"] }); qc.invalidateQueries({ queryKey: ["sdr-revisao"] }); }
         pulse.current = r.v;
       } catch { if (alive) setLive("erro"); }
     };
@@ -265,6 +267,8 @@ export default function ComercialSdr() {
         : q.error ? <Card className="border-amber-200 bg-amber-50"><CardContent className="p-4 text-sm text-amber-800">{(q.error as Error).message || "Erro ao carregar."}</CardContent></Card>
         : d && <>
           {tab === "fila" && <FilaTab rows={rows} d={d} pedir={pedir} />}
+          {tab === "agenda" && <AgendaTab />}
+          {tab === "metas" && <MetasTab d={d as any} />}
           {tab === "automacoes" && <AutomacoesTab d={d} />}
           {tab === "custos" && <CustosTab d={d} />}
           {tab === "conversas" && <ConversasTab d={d} />}

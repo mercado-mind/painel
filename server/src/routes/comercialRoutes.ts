@@ -591,9 +591,12 @@ router.get("/sdr/lead/:leadId", async (req, res) => {
             supabase.from("crm_leads").select("id, name, created_at, campaign, ad, revenue, marketplace, commercial").eq("id", leadId).maybeSingle(),
         ]);
         const ficha = fichas[leadId] || null;
+        const writes = (await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, [])).filter((w) => w.leadId === leadId && ["mensagem", "nota", "aprovacao", "tags"].includes(w.kind)).slice(-12).reverse()
+            .map((w) => ({ id: w.id, at: w.at, by: w.by, kind: w.kind, status: w.status, mode: w.mode, error: w.error || null, note: w.note || null }));
+        const agenda = await supabase.from("sdr_agenda").select("id, at, status, source, note, remind30_at, remind5_at, calling_at, remind_error").eq("lead_id", leadId).order("at", { ascending: false }).limit(10);
         const fresh = !!ficha && Date.now() - Date.parse(ficha.at) < FICHA_FRESH_MS;
         return res.json({
-            ficha, fresh, questions: QUALIF_QUESTIONS,
+            ficha, fresh, questions: QUALIF_QUESTIONS, writes, agenda: agenda.data || [],
             qualificacao: q.data ? { answers: q.data.answers || {}, by: q.data.updated_by, at: q.data.updated_at } : { answers: {}, by: null, at: null },
             notas: (n.data || []).map((r: any) => ({ id: r.id, text: r.body, by: r.author, at: r.created_at })),
             lead: lead.data ? { id: lead.data.id, name: lead.data.name, createdAt: lead.data.created_at, campaign: lead.data.campaign, ad: lead.data.ad, revenue: lead.data.revenue, marketplace: lead.data.marketplace } : null,
@@ -644,6 +647,98 @@ router.post("/sdr/lead/:leadId/nota", async (req, res) => {
         await bumpPulse("nota");
         return res.status(201).json({ nota: { id: data.id, text: data.body, by: data.author, at: data.created_at }, crm });
     } catch { return res.status(503).json({ error: "Não foi possível salvar a anotação." }); }
+});
+
+
+/* ---------- Ações dentro da ficha: responder, mover etapa, tags, agenda de ligações ---------- */
+/** Mensagem de texto do Henrique ao lead (só com a janela de 24 h aberta; o worker confere). */
+router.post("/sdr/lead/:leadId/mensagem", async (req, res) => {
+    const leadId = String(req.params.leadId), text = String(req.body?.text || "").trim();
+    if (!CRM_UUID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    if (!text || text.length > 1000) return res.status(400).json({ error: "Escreva a mensagem (até 1.000 caracteres)." });
+    try {
+        assertMarketingDevelopment();
+        const w = await requestCrmWrite(req, { kind: "mensagem", leadId, text, by: who(req) } as any, `msg-${leadId}-${Date.now()}`);
+        await bumpPulse("mensagem");
+        return res.status(202).json({ ok: true, write: w ? { id: w.id, status: w.status } : null });
+    } catch (e: any) { return res.status(e?.limit ? 429 : 503).json({ error: e?.limit ? "Limite de envios do dia atingido." : "Não foi possível enviar agora." }); }
+});
+const MOVE_TO = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "Reunião agendada", "Perdido"] as const;
+/** Mover o negócio do lead de etapa (a partir de uma etapa da cadência do funil SDR). Confere ao vivo no DataCrazy antes de mover. */
+router.post("/sdr/lead/:leadId/mover", async (req, res) => {
+    const leadId = String(req.params.leadId), to = String(req.body?.to || ""), reason = req.body?.reason ? String(req.body.reason) : null;
+    if (!CRM_UUID.test(leadId) || !(MOVE_TO as readonly string[]).includes(to)) return res.status(400).json({ error: "Etapa inválida." });
+    if (to === "Perdido" && (!reason || !LOSS_REASONS.includes(reason))) return res.status(400).json({ error: "Escolha o motivo da perda." });
+    try {
+        assertMarketingDevelopment();
+        const { data: bs } = await supabase.from("crm_businesses").select("id, stage_id, stage_name, status, pipeline_name, last_moved_at").eq("lead_id", leadId).eq("status", "in_process").order("last_moved_at", { ascending: false });
+        const b = (bs || []).find((x: any) => SDR_CADENCE_STAGE_IDS.includes(String(x.stage_id)));
+        if (!b) return res.status(409).json({ error: "Este lead não tem negócio na cadência do funil SDR (ou já saiu dela). Abra a ficha de novo para atualizar." });
+        if (b.stage_name === to) return res.status(409).json({ error: `O negócio já está em ${to}.` });
+        const note = to === "Perdido" ? `Perdido · motivo: ${reason}` : to === "Reunião agendada" ? "Reunião marcada" : `Etapa ajustada pelo Henrique`;
+        const w = await requestCrmWrite(req, { kind: "aprovacao", leadId, businessId: String(b.id), fromId: String(b.stage_id), from: String(b.stage_name), toId: STAGE_IDS[to] || null, to, tags: to === "Reunião agendada" ? ["Ligação agendada"] : [], note, by: who(req) }, `mover-${leadId}-${Date.now()}`);
+        await bumpPulse("mover");
+        return res.status(202).json({ ok: true, write: w ? { id: w.id, status: w.status } : null });
+    } catch (e: any) { return res.status(e?.limit ? 429 : 503).json({ error: e?.limit ? "Limite de mudanças do dia atingido." : "Não foi possível mover agora." }); }
+});
+const TAGS_OK = ["Cadência D1-D7 ativa", "Não contatar", "Presencial 100k+", "Ligação agendada", "De molho 15d", "Revisar retorno à cadência"];
+router.post("/sdr/lead/:leadId/tags", async (req, res) => {
+    const leadId = String(req.params.leadId);
+    const add = (Array.isArray(req.body?.add) ? req.body.add : []).map(String), remove = (Array.isArray(req.body?.remove) ? req.body.remove : []).map(String);
+    if (!CRM_UUID.test(leadId) || !add.concat(remove).length || add.concat(remove).some((t: string) => !TAGS_OK.includes(t))) return res.status(400).json({ error: "Tag inválida." });
+    try {
+        assertMarketingDevelopment();
+        const w = await requestCrmWrite(req, { kind: "tags", leadId, add, remove, note: String(req.body?.note || "").slice(0, 200), by: who(req) } as any, `tags-${leadId}-${Date.now()}`);
+        await bumpPulse("tags");
+        return res.status(202).json({ ok: true, write: w ? { id: w.id, status: w.status } : null });
+    } catch (e: any) { return res.status(e?.limit ? 429 : 503).json({ error: "Não foi possível mudar as tags agora." }); }
+});
+/** Leads que terminaram o descanso de 15 dias e esperam o Henrique decidir se voltam para a cadência. */
+router.get("/sdr/revisao", async (_req, res) => {
+    try {
+        assertMarketingDevelopment();
+        const { data, error } = await supabase.from("crm_leads").select("id, name, created_at, revenue, tags").contains("tags", ["Revisar retorno à cadência"]).order("created_at", { ascending: false }).limit(100);
+        if (error) throw error;
+        return res.json({ items: (data || []).map((l: any) => ({ leadId: l.id, name: l.name, createdAt: l.created_at, revenue: l.revenue })) });
+    } catch { return res.status(503).json({ error: "Não foi possível ler a lista de revisão." }); }
+});
+/** Agenda de ligações: atrasadas, hoje e próximos dias. */
+router.get("/sdr/agenda", async (_req, res) => {
+    try {
+        assertMarketingDevelopment();
+        const from = new Date(Date.now() - 3 * 86_400_000).toISOString(), to = new Date(Date.now() + 8 * 86_400_000).toISOString();
+        const { data, error } = await supabase.from("sdr_agenda").select("*").gte("at", from).lte("at", to).order("at", { ascending: true }).limit(300);
+        if (error) throw error;
+        return res.json({ items: data || [], now: new Date().toISOString() });
+    } catch { return res.status(503).json({ error: "Não foi possível ler a agenda." }); }
+});
+router.post("/sdr/agenda", async (req, res) => {
+    const leadId = String(req.body?.leadId || ""), at = Date.parse(String(req.body?.at || "")), name = String(req.body?.name || "").slice(0, 120);
+    if (!CRM_UUID.test(leadId) || !Number.isFinite(at)) return res.status(400).json({ error: "Informe o lead e o horário." });
+    if (at < Date.now() - 5 * 60_000 || at > Date.now() + 60 * 86_400_000) return res.status(400).json({ error: "Horário fora do intervalo (de agora até 60 dias)." });
+    try {
+        assertMarketingDevelopment();
+        // Uma ligação aberta por lead: marcar de novo remarca a anterior.
+        await supabase.from("sdr_agenda").update({ status: "remarcada", updated_at: new Date().toISOString() }).eq("lead_id", leadId).eq("status", "agendada");
+        const { data, error } = await supabase.from("sdr_agenda").insert({ lead_id: leadId, lead_name: name || null, at: new Date(at).toISOString(), source: "henrique", note: String(req.body?.note || "").slice(0, 300) || null, created_by: who(req) }).select("*").single();
+        if (error) throw error;
+        await bumpPulse("agenda");
+        return res.status(201).json({ item: data });
+    } catch { return res.status(503).json({ error: "Não foi possível marcar a ligação." }); }
+});
+router.patch("/sdr/agenda/:id", async (req, res) => {
+    const id = Number(req.params.id), status = req.body?.status ? String(req.body.status) : null;
+    if (!Number.isInteger(id) || (status && !["agendada", "feita", "nao_atendeu", "cancelada"].includes(status))) return res.status(400).json({ error: "Pedido inválido." });
+    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (status) patch.status = status;
+    if (req.body?.at) { const t = Date.parse(String(req.body.at)); if (!Number.isFinite(t)) return res.status(400).json({ error: "Horário inválido." }); patch.at = new Date(t).toISOString(); patch.remind30_at = null; patch.remind5_at = null; patch.calling_at = null; patch.remind_error = null; patch.status = "agendada"; }
+    try {
+        assertMarketingDevelopment();
+        const { data, error } = await supabase.from("sdr_agenda").update(patch).eq("id", id).select("*").single();
+        if (error) throw error;
+        await bumpPulse("agenda");
+        return res.json({ item: data });
+    } catch { return res.status(503).json({ error: "Não foi possível atualizar a ligação." }); }
 });
 
 
