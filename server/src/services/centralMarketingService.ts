@@ -1188,8 +1188,23 @@ export function indicadoresDias(dias: string[], cards: Card[], posts: PostMetric
     const feed = ps.filter((p) => p.tipo !== "reel").length, reels = ps.filter((p) => p.tipo === "reel").length;
     const caixinha = temCaixinha(cards, dia) ? caixinhasNoDia(cards, dia) : null;
     return { dia, previstos: cards.filter((c) => c.day === dia && c.state !== "standby" && c.state !== "fechado").length, feed, reels,
-      stories: dia in stories ? stories[dia] : null, caixinha, cumprido: feed >= METAS.feed && reels >= METAS.reels && (caixinha === null || caixinha >= METAS.caixinhas) };
+      stories: dia in stories ? stories[dia] : null, caixinha, cumprido: feed >= METAS.feed && reels >= METAS.reels && (!(dia in stories) || stories[dia] >= METAS.stories) };
   });
+}
+// Cor do dia (Kaue, 06/11): caixinha não conta mais; stories contam pelo Instagram (qualquer story, não só caixinha).
+// Verde: bateu feed, Reels e stories. Vermelho: nada saiu ou menos da metade do feed + Reels. Amarelo: o resto.
+export type NivelDia = "verde" | "amarelo" | "vermelho";
+export function nivelDia(d: Pick<DiaInd, "feed" | "reels" | "stories">): NivelDia {
+  const ok = d.feed >= METAS.feed && d.reels >= METAS.reels && (d.stories === null || d.stories >= METAS.stories);
+  if (ok) return "verde";
+  const feito = Math.min(d.feed, METAS.feed) + Math.min(d.reels, METAS.reels);
+  return feito * 2 < METAS.feed + METAS.reels ? "vermelho" : "amarelo";
+}
+/** Dia futuro: quantos feed/Reels já estão aprovados ou em revisão para a data, contra a meta. */
+export function coberturaDia(dia: string, cards: Card[]) {
+  const doDia = cards.filter((c) => c.day === dia && c.formato !== "story" && !ehCaixinha(c) && !["standby", "fechado"].includes(c.state));
+  const prontos = doDia.filter((c) => ["aprovado", "programado", "postado"].includes(c.state));
+  return { aprovados: prontos.length, emRevisao: doDia.length - prontos.length, meta: METAS.feed + METAS.reels };
 }
 export function indicadoresSemanas(dias: DiaInd[]): SemanaInd[] {
   const out: SemanaInd[] = [];
@@ -1533,9 +1548,11 @@ export async function moverCaixinha(id: string, dia: string, fetcher = clickup, 
   cache.clear(); cacheFila = null;
 }
 export const TEMAS_CAIXINHA = ["ads", "precificacao", "cadastro", "gestao", "full", "flex", "pesquisa", "promocoes", "clips", "reputacao"];
-export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, quem: string, fetcher = clickup, now = Date.now(), pedido: { texto?: unknown; destino?: unknown; modo?: unknown } = {}) {
+export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, quem: string, fetcher = clickup, now = Date.now(), pedido: { texto?: unknown; destino?: unknown; modo?: unknown; visual?: unknown; abertura?: unknown } = {}) {
   const t = String(tema || ""), n = Number(quantidade), destino = pedido.destino === "hoje" ? "hoje" : "fila";
   const texto = String(pedido.texto ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const visual = ["variado", "equipe", "liso"].includes(String(pedido.visual)) ? String(pedido.visual) : "variado";
+  const abertura = String(pedido.abertura ?? "").replace(/[\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").replace(/[<>`~]/g, "").trim().slice(0, 120);
   if (t && !TEMAS_CAIXINHA.includes(t)) throw new Error("Tema inválido.");
   if (!Number.isInteger(n) || n < 1 || n > 30) throw new Error("Quantidade de 1 a 30.");
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-caixinhas`);
@@ -1544,7 +1561,7 @@ export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, qu
     if (g.estado === "pedido" || g.estado === "andamento") throw new Error("Já há um pedido em andamento. Espere terminar.");
     if (g.parado) await soltarPedidoParado(x, "gerar-caixinhas", fetcher);
   }
-  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarCaixinhas] ${now}`, description: JSON.stringify({ tema: t, texto, destino, quantidade: n, quem, ...(pedido.modo === "gravar" ? { modo: "gravar" } : {}) }), tags: ["gerar-caixinhas", "gerar-caixinhas-pedido"] }) });
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarCaixinhas] ${now}`, description: JSON.stringify({ tema: t, texto, destino, quantidade: n, quem, visual, ...(abertura ? { abertura } : {}), ...(pedido.modo === "gravar" ? { modo: "gravar" } : {}) }), tags: ["gerar-caixinhas", "gerar-caixinhas-pedido"] }) });
 }
 
 // ---- Vídeos 3D (PRJ-TI-009): pedido em texto livre -> pauta para aprovar -> vídeo -> aprovar. O Mac executa; o painel só move as etiquetas. ----
@@ -2041,7 +2058,8 @@ export async function aprender(fetcher = clickup, now = Date.now()) {
 
 // ---- Diretrizes da pauta (Kaue, 06/11): o que o Aprender tirou dos 28 dias fica visível ANTES de gerar ----
 // O painel propõe; o Kaue tira, edita ou acrescenta. O pedido de pauta leva só as ativas (central_pauta.py → pedido.json).
-export type Diretriz = { id: string; tipo: "replicar" | "evitar" | "variar" | "minha"; texto: string; base: string; ativa: boolean; editada?: boolean };
+export type Diretriz = { id: string; tipo: "replicar" | "evitar" | "variar" | "minha"; texto: string; base: string; ativa: boolean; editada?: boolean;
+  post?: { link: string; thumb: string | null; legenda: string; tipo: string; dia: string; slot: string; intencao: string; alcance: number; salvos: number; envios: number; porMil: number; medianaPorMil: number } };
 type DiretrizesSalvas = { tiradas: string[]; editadas: Record<string, string>; minhas: Array<{ id: string; texto: string }> };
 const NOME_DIRETRIZES = "[Diretrizes] Pauta";
 async function tarefaDiretrizes(fetcher: typeof clickup) {
@@ -2055,19 +2073,25 @@ const lerDiretrizes = (desc: string): DiretrizesSalvas => {
 const curtoLeg = (s: string) => (s || "(sem legenda)").replace(/\s+/g, " ").trim().slice(0, 70);
 const forcaPost = (p: PostMetrica) => (p.salvosMil || 0) + (p.enviosMil || 0);
 const FORMATO_TITULO = /—\s*\d{2}\/\d{2}\s*—\s*([^—]+?)\s*—/;
-/** Regras automáticas: top e fundo dos 28 dias pela força (salvos + envios por mil) e o que mais se repetiu em 14 dias. */
+const MIN_ACOES = 5; // menos de 5 salvos + envios é amostra pequena: 1 salvo a mais mudaria a regra (Replicador, 06/11)
+const slotDe = (iso: string) => { const h = new Date(Date.parse(iso) + TZ_OFFSET).getUTCHours(); return h < 11 ? 10 : h < 15 ? 12 : 18; };
+const INTENCAO_SLOT: Record<number, string> = { 10: "meio (ensina, gera salvos)", 12: "topo (alcance, gera envios)", 18: "meio (conexão ou prova)" };
+const nfBR = (n: number) => Math.round(n).toLocaleString("pt-BR");
+/** Regras automáticas: melhores e piores dos 28 dias pela força (salvos + envios a cada mil alcançados) e o que mais se repetiu em 14 dias. */
 export function diretrizesAuto(posts: PostMetrica[], titulos14: string[], now = Date.now()): Diretriz[] {
   const p28 = posts.filter((p) => Date.parse(p.data) > now - 28 * DAY && p.alcance > 0);
   const out: Diretriz[] = [];
   if (p28.length >= 4) {
     const med = mediana(p28.map(forcaPost)), medAlc = mediana(p28.map((p) => p.alcance));
     const ord = [...p28].sort((a, b) => forcaPost(b) - forcaPost(a));
-    for (const p of ord.slice(0, 3).filter((p) => forcaPost(p) >= med * 1.3))
-      out.push({ id: `rep:${p.id}`, tipo: "replicar", texto: `Repetir o ângulo e o formato (${p.tipo}) de "${curtoLeg(p.legenda)}", com tema novo.`, base: `${f1(forcaPost(p))} salvos+envios por mil (mediana ${f1(med)}), alcance ${p.alcance} (mediana ${Math.round(medAlc)}) · ${ddmmDe(p.data)}`, ativa: true });
-    for (const p of ord.slice(-2).filter((p) => forcaPost(p) < med * 0.7))
-      out.push({ id: `evi:${p.id}`, tipo: "evitar", texto: `Não repetir o jeito de "${curtoLeg(p.legenda)}" (${p.tipo}).`, base: `${f1(forcaPost(p))} por mil, abaixo da mediana ${f1(med)} · ${ddmmDe(p.data)}`, ativa: true });
-    const porTipo = [...agrupar(p28, (p) => p.tipo)].map(([t, ps]) => ({ t, n: ps.length, v: mediana(ps.map(forcaPost)) })).filter((x) => x.n >= 3).sort((a, b) => b.v - a.v);
-    if (porTipo.length > 1) out.push({ id: `fmt:${porTipo[0].t}`, tipo: "replicar", texto: `Dar mais espaço a ${porTipo[0].t}: é o formato que mais gera salvos e envios.`, base: porTipo.map((x) => `${x.t} ${f1(x.v)}/mil (${x.n})`).join(" · "), ativa: true });
+    const ficha = (p: PostMetrica) => { const sl = slotDe(p.data); return { link: p.link, thumb: p.thumb, legenda: curtoLeg(p.legenda), tipo: p.tipo, dia: ddmmDe(localDay(Date.parse(p.data))), slot: `${sl}h`, intencao: INTENCAO_SLOT[sl], alcance: p.alcance, salvos: p.salvos, envios: p.compart, porMil: Math.round(forcaPost(p) * 10) / 10, medianaPorMil: Math.round(med * 10) / 10 }; };
+    const numeros = (p: PostMetrica) => `${nfBR(p.alcance)} pessoas alcançadas (mediana ${nfBR(medAlc)}), ${p.salvos} salvos e ${p.compart} envios: ${f1(forcaPost(p))} a cada mil pessoas, contra ${f1(med)} da mediana da conta`;
+    for (const p of ord.slice(0, 3).filter((p) => forcaPost(p) >= med * 1.3 && p.salvos + p.compart >= MIN_ACOES))
+      out.push({ id: `rep:${p.id}`, tipo: "replicar", texto: `Fazer outro ${p.tipo} no mesmo jeito de "${curtoLeg(p.legenda)}" (mesma estrutura e tipo de gancho, ${slotDe(p.data)}h), com tema novo.`, base: numeros(p), ativa: true, post: ficha(p) });
+    for (const p of ord.slice(-2).filter((p) => forcaPost(p) < med * 0.7 && Date.parse(p.data) < now - 7 * DAY))
+      out.push({ id: `evi:${p.id}`, tipo: "evitar", texto: `Não repetir o jeito de "${curtoLeg(p.legenda)}" (${p.tipo}, ${slotDe(p.data)}h).`, base: `${numeros(p)}. Medido depois de 7 dias.`, ativa: true, post: ficha(p) });
+    const porTipo = [...agrupar(p28, (p) => p.tipo)].map(([t, ps]) => ({ t, n: ps.length, v: mediana(ps.map(forcaPost)), a: mediana(ps.map((p) => p.alcance)) })).filter((x) => x.n >= 3).sort((a, b) => b.v - a.v);
+    if (porTipo.length > 1) out.push({ id: `fmt:${porTipo[0].t}`, tipo: "replicar", texto: `Dar mais espaço a ${porTipo[0].t}: é o formato que mais gera salvos e envios.`, base: porTipo.map((x) => `${x.t}: ${x.n} posts, ${f1(x.v)} salvos+envios a cada mil, alcance mediano ${nfBR(x.a)}`).join(" · "), ativa: true });
   }
   const formatos = titulos14.map((t) => (FORMATO_TITULO.exec(t)?.[1] || "").replace(/\s*\(.*$/, "").trim()).filter((f) => f && !/story|caixinha/i.test(f));
   const cont = [...agrupar(formatos, (f) => f.toLowerCase())].map(([f, xs]) => ({ f: xs[0], n: xs.length })).sort((a, b) => b.n - a.n);
@@ -2147,4 +2171,22 @@ export async function marcarSugestaoV3d(id: unknown, fetcher = clickup) {
   const desc = JSON.stringify({ fora: [...new Set([...s.fora, k])] });
   if (t) await fetcher(`/task/${t.id}`, { method: "PUT", body: JSON.stringify({ description: desc }) });
   else await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: NOME_SUG_V3D, description: desc, tags: ["central-sugestoes-v3d"] }) });
+}
+
+// ---- Vagas da pauta (Kaue, 06/11): antes de gerar, cada horário da semana com a intenção e o que já ocupa ----
+// Funil por horário (central_pauta.py): 10h meio (fundo na quarta e no sábado); 12h topo; 18h meio (segunda fundo, sábado topo).
+export function intencaoVaga(dia: string, hora: number) {
+  const dow = new Date(dia + "T12:00:00Z").getUTCDay();
+  if (hora === 10) return { funil: dow === 3 || dow === 6 ? "fundo" : "meio", familia: "ensina (carrossel)", mede: "salvos" };
+  if (hora === 12) return { funil: "topo", familia: "frase ou opinião", mede: "alcance e envios" };
+  return { funil: dow === 1 ? "fundo" : dow === 6 ? "topo" : "meio", familia: "conexão ou prova", mede: dow === 6 ? "alcance" : "salvos e comentários" };
+}
+export async function vagasPauta(semana: string | null, fetcher = clickup, now = Date.now()) {
+  const seg = segundaDe(localDay(now)), prox = localDay(dayStart(seg) + 7 * DAY + 12 * 3600_000);
+  const ini = semana === seg ? seg : prox;
+  const cards = (await listCards(ini, 7, fetcher)).filter((c) => c.due && c.formato !== "story" && !ehCaixinha(c) && !["standby", "fechado"].includes(c.state));
+  return { semana: ini, vagas: diasDesde(ini, 7).flatMap((dia) => GRADE_HORAS.map((hora) => {
+    const c = cards.find((x) => x.day === dia && new Date(x.due! + TZ_OFFSET).getUTCHours() === hora);
+    return { dia, hora, ...intencaoVaga(dia, hora), ocupado: c ? { id: c.id, titulo: c.title, state: c.state } : null };
+  })) };
 }
