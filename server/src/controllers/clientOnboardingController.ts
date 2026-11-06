@@ -428,7 +428,8 @@ export class ClientOnboardingController {
 
             const storeName = requiredText(req.body.store_name, "Nome da loja");
             const responsibleName = requiredText(req.body.responsible_name, "Nome do responsável");
-            const responsiblePhone = requiredText(req.body.responsible_phone, "Telefone do responsável");
+            const responsiblePhone = requiredText(req.body.responsible_phone, "Telefone do responsável").replace(/\D/g, "");
+            if (!/^\d{10,13}$/.test(responsiblePhone)) return res.status(400).json({ error: "Telefone do responsável: informe só números, com DDD (ex.: 16992253558)." });
             const storeNiche = requiredText(req.body.store_niche, "Nicho da loja");
             const taxRate = requiredNumber(req.body.tax_rate, "Alíquota de imposto");
             const researchQuantity = payload.marketResearchQuantity;
