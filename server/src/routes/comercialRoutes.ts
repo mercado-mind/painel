@@ -10,10 +10,11 @@ import { loadComercialData as loadAll, readAll, readCfg, sdrConfig, writeCfg } f
 import { getComercialSyncQueue, getSdrRoundQueue } from "../queues/comercialQueue";
 import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
+import { SDR_CRM_WRITES_KEY, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
 import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
-/** Comercial (somente admin, somente leitura do CRM). */
+/** Comercial (somente admin). Lê o CRM; a única gravação no DataCrazy é a da Operação SDR (sdrCrmWrite, após clique humano). */
 const router = Router();
 router.use(authenticateUser);
 router.use((req, res, next) => requireSection("comercial")(req as AuthenticatedRequest, res, next)); // admin ou acesso extra "comercial"
@@ -122,7 +123,7 @@ router.post("/refresh", async (_req, res) => {
     } catch { return res.status(503).json({ error: "Não foi possível pedir a atualização agora. Os dados já salvos foram preservados." }); }
 });
 
-/* ---------- Operação SDR (fila do Henrique e loop com o Claude). Grava só em crm_config; nada vai ao DataCrazy nem a lead. ---------- */
+/* ---------- Operação SDR (fila do Henrique e loop com o Claude). Guarda em crm_config; ao DataCrazy vão só as notas e a linha da atividade pedidas por clique (sdrCrmWrite, interruptor SDR_CRM_WRITE). ---------- */
 const who = (req: any) => String(req.user?.email || req.user?.id || "Painel").slice(0, 80);
 
 router.get("/sdr", async (req, res) => {
@@ -176,6 +177,7 @@ router.get("/sdr", async (req, res) => {
             aiUsage: await readCfg<any>(SDR_USAGE_KEY, { months: {}, days: {} }),
             corrections: Object.fromEntries(Object.entries(corrections).filter(([id]) => inFila.has(id))),
             results: results[today] || {}, isAdmin: isActiveAdmin((req as any).user),
+            crmWrites: (await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, [])).slice(-60).reverse(),
             rounds: rounds.filter((r) => brDay(Date.parse(r.at)) === today), ...(await meta()),
         });
     } catch { return res.status(503).json({ error: "Não foi possível ler a Operação SDR agora." }); }
@@ -217,6 +219,66 @@ router.post("/sdr/correcao", async (req, res) => {
         return res.json({ correction: all[leadId] });
     } catch { return res.status(503).json({ error: "Não foi possível salvar a correção." }); }
 });
+/** Pede ao worker uma gravação no DataCrazy e deixa o pedido no registro (antes/depois entram quando ele gravar). */
+type NewCrmJob = CrmWriteJob extends infer J ? (J extends any ? Omit<J, "writeId"> : never) : never;
+const CRM_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CRM_LIMIT_LEAD_DAY = 6, CRM_LIMIT_USER_DAY = 150;
+/** Pede a gravação. Devolve null quando é repetição (mesmo lead e mesmo pedido em 10 min) e lança "limite" quando passa da cota do dia. */
+async function requestCrmWrite(req: any, job: NewCrmJob): Promise<CrmWrite | null> {
+    const id = `w${Date.now()}${Math.floor(Math.random() * 1000)}`;
+    const log = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
+    const leadId = (job as any).leadId || "", since10 = new Date(Date.now() - 600_000).toISOString(), today = brDay();
+    const sig = job.kind === "resultado" ? `${job.result}|${job.reason || ""}` : job.kind;
+    if (job.kind !== "desfazer" && log.some((w) => w.leadId === leadId && w.kind === job.kind && (w as any).sig === sig && w.at >= since10 && w.status !== "erro")) return null;
+    const ofToday = log.filter((w) => brDay(Date.parse(w.at)) === today && w.kind !== "desfazer");
+    if (job.kind !== "desfazer" && (ofToday.filter((w) => w.leadId === leadId).length >= CRM_LIMIT_LEAD_DAY || ofToday.filter((w) => w.by === who(req)).length >= CRM_LIMIT_USER_DAY)) throw Object.assign(new Error("limite"), { limit: true });
+    const entry: CrmWrite = { id, at: new Date().toISOString(), by: who(req), leadId: (job as any).leadId || "", kind: job.kind, status: "pedido", mode: "simulado", sig, ...(job.kind === "desfazer" ? { undoOf: job.undoOf } : {}) } as CrmWrite;
+    await writeCfg(SDR_CRM_WRITES_KEY, [...log, entry].slice(-500));
+    try { await getSdrRoundQueue().add("sdr-write", { ...job, writeId: id }, { jobId: id, attempts: 1, removeOnComplete: 100, removeOnFail: 100 }); }
+    catch (error: any) {
+        console.error("[SDR] Não foi possível enfileirar a gravação no CRM:", error?.message);
+        const cur = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
+        await writeCfg(SDR_CRM_WRITES_KEY, cur.map((w) => (w.id === id ? { ...w, status: "erro", error: "A fila do servidor não aceitou o pedido." } : w)));
+        return { ...entry, status: "erro" };
+    }
+    return entry;
+}
+/** Aplicar no CRM a proposta da IA (feita a partir da nota do Henrique): só a nota com cenário e próxima ação. */
+router.post("/sdr/crm/aplicar", async (req, res) => {
+    const leadId = String(req.body?.leadId || "");
+    if (!CRM_UUID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    try {
+        assertMarketingDevelopment();
+        if (!(await leadExists(leadId))) return res.status(404).json({ error: "Lead não encontrado no painel." });
+        const all = await readCfg<Record<string, any>>(SDR_KEYS.corrections, {});
+        const c = all[leadId], p = c?.proposal;
+        if (!p || c.status !== "simulada") return res.status(404).json({ error: "Não há proposta da IA para este lead." });
+        if (p.confianca === "baixa") return res.status(409).json({ error: "Confiança baixa: a IA não grava. Reescreva a nota com mais detalhe." });
+        if (p.lixo) return res.status(409).json({ error: "A IA marcou como lixo: descarte pelo botão de lixo, não pelo CRM." });
+        let entry: CrmWrite | null;
+        try { entry = await requestCrmWrite(req, { kind: "proposta", leadId, cenario: String(p.cenario || ""), proxima_acao: String(p.proxima_acao || ""), proxima_data: p.proxima_data || null, confianca: String(p.confianca), by: who(req) }); }
+        catch (e: any) { return res.status(e?.limit ? 429 : 503).json({ error: e?.limit ? "Limite de gravações do dia atingido." : "Não foi possível aplicar agora." }); }
+        if (!entry) return res.status(409).json({ error: "Essa proposta acabou de ser enviada." });
+        if (entry.status === "erro") return res.status(503).json({ error: "A fila do servidor não aceitou o pedido. Tente de novo." });
+        all[leadId] = { ...c, status: "aplicada", appliedAt: entry.at, appliedBy: entry.by, writeId: entry.id };
+        await writeCfg(SDR_KEYS.corrections, all);
+        return res.status(202).json({ write: entry });
+    } catch { return res.status(503).json({ error: "Não foi possível aplicar agora." }); }
+});
+/** Desfazer (admin): volta o texto da atividade ao que era antes da gravação do painel. A nota no lead fica como histórico. */
+router.post("/sdr/crm/desfazer/:id", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador desfaz gravações." });
+    const id = String(req.params.id);
+    if (!/^w\d{10,20}$/.test(id)) return res.status(400).json({ error: "Gravação inválida." });
+    try {
+        assertMarketingDevelopment();
+        const log = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
+        const w = log.find((x) => x.id === id);
+        if (!w || w.kind !== "resultado" || w.status !== "gravado" || w.mode !== "real" || !w.activityId || log.some((x) => x.undoOf === id && x.status !== "erro")) return res.status(409).json({ error: "Essa gravação não tem o que desfazer." });
+        const entry = await requestCrmWrite(req, { kind: "desfazer", undoOf: id, by: who(req) });
+        return res.status(202).json({ write: entry });
+    } catch { return res.status(503).json({ error: "Não foi possível desfazer agora." }); }
+});
 router.post("/sdr/resultado", async (req, res) => {
     const leadId = String(req.body?.leadId || ""), result = String(req.body?.result || ""), reason = req.body?.reason ? String(req.body.reason) : null;
     if (!LEAD_ID.test(leadId) || !RESULTS.includes(result as any)) return res.status(400).json({ error: "Resultado inválido." });
@@ -229,7 +291,13 @@ router.post("/sdr/resultado", async (req, res) => {
         const day = { ...(all[today] || {}), [leadId]: { result, reason, at: new Date().toISOString(), by: who(req) } };
         const keep = Object.keys(all).sort().slice(-13); // guarda só os últimos 14 dias
         await writeCfg(SDR_KEYS.results, { ...Object.fromEntries(keep.map((k) => [k, all[k]])), [today]: day });
-        return res.json({ result: day[leadId] });
+        // O clique do Henrique é a aprovação: o worker anota o resultado no lead e na atividade "Ligar" do dia.
+        let crm: string = "pedido";
+        if (CRM_UUID.test(leadId)) {
+            try { const w = await requestCrmWrite(req, { kind: "resultado", leadId, result, reason, by: who(req) }); crm = w ? w.status : "repetido"; }
+            catch (e: any) { crm = e?.limit ? "limite" : "erro"; }
+        } else crm = "sem-id";
+        return res.json({ result: day[leadId], crm });
     } catch { return res.status(503).json({ error: "Não foi possível registrar o resultado." }); }
 });
 router.post("/sdr/rodada", async (req, res) => {

@@ -4,6 +4,7 @@ import { robotRequeueDelay } from "./services/robotJobRules";
 import { redis, redisConnection } from "./config/redis";
 import { COMERCIAL_SYNC_QUEUE, SDR_ROUND_QUEUE, registerComercialSchedule, registerSdrMonitorSchedule } from "./queues/comercialQueue";
 import { runSdrContextFor, runSdrMessagesFor, runSdrMonitor } from "./services/sdrMonitor";
+import { runSdrWrite } from "./services/sdrCrmWrite";
 import { runWeeklyLearning } from "./services/sdrLearning";
 import { runSdrRound } from "./services/sdrRobot";
 import { runComercialSync } from "./services/comercialSync";
@@ -331,6 +332,7 @@ async function runWorker() {
                     return;
                 }
                 if (job?.name === "sdr-learning") { console.log("[SDR-LEARNING]", (await runWeeklyLearning()).summary); return; }
+                if (job?.name === "sdr-write") { console.log("[SDR-WRITE]", (await runSdrWrite(job.data)).summary); return; }
                 if (job?.name === "sdr-messages") { console.log("[SDR-MESSAGES]", (await runSdrMessagesFor(String(job?.data?.leadId || ""))).summary); return; }
                 if (job?.name === "sdr-context") { console.log("[SDR-CONTEXT]", (await runSdrContextFor(String(job?.data?.leadId || ""))).summary); return; }
                 await runSdrRound(String(job?.data?.roundId || ""));
