@@ -1427,7 +1427,7 @@ export function lerConfig(desc: string) {
   if (inteiro(j?.regras?.formatos_min, 1, 21)) regras.formatos_min = j.regras.formatos_min;
   if (inteiro(j?.regras?.reels_hora, 6, 23)) regras.reels_hora = j.regras.reels_hora;
   if (typeof j?.regras?.funil === "string") regras.funil = j.regras.funil.slice(0, 1500);
-  if (Array.isArray(j?.regras?.horas_feed)) regras.horas_feed = horasFeed(metas.feed, j.regras.horas_feed);
+  regras.horas_feed = horasFeed(metas.feed, Array.isArray(j?.regras?.horas_feed) ? j.regras.horas_feed : REGRAS_PADRAO.horas_feed); // sempre os horários que valem de fato
   return { metas, regras };
 }
 let configAte = 0;
@@ -2261,6 +2261,7 @@ const editavelPlano = (p: Plano) => {
   if (p.estado === "pedido" || p.estado === "andamento") throw new Error("O plano ainda está sendo montado. Espere ele voltar.");
   if (p.estado === "produzido") throw new Error("Esse plano já foi para produção. Comece um plano novo.");
 };
+const plano0 = (j: any) => (j?.plano && Array.isArray(j.plano.posts) ? j.plano : { posts: [] });
 const salvarJ = (id: string, j: any, fetcher: typeof clickup) => fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ description: JSON.stringify(j) }) });
 /** Correção pela IA. dia (opcional) = só aquele dia muda: o resto do plano vai travado. Aprovados e editados à mão nunca mudam. */
 export async function corrigirPlano(id: string, texto: unknown, travados: unknown, riscados: unknown, quem: string, fetcher = clickup, now = Date.now(), dia: unknown = null) {
@@ -2297,11 +2298,17 @@ export async function editarPostPlano(id: string, campos: any, fetcher = clickup
   const tema = textoPlano(campos?.tema, 70), gancho = textoPlano(campos?.gancho, 90);
   if (!formato || tema.length < 3 || gancho.length < 3) throw new Error("Preencha formato, tema e frase da capa.");
   const novoId = `${dia}-${hora}`, antigo = String(campos?.id || novoId);
-  if (antigo !== novoId && p.posts.some((x) => x.id === novoId)) throw new Error("Esse horário já tem post no plano. Mova ou exclua o outro antes.");
+  const outro = antigo !== novoId ? (plano0(j).posts || []).find((x: any) => String(x.id || `${x.dia}-${x.hora}`) === novoId) : null;
+  if (outro && campos?.trocar !== true) throw new Error("Esse horário já tem outra ideia. Arraste uma sobre a outra para trocar de lugar.");
+  const ant = p.posts.find((x) => x.id === antigo);
+  // Arrastar uma ideia sobre a outra (Kaue, 06/11): as duas trocam de dia e horário.
+  const trocada = outro && ant ? { ...outro, id: antigo, dia: ant.dia, hora: ant.hora } : null;
   const plano = j.plano || { posts: [] };
-  const resto = (plano.posts || []).filter((x: any) => String(x.id || `${x.dia}-${x.hora}`) !== antigo);
+  const resto = (plano.posts || []).filter((x: any) => ![antigo, novoId].includes(String(x.id || `${x.dia}-${x.hora}`))).concat(trocada ? [trocada] : []);
   const post = { id: novoId, dia, hora, formato, tema, gancho, porque: textoPlano(campos?.porque, 240) || "Escolha sua.", funil: ["topo", "meio", "fundo"].includes(campos?.funil) ? campos.funil : "" };
-  const troca = (l: unknown) => [...new Set((Array.isArray(l) ? l.map(String) : []).filter((x) => x !== antigo).concat(Array.isArray(l) && l.map(String).includes(antigo) ? [novoId] : []))];
+  // Marcas (aprovado, editado) acompanham a ideia quando ela muda de lugar; na troca, as da outra vão junto com ela.
+  const troca = (l: unknown) => { const a = Array.isArray(l) ? l.map(String) : []; const out = a.filter((x) => x !== antigo && x !== novoId);
+    if (a.includes(antigo)) out.push(novoId); if (trocada && a.includes(novoId)) out.push(antigo); return [...new Set(out)]; };
   await salvarJ(id, { ...j, plano: { ...plano, posts: [...resto, post] }, editados: [...new Set([...troca(j.editados), novoId])], aprovados: troca(j.aprovados) }, fetcher);
 }
 export async function removerPostPlano(id: string, postId: unknown, fetcher = clickup, now = Date.now()) {

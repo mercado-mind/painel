@@ -1,7 +1,7 @@
 import { alertaTextoInterno, itensPadrao, montarPedidoRevisao, ROTULO_REVISAO, SELO, type RevisaoItem, type Sugestao } from "@/lib/revisaoIA";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, NavLink, useLocation, useParams, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
@@ -1682,7 +1682,7 @@ function PlanejarView() {
   const de = modo === "dia" ? somaDias(hoje, offset) : somaDias(hoje, -((agora.getUTCDay() + 6) % 7) + offset * 7);
   const dias = modo === "dia" ? [de] : Array.from({ length: 7 }, (_, i) => somaDias(de, i)), ate = dias[dias.length - 1];
   const chave = ["central-marketing", "planejar", de, ate];
-  const q = useQuery<RespPlanejar>({ queryKey: chave, queryFn: () => apiRequest(`/api/central-marketing/planejar?de=${de}&ate=${ate}`, { noCache: true }) as Promise<RespPlanejar>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
+  const q = useQuery<RespPlanejar>({ queryKey: chave, queryFn: () => apiRequest(`/api/central-marketing/planejar?de=${de}&ate=${ate}`, { noCache: true }) as Promise<RespPlanejar>, retry: tentarSeOcupado, retryDelay: esperaOcupado, placeholderData: keepPreviousData,
     refetchInterval: (qq) => { const d = qq.state.data as RespPlanejar | undefined; return ["pedido", "andamento"].includes(d?.plano?.estado || "") || ["pedido", "andamento"].includes(d?.producao?.estado || "") ? 10_000 : false; } });
   const recarregar = () => qc.invalidateQueries({ queryKey: ["central-marketing", "planejar"] });
   const erro = (e: Error) => { toast.error(msgErro(e)); recarregar(); };
@@ -1694,13 +1694,16 @@ function PlanejarView() {
   const corrigir = useMutation({ mutationFn: (b: { texto?: string; riscados?: string[]; dia: string }) => api("corrigir", { texto: b.texto || "", travados: [], riscados: b.riscados || [], dia: b.dia }), onSuccess: () => { setCorrDia(null); setCorrDiaTxt(""); setAberto(null); recarregar(); }, onError: erro });
   const aprovar = useMutation({ mutationFn: (b: { ids: string[]; aprovado: boolean }) => api("aprovar", b), onMutate: (b) => otimista((ps) => ps.map((x) => b.ids.includes(x.id) ? { ...x, aprovado: b.aprovado } : x)), onSuccess: recarregar, onError: erro });
   const salvar = useMutation({ mutationFn: (b: Record<string, any>) => api("post", b),
-    onMutate: (b) => { if (b.id) otimista((ps) => ps.map((x) => x.id === b.id ? { ...x, ...b, id: `${b.dia}-${b.hora}`, editado: true } : x)); }, onSuccess: () => { setAberto(null); recarregar(); }, onError: erro });
+    onMutate: (b) => { if (!b.id) return; const novo = `${b.dia}-${b.hora}`;
+      otimista((ps) => { const a = ps.find((x) => x.id === b.id); return ps.map((x) => x.id === b.id ? { ...x, ...b, id: novo, editado: true } : a && x.id === novo ? { ...x, dia: a.dia, hora: a.hora, id: a.id } : x); }); },
+    onSuccess: () => { setAberto(null); recarregar(); }, onError: erro });
   const remover = useMutation({ mutationFn: (id: string) => api("remover", { post: id }), onMutate: (id) => otimista((ps) => ps.filter((x) => x.id !== id)), onSuccess: () => { setAberto(null); recarregar(); }, onError: erro });
   const aplicar = useMutation({ mutationFn: (ids: string[]) => api("produzir", { ids }) as Promise<{ montados: number; restam: number }>, onSuccess: (r) => { toast.success(`${r.montados} post(s) em criação: texto, legenda e arte. Eles entram no Calendário em revisão.`); recarregar(); }, onError: erro });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const { horas, calendario: ocup, formatos } = q.data;
-  const gerando = p?.estado === "pedido" || p?.estado === "andamento", travado = gerando || aplicar.isPending;
+  const gerando = p?.estado === "pedido" || p?.estado === "andamento" || preencher.isPending, travado = gerando || aplicar.isPending;
+  const geraDe = p && p.estado !== "pronto" && p.estado !== "erro" ? p.de : de, geraAte = p && p.estado !== "pronto" && p.estado !== "erro" ? p.ate : ate;
   const prod = q.data.producao, produzindo = !!prod && ["pedido", "andamento"].includes(prod.estado);
   const futuro = (d: string, h: number) => d > hoje || (d === hoje && h > horaAgora + 1);
   const ideias = (p?.posts || []).filter((x) => dias.includes(x.dia));
@@ -1719,7 +1722,7 @@ function PlanejarView() {
   const nVagas = dias.reduce((s, d) => s + horas.filter((h) => futuro(d, h) && !ocup.some((o) => o.dia === d && o.hora === h) && !ideias.some((x) => x.dia === d && x.hora === h) && !(produzindo && prod?.posts?.some((x) => x.dia === d && x.hora === h))).length, 0);
   const aprovadas = ideias.filter((x) => x.aprovado), aAprovar = ideias.filter((x) => !x.aprovado);
   const sel = aberto ? (p?.posts.find((x) => x.dia === aberto.dia && x.hora === aberto.hora) || null) : null;
-  const soltar = (d: string, h: number) => { const s = p?.posts.find((x) => x.id === arrastando); setArrastando(null); setAlvo(null); if (s && (s.dia !== d || s.hora !== h)) salvar.mutate({ ...s, dia: d, hora: h }); };
+  const soltar = (d: string, h: number) => { const s = p?.posts.find((x) => x.id === arrastando); setArrastando(null); setAlvo(null); if (s && (s.dia !== d || s.hora !== h)) salvar.mutate({ ...s, dia: d, hora: h, trocar: true }); };
   const periodo = modo === "dia" ? rotDia(de) : `${rotDia(de)} a ${rotDia(ate)}`;
 
   return <div className="flex flex-col gap-3">
@@ -1743,7 +1746,7 @@ function PlanejarView() {
         <span><b className="text-blue-700">{aprovadas.length}</b> aprovada{aprovadas.length === 1 ? "" : "s"}</span>
       </span>
       <div className="ml-auto flex flex-wrap items-center gap-2">
-        {gerando ? <span className="flex items-center gap-2 text-sm font-semibold text-blue-700"><Loader2 className="h-4 w-4 animate-spin" />Gerando ideias para {rotDia(p!.de)}{p!.de !== p!.ate ? ` a ${rotDia(p!.ate)}` : ""}… 1 a 3 min</span>
+        {gerando ? <span className="flex items-center gap-2 text-sm font-semibold text-blue-700"><Loader2 className="h-4 w-4 animate-spin" />Gerando ideias para {rotDia(geraDe)}{geraDe !== geraAte ? ` a ${rotDia(geraAte)}` : ""}… 1 a 3 min</span>
           : nVagas > 0 && <>
             <input value={pedidoTxt} maxLength={600} onChange={(e) => setPedidoTxt(e.target.value)} placeholder="Opcional: mais bastidor, nada de Black…" className="w-56 rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
             <Button variant="outline" className="border-blue-300 text-blue-800" disabled={preencher.isPending} onClick={() => preencher.mutate(pedidoTxt)}>Preencher {nVagas} vaga{nVagas === 1 ? "" : "s"} com ideias</Button></>}
@@ -1757,7 +1760,7 @@ function PlanejarView() {
     {/* Legenda: 4 estados, só */}
     <div className="flex flex-wrap gap-4 text-xs text-slate-600">
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded bg-slate-200" />Já criado (clique para abrir)</span>
-      <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-dashed border-blue-500 bg-white" />Ideia (arraste, clique para trocar)</span>
+      <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-dashed border-blue-500 bg-white" />Ideia (arraste para mudar de dia ou trocar com outra; clique para editar)</span>
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-blue-700 bg-blue-100" />Ideia aprovada</span>
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-dashed border-slate-300" />Vaga livre</span>
       {produzindo && <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded bg-amber-200" />Criando</span>}
@@ -1786,17 +1789,21 @@ function PlanejarView() {
             if (i.tipo === "vaga") return <button key={`v${k}`} type="button" disabled={travado}
               onDragOver={(e) => { if (arrastando) { e.preventDefault(); setAlvo(k); } }} onDragLeave={() => setAlvo(null)} onDrop={(e) => { e.preventDefault(); soltar(d, i.hora); }}
               onClick={() => setAberto({ dia: d, hora: i.hora })}
-              className={`flex min-h-[72px] flex-col items-start justify-center gap-0.5 rounded-lg border-2 border-dashed p-2 text-left text-xs ${alvo === k ? "border-blue-600 bg-blue-50 text-blue-800" : "border-slate-300 text-slate-500 hover:border-blue-400 hover:text-blue-700"} ${gerando && p && d >= p.de && d <= p.ate ? "animate-pulse" : ""}`}>
-              <b>{hh(i.hora)} · vaga livre</b><span>{gerando && p && d >= p.de && d <= p.ate ? "gerando ideia…" : arrastando ? "solte aqui" : "+ escrever ideia"}</span></button>;
+              className={`flex min-h-[72px] flex-col items-start justify-center gap-0.5 rounded-lg border-2 border-dashed p-2 text-left text-xs ${alvo === k ? "border-blue-600 bg-blue-50 text-blue-800" : "border-slate-300 text-slate-500 hover:border-blue-400 hover:text-blue-700"} ${gerando && d >= geraDe && d <= geraAte ? "animate-pulse" : ""}`}>
+              <b>{hh(i.hora)} · vaga livre</b><span>{gerando && d >= geraDe && d <= geraAte ? "gerando ideia…" : arrastando ? "solte aqui" : "+ escrever ideia"}</span></button>;
             const s = i.p;
             return <div key={`i${s.id}`} draggable={!travado} onDragStart={(e) => { e.dataTransfer.setData("text/plain", s.id); e.dataTransfer.effectAllowed = "move"; setArrastando(s.id); }} onDragEnd={() => { setArrastando(null); setAlvo(null); }}
-              className={`flex flex-col gap-1 rounded-lg border-2 p-2 text-xs ${s.aprovado ? "border-blue-700 bg-blue-50" : "border-dashed border-blue-500 bg-white"} ${arrastando === s.id ? "opacity-40" : ""} ${travado ? "" : "cursor-grab"}`}>
-              <button type="button" onClick={() => setAberto({ dia: d, hora: i.hora })} className="flex flex-col gap-1 text-left">
-                <span className="flex items-center justify-between gap-1"><b className="text-slate-900">{hh(i.hora)}</b><span className="font-semibold text-blue-800">{s.aprovado ? "✓ aprovada" : "ideia"}</span></span>
+              onDragOver={(e) => { if (arrastando && arrastando !== s.id) { e.preventDefault(); setAlvo(k); } }} onDragLeave={() => setAlvo(null)} onDrop={(e) => { e.preventDefault(); soltar(d, i.hora); }}
+              className={`flex flex-col gap-1 rounded-lg border-2 p-2 text-xs ${alvo === k ? "border-solid border-blue-600 ring-2 ring-blue-300" : s.aprovado ? "border-blue-700 bg-blue-50" : "border-dashed border-blue-500 bg-white"} ${arrastando === s.id ? "opacity-40" : ""} ${travado ? "" : "cursor-grab"}`}>
+              <span className="flex items-center justify-between gap-1">
+                <b className="text-slate-900">{hh(i.hora)}</b>
+                {travado ? <span className="font-semibold text-blue-800">{s.aprovado ? "✓ aprovada" : "ideia"}</span>
+                  : <button type="button" title={s.aprovado ? "Desaprovar" : "Aprovar esta ideia"} onClick={() => aprovar.mutate({ ids: [s.id], aprovado: !s.aprovado })}
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${s.aprovado ? "bg-blue-700 text-white hover:bg-red-600" : "bg-white text-blue-700 ring-1 ring-blue-400 hover:bg-blue-700 hover:text-white"}`}>{s.aprovado ? "✓ aprovada" : "Aprovar"}</button>}</span>
+              <button type="button" onClick={() => setAberto({ dia: d, hora: i.hora })} className="flex flex-col gap-0.5 text-left">
                 <span className="text-[11px] font-semibold text-slate-500">{s.formato}{s.funil ? ` · ${s.funil}` : ""}</span>
                 <b className="line-clamp-2 text-[13px] leading-snug text-slate-900">{s.tema}</b>
                 <span className="line-clamp-2 italic text-slate-600">“{s.gancho}”</span></button>
-              {!travado && <button type="button" onClick={() => aprovar.mutate({ ids: [s.id], aprovado: !s.aprovado })} className={`mt-0.5 rounded px-2 py-1 text-[11px] font-semibold ${s.aprovado ? "text-slate-500 hover:text-red-700" : "bg-blue-700 text-white hover:bg-blue-800"}`}>{s.aprovado ? "Desaprovar" : "Aprovar"}</button>}
             </div>;
           })}
           {!itens.length && <span className="p-2 text-xs text-slate-400">{filtro === "criados" ? "Nada criado" : filtro === "preencher" ? "Nada a preencher" : "Sem horários"}</span>}
@@ -1900,7 +1907,7 @@ function ConfigView() {
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{num("Feed", f.metas.feed, meta("feed"))}{num("Reels", f.metas.reels, meta("reels"))}{num("Stories e caixinhas", f.metas.stories, (n) => setF({ ...f, metas: { ...f.metas, stories: n, caixinhas: n } }))}</div>
     <div className="flex flex-col gap-1"><b className="text-sm">Horários do feed (um por post da meta)</b>
       <div className="flex flex-wrap gap-2">{Array.from({ length: Math.max(1, Math.min(12, f.metas.feed)) }, (_, i) => { const hs = f.regras.horas_feed || [10, 12, 18], v = hs[i] ?? "";
-        return <label key={i} className="flex items-center gap-1 text-xs font-semibold text-slate-600">{i + 1}º<input type="number" min={6} max={23} value={v} onChange={(e) => { const n = [...hs]; n[i] = Math.trunc(Number(e.target.value)); setF({ ...f, regras: { ...f.regras, horas_feed: n } }); }} className="w-16 rounded-md border border-slate-300 p-1.5 text-sm font-normal" />h</label>; })}</div>
+        return <label key={i} className="flex items-center gap-1 text-xs font-semibold text-slate-600">{i + 1}º<input type="number" min={6} max={23} value={v} onChange={(e) => { const n = [...hs]; n[i] = Math.trunc(Number(e.target.value)); setF({ ...f, regras: { ...f.regras, horas_feed: n } }); }} placeholder="auto" className="w-16 rounded-md border border-slate-300 p-1.5 text-sm font-normal" />h</label>; })}</div>
       <span className="text-xs text-slate-500">A aba Planejar abre uma vaga em cada um desses horários, todo dia. Mudou a meta do feed? Ajuste aqui; faltando horário, o sistema completa sozinho.</span></div>
     <b className="text-sm">Regras de "Reorganizar a semana" (você controla)</b>
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{num("Azul: referência de variedade (só avisa)", f.regras.azul_max, regra("azul_max"), 21)}{num("Formatos: mínimo na semana", f.regras.formatos_min, regra("formatos_min"), 21)}{num("Hora do Reels", f.regras.reels_hora, regra("reels_hora"), 23)}</div>
