@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alertas, aplicarReorganizacao, aprovarCard, caixinhasNoDia, CENTRAL_LIST_ID, classificarProblema, corrigirCapa, dayStart, detalhar, diaAceitaCaixinha, ehResumoDoDia, enviarCapa, enquadrarCapa, escolherDia, estadoPedidoMac, filaCaixinhas, filtrarMudancas, GRADE_HORAS, indicadoresDias, limparCacheConfig, METAS, METAS_PADRAO, montarFilaCaixinhas, moverCaixinha, pedirGerarCaixinhas, pedirPauta, pedirRefazerArte, planejarPublicacao, proximoHorario, REGRAS, revisaoDaSemana, semaforoHoje, SISTEMA_LIST_ID, storiesHistorico, tipoComentario, toCard, ultimaPauta } from "../src/services/centralMarketingService";
+import { alertas, aplicarReorganizacao, aprovarCard, caixinhasNoDia, CENTRAL_LIST_ID, classificarProblema, corrigirCapa, dayStart, detalhar, diaAceitaCaixinha, ehResumoDoDia, enviarCapa, enquadrarCapa, escolherDia, estadoPedidoMac, filaCaixinhas, filtrarMudancas, GRADE_HORAS, indicadoresDias, limparCacheConfig, METAS, METAS_PADRAO, montarFilaCaixinhas, moverCaixinha, pedirGerarCaixinhas, pedirRefazerArte, planejarPublicacao, proximoHorario, REGRAS, revisaoDaSemana, semaforoHoje, SISTEMA_LIST_ID, storiesHistorico, tipoComentario, toCard, ultimaPauta } from "../src/services/centralMarketingService";
 import * as servico from "../src/services/centralMarketingService";
 
 const AGORA = Date.parse("2026-11-04T15:00:00Z"); // quarta, 12h em São Paulo
@@ -176,13 +176,6 @@ test("J: 30 min sem resposta vira erro; aceita -pedido e -andamento", async () =
   assert.equal(estadoPedidoMac(["x-andamento"], "x", c, AGORA).estado, "andamento");
   assert.deepEqual(estadoPedidoMac(["x-andamento"], "x", velho, AGORA), { estado: "erro", parado: true });
   assert.deepEqual(estadoPedidoMac(["x-pronta"], "x", velho, AGORA), { estado: "pronta", parado: false });
-  const seg = "2026-11-09";
-  const parado = (criado: number, t: string) => banco({ evp00001: { id: "evp00001", name: `[GerarPauta] ${seg}`, list: { id: SISTEMA_LIST_ID }, tags: tags("gerar-pauta", t), date_created: String(criado), description: "{}" } });
-  await assert.rejects(pedirPauta("", seg, "k", parado(c, "gerar-pauta-andamento").f, AGORA), /sendo gerada/);
-  const b = parado(velho, "gerar-pauta-pedido");
-  await pedirPauta("", seg, "k", b.f, AGORA);
-  assert.deepEqual(b.tarefas.evp00001.tags.map((g: any) => g.name), ["gerar-pauta", "gerar-pauta-erro"]);
-  assert.ok(b.log.some(([m, p, x]) => m === "POST" && p.includes(SISTEMA_LIST_ID) && x?.tags?.includes("gerar-pauta-pedido")));
   const g = banco({ evg00001: { id: "evg00001", name: "[GerarCaixinhas] 123", list: { id: SISTEMA_LIST_ID }, tags: tags("gerar-caixinhas", "gerar-caixinhas-andamento"), date_created: String(c), description: "{}" } });
   await assert.rejects(pedirGerarCaixinhas("", 5, "k", g.f, AGORA), /em andamento/);
   const g2 = banco({ evg00001: { id: "evg00001", name: "[GerarCaixinhas] 123", list: { id: SISTEMA_LIST_ID }, tags: tags("gerar-caixinhas", "gerar-caixinhas-pedido"), date_created: String(velho), description: "{}" } });

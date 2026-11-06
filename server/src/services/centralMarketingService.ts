@@ -1950,7 +1950,7 @@ export async function aplicarReorganizacao(id: string, confirmaAprovados: boolea
   return { aplicadas, puladas };
 }
 
-// ---- Gerar pauta da semana (manual, Kaue 01/11): pedido ao vigia do Mac; cards nascem em revisão ----
+// ---- Produção do plano aprovado (aba Planejar): pedido [GerarPauta] ao vigia do Mac; cards nascem em revisão ----
 const NOME_PAUTA = /^\[GerarPauta\] \d{4}-\d{2}-\d{2}$/;
 function toPauta(t: any, now = Date.now()) {
   const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
@@ -1962,21 +1962,6 @@ function toPauta(t: any, now = Date.now()) {
 export async function ultimaPauta(fetcher = clickup, now = Date.now()) {
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
   return (r?.tasks || []).filter((t: any) => NOME_PAUTA.test(t.name)).map((t: any) => toPauta(t, now)).sort((a: any, b: any) => b.criado - a.criado)[0] || null;
-}
-export async function pedirPauta(prioridade: unknown, semana: unknown, quem: string, fetcher = clickup, now = Date.now()) {
-  const seg = segundaDe(localDay(now)), prox = localDay(dayStart(seg) + 7 * DAY + 12 * 3600_000);
-  const alvo = String(semana || prox);
-  if (alvo !== seg && alvo !== prox) throw new Error("Escolha esta semana ou a próxima.");
-  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
-  for (const x of (r?.tasks || []).filter((t: any) => NOME_PAUTA.test(t.name))) {
-    const p = toPauta(x, now);
-    if (p.estado === "pedido" || p.estado === "andamento") throw new Error("Já há uma pauta sendo gerada.");
-    if (p.parado) await soltarPedidoParado(x, "gerar-pauta", fetcher);
-  }
-  const texto = String(prioridade ?? "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 300);
-  // Só as diretrizes ativas na tela vão no pedido: o Kaue viu e aprovou antes de gerar.
-  const ativas = (await diretrizes(fetcher, now).catch(() => ({ diretrizes: [] as Diretriz[] }))).diretrizes.filter((d) => d.ativa).map((d) => `${d.tipo}: ${d.texto}`);
-  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarPauta] ${alvo}`, description: JSON.stringify({ prioridade: texto, quem, diretrizes: ativas }), tags: ["gerar-pauta", "gerar-pauta-pedido"] }) });
 }
 // Motivos de descarte, legíveis para a rodada de pauta e para a revisão geral (Mac: python3 -I central_db.py descartes).
 export function motivoDescarte(comments: any[]) {
@@ -2173,20 +2158,94 @@ export async function marcarSugestaoV3d(id: unknown, fetcher = clickup) {
   else await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: NOME_SUG_V3D, description: desc, tags: ["central-sugestoes-v3d"] }) });
 }
 
-// ---- Vagas da pauta (Kaue, 06/11): antes de gerar, cada horário da semana com a intenção e o que já ocupa ----
-// Funil por horário (central_pauta.py): 10h meio (fundo na quarta e no sábado); 12h topo; 18h meio (segunda fundo, sábado topo).
-export function intencaoVaga(dia: string, hora: number) {
-  const dow = new Date(dia + "T12:00:00Z").getUTCDay();
-  if (hora === 10) return { funil: dow === 3 || dow === 6 ? "fundo" : "meio", familia: "ensina (carrossel)", mede: "salvos" };
-  if (hora === 12) return { funil: "topo", familia: "frase ou opinião", mede: "alcance e envios" };
-  return { funil: dow === 1 ? "fundo" : dow === 6 ? "topo" : "meio", familia: "conexão ou prova", mede: dow === 6 ? "alcance" : "salvos e comentários" };
+// ---- Aba Planejar (Kaue, 06/11): plano primeiro, correção por conversa, produção só do plano aprovado ----
+// O painel cria "[Planejar] AAAA-MM-DD a AAAA-MM-DD"; o Mac (central_planejar.py) devolve o plano no mesmo card.
+// "Aprovar e produzir" cria o [GerarPauta] com o plano: o central_pauta.py escreve exatamente esses posts e faz as artes.
+export type PostPlano = { id: string; dia: string; hora: number; formato: string; tema: string; gancho: string; porque: string; funil: string };
+export type Plano = { id: string; de: string; ate: string; estado: "pedido" | "andamento" | "pronto" | "erro" | "produzido"; parado: boolean; atualizado: number;
+  posts: PostPlano[]; resumo: string; mudancas: string[]; observacoes: string; vagas: number; instrucoes: Array<{ texto: string; em: number; quem: string }>; travados: string[]; riscados: string[] };
+const NOME_PLANO = /^\[Planejar\] (\d{4}-\d{2}-\d{2}) a (\d{4}-\d{2}-\d{2})$/;
+const PLANO_PARADO_MS = 15 * 60_000;
+export function toPlano(t: any, now = Date.now()): Plano {
+  const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
+  let j: any = {};
+  try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
+  const [, de = "", ate = ""] = NOME_PLANO.exec(String(t.name)) || [];
+  const atualizado = Number(t.date_updated || t.date_created || 0);
+  const emFila = tags.includes("planejar-pedido") || tags.includes("planejar-andamento");
+  const estado: Plano["estado"] = tags.includes("planejar-produzido") ? "produzido" : emFila ? (tags.includes("planejar-andamento") ? "andamento" : "pedido") : tags.includes("planejar-erro") ? "erro" : "pronto";
+  const parado = emFila && now - atualizado > PLANO_PARADO_MS;
+  const p = j.plano || {};
+  const posts: PostPlano[] = (Array.isArray(p.posts) ? p.posts : []).filter((x: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(x?.dia)) && GRADE_HORAS.includes(Number(x?.hora)))
+    .map((x: any) => ({ id: String(x.id || `${x.dia}-${x.hora}`), dia: String(x.dia), hora: Number(x.hora), formato: String(x.formato || ""), tema: String(x.tema || ""), gancho: String(x.gancho || ""), porque: String(x.porque || ""), funil: String(x.funil || "") }));
+  return { id: String(t.id), de, ate, estado: parado ? "erro" : estado, parado, atualizado, posts, resumo: String(p.resumo || ""), mudancas: Array.isArray(p.mudancas) ? p.mudancas.map(String) : [], observacoes: String(p.observacoes || ""),
+    vagas: Number(p.vagas) || 0, instrucoes: Array.isArray(j.instrucoes) ? j.instrucoes : [], travados: Array.isArray(j.travados) ? j.travados.map(String) : [], riscados: Array.isArray(j.riscados) ? j.riscados.map(String) : [] };
 }
-export async function vagasPauta(semana: string | null, fetcher = clickup, now = Date.now()) {
-  const seg = segundaDe(localDay(now)), prox = localDay(dayStart(seg) + 7 * DAY + 12 * 3600_000);
-  const ini = semana === seg ? seg : prox;
-  const cards = (await listCards(ini, 7, fetcher)).filter((c) => c.due && c.formato !== "story" && !ehCaixinha(c) && !["standby", "fechado"].includes(c.state));
-  return { semana: ini, vagas: diasDesde(ini, 7).flatMap((dia) => GRADE_HORAS.map((hora) => {
-    const c = cards.find((x) => x.day === dia && new Date(x.due! + TZ_OFFSET).getUTCHours() === hora);
-    return { dia, hora, ...intencaoVaga(dia, hora), ocupado: c ? { id: c.id, titulo: c.title, state: c.state } : null };
-  })) };
+async function tarefasPlano(fetcher: typeof clickup) {
+  return ((await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=planejar&include_closed=true`))?.tasks || []).filter((t: any) => NOME_PLANO.test(String(t.name)));
+}
+export async function ultimoPlano(fetcher = clickup, now = Date.now()) {
+  const ts = await tarefasPlano(fetcher);
+  const t = ts.sort((a: any, b: any) => Number(b.date_created || 0) - Number(a.date_created || 0))[0];
+  return t ? toPlano(t, now) : null;
+}
+/** Períodos da tela: esta semana (de hoje a domingo), a próxima (seg a dom) ou os próximos 3 dias. */
+export function periodoPlano(periodo: unknown, now = Date.now()) {
+  const hoje = localDay(now), seg = segundaDe(hoje), dia = (base: string, n: number) => localDay(dayStart(base) + n * DAY + 12 * 3600_000);
+  if (periodo === "proxima") return { de: dia(seg, 7), ate: dia(seg, 13) };
+  if (periodo === "3dias") return { de: hoje, ate: dia(hoje, 2) };
+  return { de: hoje, ate: dia(seg, 6) };
+}
+const textoPlano = (v: unknown) => String(v ?? "").replace(/[\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 600);
+const idsPlano = (v: unknown) => (Array.isArray(v) ? v : []).map(String).filter((x) => /^\d{4}-\d{2}-\d{2}-\d{1,2}$/.test(x)).slice(0, 60);
+async function diretrizesAtivas(fetcher: typeof clickup, now: number) {
+  return (await diretrizes(fetcher, now).catch(() => ({ diretrizes: [] as Diretriz[] }))).diretrizes.filter((d) => d.ativa).map((d) => `${d.tipo}: ${d.texto}`);
+}
+export async function planejar(periodo: unknown, instrucao: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  const { de, ate } = periodoPlano(periodo, now);
+  for (const t of await tarefasPlano(fetcher)) {
+    const p = toPlano(t, now);
+    if (p.estado === "pedido" || p.estado === "andamento") throw new Error("Já há um plano sendo montado. Espere ele voltar.");
+    if (p.parado) await soltarPedidoParado(t, "planejar", fetcher);
+  }
+  const txt = textoPlano(instrucao);
+  const desc = { instrucoes: txt ? [{ texto: txt, em: now, quem }] : [], travados: [], riscados: [], diretrizes: await diretrizesAtivas(fetcher, now), quem };
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Planejar] ${de} a ${ate}`, description: JSON.stringify(desc), tags: ["planejar", "planejar-pedido"] }) });
+  return { id: String(t?.id || ""), de, ate };
+}
+async function cardPlano(id: string, fetcher: typeof clickup) {
+  if (!idCardValido(id)) throw new Error("Plano inválido.");
+  const t = await fetcher(`/task/${id}`);
+  if (String(t?.list?.id) !== SISTEMA_LIST_ID || !NOME_PLANO.test(String(t?.name))) throw new Error("Esse item não é um plano.");
+  let j: any = {};
+  try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
+  return { t, j };
+}
+export async function corrigirPlano(id: string, texto: unknown, travados: unknown, riscados: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  const { t, j } = await cardPlano(id, fetcher);
+  const p = toPlano(t, now);
+  if (p.estado === "pedido" || p.estado === "andamento") throw new Error("O plano ainda está sendo montado. Espere ele voltar.");
+  if (p.estado === "produzido") throw new Error("Esse plano já foi para produção. Comece um plano novo.");
+  const txt = textoPlano(texto), tr = idsPlano(travados), ri = idsPlano(riscados).filter((x) => !tr.includes(x));
+  if (!txt && !ri.length) throw new Error("Escreva o que mudar ou marque algum post para trocar.");
+  const desc = { ...j, instrucoes: [...(Array.isArray(j.instrucoes) ? j.instrucoes : []), ...(txt ? [{ texto: txt, em: now, quem }] : [])].slice(-20), travados: tr, riscados: ri, diretrizes: await diretrizesAtivas(fetcher, now) };
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ description: JSON.stringify(desc) }) });
+  await fetcher(`/task/${id}/tag/planejar-pedido`, { method: "POST" });
+  for (const x of ["planejar-erro"]) if (p.estado === "erro") await fetcher(`/task/${id}/tag/${x}`, { method: "DELETE" });
+}
+export async function produzirPlano(id: string, quem: string, fetcher = clickup, now = Date.now()) {
+  const { t, j } = await cardPlano(id, fetcher);
+  const p = toPlano(t, now);
+  if (p.estado !== "pronto") throw new Error(p.estado === "produzido" ? "Esse plano já foi para produção." : "O plano ainda não está pronto.");
+  if (!p.posts.length) throw new Error("O plano está vazio.");
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
+  for (const x of (r?.tasks || []).filter((y: any) => NOME_PAUTA.test(y.name))) {
+    const g = toPauta(x, now);
+    if (g.estado === "pedido" || g.estado === "andamento") throw new Error("Já há uma produção em andamento. Espere terminar.");
+    if (g.parado) await soltarPedidoParado(x, "gerar-pauta", fetcher);
+  }
+  const seg = segundaDe(p.posts.map((x) => x.dia).sort()[0]);
+  const plano = p.posts.map(({ dia, hora, formato, tema, gancho, porque, funil }) => ({ dia, hora, formato, tema, gancho, porque, funil }));
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarPauta] ${seg}`, description: JSON.stringify({ prioridade: "", quem, plano, diretrizes: Array.isArray(j.diretrizes) ? j.diretrizes : [], planejar: id }), tags: ["gerar-pauta", "gerar-pauta-pedido"] }) });
+  await fetcher(`/task/${id}/tag/planejar-produzido`, { method: "POST" });
 }
