@@ -7,6 +7,7 @@
 import { dcGet, findLeadId, internalPhoneKeys, leadRow, listOf, messageRow, normalizeBusiness, phoneKey, syncRecentLeads, COEX_INSTANCE_ID } from "./comercialSync";
 import { readCfg, writeCfg } from "./comercialData";
 import { SDR_KEYS, formRevenue, groupOf, isAbandoned, isInternalLead, prettyRevenue } from "./comercialSdr";
+import { supabase } from "../config/supabase";
 import { cacheMessages } from "./sdrMonitor";
 import { bumpPulse } from "./sdrLead";
 
@@ -66,9 +67,21 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
   try {
     const have = new Set(rows.map((r: any) => String(r.id)));
     const newest = new Map<string, string>();
-    const listed = listOf(await dcGet("businesses", { take: "60", skip: "0", "filter[stageId]": STAGE_NOVO_LEAD }, key, deadline)).map(normalizeBusiness);
+    // O filtro por etapa não funciona nesta rota do DataCrazy (volta vazio): lê o começo e o fim da lista de negócios
+    // (a ordem pode ser da mais antiga ou da mais nova) e filtra a etapa aqui.
+    const { count } = await supabase.from("crm_businesses").select("id", { count: "exact", head: true });
+    const tailSkip = Math.max(0, (count || 0) - 60);
+    const seen = new Map<string, ReturnType<typeof normalizeBusiness>>();
+    for (const skip of [0, tailSkip]) {
+      for (let off = skip, n = 0; n < 4; n++, off += 100) {
+        const page = listOf(await dcGet("businesses", { take: "100", skip: String(off) }, key, deadline));
+        for (const r of page) if (r?.id) seen.set(String(r.id), normalizeBusiness(r));
+        if (page.length < 100 || skip === 0) break;
+      }
+    }
+    const listed = [...seen.values()].filter((b) => b.stage_id === STAGE_NOVO_LEAD);
     const stamps = listed.map((b) => b.last_moved_at || "").sort();
-    repeatInfo = `lista ${listed.length} · etapas ${new Set(listed.map((b) => b.stage_name)).size} · de ${stamps[0] || "-"} a ${stamps[stamps.length - 1] || "-"} · `;
+    repeatInfo = `total ${seen.size} · na etapa ${listed.length} · de ${stamps[0] || "-"} a ${stamps[stamps.length - 1] || "-"} · `;
     for (const b of listed) {
       if (b.stage_id !== STAGE_NOVO_LEAD || b.status !== "in_process" || !b.lead_id || !b.last_moved_at || b.last_moved_at < limit || have.has(b.lead_id)) continue;
       if (!newest.get(b.lead_id) || b.last_moved_at > newest.get(b.lead_id)!) newest.set(b.lead_id, b.last_moved_at);

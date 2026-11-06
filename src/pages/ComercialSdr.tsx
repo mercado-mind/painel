@@ -452,7 +452,7 @@ function AcabouDeChegar({ d }: { d: SdrData }) {
     title={`Acabou de chegar${itens.length ? ` · ${itens.length} em 24 h` : ""}`}
     sub={`Leads que preencheram o formulário nas últimas 24 h, na ordem de prioridade. Depois de 24 h, o lead passa para a lista.${d.chegandoAt ? ` Atualizado às ${hhmm(d.chegandoAt)}.` : ""}`}
     right={semContato.length > 0 ? <Pill className={atrasados.length ? "animate-pulse bg-red-600 text-white" : "bg-amber-100 text-amber-800"}>{semContato.length} aguardando retorno</Pill> : undefined}>
-    {!itens.length ? <p className="p-4 text-sm text-slate-500">{d.chegandoAt ? "Nenhum lead novo nas últimas 24 h." : "Ainda não conferido. A rotina roda a cada 2 min, das 7h às 22h."}</p>
+    {!itens.length ? <p className="p-4 text-sm text-slate-500">{d.chegandoAt ? "Nenhum lead novo nas últimas 24 h." : "Ainda não conferido. A rotina roda a cada 30 s."}</p>
       : itens.map((c) => {
         const ok = !!c.firstContactAt, late = !ok && !c.naoComecou && c.espera > metaS;
         return <div key={c.leadId} className={cn("grid gap-2 border-b border-slate-100 px-4 py-3 text-[13px] last:border-0 md:grid-cols-[minmax(0,1fr)_auto] md:items-center", late && "bg-red-50/70", !ok && !late && !c.naoComecou && "bg-amber-50/50")}>
@@ -996,7 +996,16 @@ function ConversasTab({ d }: { d: SdrData }) {
   const [grupo, setGrupo] = useState("todos");
   const [aberto, setAberto] = useState<string | null>(null);
   const filaIds = useMemo(() => new Set(d.fila.map((x) => x.leadId)), [d.fila]);
-  const all = d.conversations || [];
+  // Quem acabou de chegar também aparece aqui (as conversas do CRM só atualizam de hora em hora).
+  const all = useMemo(() => {
+    const base = d.conversations || [], have = new Set(base.map((c) => c.leadId));
+    const extra: Conv[] = (d.chegando || []).filter((c) => !have.has(c.leadId)).map((c) => {
+      const li = c.lastIn?.at || "", lo = c.lastOut?.at || "", fromLead = !!li && li >= lo;
+      return { leadId: c.leadId, name: c.name, stage: "Novo lead", group: c.group, createdAt: c.createdAt, lastAt: li > lo ? li : lo || c.createdAt, lastFrom: fromLead ? "lead" : "nos",
+        waitingSince: fromLead ? li : null, inToday: c.inCount || 0, outToday: c.outCount || 0, total: (c.inCount || 0) + (c.outCount || 0), responded: !!li, url: c.url || "", hasContext: false } as Conv;
+    });
+    return [...extra, ...base];
+  }, [d.conversations, d.chegando]);
   const hoje = all.filter((c) => c.inToday + c.outToday > 0);
   const match = (k: string, c: Conv) => k === "todas" ? true : k === "nos" ? c.lastFrom === "lead" : k === "lead" ? c.lastFrom === "nos" : k === "hoje" ? c.inToday + c.outToday > 0
     : k === "parado" ? c.lastFrom === "nos" && Date.now() - Date.parse(c.lastAt) > 3 * 86_400_000 : k === "nunca" ? !c.responded : filaIds.has(c.leadId);
@@ -1104,7 +1113,7 @@ function ConvRow({ c, ctx, cor, inFila, open, toggle }: { c: Conv; ctx?: Ctx; co
     try { const r = await fn(); toast.success(ok || r?.message || "Feito."); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
   return <div className="border-b border-slate-100 last:border-0">
-    <button type="button" onClick={toggle} aria-expanded={open} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-slate-50 md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.6fr)_minmax(0,1fr)_auto]">
+    <button type="button" onClick={() => abrirFicha({ id: c.leadId, name: c.name })} title="Abrir a conversa, responder e preencher a ficha" className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-slate-50 md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.6fr)_minmax(0,1fr)_auto]">
       <span className="min-w-0"><b className="block truncate">{c.name}</b><span className="text-xs text-slate-500">{c.group} · entrou {ddmmhh(c.createdAt).slice(0, 5)}</span></span>
       <span className="hidden text-xs font-semibold md:block">{c.stage}</span>
       <span className="col-span-2 flex flex-wrap gap-1 md:col-span-1">
@@ -1114,9 +1123,9 @@ function ConvRow({ c, ctx, cor, inFila, open, toggle }: { c: Conv; ctx?: Ctx; co
         {inFila && <Pill className="bg-indigo-50 text-indigo-700">na lista</Pill>}
         {ctx?.ctx && <Pill className={ctx.ctx.temperatura === "quente" ? "bg-orange-100 text-orange-800" : ctx.ctx.temperatura === "morna" ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-700"}>{ctx.ctx.temperatura}</Pill>}
       </span>
-      <ChevronDown className={cn("h-4 w-4 justify-self-end text-slate-400 transition", open && "rotate-180")} />
+      <span className="justify-self-end text-xs font-bold text-blue-700">Abrir e responder</span>
     </button>
-    {open && <div className="grid gap-3 px-4 pb-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+    {false && open && <div className="grid gap-3 px-4 pb-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
       <div className="flex flex-col gap-2">
         {ctx?.ctx ? <VisaoIA c={ctx} /> : <div className="rounded-md border border-dashed border-slate-300 bg-slate-50 p-2.5 text-[13px] text-slate-600">A IA ainda não leu esta conversa.
           <Button size="sm" variant="outline" className="ml-2 h-7" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/contexto", { leadId: c.leadId }))}>Ler com a IA agora</Button></div>}
