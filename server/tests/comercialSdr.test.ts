@@ -244,6 +244,7 @@ test("monitor SDR: nome do lead some do texto, telefone/CEP mascarados e trava d
   const { hideName, monitorEnabled } = await import("../src/services/sdrMonitor");
   const { maskNote } = await import("../src/services/sdrRobot");
   assert.equal(hideName("Fala Leonardo, tudo bem? Leonardo Vaz aqui", "Leonardo Vaz Calodino"), "Fala [nome], tudo bem? [nome] [nome] aqui");
+  assert.equal(hideName("Junior, a live começa às 14h. Júnior?", "Júnior Souza"), "[nome], a live começa às 14h. [nome]?");
   const m = maskNote("meu zap 19 9 8765 4321, cep 13010-111");
   assert.ok(!/8765|13010/.test(m), m);
   const old = { url: process.env.SUPABASE_URL, flag: process.env.SDR_MONITOR_ENABLED };

@@ -216,6 +216,7 @@ export async function runSdrRound(roundId: string): Promise<void> {
   const picked = await patchRound(roundId, { pickedAt: new Date().toISOString(), status: "andamento", progress: { step: "Lendo o CRM", pct: 15, at: new Date().toISOString() } }, "pedido");
   if (!picked) return; // cancelada entre a leitura e a pegada
   let usage = emptyUsage();
+  let monitorUsage = emptyUsage();
   try {
     const cfg = await sdrConfig();
     const [d, results, corrections] = await Promise.all([
@@ -231,7 +232,7 @@ export async function runSdrRound(roundId: string): Promise<void> {
       await step(roundId, "Lendo a lista da rotina e as conversas", 30);
       const { runSdrMonitor } = await import("./sdrMonitor"); // lista real (atividades Ligar), conversas e visão da IA
       const m = await runSdrMonitor();
-      usage = addUsage(usage, m.usage);
+      monitorUsage = m.usage; // o monitor já registrou o próprio gasto; aqui entra só no total exibido da rodada
       parts.push(m.summary);
     }
     if (scope === "geral" || scope === "cards") {
@@ -277,10 +278,11 @@ export async function runSdrRound(roundId: string): Promise<void> {
       await step(roundId, "Recalculando métricas", 95);
       parts.push("métricas recalculadas");
     }
-    await recordUsage(usage);
+    await recordUsage(usage); // só o gasto das correções (o do monitor já foi registrado por ele)
+    const total = addUsage(usage, monitorUsage);
     await patchRound(roundId, {
       status: "pronta", doneAt: new Date().toISOString(), progress: { step: "Pronta", pct: 100, at: new Date().toISOString() },
-      summary: parts.join(" · ") + (usage.calls ? ` · IA: ${usage.calls} chamadas, US$ ${usage.usd.toFixed(4)}` : ""), usage, details,
+      summary: parts.join(" · ") + (total.calls ? ` · IA: ${total.calls} chamadas, US$ ${total.usd.toFixed(4)}` : ""), usage: total, details,
     });
   } catch (error) {
     await recordUsage(usage).catch(() => undefined);
