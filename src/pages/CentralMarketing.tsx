@@ -1669,6 +1669,8 @@ const rotDia = (d: string) => `${WEEKDAY[new Date(d + "T12:00:00Z").getUTCDay()]
 const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
 const somaDias = (d: string, n: number) => new Date(Date.parse(d + "T12:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
 const FILTROS: Array<["todos" | "criados" | "preencher", string]> = [["todos", "Todos"], ["criados", "Já criados"], ["preencher", "A preencher"]];
+const COM_CAPA = ["Carrossel", "Carrossel curto", "Cinema em cenas"]; // só esses têm frase de capa; post de feed de imagem única não tem
+const TEMAS_IDEIA = ["Diagnóstico de conta", "Erros comuns no Mercado Livre", "Bastidor da operação", "Aula da comunidade", "Jornada do Herói", "Resultado de cliente", "Quebra de objeção", "Dica de Ads"];
 const tituloCard = (t: string) => t.replace(/^@[^—]+—\s*\d{2}\/\d{2}\s*—\s*/, "").replace(/\s*\(\d+h\)$/, "");
 
 function PlanejarView() {
@@ -1692,6 +1694,8 @@ function PlanejarView() {
   const otimista = (muda: (posts: PostPlano[]) => PostPlano[]) => qc.setQueryData<RespPlanejar>(chave, (d) => d && d.plano ? { ...d, plano: { ...d.plano, posts: muda(d.plano.posts) } } : d);
   const preencher = useMutation({ mutationFn: (instrucao: string) => apiRequest("/api/central-marketing/planejar", { method: "POST", body: JSON.stringify({ de, ate, instrucao }) }), onSuccess: () => { setPedidoTxt(""); recarregar(); }, onError: erro });
   const corrigir = useMutation({ mutationFn: (b: { texto?: string; riscados?: string[]; dia: string }) => api("corrigir", { texto: b.texto || "", travados: [], riscados: b.riscados || [], dia: b.dia }), onSuccess: () => { setCorrDia(null); setCorrDiaTxt(""); setAberto(null); recarregar(); }, onError: erro });
+  const [slotGerando, setSlotGerando] = useState(false);
+  const gerarSlot = useMutation({ mutationFn: (b: { texto: string; dia: string; id?: string }) => api("corrigir", { texto: b.texto, travados: [], riscados: b.id ? [b.id] : [], dia: b.dia }), onMutate: () => setSlotGerando(true), onSuccess: recarregar, onError: (e: Error) => { setSlotGerando(false); erro(e); } });
   const aprovar = useMutation({ mutationFn: (b: { ids: string[]; aprovado: boolean }) => api("aprovar", b), onMutate: (b) => otimista((ps) => ps.map((x) => b.ids.includes(x.id) ? { ...x, aprovado: b.aprovado } : x)), onSuccess: recarregar, onError: erro });
   const salvar = useMutation({ mutationFn: (b: Record<string, any>) => api("post", b),
     onMutate: (b) => { if (!b.id) return; const novo = `${b.dia}-${b.hora}`;
@@ -1702,7 +1706,8 @@ function PlanejarView() {
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const { horas, calendario: ocup, formatos } = q.data;
-  const gerando = p?.estado === "pedido" || p?.estado === "andamento" || preencher.isPending, travado = gerando || aplicar.isPending;
+  const gerando = p?.estado === "pedido" || p?.estado === "andamento" || preencher.isPending || gerarSlot.isPending, travado = gerando || aplicar.isPending;
+  useEffect(() => { if (slotGerando && !gerando) { const t = setTimeout(() => setSlotGerando(false), 1500); return () => clearTimeout(t); } }, [slotGerando, gerando]);
   const geraDe = p && p.estado !== "pronto" && p.estado !== "erro" ? p.de : de, geraAte = p && p.estado !== "pronto" && p.estado !== "erro" ? p.ate : ate;
   const prod = q.data.producao, produzindo = !!prod && ["pedido", "andamento"].includes(prod.estado);
   const futuro = (d: string, h: number) => d > hoje || (d === hoje && h > horaAgora + 1);
@@ -1811,7 +1816,7 @@ function PlanejarView() {
       })}
     </div></div>
 
-    {aberto && !travado && <EditorPostPlano key={`${aberto.dia}-${aberto.hora}-${sel?.tema || ""}`} dia={aberto.dia} hora={aberto.hora} post={sel} hoje={hoje} horas={horas} formatos={formatos} ocupados={ocup} posts={p?.posts || []} pendente={salvar.isPending || remover.isPending || corrigir.isPending || aprovar.isPending}
+    {aberto && (!travado || slotGerando) && <EditorPostPlano key={`${aberto.dia}-${aberto.hora}-${sel?.tema || ""}`} gerando={gerando} onGerar={(texto) => gerarSlot.mutate({ texto, dia: aberto.dia, id: sel?.id })} dia={aberto.dia} hora={aberto.hora} post={sel} hoje={hoje} horas={horas} formatos={formatos} ocupados={ocup} posts={p?.posts || []} pendente={salvar.isPending || remover.isPending || corrigir.isPending || aprovar.isPending}
       onFechar={() => setAberto(null)} onSalvar={(b) => salvar.mutate(b)} onRemover={(id) => remover.mutate(id)} onAprovar={(id, a) => { aprovar.mutate({ ids: [id], aprovado: a }); setAberto(null); }}
       onOutra={(id, texto) => corrigir.mutate({ texto, riscados: [id], dia: aberto.dia })} />}
 
@@ -1821,12 +1826,14 @@ function PlanejarView() {
 }
 
 // Painel lateral de uma ideia: escrever à mão, mudar dia e horário, aprovar, pedir outra ou tirar.
-function EditorPostPlano({ dia, hora, post, hoje, horas, formatos, ocupados, posts, pendente, onFechar, onSalvar, onRemover, onAprovar, onOutra }: {
+function EditorPostPlano({ dia, hora, post, hoje, horas, formatos, ocupados, posts, pendente, gerando, onGerar, onFechar, onSalvar, onRemover, onAprovar, onOutra }: {
+  gerando: boolean; onGerar: (texto: string) => void;
   dia: string; hora: number; post: PostPlano | null; hoje: string; horas: number[]; formatos: string[]; ocupados: Ocupado[]; posts: PostPlano[]; pendente: boolean; onFechar: () => void;
   onSalvar: (b: Record<string, unknown>) => void; onRemover: (id: string) => void; onAprovar: (id: string, a: boolean) => void; onOutra: (id: string, texto: string) => void }) {
   const [f, setF] = useState({ dia, hora, formato: post?.formato || formatos[0], tema: post?.tema || "", gancho: post?.gancho || "" });
   const [pedido, setPedido] = useState("");
   const livre = (d: string, h: number) => !ocupados.some((o) => o.dia === d && o.hora === h) && !posts.some((x) => x.dia === d && x.hora === h && x.id !== post?.id);
+  const comCapa = COM_CAPA.includes(f.formato);
   const mudou = !post || f.dia !== post.dia || f.hora !== post.hora || f.formato !== post.formato || f.tema !== post.tema || f.gancho !== post.gancho;
   useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onFechar(); }; window.addEventListener("keydown", esc); return () => window.removeEventListener("keydown", esc); }, [onFechar]);
   return <><div className="fixed inset-0 z-40 bg-slate-900/20" onClick={onFechar} />
@@ -1838,11 +1845,19 @@ function EditorPostPlano({ dia, hora, post, hoje, horas, formatos, ocupados, pos
       <label className="flex flex-col text-xs font-semibold">Horário<select value={f.hora} onChange={(e) => setF({ ...f, hora: Number(e.target.value) })} className="rounded-md border border-slate-300 p-1.5 text-sm font-normal">{horas.map((h) => <option key={h} value={h} disabled={!livre(f.dia, h)}>{hh(h)}{livre(f.dia, h) ? "" : " (ocupado)"}</option>)}</select></label>
     </div>
     <label className="flex flex-col text-xs font-semibold">Formato<select value={f.formato} onChange={(e) => setF({ ...f, formato: e.target.value })} className="rounded-md border border-slate-300 p-1.5 text-sm font-normal">{formatos.map((x) => <option key={x}>{x}</option>)}</select></label>
+    <div className="flex flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50/50 p-3">
+      <b className="text-sm text-blue-900">Gerar com IA</b>
+      <span className="text-xs text-slate-600">Escolha um tema, descreva o que quer e clique em Gerar. A ideia chega pronta aqui.</span>
+      <div className="flex flex-wrap gap-1.5">{TEMAS_IDEIA.map((t) => <button key={t} type="button" disabled={gerando} onClick={() => setF({ ...f, tema: t.slice(0, 70) })} className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${f.tema === t ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-blue-400"}`}>{t}</button>)}</div>
+      <textarea rows={3} maxLength={300} value={pedido} disabled={gerando} onChange={(e) => setPedido(e.target.value)} className="w-full rounded-md border border-slate-300 p-2 text-sm" placeholder="Seu prompt: ex. mostrar um erro comum de título que derruba a conversão" />
+      <Button disabled={pendente || gerando || (!pedido.trim() && f.tema.trim().length < 3)} onClick={() => onGerar(`Só o horário das ${hh(f.hora)}, formato ${f.formato}${f.tema.trim() ? `, tema: ${f.tema.trim()}` : ""}.${comCapa ? "" : " Post de feed sem frase de capa."}${pedido.trim() ? ` Pedido: ${pedido.trim()}` : ""}`)}>{gerando ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Gerando…</> : "Gerar"}</Button>
+      {gerando && <div className="flex flex-col gap-1.5" role="status" aria-live="polite"><div className="h-1.5 w-full overflow-hidden rounded-full bg-blue-100"><div className="h-full w-1/3 animate-[mmslide_1.4s_ease-in-out_infinite] rounded-full bg-blue-600" /></div><span className="text-xs text-blue-800">A IA está montando a ideia (pode levar alguns minutos). Pode deixar esta janela aberta: ela atualiza sozinha quando terminar.</span></div>}
+    </div>
     <label className="flex flex-col text-xs font-semibold">Tema<input value={f.tema} maxLength={70} onChange={(e) => setF({ ...f, tema: e.target.value })} className="rounded-md border border-slate-300 p-2 text-sm font-normal" placeholder="Do que o post fala" /></label>
-    <label className="flex flex-col text-xs font-semibold">Frase da capa<input value={f.gancho} maxLength={90} onChange={(e) => setF({ ...f, gancho: e.target.value })} className="rounded-md border border-slate-300 p-2 text-sm font-normal" placeholder="O gancho que aparece na capa" /></label>
+    {comCapa && <label className="flex flex-col text-xs font-semibold">Frase da capa<input value={f.gancho} maxLength={90} onChange={(e) => setF({ ...f, gancho: e.target.value })} className="rounded-md border border-slate-300 p-2 text-sm font-normal" placeholder="O gancho que aparece na capa" /></label>}
     {!livre(f.dia, f.hora) && <p className="text-xs text-red-700">Esse horário já tem post. Escolha outro.</p>}
     <div className="flex flex-wrap gap-2">
-      <Button disabled={pendente || !mudou || f.tema.trim().length < 3 || f.gancho.trim().length < 3 || !livre(f.dia, f.hora)} onClick={() => onSalvar({ ...f, id: post?.id })}>Salvar</Button>
+      <Button disabled={pendente || !mudou || f.tema.trim().length < 3 || (comCapa && f.gancho.trim().length < 3) || !livre(f.dia, f.hora)} onClick={() => onSalvar({ ...f, gancho: comCapa ? f.gancho : "", id: post?.id })}>Salvar</Button>
       {post && <Button variant={post.aprovado ? "outline" : "default"} className={post.aprovado ? "" : "bg-blue-700 hover:bg-blue-800"} disabled={pendente || mudou} onClick={() => onAprovar(post.id, !post.aprovado)}>{post.aprovado ? "Desaprovar" : "Aprovar"}</Button>}
       {post && <Button variant="outline" className="text-red-700" disabled={pendente} onClick={() => onRemover(post.id)}>Tirar</Button>}
     </div>

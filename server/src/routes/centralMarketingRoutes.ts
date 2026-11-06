@@ -51,7 +51,7 @@ router.get("/planejar", acao(async (r) => {
   return { plano: await ultimoPlano(), producao: await ultimaPauta(), calendario: await calendarioDoPeriodo(de, ate).catch(() => []), formatos: FORMATOS_PLANO, horas: horasFeed(), feed: METAS.feed };
 }, "Não foi possível ler o plano."));
 router.post("/planejar", acao((r) => planejar(r.body?.de, r.body?.ate, r.body?.instrucao, quemE(r)), "Não foi possível pedir as ideias."));
-router.post("/planejar/:id/corrigir", acao(async (r) => { await corrigirPlano(r.params.id, r.body?.texto, r.body?.travados, r.body?.riscados, quemE(r), undefined, undefined, r.body?.dia ?? null); }, "Não foi possível enviar a correção."));
+router.post("/planejar/:id/corrigir", acao(async (r) => { await corrigirPlano(r.params.id === "novo" ? await rascunhoPlano() : r.params.id, r.body?.texto, r.body?.travados, r.body?.riscados, quemE(r), undefined, undefined, r.body?.dia ?? null); }, "Não foi possível enviar a correção."));
 router.post("/planejar/:id/post", acao(async (r) => { await carregarConfig(); await editarPostPlano(r.params.id === "novo" ? await rascunhoPlano() : r.params.id, r.body); }, "Não foi possível salvar a ideia."));
 router.post("/planejar/:id/remover", acao(async (r) => { await removerPostPlano(r.params.id, r.body?.post); }, "Não foi possível tirar o post."));
 router.post("/planejar/:id/aprovar", acao(async (r) => { await aprovarPostsPlano(r.params.id, r.body?.ids, r.body?.aprovado !== false); }, "Não foi possível aprovar."));

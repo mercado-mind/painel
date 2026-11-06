@@ -2177,6 +2177,8 @@ export type Plano = { id: string; de: string; ate: string; estado: "pedido" | "a
   posts: PostPlano[]; resumo: string; mudancas: string[]; observacoes: string; vagas: number; instrucoes: Array<{ texto: string; em: number; quem: string }>; travados: string[]; riscados: string[] };
 const NOME_PLANO = /^\[Planejar\] (\d{4}-\d{2}-\d{2}) a (\d{4}-\d{2}-\d{2})$/;
 const PLANO_PARADO_MS = 15 * 60_000;
+/** Formatos que têm capa com frase de gancho (os de imagem única do feed não têm). */
+export const FORMATOS_COM_CAPA = ["Carrossel", "Carrossel curto", "Cinema em cenas"];
 export const FORMATOS_PLANO = ["Carrossel", "Carrossel curto", "Frase", "Frase com foto", "Opinião tweet", "Texto do Insta", "Página grifada", "Cinema em cenas", "História"];
 const lerJ = (t: any) => { try { return JSON.parse(String(t?.description || "{}")); } catch { return {}; } };
 const postDe = (x: any, aprovados: string[], editados: string[]): PostPlano => {
@@ -2295,8 +2297,10 @@ export async function editarPostPlano(id: string, campos: any, fetcher = clickup
   const horas = horasFeed();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || dia < localDay(now) || !horas.includes(hora)) throw new Error(`Escolha um dia de hoje em diante e um horário do feed (${horas.map((h) => `${h}h`).join(", ")}).`);
   const formato = FORMATOS_PLANO.find((f) => f === campos?.formato);
-  const tema = textoPlano(campos?.tema, 70), gancho = textoPlano(campos?.gancho, 90);
-  if (!formato || tema.length < 3 || gancho.length < 3) throw new Error("Preencha formato, tema e frase da capa.");
+  const tema = textoPlano(campos?.tema, 70), comCapa = !!formato && FORMATOS_COM_CAPA.includes(formato);
+  // Post de feed sem capa (frase, texto do Insta…): não pede frase da capa; o tema serve de gancho para a produção.
+  const gancho = textoPlano(campos?.gancho, 90) || (comCapa ? "" : tema.slice(0, 90));
+  if (!formato || tema.length < 3 || gancho.length < 3) throw new Error(comCapa ? "Preencha formato, tema e frase da capa." : "Preencha formato e tema.");
   const novoId = `${dia}-${hora}`, antigo = String(campos?.id || novoId);
   const outro = antigo !== novoId ? (plano0(j).posts || []).find((x: any) => String(x.id || `${x.dia}-${x.hora}`) === novoId) : null;
   if (outro && campos?.trocar !== true) throw new Error("Esse horário já tem outra ideia. Arraste uma sobre a outra para trocar de lugar.");
