@@ -42,3 +42,9 @@ test("etapas abrem assim que o acesso do cliente existe, mesmo se o ClickUp falh
     assert.equal(clientStepsOpen({ status: "pending", created_user_id: null }), false);
     assert.equal(clientStepsOpen({ status: "cancelled", created_user_id: "u", panel_created_at: "x" }), false);
 });
+
+test("etapas extras somam ao total e ao progresso", () => {
+    assert.deepEqual(onboardingProgress({ ml: true, invited: true, cost: true, extrasDone: 1, extrasTotal: 2 }), { done: 5, total: 6, complete: false });
+    assert.equal(onboardingProgress({ ml: true, invited: true, cost: true, extrasDone: 2, extrasTotal: 2 }).complete, true);
+    assert.equal(onboardingProgress({ ml: false, invited: false, cost: false, extrasDone: 5, extrasTotal: 1 }).done, 2);
+});

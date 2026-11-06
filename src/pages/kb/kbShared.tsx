@@ -12,7 +12,8 @@ export type KbAudience = "operacional" | "clientes" | "todos";
 export const AUDIENCE_LABEL: Record<KbAudience, string> = { operacional: "Só o time", clientes: "Clientes", todos: "Time e clientes" };
 export interface KbContentView {
   audience: KbAudience;
-  onboardingStep?: "ml" | "colaborador" | "custo" | null;
+  onboardingStep?: "ml" | "colaborador" | "custo" | "extra" | null;
+  onboardingOrder?: number | null;
   title: string; summary: string; categoryId: string | null; executor: string; minutes: number | null; trailPosition: number | null;
   prerequisites: string[]; warning: string; steps: KbStepView[];
 }
