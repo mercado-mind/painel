@@ -8,6 +8,7 @@ import { lastComercialSync } from "../services/comercialSync";
 import { loadComercialData as loadAll, readAll, readCfg, sdrConfig, writeCfg } from "../services/comercialData";
 import { getComercialSyncQueue, getSdrRoundQueue } from "../queues/comercialQueue";
 import { enqueueMarketingFill } from "../queues/marketingQueue";
+import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
 import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
@@ -163,6 +164,7 @@ router.get("/sdr", async (req, res) => {
                 .map(([id, c]: any) => ({ leadId: id, name: (d.leads.find((l: any) => String(l.id) === id) as any)?.name || "lead", lastAt: c.lastAt, ...c.ctx.trava, url: leadUrl(id) }))
                 .sort((a: any, b: any) => String(b.lastAt).localeCompare(String(a.lastAt))).slice(0, 40),
             learning: await readCfg<any>(SDR_KEYS.learning, { weeks: [], playbook: [] }),
+            audio: { pending: (await readCfg<any[]>(SDR_AUDIO_QUEUE_KEY, [])).length, ready: hasTranscriber() },
             context: Object.fromEntries([...fila.map((f) => f.leadId), ...((activities?.day === today ? activities.retirados : []) || []).map((a: any) => a.leadId), ...convList.slice(0, 400).map((c) => c.leadId)]
                 .filter(Boolean).map((id: string) => [id, contextAll[id]]).filter(([, v]) => v)),
             aiUsage: await readCfg<any>(SDR_USAGE_KEY, { months: {}, days: {} }),
@@ -319,6 +321,14 @@ router.post("/sdr/anuncios", async (_req, res) => {
         await enqueueMarketingFill({ kind: "meta", since, until: brDay(), force: true });
         return res.status(202).json({ ok: true, message: "Buscando os anúncios na Meta. Os números atualizam em 1 a 2 minutos." });
     } catch { return res.status(503).json({ error: "Não foi possível pedir a atualização dos anúncios." }); }
+});
+/** Transcreve alguns áudios da fila com a chave da OpenAI que o painel já usa (a tela chama enquanto está aberta). */
+router.post("/sdr/transcrever", async (_req, res) => {
+    try {
+        assertMarketingDevelopment();
+        if (!hasTranscriber()) return res.status(503).json({ error: "A chave da OpenAI do painel não está disponível aqui." });
+        return res.json(await processAudioQueue(2));
+    } catch { return res.status(503).json({ error: "Não foi possível transcrever agora." }); }
 });
 /** Rascunho de fluxo novo: só fica guardado (nasce inativo). Quem executa fluxo é o motor da fase 2, nunca esta tela. */
 const FLOW_FIELDS: Record<string, string[]> = {

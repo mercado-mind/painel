@@ -10,7 +10,7 @@ import { DEVELOPMENT_SUPABASE_REF } from "../config/supabaseProject";
 import { dcGet, listOf } from "./comercialSync";
 import { loadComercialData, readCfg, sdrConfig, writeCfg } from "./comercialData";
 import { SDR_KEYS, brDay, buildFila, groupOf, itemsForLeads, type FilaSnapshot } from "./comercialSdr";
-import { transcribeAudios } from "./sdrTranscribe";
+import { fillTranscripts } from "./sdrTranscribe";
 import { addUsage, emptyUsage, hasApiKey, recordUsage, summarizeLead, type LeadContext, type Usage } from "./sdrRobot";
 
 type Act = { id: string; leadId: string | null; leadName: string; title: string; description: string; startDate: string | null; done: boolean; completedAt: string | null };
@@ -150,14 +150,17 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
     try { if (convId) messages = listOf(await dcGet(`conversations/${convId}/messages`, { take: String(MAX_MESSAGES), skip: "0" }, key, deadline)); read++; }
     catch { failed++; continue; }
     const st = conversationState(messages);
+    await fillTranscripts(messages, it.leadId).catch(() => undefined);
     const prev = context[it.leadId];
+    const pend = pendingAudios(messages);
     const entry: ContextEntry = { ...(prev || {}), checkedAt: new Date().toISOString(), ...st, messages: messages.length };
-    const stale = !prev?.ctx || prev.lastMessageId !== st.lastMessageId || !prev.ctxAt || Date.now() - Date.parse(prev.ctxAt) > 24 * 3600_000;
+    // Refaz a visão quando chega mensagem nova, quando um áudio acabou de ser transcrito ou a cada 24 h.
+    const stale = !prev?.ctx || prev.lastMessageId !== st.lastMessageId || !prev.ctxAt || Date.now() - Date.parse(prev.ctxAt) > 24 * 3600_000 || (prev.audios ?? 0) > pend;
+    entry.audios = prev?.ctx ? (prev.audios ?? pend) : pend;
     const coolingDown = !!prev?.ctxError && Date.now() - Date.parse(prev.checkedAt) < 3600_000; // falhou há menos de 1 h: não paga de novo
     if (stale && !coolingDown && hasApiKey() && usage.input + usage.output + usage.cacheWrite < budget && spentToday + usage.usd < DAILY_USD()) {
       let notes: any[] = [];
       try { notes = listOf(await dcGet(`leads/${it.leadId}/notes`, {}, key, deadline)); } catch { /* sem notas */ }
-      await transcribeAudios(messages).catch(() => undefined);
       const r = await summarizeLead(leadDataText(byLead.get(it.leadId), it.stage, notes, messages));
       usage = addUsage(usage, r.usage);
       entry.audios = pendingAudios(messages);
@@ -189,7 +192,7 @@ export async function runSdrContextFor(leadId: string): Promise<{ ok: boolean; s
   let notes: any[] = [];
   try { notes = listOf(await dcGet(`leads/${leadId}/notes`, {}, key, deadline)); } catch { /* sem notas */ }
   const stage = (d.businesses as any[]).filter((b) => b.lead_id === leadId).sort((a, b) => String(b.last_moved_at).localeCompare(String(a.last_moved_at)))[0]?.stage_name || "—";
-  await transcribeAudios(messages, 10).catch(() => undefined);
+  await fillTranscripts(messages, leadId).catch(() => undefined);
   const r = await summarizeLead(leadDataText(lead, stage, notes, messages));
   await recordUsage(r.usage);
   const context = await readCfg<Record<string, ContextEntry>>(SDR_KEYS.context, {});
