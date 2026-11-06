@@ -159,6 +159,9 @@ router.get("/sdr", async (req, res) => {
             touch: responseByStage(d.businesses as any, d.events as any, d.messages as any, monthStart),
             conversations: convList.map((c) => ({ ...c, url: leadUrl(c.leadId), hasContext: !!contextAll[c.leadId]?.ctx })),
             signals: signalsSummary(contextAll, new Map(d.leads.map((l: any) => [String(l.id), l.name || "lead"]))),
+            stalls: Object.entries(contextAll).filter(([, c]: any) => c?.ctx?.trava && c.ctx.trava.tipo !== "Nenhuma")
+                .map(([id, c]: any) => ({ leadId: id, name: (d.leads.find((l: any) => String(l.id) === id) as any)?.name || "lead", lastAt: c.lastAt, ...c.ctx.trava, url: leadUrl(id) }))
+                .sort((a: any, b: any) => String(b.lastAt).localeCompare(String(a.lastAt))).slice(0, 40),
             learning: await readCfg<any>(SDR_KEYS.learning, { weeks: [], playbook: [] }),
             context: Object.fromEntries([...fila.map((f) => f.leadId), ...((activities?.day === today ? activities.retirados : []) || []).map((a: any) => a.leadId), ...convList.slice(0, 400).map((c) => c.leadId)]
                 .filter(Boolean).map((id: string) => [id, contextAll[id]]).filter(([, v]) => v)),
