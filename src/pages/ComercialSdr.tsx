@@ -49,7 +49,7 @@ type SdrData = {
   corrections: Record<string, { text: string; at: string; by: string; status: string; proposal?: Proposal; error?: string }>;
   aiUsage: { months: Record<string, Usage>; days: Record<string, Usage>; aiReady?: boolean; checkedAt?: string };
   results: Record<string, { result: string; reason: string | null; at: string }>;
-  rounds: Round[]; updatedAt?: string | null; isAdmin?: boolean;
+  rounds: Round[]; updatedAt?: string | null; isAdmin?: boolean; crmWrites?: CrmWrite[];
 };
 
 const TABS: [string, string][] = [["fila", "Fila do dia"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["aprendizado", "Aprendizado semanal"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
@@ -272,7 +272,10 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   const vendasHoje = (d.closer || []).filter((x) => x.won).length;
 
   async function resultado(r: Row, st: string, reason?: string) {
-    try { await apiPost("/api/comercial/sdr/resultado", { leadId: r.id, result: st, reason }); toast.success(`${r.n}: ${ST[st][0]}`); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }
+    try {
+      const out: { crm?: string } = await apiPost("/api/comercial/sdr/resultado", { leadId: r.id, result: st, reason });
+      const crm = out?.crm === "limite" ? " · limite do dia: não foi ao CRM" : out?.crm === "erro" ? " · não foi ao CRM agora" : out?.crm === "repetido" ? "" : " · nota no CRM";
+      toast.success(`${r.n}: ${ST[st][0]}${crm}`); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }
     catch (e) { toast.error((e as Error).message); }
   }
   async function corrigir(r: Row, text: string, agora: boolean) {
@@ -317,6 +320,7 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
     <AtividadeHenrique d={d} />
     <CloserHoje d={d} inFila={new Set(rows.map((r) => r.id))} />
     <Retirados d={d} inFila={new Set(rows.map((r) => r.id))} />
+    <GravacoesCrm d={d} names={new Map(rows.map((r) => [r.id, r.n]))} />
   </div>;
 }
 
@@ -501,7 +505,7 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
           {corPill(r)}
         </div>
         {r.corErr && <p className="text-xs text-red-700">{r.corErr}</p>}
-        {r.prop && <PropostaBox p={r.prop} />}
+        {r.prop && <PropostaBox p={r.prop} leadId={r.id} status={r.corSt} />}
       </div>
     </div>}
   </div>;
@@ -530,9 +534,18 @@ function VisaoIA({ c }: { c?: Ctx }) {
 }
 
 /** Proposta que a IA montou a partir da correção (modo simulação: ainda não gravada no DataCrazy). */
-function PropostaBox({ p }: { p: Proposal }) {
+function PropostaBox({ p, leadId, status }: { p: Proposal; leadId?: string; status?: string }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const aplicada = status === "aplicada";
+  const bloqueio = p.confianca === "baixa" ? "Confiança baixa: a IA não grava no CRM." : p.lixo ? "Marcada como lixo: use o botão de lixo." : "";
+  async function aplicar() {
+    setBusy(true);
+    try { await apiPost("/api/comercial/sdr/crm/aplicar", { leadId }); toast.success("Enviado ao CRM: a nota entra no lead em instantes."); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  }
   return <div className="rounded-md border border-violet-200 bg-violet-50/60 p-2.5 text-[13px]">
-    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-violet-700">Proposta da IA · simulação, nada gravado no CRM</p>
+    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-violet-700">{aplicada ? "Proposta da IA · aplicada no CRM como nota" : "Proposta da IA · nada vai ao CRM até você clicar em Aplicar"}</p>
     <p>{p.cenario}</p>
     <dl className="mt-1.5 grid grid-cols-[90px_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs">
       <dt className="text-slate-500">Etapa</dt><dd>{p.etapa === "manter" ? "manter como está" : p.etapa}{p.lixo && " · é lixo"}</dd>
@@ -540,7 +553,40 @@ function PropostaBox({ p }: { p: Proposal }) {
       {p.proxima_acao && <><dt className="text-slate-500">Próxima ação</dt><dd>{p.proxima_acao}{p.proxima_data && ` · ${p.proxima_data}`}</dd></>}
       <dt className="text-slate-500">Confiança</dt><dd>{p.confianca}</dd>
     </dl>
+    {leadId && !aplicada && <div className="mt-2 flex flex-wrap items-center gap-2">
+      <Button size="sm" className="h-8" disabled={busy || !!bloqueio} onClick={aplicar}>Aplicar no CRM</Button>
+      <span className="text-xs text-slate-500">{bloqueio || "Texto escrito pela IA: leia antes. Grava o cenário e a próxima ação como nota no lead; etapa e etiquetas você muda no DataCrazy."}</span>
+    </div>}
   </div>;
+}
+
+type CrmWrite = { id: string; at: string; by: string; leadId: string; kind: "resultado" | "proposta" | "desfazer"; status: "gravado" | "simulado" | "erro" | "desfeito" | "pedido"; mode: "real" | "simulado"; note?: string; activityId?: string | null; error?: string; undoOf?: string };
+const WST: Record<CrmWrite["status"], [string, string]> = {
+  pedido: ["Na fila", "bg-blue-50 text-blue-700"], gravado: ["Gravado no CRM", "bg-emerald-100 text-emerald-800"],
+  simulado: ["Simulado (gravação desligada)", "bg-slate-100 text-slate-600"], erro: ["Erro", "bg-rose-100 text-rose-700"], desfeito: ["Desfeito", "bg-amber-100 text-amber-800"],
+};
+function GravacoesCrm({ d, names }: { d: SdrData; names: Map<string, string> }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState<string | null>(null);
+  const hoje = (d.crmWrites || []).filter((w) => w.at.slice(0, 10) >= new Date(Date.now() - 86_400_000).toISOString().slice(0, 10));
+  async function desfazer(id: string) {
+    setBusy(id);
+    try { await apiPost(`/api/comercial/sdr/crm/desfazer/${id}`); toast.success("Desfazendo: o texto da atividade volta ao que era."); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
+  }
+  return <Box title="Gravações no CRM" sub="O que o painel anotou no DataCrazy depois de um clique seu. A atividade você conclui no DataCrazy (a API dele não deixa concluir).">
+    {hoje.length ? hoje.map((w) => <div key={w.id} className="grid gap-1 border-b border-slate-100 px-4 py-2.5 text-[13px] last:border-0 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+      <div className="min-w-0">
+        <p className="font-medium">{names.get(w.leadId) || (w.kind === "desfazer" ? "Desfazer" : "Lead")} · <span className="text-slate-500">{w.kind === "resultado" ? "resultado da ligação" : w.kind === "proposta" ? "proposta da IA" : "desfazer"}{w.activityId ? " · nota + atividade" : w.kind !== "desfazer" ? " · nota" : ""}</span></p>
+        {w.note && <p className="truncate text-xs text-slate-500" title={w.note}>{w.note}</p>}
+        {w.error && <p className="text-xs text-rose-700">{w.error}</p>}
+      </div>
+      <div className="flex items-center gap-2">
+        <Pill className={WST[w.status][1]}>{WST[w.status][0]}</Pill>
+        {d.isAdmin && w.status === "gravado" && w.mode === "real" && w.activityId && w.kind !== "desfazer" && <Button size="sm" variant="outline" className="h-7" disabled={busy === w.id} onClick={() => desfazer(w.id)}>Desfazer</Button>}
+      </div>
+    </div>) : <p className="p-4 text-sm text-slate-500">Nada gravado hoje.</p>}
+  </Box>;
 }
 
 /* ---------- Automações ---------- */
@@ -888,7 +934,7 @@ function ConvRow({ c, ctx, cor, inFila, open, toggle }: { c: Conv; ctx?: Ctx; co
           <Button size="sm" variant="outline" className="h-8" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/resultado", { leadId: c.leadId, result: "perdido", reason: "Lixo / não é lead" }), `${c.name} descartado como lixo.`)}>Descartar: é lixo</Button>
           {!inFila && <Button size="sm" variant="outline" className="h-8" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/devolver", { leadId: c.leadId }), `${c.name} entrou na lista de hoje.`)}>Pôr na lista de hoje</Button>}
         </div>
-        {cor?.proposal && <PropostaBox p={cor.proposal} />}
+        {cor?.proposal && <PropostaBox p={cor.proposal} leadId={c.leadId} status={cor.status} />}
       </div>
     </div>}
   </div>;
