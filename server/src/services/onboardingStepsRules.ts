@@ -13,10 +13,16 @@ export function clientStepsOpen(link: { status?: string | null; created_user_id?
     return (link.status === "failed" || link.status === "processing") && !!link.panel_created_at;
 }
 
-/** 1 de 4 = só o formulário; cada etapa concluída soma uma. Convite enviado conta (o time confirma depois). */
-export function onboardingProgress(s: { ml: boolean; invited: boolean; cost: boolean }) {
-    const done = 1 + Number(s.ml) + Number(s.invited) + Number(s.cost);
-    return { done, total: 4, complete: done === 4 };
+/**
+ * 1 de N = só o formulário; cada etapa concluída soma uma. Convite enviado conta (o time confirma depois).
+ * Etapas extras (criadas na Base de Conhecimento) somam ao total.
+ */
+export function onboardingProgress(s: { ml: boolean; invited: boolean; cost: boolean; extrasDone?: number; extrasTotal?: number }) {
+    const extrasTotal = Math.max(0, s.extrasTotal || 0);
+    const extrasDone = Math.min(extrasTotal, Math.max(0, s.extrasDone || 0));
+    const done = 1 + Number(s.ml) + Number(s.invited) + Number(s.cost) + extrasDone;
+    const total = 4 + extrasTotal;
+    return { done, total, complete: done === total };
 }
 
 const COST_EXT = /\.(xlsx|xls|csv|ods|pdf)$/i;

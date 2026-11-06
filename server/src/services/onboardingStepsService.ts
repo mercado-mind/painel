@@ -13,7 +13,7 @@ import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, cost
 
 export const COST_BUCKET = "onboarding-custos";
 
-const LINK_FIELDS = "id, status, completed_at, panel_created_at, created_user_id, submitted_client_name, submitted_responsible_name, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_path, cost_sheet_name, cost_sheet_url, cost_sheet_at, cost_sheet_later_at, clickup_task_id";
+const LINK_FIELDS = "id, status, completed_at, panel_created_at, created_user_id, submitted_client_name, submitted_responsible_name, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_path, cost_sheet_name, cost_sheet_url, cost_sheet_at, cost_sheet_later_at, clickup_task_id, extra_steps_done";
 
 export class OnboardingStepsError extends Error {
     constructor(message: string, public status = 400) { super(message); }
@@ -52,11 +52,14 @@ async function toClickUp(link: any, send: (taskId: string) => Promise<unknown>) 
 export class OnboardingStepsService {
     static async status(token: string) {
         const link = await linkForSteps(token);
-        const [ml, guides, auth] = await Promise.all([
+        const [ml, guides, auth, extrasList] = await Promise.all([
             mlStatus(link.created_user_id),
             KbService.onboardingGuides().catch(() => ({})),
             supabase.auth.admin.getUserById(link.created_user_id),
+            KbService.onboardingExtras().catch(() => []),
         ]);
+        const doneMap = (link.extra_steps_done || {}) as Record<string, string>;
+        const extras = extrasList.map((e) => ({ ...e, doneAt: doneMap[e.id] || null }));
         const steps = {
             ml: { done: ml.connected, nickname: ml.nickname },
             colaborador: { invitedAt: link.collaborator_invited_at, confirmedAt: link.collaborator_confirmed_at },
@@ -67,7 +70,11 @@ export class OnboardingStepsService {
             responsibleName: link.submitted_responsible_name,
             panelEmail: auth.data?.user?.email || null,
             steps,
-            progress: onboardingProgress({ ml: ml.connected, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at) }),
+            extras,
+            progress: onboardingProgress({
+                ml: ml.connected, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at),
+                extrasDone: extras.filter((e) => e.doneAt).length, extrasTotal: extras.length,
+            }),
             guides,
         };
     }
@@ -90,6 +97,20 @@ export class OnboardingStepsService {
         const link = await linkForSteps(token);
         if (!link.collaborator_invited_at) {
             const { error } = await supabase.from("client_onboarding_links").update({ collaborator_invited_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", link.id);
+            if (error) throw error;
+        }
+        return { ok: true };
+    }
+
+    /** Etapa extra (processo da Base de Conhecimento): o cliente marca que já fez. */
+    static async extraDone(token: string, processId: string) {
+        const link = await linkForSteps(token);
+        const extras = await KbService.onboardingExtras(false);
+        if (!extras.some((e) => e.id === processId)) throw new OnboardingStepsError("Etapa não encontrada.", 404);
+        const done = { ...(link.extra_steps_done || {}) } as Record<string, string>;
+        if (!done[processId]) {
+            done[processId] = new Date().toISOString();
+            const { error } = await supabase.from("client_onboarding_links").update({ extra_steps_done: done, updated_at: new Date().toISOString() }).eq("id", link.id);
             if (error) throw error;
         }
         return { ok: true };
@@ -151,10 +172,16 @@ export class OnboardingStepsService {
     }
 
     /** Situação das etapas para a lista de formulários (aba Clientes). */
-    static async statusForLinks(rows: Array<{ id: string; created_user_id?: string | null }>) {
+    static async statusForLinks(rows: Array<{ id: string; created_user_id?: string | null; extra_steps_done?: Record<string, string> | null }>) {
         const owners = rows.map((r) => r.created_user_id).filter(Boolean) as string[];
-        const { data } = owners.length ? await supabase.from("ml_tokens").select("owner_id, ml_user_id").in("owner_id", owners) : { data: [] as any[] };
+        const [{ data }, extras] = await Promise.all([
+            owners.length ? supabase.from("ml_tokens").select("owner_id, ml_user_id").in("owner_id", owners) : Promise.resolve({ data: [] as any[] }),
+            KbService.onboardingExtras(false).catch(() => [] as Array<{ id: string; title: string }>),
+        ]);
         const connected = new Set((data || []).filter((r: any) => r.ml_user_id).map((r: any) => String(r.owner_id)));
-        return new Map(rows.map((r) => [r.id, { ml_connected: !!r.created_user_id && connected.has(String(r.created_user_id)) }]));
+        return new Map(rows.map((r) => [r.id, {
+            ml_connected: !!r.created_user_id && connected.has(String(r.created_user_id)),
+            extra_steps: extras.map((e) => ({ title: e.title, done: !!r.extra_steps_done?.[e.id] })),
+        }]));
     }
 }

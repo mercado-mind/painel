@@ -33,6 +33,7 @@ const run = (label: string, fn: (req: any) => Promise<any>) => async (req: any, 
 };
 router.get("/forms/:token/etapas", run("carregar as etapas", (req) => OnboardingStepsService.status(String(req.params.token))));
 router.post("/forms/:token/etapas/mercado-livre", run("abrir o Mercado Livre", (req) => OnboardingStepsService.mlConnectUrl(String(req.params.token))));
+router.post("/forms/:token/etapas/extra/:processId", run("salvar", (req) => OnboardingStepsService.extraDone(String(req.params.token), String(req.params.processId))));
 router.post("/forms/:token/etapas/colaborador", run("salvar", (req) => OnboardingStepsService.collaboratorInvited(String(req.params.token))));
 router.post("/forms/:token/etapas/custo", costUpload.single("file"), run("enviar a planilha", (req) =>
     OnboardingStepsService.costSheet(String(req.params.token), { file: req.file, url: req.body?.url, later: req.body?.later === "true" || req.body?.later === true })));
