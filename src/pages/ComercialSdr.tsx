@@ -11,7 +11,8 @@ import { cn } from "@/lib/utils";
 
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
 type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, boolean> };
-type FilaItem = { crm: { status: "venda" | "reuniao" | "perdido"; stage: string; at: string | null } | null; leadId: string; businessId: string; name: string; revenue: string; group: string; ad: string | null; campaign: string | null; stage: string; fromStage: string | null; movedToday: boolean; createdAt: string; tags: string[]; reason: string; url: string };
+type FilaItem = { crm: { status: "venda" | "reuniao" | "perdido"; stage: string; at: string | null } | null; leadId: string; businessId: string; name: string; revenue: string; group: string; ad: string | null; campaign: string | null; stage: string; fromStage: string | null; movedToday: boolean; createdAt: string; tags: string[]; reason: string; url: string; aprovar?: Aprov };
+type Aprov = { from: string; to: string | null; tags: string[]; note: string; why: string; missing: string | null; businessId: string | null; done: string | null };
 type Act = { id: string; leadId: string | null; leadName: string; title: string; description: string; startDate: string | null; done: boolean; completedAt: string | null };
 type Ctx = { checkedAt: string; lastAt: string | null; lastFrom: "lead" | "nos" | null; waitingSince: string | null; messages: number; audios: number; ctxAt?: string; ctxError?: string;
   waitingAudio?: boolean;
@@ -161,7 +162,7 @@ function Bars({ rows, color }: { rows: { label: string; count: number; note?: st
 const th = "whitespace-nowrap border-b border-slate-200 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-400";
 const td = "border-b border-slate-100 px-3 py-2.5 align-middle";
 
-type Row = { pergunta?: Act; call?: Act; c2?: Ctx; fromCrm: boolean; id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string; move?: { to: string; at: string } };
+type Row = { ap?: Aprov; pergunta?: Act; call?: Act; c2?: Ctx; fromCrm: boolean; id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string; move?: { to: string; at: string } };
 
 /** Comercial › Operação SDR: a fila do dia do Henrique e o controle das automações, lado a lado com o Claude. Só dados reais. */
 export default function ComercialSdr() {
@@ -186,7 +187,7 @@ export default function ComercialSdr() {
       fromCrm: !!f.crm, de: f.movedToday ? f.fromStage || f.stage : f.stage, para: f.crm?.stage || f.stage, moved: f.movedToday || !!f.crm, st: f.crm?.status || res?.result || "aligar", reason: res?.reason || null, tags: f.tags,
       call: (d!.activities?.ligar || []).find((a) => a.leadId === f.leadId), c2: d!.context?.[f.leadId],
       pergunta: (d!.activities?.responder || []).find((a) => a.leadId === f.leadId && !a.done),
-      q: f.reason, cor: cor?.text || "", corSt: cor?.status || "", prop: cor?.proposal, corErr: cor?.error, move: moves.get(f.leadId),
+      ap: f.aprovar, q: f.reason, cor: cor?.text || "", corSt: cor?.status || "", prop: cor?.proposal, corErr: cor?.error, move: moves.get(f.leadId),
     };
   });
   }, [d]);
@@ -275,7 +276,7 @@ function ComoUsar({ ini }: { ini: string }) {
       <li><b>Marque o resultado no lead</b> (Não atendeu, Atendeu, Reunião ou Perdido com o motivo). Salva na hora, não precisa esperar rodada.</li>
       <li><b>Atividade "Ligar" no DataCrazy:</b> por enquanto, conclua e escreva o resultado lá, como sempre. Quando a gravação do painel no CRM for ligada, o resultado que você marca aqui vai para a atividade, e a rotina das 07:36 do dia seguinte aplica no card e conclui sozinha.</li>
       <li><b>Algo errado no card?</b> Escreva no campo de correção. A IA lê na próxima rodada e propõe como atualizar.</li>
-      <li><b>Etapas:</b> quem passa D1 → D2 → D3 é a rotina (07:36, 09:45 e 16:05), só quando a etapa venceu e o lead não respondeu; D7 vencido vai para "Não respondeu". Reunião e perda você move no DataCrazy, como já faz. "Prévia" no painel é só o que a rotina deve fazer: nada foi mudado.</li>
+      <li><b>Revise e aprove.</b> Em cada lead, o quadro "Para aprovar" mostra o que vai mudar no card: etapa (ex.: D1 → D2 para amanhã), tag e nota. Confere e clica em Aprovar. Se aparecer "Falta", faça o que pede antes (contato ou resultado). No fim do dia, "Aprovar os prontos" aprova todos de uma vez.</li>
       <li><b>Zerou a lista?</b> Clique em "Puxar mais 5".</li>
     </ol>}
   </div>;
@@ -319,6 +320,18 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   const reunioesHoje = (d.closer || []).filter((x) => x.to === "Reunião agendada").length;
   const vendasHoje = (d.closer || []).filter((x) => x.won).length;
 
+  // Prontos para aprovar: contato feito, nada faltando e ainda não aprovados hoje.
+  const prontos = rows.filter((r) => r.ap && !r.ap.missing && !r.ap.done && (r.ap.to || r.ap.tags.length || r.ap.note));
+  async function aprovarTodos() {
+    if (!window.confirm(`Aprovar as mudanças de ${prontos.length} leads? Confira antes: ${prontos.map((r) => `${r.n} (${r.ap!.to ? `${r.ap!.from} → ${r.ap!.to}` : r.ap!.from})`).join("; ")}`)) return;
+    setBusy(true);
+    try {
+      const out: { results: { leadId: string; status: string; error?: string }[] } = await apiPost("/api/comercial/sdr/aprovar", { leadIds: prontos.map((r) => r.id) });
+      const erros = out.results.filter((x) => x.status === "erro");
+      toast.success(`${out.results.length - erros.length} aprovados${erros.length ? ` · ${erros.length} com problema` : ""}.`);
+      qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  }
   async function resultado(r: Row, st: string, reason?: string) {
     try {
       const out: { crm?: string } = await apiPost("/api/comercial/sdr/resultado", { leadId: r.id, result: st, reason });
@@ -365,7 +378,8 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
         : visiveis.map((r) => <LeadRow key={r.id} r={r} pos={rows.indexOf(r) + 1} open={aberto === r.id} toggle={() => setAberto(aberto === r.id ? null : r.id)} onResult={resultado} onCorrect={corrigir} />)}
       {rows.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-3 text-sm">
         <span className="text-slate-500">{feitos === rows.length ? "Lista zerada. Quer seguir?" : "Quando a lista zerar, puxe mais leads pela mesma ordem."}</span>
-        <Button size="sm" variant={feitos === rows.length ? "default" : "outline"} disabled={busy} onClick={puxarMais}>Puxar mais 5</Button></div>}
+        <span className="flex gap-2">{prontos.length > 0 && <Button size="sm" disabled={busy} onClick={aprovarTodos}>Aprovar os {prontos.length} prontos</Button>}
+        <Button size="sm" variant={feitos === rows.length ? "default" : "outline"} disabled={busy} onClick={puxarMais}>Puxar mais 5</Button></span></div>}
     </Box>
 
     <AtividadeHenrique d={d} />
@@ -579,7 +593,7 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
       <span className="hidden flex-wrap gap-1 md:flex">{r.call?.done && <Pill className={r.st === "aligar" ? "bg-amber-50 text-amber-800" : "bg-emerald-100 text-emerald-800"}>{r.call.completedAt ? `Ligou ${hhmm(r.call.completedAt)}` : "Ligou"}{r.st === "aligar" && " · falta resultado"}</Pill>}
         {r.c2?.lastFrom === "lead" && r.c2.waitingSince && <Pill className="bg-red-50 text-red-700">Esperando há {since(r.c2.waitingSince)}</Pill>}
         {r.c2?.ctx && <Pill className={r.c2.ctx.temperatura === "quente" ? "bg-orange-100 text-orange-800" : r.c2.ctx.temperatura === "morna" ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-700"}>{r.c2.ctx.temperatura}</Pill>}
-        {r.g === "100k+" && <Pill className="bg-blue-50 text-blue-800">100k+</Pill>}{r.move && !r.moved && <Pill className="mr-1 bg-violet-50 text-violet-700" >Prévia: {r.move.to}</Pill>}{corPill(r)}</span>
+        {r.ap?.done ? <Pill className="bg-emerald-100 text-emerald-800">Aprovado</Pill> : r.ap && !r.ap.missing ? <Pill className="bg-violet-100 text-violet-800">Revisar e aprovar</Pill> : null}{r.g === "100k+" && <Pill className="bg-blue-50 text-blue-800">100k+</Pill>}{r.move && !r.moved && <Pill className="mr-1 bg-violet-50 text-violet-700" >Prévia: {r.move.to}</Pill>}{corPill(r)}</span>
       <span className="col-start-3 row-start-1 justify-self-end md:col-start-auto md:row-start-auto" title={r.fromCrm ? "Situação lida do CRM" : "Marcado pelo Henrique no painel"}><Pill className={ST[r.st]?.[1]}>{ST[r.st]?.[0] || r.st}{r.fromCrm && " · CRM"}</Pill></span>
     </button>
     {open && <div className="grid gap-4 px-4 pb-4 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:pl-14">
@@ -604,6 +618,7 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
       </div>
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
         {r.pergunta && <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[13px]"><b className="text-amber-800">Pergunta do Claude:</b> {r.pergunta.title.replace(/^\s*responder\s*:\s*/i, "").replace(/\s*\([^)]*\)\s*$/, "")}<div className="text-xs text-slate-600">{r.pergunta.description}</div><div className="mt-1 text-[11px] text-slate-500">Responda no campo abaixo: a IA aplica no card.</div></div>}
+        {r.ap && <AprovarBox r={r} />}
         <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Resultado da ligação</h4>
         <div className="flex flex-wrap gap-1.5">{[["naoatendeu", "Não atendeu"], ["atendeu", "Atendeu"], ["reuniao", "Agendou reunião"]].map(([k, t]) =>
           <Button key={k} size="sm" variant="outline" className={cn("h-8", r.st === k && "border-blue-700 bg-blue-50 text-blue-800")} onClick={() => { setPerda(false); onResult(r, k); }}>{t}</Button>)}
@@ -649,6 +664,35 @@ function VisaoIA({ c }: { c?: Ctx }) {
 }
 
 /** Proposta que a IA montou a partir da correção (modo simulação: ainda não gravada no DataCrazy). */
+/** O que vai mudar no card deste lead hoje. O Henrique só revisa e aprova (ou faz o que falta antes). */
+function AprovarBox({ r }: { r: Row }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const a = r.ap!;
+  const nada = !a.to && !a.tags.length && !a.note;
+  async function aprovar() {
+    setBusy(true);
+    try {
+      const out: { results: { status: string; error?: string }[] } = await apiPost("/api/comercial/sdr/aprovar", { leadIds: [r.id] });
+      const x = out.results[0];
+      if (x?.status === "erro") toast.error(x.error || "Não foi possível aprovar."); else toast.success(`${r.n}: aprovado${x?.status === "simulado" ? " (simulação: a gravação no CRM está desligada)" : ""}.`);
+      qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  }
+  return <div className={cn("rounded-md border p-2.5 text-[13px]", a.done ? "border-emerald-200 bg-emerald-50" : a.missing ? "border-amber-200 bg-amber-50" : "border-violet-200 bg-white")}>
+    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{a.done ? "Aprovado hoje" : "Para aprovar"}</p>
+    {a.missing ? <p className="font-medium text-amber-800">Falta: {a.missing}</p> : nada ? <p className="text-slate-500">Nada muda no card hoje.</p> : <>
+      <ul className="space-y-0.5">
+        <li><b>Etapa:</b> {a.to ? <><span className="text-slate-400 line-through">{a.from}</span> → <b>{a.to}</b></> : <>{a.from} (fica)</>}</li>
+        {a.tags.length > 0 && <li><b>Tag:</b> {a.tags.join(", ")}</li>}
+        {a.note && <li><b>Nota no card:</b> {a.note}</li>}
+      </ul>
+      {a.why && <p className="mt-1 text-xs text-slate-500">{a.why}</p>}
+      {!a.done && <Button size="sm" className="mt-2 h-8" disabled={busy} onClick={aprovar}>Aprovar</Button>}
+    </>}
+  </div>;
+}
+
 function PropostaBox({ p, leadId, status }: { p: Proposal; leadId?: string; status?: string }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -675,7 +719,7 @@ function PropostaBox({ p, leadId, status }: { p: Proposal; leadId?: string; stat
   </div>;
 }
 
-type CrmWrite = { id: string; at: string; by: string; leadId: string; kind: "resultado" | "proposta" | "desfazer"; status: "gravado" | "simulado" | "erro" | "desfeito" | "pedido"; mode: "real" | "simulado"; note?: string; activityId?: string | null; error?: string; undoOf?: string };
+type CrmWrite = { stage?: { from: string; to: string | null; toId: string | null } | null; id: string; at: string; by: string; leadId: string; kind: "resultado" | "proposta" | "desfazer" | "aprovacao"; status: "gravado" | "simulado" | "erro" | "desfeito" | "pedido"; mode: "real" | "simulado"; note?: string; activityId?: string | null; error?: string; undoOf?: string };
 const WST: Record<CrmWrite["status"], [string, string]> = {
   pedido: ["Na fila", "bg-blue-50 text-blue-700"], gravado: ["Gravado no CRM", "bg-emerald-100 text-emerald-800"],
   simulado: ["Simulado (gravação desligada)", "bg-slate-100 text-slate-600"], erro: ["Erro", "bg-rose-100 text-rose-700"], desfeito: ["Desfeito", "bg-amber-100 text-amber-800"],
@@ -692,13 +736,13 @@ function GravacoesCrm({ d, names }: { d: SdrData; names: Map<string, string> }) 
   return <Box title="Gravações no CRM" sub="O que o painel anotou no DataCrazy depois de um clique seu. A atividade você conclui no DataCrazy (a API dele não deixa concluir).">
     {hoje.length ? hoje.map((w) => <div key={w.id} className="grid gap-1 border-b border-slate-100 px-4 py-2.5 text-[13px] last:border-0 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
       <div className="min-w-0">
-        <p className="font-medium">{names.get(w.leadId) || (w.kind === "desfazer" ? "Desfazer" : "Lead")} · <span className="text-slate-500">{w.kind === "resultado" ? "resultado da ligação" : w.kind === "proposta" ? "proposta da IA" : "desfazer"}{w.activityId ? " · nota + atividade" : w.kind !== "desfazer" ? " · nota" : ""}</span></p>
+        <p className="font-medium">{names.get(w.leadId) || (w.kind === "desfazer" ? "Desfazer" : "Lead")} · <span className="text-slate-500">{w.kind === "resultado" ? "resultado da ligação" : w.kind === "proposta" ? "proposta da IA" : w.kind === "aprovacao" ? `aprovação${w.stage?.to ? ` · ${w.stage.from} → ${w.stage.to}` : ""}` : "desfazer"}{w.activityId ? " · nota + atividade" : w.kind !== "desfazer" ? " · nota" : ""}</span></p>
         {w.note && <p className="truncate text-xs text-slate-500" title={w.note}>{w.note}</p>}
         {w.error && <p className="text-xs text-rose-700">{w.error}</p>}
       </div>
       <div className="flex items-center gap-2">
         <Pill className={WST[w.status][1]}>{WST[w.status][0]}</Pill>
-        {d.isAdmin && w.status === "gravado" && w.mode === "real" && w.activityId && w.kind !== "desfazer" && <Button size="sm" variant="outline" className="h-7" disabled={busy === w.id} onClick={() => desfazer(w.id)}>Desfazer</Button>}
+        {d.isAdmin && w.status === "gravado" && w.mode === "real" && (w.activityId || w.stage?.toId) && w.kind !== "desfazer" && <Button size="sm" variant="outline" className="h-7" disabled={busy === w.id} onClick={() => desfazer(w.id)}>Desfazer</Button>}
       </div>
     </div>) : <p className="p-4 text-sm text-slate-500">Nada gravado hoje.</p>}
   </Box>;
