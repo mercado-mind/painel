@@ -2198,16 +2198,16 @@ export async function ultimoPlano(fetcher = clickup, now = Date.now()) {
 }
 export async function calendarioDoPeriodo(de: string, ate: string, fetcher = clickup) {
   const n = Math.round((dayStart(ate) - dayStart(de)) / DAY) + 1;
-  const cards = await listCards(de, Math.max(1, Math.min(14, n)), fetcher);
+  const cards = await listCards(de, Math.max(1, Math.min(15, n)), fetcher);
   return cards.filter((c) => c.due && c.formato !== "story" && !ehCaixinha(c) && !["standby", "fechado"].includes(c.state))
     .map((c) => ({ id: c.id, dia: c.day!, hora: new Date(c.due! + TZ_OFFSET).getUTCHours(), titulo: c.title, formato: c.formato, state: c.state, thumb: c.thumb }));
 }
-/** Períodos: esta semana (de hoje a domingo), a próxima (seg a dom) ou os próximos 3 dias. */
+/** Períodos sempre para frente (Kaue, 06/11: "Esta semana" já cheia não servia): próximos 7 dias, próxima semana (seg a dom) ou próximos 14 dias. */
 export function periodoPlano(periodo: unknown, now = Date.now()) {
   const hoje = localDay(now), seg = segundaDe(hoje), dia = (base: string, n: number) => localDay(dayStart(base) + n * DAY + 12 * 3600_000);
   if (periodo === "proxima") return { de: dia(seg, 7), ate: dia(seg, 13) };
-  if (periodo === "3dias") return { de: hoje, ate: dia(hoje, 2) };
-  return { de: hoje, ate: dia(seg, 6) };
+  if (periodo === "14dias") return { de: dia(hoje, 1), ate: dia(hoje, 14) };
+  return { de: dia(hoje, 1), ate: dia(hoje, 7) };
 }
 const textoPlano = (v: unknown, n = 600) => String(v ?? "").replace(/[\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const idsPlano = (v: unknown) => (Array.isArray(v) ? v : []).map(String).filter((x) => /^\d{4}-\d{2}-\d{2}-\d{1,2}$/.test(x)).slice(0, 60);
@@ -2285,11 +2285,12 @@ export async function aprovarPostsPlano(id: string, ids: unknown, aprovado: bool
   await salvarJ(id, { ...j, aprovados: aprovado ? [...new Set([...atuais, ...alvo])] : atuais.filter((x) => !alvo.includes(x)) }, fetcher);
 }
 /** Montar: só os aprovados vão para o gerador de texto, legenda e arte. O resto do plano continua para ajustar depois. */
-export async function produzirPlano(id: string, quem: string, fetcher = clickup, now = Date.now()) {
+export async function produzirPlano(id: string, quem: string, fetcher = clickup, now = Date.now(), ids: unknown = null) {
   const { j, p } = await cardPlano(id, fetcher, now);
   if (p.estado !== "pronto") throw new Error(p.estado === "produzido" ? "Esse plano já foi para produção." : "O plano ainda não está pronto.");
-  const aprovados = p.posts.filter((x) => x.aprovado);
-  if (!aprovados.length) throw new Error("Aprove pelo menos um post (ou um dia) antes de montar.");
+  const so = Array.isArray(ids) ? idsPlano(ids) : null; // fase 2 por post ou por dia; sem lista, todos os aprovados
+  const aprovados = p.posts.filter((x) => x.aprovado && (!so || so.includes(x.id)));
+  if (!aprovados.length) throw new Error(so ? "Aprove esse post (ou o dia) antes de gerar." : "Aprove pelo menos um post (ou um dia) antes de gerar.");
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
   for (const x of (r?.tasks || []).filter((y: any) => NOME_PAUTA.test(y.name))) {
     const g = toPauta(x, now);
@@ -2303,7 +2304,7 @@ export async function produzirPlano(id: string, quem: string, fetcher = clickup,
   const restam = p.posts.filter((x) => !montados.has(x.id));
   const plan = j.plano || { posts: [] };
   // O que foi montado sai do plano; sobrou algo, o plano continua aberto para o resto.
-  await salvarJ(id, { ...j, plano: { ...plan, posts: (plan.posts || []).filter((x: any) => !montados.has(String(x.id || `${x.dia}-${x.hora}`))) }, aprovados: [], montados: [...(j.montados || []), ...montados] }, fetcher);
+  await salvarJ(id, { ...j, plano: { ...plan, posts: (plan.posts || []).filter((x: any) => !montados.has(String(x.id || `${x.dia}-${x.hora}`))) }, aprovados: (Array.isArray(j.aprovados) ? j.aprovados.map(String) : []).filter((x: string) => !montados.has(x)), montados: [...(j.montados || []), ...montados] }, fetcher);
   if (!restam.length) await fetcher(`/task/${id}/tag/planejar-produzido`, { method: "POST" });
   return { montados: montados.size, restam: restam.length };
 }

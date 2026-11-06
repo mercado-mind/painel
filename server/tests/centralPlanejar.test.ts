@@ -27,15 +27,15 @@ const plano = (estado: string[], posts: any[] = [P1], extra: any = {}) =>
   ({ id: "evpl0001", name: "[Planejar] 2026-11-06 a 2026-11-08", list: { id: SISTEMA_LIST_ID }, tags: tags("planejar", ...estado), date_created: String(AGORA - 60_000), date_updated: String(AGORA - 60_000), description: JSON.stringify({ instrucoes: [], plano: { posts, resumo: "ok", mudancas: [] }, ...extra }) });
 
 test("planejar: períodos da tela", () => {
-  assert.deepEqual(periodoPlano("semana", AGORA), { de: "2026-11-06", ate: "2026-11-08" });
+  assert.deepEqual(periodoPlano("7dias", AGORA), { de: "2026-11-07", ate: "2026-11-13" });
   assert.deepEqual(periodoPlano("proxima", AGORA), { de: "2026-11-09", ate: "2026-11-15" });
-  assert.deepEqual(periodoPlano("3dias", AGORA), { de: "2026-11-06", ate: "2026-11-08" });
+  assert.deepEqual(periodoPlano("14dias", AGORA), { de: "2026-11-07", ate: "2026-11-20" });
 });
 
 test("planejar: cria o pedido para o Mac e recusa outro enquanto monta", async () => {
   const b = banco({});
-  const r = await planejar("3dias", "menos Black", "kaue", b.f, AGORA);
-  assert.equal(b.tarefas[r.id].name, "[Planejar] 2026-11-06 a 2026-11-08");
+  const r = await planejar("7dias", "menos Black", "kaue", b.f, AGORA);
+  assert.equal(b.tarefas[r.id].name, "[Planejar] 2026-11-07 a 2026-11-13");
   assert.deepEqual(b.tarefas[r.id].tags.map((g: any) => g.name), ["planejar", "planejar-pedido"]);
   assert.equal(JSON.parse(b.tarefas[r.id].description).instrucoes[0].texto, "menos Black");
   await assert.rejects(planejar("semana", "", "kaue", b.f, AGORA), /sendo montado/);
@@ -68,13 +68,14 @@ test("planejar: edição direta cria, move e trava; remover tira do plano", asyn
 test("planejar: montar só os aprovados; o resto continua no plano", async () => {
   const b = banco({ evpl0001: plano(["planejar-pronto"], [P1, P2]) });
   await assert.rejects(produzirPlano("evpl0001", "kaue", b.f, AGORA), /Aprove pelo menos/);
-  await aprovarPostsPlano("evpl0001", ["2026-11-07-10"], true, b.f, AGORA);
-  assert.deepEqual(await produzirPlano("evpl0001", "kaue", b.f, AGORA), { montados: 1, restam: 1 });
+  await aprovarPostsPlano("evpl0001", ["2026-11-07-10", "2026-11-08-12"], true, b.f, AGORA);
+  await assert.rejects(produzirPlano("evpl0001", "kaue", b.f, AGORA, ["2026-11-09-10"]), /Aprove esse post/);
+  assert.deepEqual(await produzirPlano("evpl0001", "kaue", b.f, AGORA, ["2026-11-07-10"]), { montados: 1, restam: 1 });
   const ger = Object.values(b.tarefas).find((t: any) => String(t.name).startsWith("[GerarPauta]")) as any;
   assert.equal(ger.name, "[GerarPauta] 2026-11-02");
   assert.deepEqual(JSON.parse(ger.description).plano.map((x: any) => x.tema), ["Margem"]);
   const p = toPlano(b.tarefas.evpl0001, AGORA);
-  assert.deepEqual([p.estado, p.posts.map((x) => x.id)], ["pronto", ["2026-11-08-12"]]);
+  assert.deepEqual([p.estado, p.posts.map((x) => [x.id, x.aprovado])], ["pronto", [["2026-11-08-12", true]]]);
   await assert.rejects(produzirPlano("evpl0001", "kaue", banco({ evpl0001: plano(["planejar-andamento"]) }).f, AGORA), /não está pronto/);
 });
 
