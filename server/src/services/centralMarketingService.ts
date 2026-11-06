@@ -2066,7 +2066,8 @@ const nfBR = (n: number) => Math.round(n).toLocaleString("pt-BR");
 export function diretrizesAuto(posts: PostMetrica[], titulos14: string[], now = Date.now()): Diretriz[] {
   const p28 = posts.filter((p) => Date.parse(p.data) > now - 28 * DAY && p.alcance > 0);
   const out: Diretriz[] = [];
-  if (p28.length >= 4) {
+  // Sem salvos e envios por post (a API não entregou), não há o que comparar: nada de regra com zero.
+  if (p28.length >= 4 && p28.some((p) => forcaPost(p) > 0)) {
     const med = mediana(p28.map(forcaPost)), medAlc = mediana(p28.map((p) => p.alcance));
     const ord = [...p28].sort((a, b) => forcaPost(b) - forcaPost(a));
     const ficha = (p: PostMetrica) => { const sl = slotDe(p.data); return { link: p.link, thumb: p.thumb, legenda: curtoLeg(p.legenda), tipo: p.tipo, dia: ddmmDe(localDay(Date.parse(p.data))), slot: `${sl}h`, intencao: INTENCAO_SLOT[sl], alcance: p.alcance, salvos: p.salvos, envios: p.compart, porMil: Math.round(forcaPost(p) * 10) / 10, medianaPorMil: Math.round(med * 10) / 10 }; };
@@ -2161,42 +2162,54 @@ export async function marcarSugestaoV3d(id: unknown, fetcher = clickup) {
 // ---- Aba Planejar (Kaue, 06/11): plano primeiro, correção por conversa, produção só do plano aprovado ----
 // O painel cria "[Planejar] AAAA-MM-DD a AAAA-MM-DD"; o Mac (central_planejar.py) devolve o plano no mesmo card.
 // "Aprovar e produzir" cria o [GerarPauta] com o plano: o central_pauta.py escreve exatamente esses posts e faz as artes.
-export type PostPlano = { id: string; dia: string; hora: number; formato: string; tema: string; gancho: string; porque: string; funil: string };
+export type PostPlano = { id: string; dia: string; hora: number; formato: string; tema: string; gancho: string; porque: string; funil: string; aprovado: boolean; editado: boolean };
 export type Plano = { id: string; de: string; ate: string; estado: "pedido" | "andamento" | "pronto" | "erro" | "produzido"; parado: boolean; atualizado: number;
   posts: PostPlano[]; resumo: string; mudancas: string[]; observacoes: string; vagas: number; instrucoes: Array<{ texto: string; em: number; quem: string }>; travados: string[]; riscados: string[] };
 const NOME_PLANO = /^\[Planejar\] (\d{4}-\d{2}-\d{2}) a (\d{4}-\d{2}-\d{2})$/;
 const PLANO_PARADO_MS = 15 * 60_000;
+export const FORMATOS_PLANO = ["Carrossel", "Carrossel curto", "Frase", "Frase com foto", "Opinião tweet", "Texto do Insta", "Página grifada", "Cinema em cenas", "História"];
+const lerJ = (t: any) => { try { return JSON.parse(String(t?.description || "{}")); } catch { return {}; } };
+const postDe = (x: any, aprovados: string[], editados: string[]): PostPlano => {
+  const id = String(x.id || `${x.dia}-${x.hora}`);
+  return { id, dia: String(x.dia), hora: Number(x.hora), formato: String(x.formato || ""), tema: String(x.tema || ""), gancho: String(x.gancho || ""), porque: String(x.porque || ""), funil: String(x.funil || ""), aprovado: aprovados.includes(id), editado: editados.includes(id) };
+};
 export function toPlano(t: any, now = Date.now()): Plano {
   const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
-  let j: any = {};
-  try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
+  const j: any = lerJ(t);
   const [, de = "", ate = ""] = NOME_PLANO.exec(String(t.name)) || [];
   const atualizado = Number(t.date_updated || t.date_created || 0);
   const emFila = tags.includes("planejar-pedido") || tags.includes("planejar-andamento");
   const estado: Plano["estado"] = tags.includes("planejar-produzido") ? "produzido" : emFila ? (tags.includes("planejar-andamento") ? "andamento" : "pedido") : tags.includes("planejar-erro") ? "erro" : "pronto";
   const parado = emFila && now - atualizado > PLANO_PARADO_MS;
-  const p = j.plano || {};
-  const posts: PostPlano[] = (Array.isArray(p.posts) ? p.posts : []).filter((x: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(x?.dia)) && GRADE_HORAS.includes(Number(x?.hora)))
-    .map((x: any) => ({ id: String(x.id || `${x.dia}-${x.hora}`), dia: String(x.dia), hora: Number(x.hora), formato: String(x.formato || ""), tema: String(x.tema || ""), gancho: String(x.gancho || ""), porque: String(x.porque || ""), funil: String(x.funil || "") }));
+  const p = j.plano || {}, aprovados = (j.aprovados || []).map(String), editados = (j.editados || []).map(String);
+  const posts = (Array.isArray(p.posts) ? p.posts : []).filter((x: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(x?.dia)) && GRADE_HORAS.includes(Number(x?.hora))).map((x: any) => postDe(x, aprovados, editados))
+    .sort((a: PostPlano, b: PostPlano) => a.dia.localeCompare(b.dia) || a.hora - b.hora);
   return { id: String(t.id), de, ate, estado: parado ? "erro" : estado, parado, atualizado, posts, resumo: String(p.resumo || ""), mudancas: Array.isArray(p.mudancas) ? p.mudancas.map(String) : [], observacoes: String(p.observacoes || ""),
     vagas: Number(p.vagas) || 0, instrucoes: Array.isArray(j.instrucoes) ? j.instrucoes : [], travados: Array.isArray(j.travados) ? j.travados.map(String) : [], riscados: Array.isArray(j.riscados) ? j.riscados.map(String) : [] };
 }
 async function tarefasPlano(fetcher: typeof clickup) {
   return ((await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=planejar&include_closed=true`))?.tasks || []).filter((t: any) => NOME_PLANO.test(String(t.name)));
 }
+/** Plano mais recente + o que já está no calendário do período (o editor mostra os dois na mesma grade). */
 export async function ultimoPlano(fetcher = clickup, now = Date.now()) {
   const ts = await tarefasPlano(fetcher);
   const t = ts.sort((a: any, b: any) => Number(b.date_created || 0) - Number(a.date_created || 0))[0];
   return t ? toPlano(t, now) : null;
 }
-/** Períodos da tela: esta semana (de hoje a domingo), a próxima (seg a dom) ou os próximos 3 dias. */
+export async function calendarioDoPeriodo(de: string, ate: string, fetcher = clickup) {
+  const n = Math.round((dayStart(ate) - dayStart(de)) / DAY) + 1;
+  const cards = await listCards(de, Math.max(1, Math.min(14, n)), fetcher);
+  return cards.filter((c) => c.due && c.formato !== "story" && !ehCaixinha(c) && !["standby", "fechado"].includes(c.state))
+    .map((c) => ({ id: c.id, dia: c.day!, hora: new Date(c.due! + TZ_OFFSET).getUTCHours(), titulo: c.title, formato: c.formato, state: c.state, thumb: c.thumb }));
+}
+/** Períodos: esta semana (de hoje a domingo), a próxima (seg a dom) ou os próximos 3 dias. */
 export function periodoPlano(periodo: unknown, now = Date.now()) {
   const hoje = localDay(now), seg = segundaDe(hoje), dia = (base: string, n: number) => localDay(dayStart(base) + n * DAY + 12 * 3600_000);
   if (periodo === "proxima") return { de: dia(seg, 7), ate: dia(seg, 13) };
   if (periodo === "3dias") return { de: hoje, ate: dia(hoje, 2) };
   return { de: hoje, ate: dia(seg, 6) };
 }
-const textoPlano = (v: unknown) => String(v ?? "").replace(/[\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 600);
+const textoPlano = (v: unknown, n = 600) => String(v ?? "").replace(/[\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const idsPlano = (v: unknown) => (Array.isArray(v) ? v : []).map(String).filter((x) => /^\d{4}-\d{2}-\d{2}-\d{1,2}$/.test(x)).slice(0, 60);
 async function diretrizesAtivas(fetcher: typeof clickup, now: number) {
   return (await diretrizes(fetcher, now).catch(() => ({ diretrizes: [] as Diretriz[] }))).diretrizes.filter((d) => d.ativa).map((d) => `${d.tipo}: ${d.texto}`);
@@ -2209,43 +2222,88 @@ export async function planejar(periodo: unknown, instrucao: unknown, quem: strin
     if (p.parado) await soltarPedidoParado(t, "planejar", fetcher);
   }
   const txt = textoPlano(instrucao);
-  const desc = { instrucoes: txt ? [{ texto: txt, em: now, quem }] : [], travados: [], riscados: [], diretrizes: await diretrizesAtivas(fetcher, now), quem };
+  const desc = { instrucoes: txt ? [{ texto: txt, em: now, quem }] : [], travados: [], riscados: [], aprovados: [], editados: [], diretrizes: await diretrizesAtivas(fetcher, now), quem };
   const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Planejar] ${de} a ${ate}`, description: JSON.stringify(desc), tags: ["planejar", "planejar-pedido"] }) });
   return { id: String(t?.id || ""), de, ate };
 }
-async function cardPlano(id: string, fetcher: typeof clickup) {
+async function cardPlano(id: string, fetcher: typeof clickup, now = Date.now()) {
   if (!idCardValido(id)) throw new Error("Plano inválido.");
   const t = await fetcher(`/task/${id}`);
   if (String(t?.list?.id) !== SISTEMA_LIST_ID || !NOME_PLANO.test(String(t?.name))) throw new Error("Esse item não é um plano.");
-  let j: any = {};
-  try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
-  return { t, j };
+  return { t, j: lerJ(t), p: toPlano(t, now) };
 }
-export async function corrigirPlano(id: string, texto: unknown, travados: unknown, riscados: unknown, quem: string, fetcher = clickup, now = Date.now()) {
-  const { t, j } = await cardPlano(id, fetcher);
-  const p = toPlano(t, now);
+const editavelPlano = (p: Plano) => {
   if (p.estado === "pedido" || p.estado === "andamento") throw new Error("O plano ainda está sendo montado. Espere ele voltar.");
   if (p.estado === "produzido") throw new Error("Esse plano já foi para produção. Comece um plano novo.");
-  const txt = textoPlano(texto), tr = idsPlano(travados), ri = idsPlano(riscados).filter((x) => !tr.includes(x));
+};
+const salvarJ = (id: string, j: any, fetcher: typeof clickup) => fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ description: JSON.stringify(j) }) });
+/** Correção pela IA. dia (opcional) = só aquele dia muda: o resto do plano vai travado. Aprovados e editados à mão nunca mudam. */
+export async function corrigirPlano(id: string, texto: unknown, travados: unknown, riscados: unknown, quem: string, fetcher = clickup, now = Date.now(), dia: unknown = null) {
+  const { j, p } = await cardPlano(id, fetcher, now);
+  editavelPlano(p);
+  const soDia = typeof dia === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dia) ? dia : null;
+  const fixos = p.posts.filter((x) => x.aprovado || x.editado || (soDia && x.dia !== soDia)).map((x) => x.id);
+  const tr = [...new Set([...idsPlano(travados), ...fixos])], ri = idsPlano(riscados).filter((x) => !tr.includes(x));
+  const txt = textoPlano(texto);
   if (!txt && !ri.length) throw new Error("Escreva o que mudar ou marque algum post para trocar.");
-  const desc = { ...j, instrucoes: [...(Array.isArray(j.instrucoes) ? j.instrucoes : []), ...(txt ? [{ texto: txt, em: now, quem }] : [])].slice(-20), travados: tr, riscados: ri, diretrizes: await diretrizesAtivas(fetcher, now) };
-  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ description: JSON.stringify(desc) }) });
+  const instr = txt ? [{ texto: soDia ? `Só no dia ${soDia.slice(8, 10)}/${soDia.slice(5, 7)}: ${txt}` : txt, em: now, quem }] : [];
+  await salvarJ(id, { ...j, instrucoes: [...(Array.isArray(j.instrucoes) ? j.instrucoes : []), ...instr].slice(-20), travados: tr, riscados: ri, diretrizes: await diretrizesAtivas(fetcher, now) }, fetcher);
   await fetcher(`/task/${id}/tag/planejar-pedido`, { method: "POST" });
-  for (const x of ["planejar-erro"]) if (p.estado === "erro") await fetcher(`/task/${id}/tag/${x}`, { method: "DELETE" });
+  if (p.estado === "erro") await fetcher(`/task/${id}/tag/planejar-erro`, { method: "DELETE" });
 }
+/** Edição direta (sem IA): cria ou troca o post de um horário. Editado fica travado para a IA. */
+export async function editarPostPlano(id: string, campos: any, fetcher = clickup, now = Date.now()) {
+  const { j, p } = await cardPlano(id, fetcher, now);
+  editavelPlano(p);
+  const dia = String(campos?.dia || ""), hora = Number(campos?.hora);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || dia < p.de || dia > p.ate || !GRADE_HORAS.includes(hora)) throw new Error("Escolha um dia do período e um horário da grade (10h, 12h ou 18h).");
+  const formato = FORMATOS_PLANO.find((f) => f === campos?.formato);
+  const tema = textoPlano(campos?.tema, 70), gancho = textoPlano(campos?.gancho, 90);
+  if (!formato || tema.length < 3 || gancho.length < 3) throw new Error("Preencha formato, tema e frase da capa.");
+  const novoId = `${dia}-${hora}`, antigo = String(campos?.id || novoId);
+  if (antigo !== novoId && p.posts.some((x) => x.id === novoId)) throw new Error("Esse horário já tem post no plano. Mova ou exclua o outro antes.");
+  const plano = j.plano || { posts: [] };
+  const resto = (plano.posts || []).filter((x: any) => String(x.id || `${x.dia}-${x.hora}`) !== antigo);
+  const post = { id: novoId, dia, hora, formato, tema, gancho, porque: textoPlano(campos?.porque, 240) || "Escolha sua.", funil: ["topo", "meio", "fundo"].includes(campos?.funil) ? campos.funil : "" };
+  const troca = (l: unknown) => [...new Set((Array.isArray(l) ? l.map(String) : []).filter((x) => x !== antigo).concat(Array.isArray(l) && l.map(String).includes(antigo) ? [novoId] : []))];
+  await salvarJ(id, { ...j, plano: { ...plano, posts: [...resto, post] }, editados: [...new Set([...troca(j.editados), novoId])], aprovados: troca(j.aprovados) }, fetcher);
+}
+export async function removerPostPlano(id: string, postId: unknown, fetcher = clickup, now = Date.now()) {
+  const { j, p } = await cardPlano(id, fetcher, now);
+  editavelPlano(p);
+  const k = String(postId || "");
+  const plano = j.plano || { posts: [] }, tira = (l: unknown) => (Array.isArray(l) ? l.map(String) : []).filter((x) => x !== k);
+  await salvarJ(id, { ...j, plano: { ...plano, posts: (plano.posts || []).filter((x: any) => String(x.id || `${x.dia}-${x.hora}`) !== k) }, aprovados: tira(j.aprovados), editados: tira(j.editados), travados: tira(j.travados) }, fetcher);
+}
+/** Aprovar ou desaprovar posts (um, um dia inteiro ou tudo). Aprovado não muda mais nas correções da IA. */
+export async function aprovarPostsPlano(id: string, ids: unknown, aprovado: boolean, fetcher = clickup, now = Date.now()) {
+  const { j, p } = await cardPlano(id, fetcher, now);
+  editavelPlano(p);
+  const alvo = idsPlano(ids).filter((x) => p.posts.some((y) => y.id === x));
+  if (!alvo.length) throw new Error("Nenhum post desse plano foi escolhido.");
+  const atuais = (Array.isArray(j.aprovados) ? j.aprovados.map(String) : []) as string[];
+  await salvarJ(id, { ...j, aprovados: aprovado ? [...new Set([...atuais, ...alvo])] : atuais.filter((x) => !alvo.includes(x)) }, fetcher);
+}
+/** Montar: só os aprovados vão para o gerador de texto, legenda e arte. O resto do plano continua para ajustar depois. */
 export async function produzirPlano(id: string, quem: string, fetcher = clickup, now = Date.now()) {
-  const { t, j } = await cardPlano(id, fetcher);
-  const p = toPlano(t, now);
+  const { j, p } = await cardPlano(id, fetcher, now);
   if (p.estado !== "pronto") throw new Error(p.estado === "produzido" ? "Esse plano já foi para produção." : "O plano ainda não está pronto.");
-  if (!p.posts.length) throw new Error("O plano está vazio.");
+  const aprovados = p.posts.filter((x) => x.aprovado);
+  if (!aprovados.length) throw new Error("Aprove pelo menos um post (ou um dia) antes de montar.");
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
   for (const x of (r?.tasks || []).filter((y: any) => NOME_PAUTA.test(y.name))) {
     const g = toPauta(x, now);
     if (g.estado === "pedido" || g.estado === "andamento") throw new Error("Já há uma produção em andamento. Espere terminar.");
     if (g.parado) await soltarPedidoParado(x, "gerar-pauta", fetcher);
   }
-  const seg = segundaDe(p.posts.map((x) => x.dia).sort()[0]);
-  const plano = p.posts.map(({ dia, hora, formato, tema, gancho, porque, funil }) => ({ dia, hora, formato, tema, gancho, porque, funil }));
+  const seg = segundaDe(aprovados[0].dia);
+  const plano = aprovados.map(({ dia, hora, formato, tema, gancho, porque, funil }) => ({ dia, hora, formato, tema, gancho, porque, funil }));
   await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarPauta] ${seg}`, description: JSON.stringify({ prioridade: "", quem, plano, diretrizes: Array.isArray(j.diretrizes) ? j.diretrizes : [], planejar: id }), tags: ["gerar-pauta", "gerar-pauta-pedido"] }) });
-  await fetcher(`/task/${id}/tag/planejar-produzido`, { method: "POST" });
+  const montados = new Set(aprovados.map((x) => x.id));
+  const restam = p.posts.filter((x) => !montados.has(x.id));
+  const plan = j.plano || { posts: [] };
+  // O que foi montado sai do plano; sobrou algo, o plano continua aberto para o resto.
+  await salvarJ(id, { ...j, plano: { ...plan, posts: (plan.posts || []).filter((x: any) => !montados.has(String(x.id || `${x.dia}-${x.hora}`))) }, aprovados: [], montados: [...(j.montados || []), ...montados] }, fetcher);
+  if (!restam.length) await fetcher(`/task/${id}/tag/planejar-produzido`, { method: "POST" });
+  return { montados: montados.size, restam: restam.length };
 }

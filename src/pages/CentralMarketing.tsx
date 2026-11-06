@@ -1,5 +1,5 @@
 import { alertaTextoInterno, itensPadrao, montarPedidoRevisao, ROTULO_REVISAO, SELO, type RevisaoItem, type Sugestao } from "@/lib/revisaoIA";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, NavLink, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2 } from "lucide-react";
@@ -1123,7 +1123,7 @@ export default function CentralMarketing() {
   const { search } = useLocation();
   // A aba Caixinhas foi para dentro de Stories; links antigos continuam funcionando.
   if (view === "caixinhas") return <Navigate to={`/marketing/central/stories${search}`} replace />;
-  const sub = { hoje: "O que falta para fechar o dia", planejar: "O que falta, o que eu sugiro e você aprova antes de produzir", stories: "A sequência do dia, a frase e a fila de caixinhas", aprovar: "Fila de trabalho: o que vence primeiro no topo", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
+  const sub = { hoje: "O que falta para fechar o dia", planejar: "Monte a semana na grade: a IA sugere, você ajusta e aprova, e só os aprovados viram post", stories: "A sequência do dia, a frase e a fila de caixinhas", aprovar: "Fila de trabalho: o que vence primeiro no topo", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
     publicacao: "O que o publicador próprio vai mandar para o Instagram",
     midia: "Fotos do Drive por categoria: livres, em quarentena e onde cada uma foi usada", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias",
     metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "Metas e regras: valem no painel e nas rotinas", videos3d: "Peça, aprove o roteiro e confira o vídeo pronto" } as Record<string, string>;
@@ -1647,89 +1647,153 @@ function DiretrizesPauta() {
   </div>;
 }
 
-// Aba Planejar (Kaue, 06/11): o painel diz o que falta e sugere; ele corrige conversando; só no "Aprovar e produzir" sai texto e arte.
-type PostPlano = { id: string; dia: string; hora: number; formato: string; tema: string; gancho: string; porque: string; funil: string };
+// Planejar (Kaue, 06/11): editor de calendário. A IA sugere nos horários livres; ele edita direto, aprova por post ou por dia,
+// corrige um dia ou o plano inteiro por texto, e só os aprovados vão montar (texto, legenda e arte).
+type PostPlano = { id: string; dia: string; hora: number; formato: string; tema: string; gancho: string; porque: string; funil: string; aprovado: boolean; editado: boolean };
 type PlanoMkt = { id: string; de: string; ate: string; estado: "pedido" | "andamento" | "pronto" | "erro" | "produzido"; parado: boolean; atualizado: number; posts: PostPlano[]; resumo: string; mudancas: string[]; observacoes: string; vagas: number;
   instrucoes: Array<{ texto: string; em: number; quem: string }>; travados: string[]; riscados: string[] };
 type Producao = { estado: string; parado?: boolean; criados: number; comArte?: number | null; vagas: number } | null;
-const PAPEL_HORA: Array<[number, string, string]> = [[10, "Carrossel que ensina", "meio · mede salvos"], [12, "Frase ou opinião curta", "topo · mede alcance e envios"], [18, "História, provocação ou prova", "conexão · mede comentários"]];
+type Ocupado = { id: string; dia: string; hora: number; titulo: string; formato: CardMkt["formato"]; state: State; thumb: string | null };
+type RespPlanejar = { plano: PlanoMkt | null; producao: Producao; calendario: Ocupado[]; formatos: string[] };
+const HORAS_PLANO: Array<[number, string]> = [[10, "ensina"], [12, "frase · opinião"], [18, "história · prova"]];
 const PERIODOS: Array<[string, string]> = [["semana", "Esta semana"], ["proxima", "Próxima semana"], ["3dias", "Próximos 3 dias"]];
+const COR_FORMATO = (f: string) => /carrossel/i.test(f) ? "border-l-blue-600" : /frase|tweet|opini/i.test(f) ? "border-l-violet-600" : /hist|cinema/i.test(f) ? "border-l-amber-500" : "border-l-slate-400";
+const STATE_ROT: Partial<Record<State, string>> = { revisao: "em revisão", aprovado: "aprovado", programado: "programado", postado: "no ar" };
+const diasEntre = (de: string, ate: string) => { const out: string[] = []; for (let t = Date.parse(de + "T12:00:00Z"); t <= Date.parse(ate + "T12:00:00Z"); t += 86_400_000) out.push(new Date(t).toISOString().slice(0, 10)); return out; };
+const rotDia = (d: string) => `${WEEKDAY[new Date(d + "T12:00:00Z").getUTCDay()]} ${ddmm(d)}`;
+
 function PlanejarView() {
   const qc = useQueryClient();
-  const q = useQuery<{ plano: PlanoMkt | null; producao: Producao }>({ queryKey: ["central-marketing", "planejar"], queryFn: () => apiRequest("/api/central-marketing/planejar", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
-    refetchInterval: (qq) => { const d = qq.state.data as any; return ["pedido", "andamento"].includes(d?.plano?.estado) || ["pedido", "andamento"].includes(d?.producao?.estado) ? 20_000 : false; } });
-  const [periodo, setPeriodo] = useState("semana"), [inicial, setInicial] = useState(""), [texto, setTexto] = useState("");
-  const [travados, setTravados] = useState<string[]>([]), [riscados, setRiscados] = useState<string[]>([]);
-  const p = q.data?.plano ?? null;
-  useEffect(() => { setTravados(p?.travados || []); setRiscados([]); }, [p?.id, p?.atualizado]); // eslint-disable-line react-hooks/exhaustive-deps
+  const q = useQuery<RespPlanejar>({ queryKey: ["central-marketing", "planejar"], queryFn: () => apiRequest("/api/central-marketing/planejar", { noCache: true }) as Promise<RespPlanejar>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
+    refetchInterval: (qq) => { const d = qq.state.data as RespPlanejar | undefined; return ["pedido", "andamento"].includes(d?.plano?.estado || "") || ["pedido", "andamento"].includes(d?.producao?.estado || "") ? 10_000 : false; } });
+  const [periodo, setPeriodo] = useState("semana"), [pedidoTxt, setPedidoTxt] = useState(""), [geral, setGeral] = useState("");
+  const [aberto, setAberto] = useState<{ dia: string; hora: number } | null>(null), [corrDia, setCorrDia] = useState<string | null>(null), [corrDiaTxt, setCorrDiaTxt] = useState("");
+  const [revisao, setRevisao] = useState(false), [porque, setPorque] = useState(false);
   const recarregar = () => qc.invalidateQueries({ queryKey: ["central-marketing", "planejar"] });
-  const novo = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/planejar", { method: "POST", body: JSON.stringify({ periodo, instrucao: inicial }) }), onSuccess: () => { toast.success("Montando o plano. Volta em 1 a 2 minutos."); setInicial(""); recarregar(); }, onError: (e: Error) => toast.error(msgErro(e)) });
-  const corrigir = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/planejar/${p!.id}/corrigir`, { method: "POST", body: JSON.stringify({ texto, travados, riscados }) }), onSuccess: () => { toast.success("Correção enviada. O plano volta refeito em 1 a 2 minutos."); setTexto(""); recarregar(); }, onError: (e: Error) => toast.error(msgErro(e)) });
-  const produzir = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/planejar/${p!.id}/produzir`, { method: "POST" }), onSuccess: () => { toast.success("Produção pedida: texto, legenda e artes. Os cards caem em Aprovar."); recarregar(); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const erro = (e: Error) => toast.error(msgErro(e));
+  const p = q.data?.plano && q.data.plano.estado !== "produzido" ? q.data.plano : null;
+  const api = (caminho: string, body: unknown) => apiRequest(`/api/central-marketing/planejar/${p!.id}/${caminho}`, { method: "POST", body: JSON.stringify(body) });
+  const novo = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/planejar", { method: "POST", body: JSON.stringify({ periodo, instrucao: pedidoTxt }) }), onSuccess: () => { setPedidoTxt(""); recarregar(); }, onError: erro });
+  const corrigir = useMutation({ mutationFn: (b: { texto?: string; riscados?: string[]; dia?: string | null }) => api("corrigir", { texto: b.texto || "", travados: [], riscados: b.riscados || [], dia: b.dia || null }), onSuccess: () => { setGeral(""); setCorrDia(null); setCorrDiaTxt(""); setAberto(null); recarregar(); }, onError: erro });
+  const aprovar = useMutation({ mutationFn: (b: { ids: string[]; aprovado: boolean }) => api("aprovar", b), onSuccess: recarregar, onError: erro });
+  const salvar = useMutation({ mutationFn: (b: Record<string, unknown>) => api("post", b), onSuccess: () => { toast.success("Salvo."); setAberto(null); recarregar(); }, onError: erro });
+  const remover = useMutation({ mutationFn: (id: string) => api("remover", { post: id }), onSuccess: () => { setAberto(null); recarregar(); }, onError: erro });
+  const montar = useMutation({ mutationFn: () => api("produzir", {}) as Promise<{ montados: number; restam: number }>, onSuccess: (r) => { toast.success(`${r.montados} post(s) indo para produção. Os cards caem em Aprovar.`); recarregar(); }, onError: erro });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
-  const montando = p?.estado === "pedido" || p?.estado === "andamento";
-  const editavel = p?.estado === "pronto" || p?.estado === "erro";
-  const alterna = (lista: string[], set: (x: string[]) => void, id: string) => set(lista.includes(id) ? lista.filter((x) => x !== id) : [...lista, id]);
-  const dias = p ? [...new Set(p.posts.map((x) => x.dia))].sort() : [];
-  const prod = q.data.producao, produzindo = prod && ["pedido", "andamento"].includes(prod.estado);
-  const COR_FUNIL: Record<string, string> = { topo: "bg-sky-100 text-sky-800", meio: "bg-violet-100 text-violet-800", fundo: "bg-orange-100 text-orange-800" };
-  return <div className="flex flex-col gap-4">
-    <Card><CardHeader className="pb-2"><CardTitle className="text-base">O que sai em cada horário</CardTitle></CardHeader><CardContent className="grid gap-2 sm:grid-cols-3">
-      {PAPEL_HORA.map(([h, o, m]) => <div key={h} className="rounded-lg bg-slate-50 p-3"><b className="text-lg">{h}h</b><p className="text-sm font-semibold">{o}</p><p className="text-xs text-slate-500">{m}</p></div>)}
-      <p className="text-xs text-slate-500 sm:col-span-3">Reels entram pelas edições de vídeo; o plano cuida dos posts de feed. Stories ficam na aba Stories.</p>
-    </CardContent></Card>
+  const montando = p?.estado === "pedido" || p?.estado === "andamento", editavel = !!p && !montando;
+  const dias = p ? diasEntre(p.de, p.ate) : [];
+  const ocup = q.data.calendario || [];
+  const aprovados = p?.posts.filter((x) => x.aprovado) || [];
+  const prod = q.data.producao, produzindo = !!prod && ["pedido", "andamento"].includes(prod.estado);
+  const sel = aberto && p ? p.posts.find((x) => x.dia === aberto.dia && x.hora === aberto.hora) || null : null;
+  const livres = p ? dias.flatMap((d) => HORAS_PLANO.map(([h]) => `${d}-${h}`)).filter((k) => !ocup.some((o) => `${o.dia}-${o.hora}` === k) && !p.posts.some((x) => x.id === k)).length : 0;
 
-    {(!p || p.estado === "produzido") && <Card><CardHeader className="pb-2"><CardTitle className="text-base">{p?.estado === "produzido" ? "PlanoMkt enviado para produção. Quer planejar outro período?" : "Planejar os próximos posts"}</CardTitle></CardHeader><CardContent className="flex flex-col gap-3">
-      <div className="flex flex-wrap gap-1">{PERIODOS.map(([k, l]) => <Button key={k} size="sm" variant={periodo === k ? "default" : "outline"} onClick={() => setPeriodo(k)}>{l}</Button>)}</div>
-      <input maxLength={600} value={inicial} onChange={(e) => setInicial(e.target.value)} placeholder="Opcional: o que você quer nesse período? Ex.: menos Black, mais bastidor da equipe" className="min-w-0 rounded-md border border-slate-300 p-2 text-sm" />
-      <Button className="w-fit" disabled={novo.isPending} onClick={() => novo.mutate()}>{novo.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Ver o que falta e sugerir"}</Button>
-      <p className="text-xs text-slate-500">Nada é escrito nem desenhado agora: volta só a lista de posts sugeridos para você aprovar ou corrigir.</p>
-    </CardContent></Card>}
+  return <div className="flex flex-col gap-3">
+    {/* Barra de comando */}
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
+      <div className="flex gap-1 rounded-lg bg-slate-100 p-1">{PERIODOS.map(([k, l]) => <button key={k} type="button" onClick={() => setPeriodo(k)} className={`rounded-md px-3 py-1.5 text-sm font-semibold ${periodo === k ? "bg-white text-blue-800 shadow-sm" : "text-slate-600"}`}>{l}</button>)}</div>
+      <input value={pedidoTxt} maxLength={600} onChange={(e) => setPedidoTxt(e.target.value)} placeholder="Opcional: menos Black, mais bastidor…" className="min-w-40 flex-1 rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
+      <Button disabled={novo.isPending || montando} onClick={() => { if (!p || confirm("Começar um plano novo para este período? O atual fica para trás.")) novo.mutate(); }}>{p ? "Sugerir de novo" : "Sugerir posts"}</Button>
+      {p && <Button className="ml-auto bg-emerald-700 hover:bg-emerald-800" disabled={!aprovados.length || montar.isPending || produzindo || montando} onClick={() => { if (confirm(`Montar ${aprovados.length} post(s) aprovado(s)? Texto, legenda e arte serão gerados.`)) montar.mutate(); }}>Montar {aprovados.length} aprovado{aprovados.length === 1 ? "" : "s"}</Button>}
+    </div>
 
-    {avisoProducao(prod)}
+    {produzindo && <p className="flex items-center gap-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-800"><Loader2 className="h-4 w-4 animate-spin" /> Montando os aprovados: texto, legenda e arte. Os cards caem em <NavLink to="/marketing/central/aprovar" className="font-semibold underline">Aprovar</NavLink>.</p>}
+    {prod?.estado === "pronta" && !produzindo && prod.criados > 0 && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Última montagem: {prod.criados} card(s){prod.comArte != null ? `, ${prod.comArte} com arte` : ""}. <NavLink to="/marketing/central/aprovar" className="font-semibold underline">Ver em Aprovar</NavLink></p>}
 
-    {p && p.estado !== "produzido" && <Card><CardHeader className="pb-2"><CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
-      <span>{montando ? "Montando o plano…" : p.posts.length ? `Faltam ${p.vagas} posts de ${ddmm(p.de)} a ${ddmm(p.ate)} · sugiro estes ${p.posts.length}` : `Nada a sugerir de ${ddmm(p.de)} a ${ddmm(p.ate)}`}</span>
-      {editavel && <Button size="sm" variant="outline" disabled={novo.isPending} onClick={() => { if (confirm("Começar um plano novo? Este fica para trás.")) novo.mutate(); }}>Começar de novo</Button>}</CardTitle></CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        {montando && <p className="flex items-center gap-2 text-sm text-slate-600"><Loader2 className="h-4 w-4 animate-spin" /> O Mac está montando a sugestão. Leva 1 a 2 minutos; a tela atualiza sozinha.</p>}
-        {p.estado === "erro" && <p className="rounded-md bg-red-50 p-3 text-sm text-red-700">{p.parado ? "O Mac não respondeu em 15 minutos. Confira se ele está ligado e envie de novo." : "A última montagem deu erro no Mac. Envie a correção de novo ou comece outro."}</p>}
-        {p.resumo && !montando && <p className="text-sm text-slate-700">{p.resumo}</p>}
-        {p.mudancas.length > 0 && !montando && <div className="rounded-md bg-emerald-50 p-3 text-sm text-emerald-900"><b>O que mudou:</b><ul className="mt-1 list-disc pl-5">{p.mudancas.map((m, i) => <li key={i}>{m}</li>)}</ul></div>}
-        {!montando && dias.map((d) => <div key={d} className="flex flex-col gap-1.5">
-          <p className="text-xs font-bold uppercase text-slate-500">{WEEKDAY[new Date(d + "T12:00:00Z").getUTCDay()]} {ddmm(d)}</p>
-          {p.posts.filter((x) => x.dia === d).sort((a, b) => a.hora - b.hora).map((x) => { const trav = travados.includes(x.id), risc = riscados.includes(x.id);
-            return <div key={x.id} className={`grid min-w-0 gap-2 rounded-lg border p-3 text-sm sm:grid-cols-[64px_1fr_auto] ${trav ? "border-emerald-400 bg-emerald-50/50" : risc ? "border-amber-400 bg-amber-50/60" : "border-slate-200"}`}>
-              <div><b className="text-lg">{x.hora}h</b><p className="text-[11px] text-slate-500">{PAPEL_HORA.find(([h]) => h === x.hora)?.[1]}</p></div>
-              <div className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
-                <span className="flex flex-wrap items-center gap-2"><b>{x.formato}</b>{x.funil && <span className={`rounded px-1.5 text-xs font-semibold ${COR_FUNIL[x.funil] || ""}`}>{x.funil}</span>}<span className={risc ? "line-through" : ""}>{x.tema}</span></span>
-                <span className="text-slate-800">“{x.gancho}”</span>
-                <span className="text-xs text-slate-500">Por quê: {x.porque}</span></div>
-              {editavel && <div className="flex gap-1 sm:flex-col"><Button size="sm" variant={trav ? "default" : "outline"} onClick={() => { alterna(travados, setTravados, x.id); setRiscados(riscados.filter((y) => y !== x.id)); }}>{trav ? "Travado ✓" : "Travar"}</Button>
-                <Button size="sm" variant={risc ? "default" : "outline"} onClick={() => { alterna(riscados, setRiscados, x.id); setTravados(travados.filter((y) => y !== x.id)); }}>{risc ? "Vai trocar" : "Trocar"}</Button></div>}
+    {!p && <div className="rounded-xl border-2 border-dashed border-slate-200 p-8 text-center text-slate-600">
+      <p className="text-lg font-bold text-slate-800">Escolha o período e clique em "Sugerir posts"</p>
+      <p className="mt-1 text-sm">A IA olha o que já está no calendário, preenche só os horários livres e mostra tudo na grade. Nada é escrito nem desenhado até você aprovar e mandar montar.</p></div>}
+
+    {p && <>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+        <b className="text-base">{rotDia(p.de)} a {rotDia(p.ate)}</b>
+        {montando ? <span className="flex items-center gap-2 text-blue-700"><Loader2 className="h-4 w-4 animate-spin" />Sugerindo… costuma levar 1 a 3 minutos</span>
+          : p.estado === "erro" ? <span className="text-red-700">{p.parado ? "O Mac não respondeu. Confira se ele está ligado e peça de novo." : "Deu erro ao sugerir. Peça de novo."}</span>
+          : <span className="text-slate-600">{p.posts.length} sugerido{p.posts.length === 1 ? "" : "s"} · <b className="text-emerald-700">{aprovados.length} aprovado{aprovados.length === 1 ? "" : "s"}</b> · {livres} horário{livres === 1 ? "" : "s"} vazio{livres === 1 ? "" : "s"}</span>}
+        {editavel && p.posts.length > 0 && aprovados.length < p.posts.length && <button type="button" className="font-semibold text-emerald-700 hover:underline" onClick={() => aprovar.mutate({ ids: p.posts.map((x) => x.id), aprovado: true })}>Aprovar tudo</button>}
+      </div>
+      {!montando && p.estado === "pronto" && !p.posts.length && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{ocup.length ? `Todos os horários de ${rotDia(p.de)} a ${rotDia(p.ate)} já têm post.` : "A IA não achou o que sugerir."} Escolha outro período acima ou clique num horário vazio para criar.</p>}
+      {!montando && p.mudancas.length > 0 && <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900"><b>Mudou:</b> {p.mudancas.join(" · ")}</div>}
+
+      {/* Grade */}
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <div className="grid min-w-[760px]" style={{ gridTemplateColumns: `76px repeat(${dias.length}, minmax(150px, 1fr))` }}>
+          <div className="border-b border-slate-200 bg-slate-50" />
+          {dias.map((d) => { const doDia = p.posts.filter((x) => x.dia === d), todosOk = doDia.length > 0 && doDia.every((x) => x.aprovado);
+            return <div key={d} className="flex flex-col gap-1 border-b border-l border-slate-200 bg-slate-50 p-2">
+              <b className="text-sm">{rotDia(d)}</b>
+              {editavel && doDia.length > 0 && <div className="flex gap-1">
+                <button type="button" onClick={() => aprovar.mutate({ ids: doDia.map((x) => x.id), aprovado: !todosOk })} className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${todosOk ? "bg-emerald-600 text-white" : "bg-white text-emerald-700 ring-1 ring-emerald-300"}`}>{todosOk ? "Dia aprovado ✓" : "Aprovar dia"}</button>
+                <button type="button" onClick={() => { setCorrDia(corrDia === d ? null : d); setCorrDiaTxt(""); }} className="rounded bg-white px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-200">Corrigir dia</button></div>}
+              {corrDia === d && <div className="flex flex-col gap-1"><textarea autoFocus rows={2} value={corrDiaTxt} onChange={(e) => setCorrDiaTxt(e.target.value)} placeholder="Ex.: troca o de 12h, tema sem sentido" className="rounded border border-slate-300 p-1 text-xs" />
+                <Button size="sm" disabled={corrDiaTxt.trim().length < 3 || corrigir.isPending} onClick={() => corrigir.mutate({ texto: corrDiaTxt, dia: d })}>Refazer o dia</Button></div>}
             </div>; })}
-        </div>)}
-        {editavel && <div className="flex flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
-          <label className="text-sm font-semibold" htmlFor="corr-plano">O que mudar?</label>
-          <textarea id="corr-plano" rows={3} maxLength={600} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Ex.: troca o de sábado 12h por bastidor da equipe, menos Black, mais história" className="min-w-0 rounded-md border border-slate-300 p-2 text-sm" />
-          <div className="flex flex-wrap items-center gap-2"><Button disabled={corrigir.isPending || (texto.trim().length < 3 && !riscados.length)} onClick={() => corrigir.mutate()}>Enviar correção{riscados.length ? ` (trocar ${riscados.length})` : ""}</Button>
-            {p.estado === "pronto" && p.posts.length > 0 && <Button className="bg-emerald-700 hover:bg-emerald-800" disabled={produzir.isPending || !!produzindo} onClick={() => { if (confirm(`Produzir os ${p.posts.length} posts deste plano? Texto, legenda e artes serão gerados e os cards vão para Aprovar.`)) produzir.mutate(); }}>Aprovar e produzir</Button>}</div>
-          <p className="text-xs text-slate-500">Travar mantém o post igual na próxima versão. Trocar pede outro tema para o mesmo horário. Pode corrigir quantas vezes quiser.</p>
-        </div>}
-        {p.instrucoes.length > 0 && <details className="text-xs text-slate-500"><summary className="cursor-pointer">Suas correções neste plano ({p.instrucoes.length})</summary><ul className="mt-1 list-disc pl-5">{p.instrucoes.map((i, k) => <li key={k}>{i.texto}</li>)}</ul></details>}
-      </CardContent></Card>}
+          {HORAS_PLANO.map(([h, papel]) => <Fragment key={h}>
+            <div className="flex flex-col justify-center border-b border-slate-100 bg-slate-50 px-2 py-3"><b className="text-lg leading-none">{h}h</b><span className="text-[10px] leading-tight text-slate-500">{papel}</span></div>
+            {dias.map((d) => { const o = ocup.find((x) => x.dia === d && x.hora === h), s = p.posts.find((x) => x.dia === d && x.hora === h), ativo = aberto?.dia === d && aberto?.hora === h;
+              return <div key={d} className="min-h-[112px] border-b border-l border-slate-100 p-1.5">
+                {o ? <NavLink to={`/marketing/central/aprovar?card=${o.id}`} className="flex h-full gap-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-600 hover:bg-slate-200" title={o.titulo}>
+                    {o.thumb && <img src={o.thumb} alt="" className="h-14 w-11 shrink-0 rounded object-cover" />}
+                    <span className="flex min-w-0 flex-col"><span className="line-clamp-3 font-medium text-slate-700">{o.titulo.replace(/^@[^—]+—\s*\d{2}\/\d{2}\s*—\s*/, "").replace(/\s*\(\d+h\)$/, "")}</span><span className="mt-auto text-[10px] uppercase">{STATE_ROT[o.state] || o.state} · já no calendário</span></span></NavLink>
+                  : s ? <button type="button" onClick={() => setAberto({ dia: d, hora: h })} className={`flex h-full w-full flex-col gap-1 rounded-lg border border-l-4 p-2 text-left text-xs transition ${COR_FORMATO(s.formato)} ${s.aprovado ? "border-emerald-300 bg-emerald-50" : "border-slate-200 bg-white hover:shadow-md"} ${ativo ? "ring-2 ring-blue-500" : ""} ${montando && !s.aprovado && !s.editado ? "animate-pulse opacity-60" : ""}`}>
+                      <span className="flex items-center justify-between gap-1"><span className="font-semibold text-slate-500">{s.formato}</span>{s.aprovado ? <span className="font-bold text-emerald-700">✓</span> : s.editado ? <span className="text-[10px] text-blue-700">editado</span> : null}</span>
+                      <b className="line-clamp-2 text-[13px] leading-snug text-slate-900">{s.tema}</b>
+                      <span className="line-clamp-2 italic text-slate-600">“{s.gancho}”</span></button>
+                  : <button type="button" disabled={!editavel} onClick={() => setAberto({ dia: d, hora: h })} className={`grid h-full min-h-[96px] w-full place-items-center rounded-lg border-2 border-dashed text-xs ${ativo ? "border-blue-500 text-blue-700" : "border-slate-200 text-slate-400 hover:border-blue-300 hover:text-blue-600"} ${montando ? "animate-pulse" : ""}`}>{montando ? "sugerindo…" : "+ adicionar"}</button>}
+              </div>; })}
+          </Fragment>)}
+        </div>
+      </div>
 
-    <details className="rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-sm font-bold">Regras que o plano usa (o que replicar, evitar e variar)</summary><div className="mt-3"><DiretrizesPauta /></div></details>
-    <ReorganizarSemana />
+      {aberto && editavel && <EditorPostPlano key={`${aberto.dia}-${aberto.hora}-${sel?.tema || ""}`} dia={aberto.dia} hora={aberto.hora} post={sel} dias={dias} formatos={q.data.formatos} ocupados={ocup} plano={p} pendente={salvar.isPending || remover.isPending || corrigir.isPending || aprovar.isPending}
+        onFechar={() => setAberto(null)} onSalvar={(b) => salvar.mutate(b)} onRemover={(id) => remover.mutate(id)} onAprovar={(id, a) => aprovar.mutate({ ids: [id], aprovado: a })}
+        onOutra={(id, texto) => corrigir.mutate({ texto, riscados: [id] })} />}
+
+      {editavel && <div className="flex flex-col gap-2 rounded-xl border border-blue-200 bg-blue-50/40 p-3">
+        <div className="flex gap-2"><input value={geral} maxLength={600} onChange={(e) => setGeral(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && geral.trim().length >= 3) corrigir.mutate({ texto: geral }); }} placeholder="Pedir ao planejador para o período todo. Ex.: menos Black, mais história, nada de Flex" className="min-w-0 flex-1 rounded-md border border-slate-300 p-2 text-sm" />
+          <Button disabled={geral.trim().length < 3 || corrigir.isPending} onClick={() => corrigir.mutate({ texto: geral })}>Refazer</Button></div>
+        <p className="text-xs text-slate-500">Aprovados e editados por você não mudam. {p.instrucoes.length ? `${p.instrucoes.length} pedido(s) até agora: ${p.instrucoes.slice(-3).map((i) => `“${i.texto}”`).join(", ")}` : ""}</p>
+      </div>}
+    </>}
+
+    <div className="flex flex-wrap gap-2 text-sm">
+      <button type="button" className="font-semibold text-slate-600 hover:text-blue-700" onClick={() => setPorque(!porque)}>{porque ? "▾" : "▸"} Por que essas sugestões?</button>
+      <button type="button" className="font-semibold text-slate-600 hover:text-blue-700" onClick={() => setRevisao(!revisao)}>{revisao ? "▾" : "▸"} Pedir revisão dos posts já agendados</button>
+    </div>
+    {porque && <DiretrizesPauta />}
+    {revisao && <ReorganizarSemana />}
   </div>;
 }
-function avisoProducao(prod: Producao) {
-  if (!prod) return null;
-  if (prod.estado === "pedido" || prod.estado === "andamento") return <p className="flex items-center gap-2 rounded-md bg-blue-50 p-3 text-sm text-blue-800"><Loader2 className="h-4 w-4 animate-spin" /> Produzindo o plano aprovado: texto, legenda e artes. Os cards caem em Aprovar.</p>;
-  if (prod.estado === "pronta") return <p className="rounded-md bg-emerald-50 p-3 text-sm text-emerald-800">Última produção: {prod.criados} card(s){prod.comArte != null ? `, ${prod.comArte} com arte pronta` : ""}. <NavLink to="/marketing/central/aprovar" className="font-semibold underline">Ver em Aprovar</NavLink></p>;
-  if (prod.estado === "erro") return <p className="rounded-md bg-red-50 p-3 text-sm text-red-700">{prod.parado ? "A produção não respondeu em 30 minutos. Confira se o Mac está ligado." : "A última produção deu erro no Mac."}</p>;
-  return null;
+
+// Painel de edição de um horário: escrever à mão, mover, aprovar, pedir outra sugestão ou tirar.
+function EditorPostPlano({ dia, hora, post, dias, formatos, ocupados, plano, pendente, onFechar, onSalvar, onRemover, onAprovar, onOutra }: {
+  dia: string; hora: number; post: PostPlano | null; dias: string[]; formatos: string[]; ocupados: Ocupado[]; plano: PlanoMkt; pendente: boolean; onFechar: () => void;
+  onSalvar: (b: Record<string, unknown>) => void; onRemover: (id: string) => void; onAprovar: (id: string, a: boolean) => void; onOutra: (id: string, texto: string) => void }) {
+  const [f, setF] = useState({ dia, hora, formato: post?.formato || formatos[0], tema: post?.tema || "", gancho: post?.gancho || "" });
+  const [pedido, setPedido] = useState("");
+  const livre = (d: string, h: number) => !ocupados.some((o) => o.dia === d && o.hora === h) && !plano.posts.some((x) => x.dia === d && x.hora === h && x.id !== post?.id);
+  const mudou = !post || f.dia !== post.dia || f.hora !== post.hora || f.formato !== post.formato || f.tema !== post.tema || f.gancho !== post.gancho;
+  return <div className="flex flex-col gap-3 rounded-xl border-2 border-blue-500 bg-white p-4 shadow-lg">
+    <div className="flex items-center justify-between"><b>{post ? "Editar" : "Novo post"} · {rotDia(dia)} às {hora}h</b><Button size="sm" variant="ghost" onClick={onFechar}>Fechar</Button></div>
+    {post?.porque && <p className="rounded-md bg-slate-50 p-2 text-sm text-slate-700"><b>Por que a IA sugeriu:</b> {post.porque}</p>}
+    <div className="grid gap-2 sm:grid-cols-[1fr_1fr_1.2fr]">
+      <label className="flex flex-col text-xs font-semibold">Dia<select value={f.dia} onChange={(e) => setF({ ...f, dia: e.target.value })} className="rounded-md border border-slate-300 p-1.5 text-sm font-normal">{dias.map((d) => <option key={d} value={d}>{rotDia(d)}</option>)}</select></label>
+      <label className="flex flex-col text-xs font-semibold">Horário<select value={f.hora} onChange={(e) => setF({ ...f, hora: Number(e.target.value) })} className="rounded-md border border-slate-300 p-1.5 text-sm font-normal">{HORAS_PLANO.map(([h, l]) => <option key={h} value={h} disabled={!livre(f.dia, h)}>{h}h · {l}{livre(f.dia, h) ? "" : " (ocupado)"}</option>)}</select></label>
+      <label className="flex flex-col text-xs font-semibold">Formato<select value={f.formato} onChange={(e) => setF({ ...f, formato: e.target.value })} className="rounded-md border border-slate-300 p-1.5 text-sm font-normal">{formatos.map((x) => <option key={x}>{x}</option>)}</select></label>
+    </div>
+    <label className="flex flex-col text-xs font-semibold">Tema<input value={f.tema} maxLength={70} onChange={(e) => setF({ ...f, tema: e.target.value })} className="rounded-md border border-slate-300 p-2 text-sm font-normal" placeholder="Do que o post fala" /></label>
+    <label className="flex flex-col text-xs font-semibold">Frase da capa<input value={f.gancho} maxLength={90} onChange={(e) => setF({ ...f, gancho: e.target.value })} className="rounded-md border border-slate-300 p-2 text-sm font-normal" placeholder="O gancho que aparece na capa" /></label>
+    <div className="flex flex-wrap gap-2">
+      <Button disabled={pendente || !mudou || f.tema.trim().length < 3 || f.gancho.trim().length < 3 || !livre(f.dia, f.hora)} onClick={() => onSalvar({ ...f, id: post?.id })}>Salvar</Button>
+      {post && <Button variant={post.aprovado ? "outline" : "default"} className={post.aprovado ? "" : "bg-emerald-700 hover:bg-emerald-800"} disabled={pendente || mudou} onClick={() => onAprovar(post.id, !post.aprovado)}>{post.aprovado ? "Desaprovar" : "Aprovar este"}</Button>}
+      {post && <Button variant="outline" className="text-red-700" disabled={pendente} onClick={() => onRemover(post.id)}>Tirar do plano</Button>}
+    </div>
+    {post && !post.aprovado && !post.editado && <div className="flex flex-col gap-1 border-t border-slate-100 pt-3">
+      <span className="text-xs font-semibold text-slate-600">Ou peça outra sugestão para este horário</span>
+      <div className="flex gap-2"><input value={pedido} maxLength={300} onChange={(e) => setPedido(e.target.value)} placeholder="Opcional: algo sobre Ads, um bastidor…" className="min-w-0 flex-1 rounded-md border border-slate-300 p-2 text-sm" />
+        <Button variant="outline" disabled={pendente} onClick={() => onOutra(post.id, pedido ? `No ${rotDia(dia)} às ${hora}h: ${pedido}` : "")}>Outra sugestão</Button></div></div>}
+  </div>;
 }
 
 // Reorganizar a semana: o Mac propõe, o Kaue vê antes x depois e só então aplica (Kaue, 01/11).
