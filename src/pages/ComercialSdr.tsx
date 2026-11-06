@@ -39,6 +39,7 @@ type SdrData = {
   touch: { stage: string; entered: number; responded: number; toMeeting: number; responseRate: number | null }[];
   conversations: Conv[]; signals: { sinal: string; n: number; leads: string[] }[];
   stalls: { leadId: string; name: string; lastAt: string | null; tipo: string; onde: string; trecho: string; fazer: string; url: string }[];
+  audio: { pending: number; ready: boolean };
   learning: { weeks: { week: string; at: string; resumo: string; proposals: LProp[] }[]; playbook: { at: string; texto: string; origem: string }[] };
   closer: { leadId: string; name: string; from: string | null; to: string; at: string; won: boolean; value: number | null; campaign: string | null; ad: string | null; createdAt: string | null; group: string }[];
   corrections: Record<string, { text: string; at: string; by: string; status: string; proposal?: Proposal; error?: string }>;
@@ -149,6 +150,16 @@ export default function ComercialSdr() {
   });
   }, [d]);
 
+  // Transcrição dos áudios: enquanto a tela está aberta e há áudio na fila, a API transcreve 2 por vez com a chave do painel.
+  const audioPending = d?.audio?.pending || 0, audioReady = !!d?.audio?.ready;
+  useEffect(() => {
+    if (!audioPending || !audioReady) return;
+    let alive = true;
+    const tick = async () => { try { await apiPost("/api/comercial/sdr/transcrever"); if (alive) qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } catch { /* tenta no próximo ciclo */ } };
+    tick();
+    const t = setInterval(tick, 40_000);
+    return () => { alive = false; clearInterval(t); };
+  }, [audioPending > 0, audioReady]);
   const lastRound = d?.rounds.at(-1);
   const running = lastRound && (lastRound.status === "pedido" || lastRound.status === "andamento");
   async function pedir(scope: string, target = alvo) {
@@ -164,6 +175,7 @@ export default function ComercialSdr() {
         <h1 className="text-lg font-bold text-slate-900">Comercial · Operação SDR</h1>
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
           {d?.updatedAt && <span>CRM atualizado {ddmmhh(d.updatedAt)}</span>}
+          {audioPending > 0 && <Pill className={audioReady ? "bg-sky-50 text-sky-800" : "bg-amber-50 text-amber-800"}>{audioReady ? <><Loader2 className="h-3 w-3 animate-spin" />transcrevendo {audioPending} áudio(s)</> : `${audioPending} áudio(s) sem chave de transcrição`}</Pill>}
           {lastRound ? <button type="button" onClick={() => setParams({ aba: "rodadas" }, { replace: true })} title="Ver o progresso da rodada"><Pill className={RST[lastRound.status][1]}>{running && <Loader2 className="h-3 w-3 animate-spin" />}Rodada {hhmm(lastRound.at)} · {RST[lastRound.status][0]}{running && <Elapsed from={lastRound.at} />}</Pill></button> : <span>Nenhuma rodada manual hoje</span>}
           <div className="relative" ref={menuRef}>
             <Button size="sm" onClick={() => setMenu((m) => !m)} disabled={!!running} aria-expanded={menu}>Atualizar <ChevronDown className="ml-1 h-3.5 w-3.5" /></Button>
@@ -424,7 +436,7 @@ function VisaoIA({ c }: { c?: Ctx }) {
       <p className="mt-1.5"><b>Como abrir a ligação:</b> {x.abordagem}</p>
       {x.trava && x.trava.tipo !== "Nenhuma" && <div className="mt-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs"><b className="text-amber-800">Travou: {x.trava.tipo}.</b> {x.trava.onde} <span className="text-slate-600">O que fazer: {x.trava.fazer}</span></div>}
     </> : <p className="text-slate-500">{c.ctxError || "Ainda sem visão: aparece na próxima leitura."}</p>}
-    {c.audios > 0 && <p className="mt-1 text-xs text-amber-800">{c.audios} áudio(s) na conversa ainda sem transcrição.</p>}
+    {c.audios > 0 && <p className="mt-1 text-xs text-amber-800">{c.audios} áudio(s) na conversa ainda sem transcrição (entram na próxima leitura depois de transcritos).</p>}
   </div>;
 }
 
