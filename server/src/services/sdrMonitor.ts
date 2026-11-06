@@ -139,8 +139,21 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
   const fromRoutine = itemsForLeads(routineIds, d.leads as any, d.businesses as any, d.events as any, "Lista da rotina (atividade Ligar)", now);
   const have = new Set(fromRoutine.map((i) => i.leadId));
   const fill = buildFila(d.leads as any, d.businesses as any, d.events as any, { ...cfg, fila: 10_000 }, now, waitingMap(d.messages as any)).filter((f) => !have.has(f.leadId)).slice(0, Math.max(0, cfg.fila - fromRoutine.length));
-  const items = [...fromRoutine, ...fill];
-  const snap: FilaSnapshot = { day, at: new Date(now).toISOString(), roundId: "monitor", size: cfg.fila, items, fromRoutine: fromRoutine.length };
+  // Uma lista por dia: até o início do expediente ela se refaz a cada rodada (pega a rotina das 07:36); depois disso fica
+  // fixa. Só entram no fim os leads novos da rotina e os devolvidos; mais leads, pelo "Puxar mais". Ninguém sai.
+  const prevSnap = await readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null);
+  const brMin = (() => { const t = new Date(now - 3 * 3600_000); return t.getUTCHours() * 60 + t.getUTCMinutes(); })();
+  const [iniH, iniM] = String(cfg.ini || "08:00").split(":").map(Number);
+  const frozen = !!prevSnap && prevSnap.day === day && prevSnap.items.length > 0 && brMin >= iniH * 60 + (iniM || 0);
+  let items: FilaSnapshot["items"], snap: FilaSnapshot;
+  if (frozen) {
+    const kept = new Set(prevSnap!.items.map((i) => i.leadId));
+    items = [...prevSnap!.items, ...fromRoutine.filter((i) => !kept.has(i.leadId))];
+    snap = { ...prevSnap!, items, fromRoutine: Math.max(prevSnap!.fromRoutine ?? 0, fromRoutine.length), frozenAt: prevSnap!.frozenAt || new Date(now).toISOString() } as FilaSnapshot;
+  } else {
+    items = [...fromRoutine, ...fill];
+    snap = { day, at: new Date(now).toISOString(), roundId: "monitor", size: cfg.fila, items, fromRoutine: fromRoutine.length };
+  }
   await writeCfg(SDR_KEYS.fila, snap);
 
   // 3. Conversa e visão da IA de cada lead da lista.

@@ -6,7 +6,7 @@
  */
 import { dcGet, findLeadId, internalPhoneKeys, listOf, messageRow, phoneKey, syncRecentLeads, COEX_INSTANCE_ID } from "./comercialSync";
 import { readCfg, writeCfg } from "./comercialData";
-import { SDR_KEYS, formRevenue, groupOf, isAbandoned, prettyRevenue } from "./comercialSdr";
+import { SDR_KEYS, formRevenue, groupOf, isAbandoned, isInternalLead, prettyRevenue } from "./comercialSdr";
 
 export const NEW_WINDOW_H = 24;
 const MAX_MSG_READS = 8;
@@ -45,8 +45,7 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
   const rows = await syncRecentLeads(key, since, deadline);
   const limit = new Date(now - NEW_WINDOW_H * 3600_000).toISOString();
   // Fora: quiz abandonado, telefone interno e lead interno (ex.: "BRIEFING HENRIQUE (interno)", tag Interno).
-  const isInternal = (l: any) => /\binterno\b|briefing/i.test(String(l.name || "")) || (Array.isArray(l.tags) ? l.tags : []).some((t: any) => /^interno$/i.test(String(t?.name ?? t)));
-  const leads = rows.filter((l: any) => l.created_at >= limit && !isAbandoned(l) && !isInternal(l) && (!l.phone_key || !internal.has(l.phone_key)));
+  const leads = rows.filter((l: any) => l.created_at >= limit && !isAbandoned(l) && !isInternalLead(l) && (!l.phone_key || !internal.has(l.phone_key)));
   const items: Chegando[] = leads.map((l: any) => {
     const p = prevBy.get(String(l.id)), rev = formRevenue(l);
     return {

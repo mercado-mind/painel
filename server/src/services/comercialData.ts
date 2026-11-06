@@ -1,7 +1,7 @@
 import { supabase } from "../config/supabase";
 import { assertMarketingDevelopment } from "./marketingStore";
 import { internalPhoneKeys } from "./comercialSync";
-import { DEFAULT_SDR_CONFIG, SDR_KEYS, cleanSdrConfig, isAbandoned, type SdrConfig } from "./comercialSdr";
+import { DEFAULT_SDR_CONFIG, SDR_KEYS, cleanSdrConfig, isAbandoned, isInternalLead, type SdrConfig } from "./comercialSdr";
 
 /** Leitura do espelho do CRM (crm_*) e das chaves de configuração (crm_config), usada pela API do Comercial e pelo robô da Operação SDR. */
 export async function readAll(table: string, columns: string, apply?: (q: any) => any) {
@@ -27,7 +27,7 @@ export const loadComercialData = async () => {
     // Só leads reais do CRM: tira conversas sem lead ligado (clientes, número errado) e números internos (Pedro, time).
     const internal = await internalPhoneKeys();
     // Quiz/formulário abandonado não entra em nenhuma conta do Comercial (decisão do Kaue, 05/11): estraga a métrica.
-    const realLeads = leads.filter((l: any) => (!l.phone_key || !internal.has(l.phone_key)) && !isAbandoned(l));
+    const realLeads = leads.filter((l: any) => (!l.phone_key || !internal.has(l.phone_key)) && !isAbandoned(l) && !isInternalLead(l));
     const ids = new Set(realLeads.map((l: any) => String(l.id)));
     const abandoned = new Set(leads.filter((l: any) => isAbandoned(l)).map((l: any) => String(l.id)));
     return {

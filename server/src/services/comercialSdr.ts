@@ -104,6 +104,8 @@ export function formRevenue(l: LeadExtra): string | null {
   return f?.value ? String(f.value) : null;
 }
 /** Quiz/formulário abandonado: não entra em nenhuma conta do Comercial (decisão do Kaue, 05/11). */
+/** Lead interno do time (ex.: "BRIEFING HENRIQUE (interno)", tag Interno): fora de toda conta e lista. */
+export const isInternalLead = (l: LeadExtra & { name?: string | null }) => /\binterno\b|^briefing\b/i.test(String(l.name || "")) || tagNames(l).some((t) => /^interno$/i.test(t));
 export const isAbandoned = (l: LeadExtra) => tagNames(l).some((t) => /quiz n[aã]o conclu[ií]do|form(ul[aá]rio)? abandonado|quiz abandonado/i.test(t));
 /** Lead de tráfego pago: tem campanha ou anúncio da Meta, ou a etiqueta de tráfego. */
 export const isPaidLead = (l: LeadExtra & { campaign?: string | null; ad?: string | null }) => !!(l.campaign || l.ad) || tagNames(l).some((t) => /tr[aá]fego/i.test(t));
@@ -371,7 +373,7 @@ export function sdrMetrics(
 }
 
 /** Lista do dia fixada por uma rodada: guarda os itens na ordem em que foram escolhidos. */
-export type FilaSnapshot = { day: string; at: string; roundId: string; size: number; items: FilaItem[]; fromRoutine?: number };
+export type FilaSnapshot = { day: string; at: string; roundId: string; size: number; items: FilaItem[]; fromRoutine?: number; frozenAt?: string };
 
 /**
  * Fila mostrada na tela: se houver lista fixada hoje, ela manda (mesma ordem e tamanho até a próxima rodada),
@@ -451,7 +453,7 @@ const CADENCE_STAGES = ["NOVO LEAD", "D0", "D1", "D2", "D3", "D4", "D5", "D6", "
  * Resposta por toque: para cada etapa da cadência, quantos leads entraram nela no período, quantos responderam
  * enquanto estavam nela (mensagem do lead entre a entrada e a saída) e quantos saíram dela direto para reunião.
  */
-export function responseByStage(businesses: Business[], events: StageEvent[], messages: Message[], since: string, now = Date.now()) {
+export function responseByStage(businesses: Business[], events: StageEvent[], messages: Message[], since: string, now = Date.now(), untilDay?: string) {
   const inbound = new Map<string, string[]>();
   for (const m of messages) if (m.inbound && !m.auto_site && m.lead_id) { const a = inbound.get(m.lead_id) || []; a.push(m.created_at); inbound.set(m.lead_id, a); }
   const byBiz = new Map<string, StageEvent[]>();
@@ -460,7 +462,7 @@ export function responseByStage(businesses: Business[], events: StageEvent[], me
   for (const [, evs] of byBiz) {
     evs.sort((a, b) => a.observed_at.localeCompare(b.observed_at));
     evs.forEach((e, i) => {
-      if (!e.to_stage || !CADENCE_STAGES.includes(e.to_stage) || e.observed_at.slice(0, 10) < since || !e.lead_id) return;
+      if (!e.to_stage || !CADENCE_STAGES.includes(e.to_stage) || dayOf(e.observed_at) < since || (untilDay && dayOf(e.observed_at) > untilDay) || !e.lead_id) return;
       const out = evs[i + 1];
       const until = out?.observed_at || new Date(now).toISOString();
       const r = rows.get(e.to_stage) || { stage: e.to_stage, entered: 0, responded: 0, toMeeting: 0 };
@@ -472,6 +474,59 @@ export function responseByStage(businesses: Business[], events: StageEvent[], me
   }
   return CADENCE_STAGES.map((s) => rows.get(s)).filter((r): r is NonNullable<typeof r> => !!r)
     .map((r) => ({ ...r, responseRate: r.entered ? Math.round((r.responded / r.entered) * 1000) / 10 : null }));
+}
+
+/**
+ * Números de um intervalo de datas (Brasília, de `from` a `to`, inclusivos) para a aba Automações: tudo segue o mesmo filtro.
+ * Funil e velocidade: leads que ENTRARAM no intervalo (até onde chegaram, em qualquer data). Resposta por toque: entradas
+ * nas etapas dentro do intervalo. Perdas e ligações: resultados marcados no intervalo. Mensagens por hora: enviadas no intervalo.
+ */
+export function periodMetrics(leads: Lead[], businesses: Business[], events: StageEvent[], messages: Message[], results: SdrResultsByDay, cfg: SdrConfig, from: string, to: string, now = Date.now()) {
+  const ix = indexByLead(businesses, events, messages);
+  const inP = (iso: string | null | undefined) => !!iso && dayOf(iso) >= from && dayOf(iso) <= to;
+  const facts = leads.filter((l) => inP(l.created_at)).map((l) => ({ l, f: leadFacts(l, ix) }));
+  const outByLead = new Map<string, string[]>();
+  for (const m of messages) if (!m.inbound && m.lead_id) { const a = outByLead.get(m.lead_id) || []; a.push(m.created_at); outByLead.set(m.lead_id, a); }
+  const res = Object.entries(results).filter(([d]) => d >= from && d <= to).flatMap(([, v]) => Object.entries(v));
+  const ids = new Set(facts.map((x) => x.l.id));
+  const MES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+  const curMonth = brDay(now).slice(0, 7);
+  const byMonth = (xs: typeof facts) => {
+    if (!xs.length) return undefined;
+    const g = new Map<string, string[]>();
+    for (const x of xs) { const d = dayOf(x.l.created_at), k = d.slice(0, 7); g.set(k, [...(g.get(k) || []), `${String(x.l.name || "Sem nome").split(" ").slice(0, 2).join(" ")}, ${d.slice(8, 10)}/${d.slice(5, 7)}`]); }
+    return [...g.entries()].sort().map(([k, v]) => `${v.length} de lead de ${MES[Number(k.slice(5, 7)) - 1]}${k === curMonth ? " (este mês)" : ""}: ${v.join("; ")}`).join(" · ");
+  };
+  const meet = facts.filter((x) => x.f.meetingAt), won = facts.filter((x) => x.f.wonAt);
+  const funnel = [
+    { label: "Leads novos (quiz)", count: facts.length },
+    { label: "Receberam mensagem", count: facts.filter((x) => (outByLead.get(x.l.id) || []).some((t) => t >= x.l.created_at)).length },
+    { label: "Responderam", count: facts.filter((x) => x.f.responded).length },
+    { label: "Ligação atendida", count: new Set(Object.values(results).flatMap((day) => Object.entries(day)).filter(([id, r]) => ids.has(id) && r.reason !== LIXO && ["atendeu", "reuniao", "perdido"].includes(r.result)).map(([id]) => id)).size },
+    { label: "Reunião agendada", count: meet.length, detail: byMonth(meet) },
+    { label: "Venda", count: won.length, detail: byMonth(won) },
+  ];
+  const ini = hm(cfg.ini), fim = hm(cfg.fim);
+  const inShift = (iso: string) => { const m = minOfDay(iso); return m >= ini && m <= fim; };
+  const sp = (xs: typeof facts) => xs.map((x) => x.f.speedMinutes).filter((v): v is number => v !== null && v >= 0);
+  const sAll = sp(facts);
+  const speed = {
+    medianShift: median(sp(facts.filter((x) => inShift(x.l.created_at)))), medianOff: median(sp(facts.filter((x) => !inShift(x.l.created_at)))),
+    base: sAll.length, underTarget: pctOf(sAll.filter((v) => v <= cfg.speed).length, sAll.length),
+    noContact: facts.filter((x) => !(outByLead.get(x.l.id) || []).some((t) => t >= x.l.created_at)).length,
+  };
+  const lossMap = new Map<string, number>();
+  for (const [, r] of res) if (r.result === "perdido" && r.reason) lossMap.set(r.reason, (lossMap.get(r.reason) || 0) + 1);
+  const byHour = Array.from({ length: 24 }, (_, h) => ({ hour: h, inbound: 0, outbound: 0 }));
+  for (const m of messages) if (!m.auto_site && inP(m.created_at)) { const r = byHour[hourOf(m.created_at)]; if (m.inbound) r.inbound++; else r.outbound++; }
+  const days = Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000) + 1;
+  return {
+    period: { from, to, days }, funnel, speed,
+    touch: responseByStage(businesses, events, messages, from, now, to),
+    losses: [...lossMap.entries()].map(([reason, n]) => ({ reason, n })).sort((a, b) => b.n - a.n),
+    calls: { total: res.filter(([, r]) => r.reason !== LIXO).length, atendeu: res.filter(([, r]) => ["atendeu", "reuniao"].includes(r.result)).length },
+    byHour: byHour.filter((r) => r.inbound || r.outbound),
+  };
 }
 
 /** Conversas para a aba Conversas: uma linha por lead com conversa nos últimos 30 dias. */

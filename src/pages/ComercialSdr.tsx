@@ -68,7 +68,7 @@ const SCOPES: [string, string, string][] = [
 ];
 const ROUND_TARGETS: [string, string][] = [["fila", "Os leads da fila de hoje"], ["esperando", "Quem espera nosso retorno"], ["grupo-a", "Todo o Grupo A"], ["100k", "Todos os 100k+"], ["grupo-b", "Todo o Grupo B"], ["base", "Toda a base aberta"]];
 const LOSS = ["Lixo / não é lead", "Sem caixa", "Fora do perfil", "Sumiu", "Decisor ausente", "Escolheu concorrente"];
-const FILTROS: [string, string][] = [["todos", "Todos"], ["aligar", "A ligar"], ["naoatendeu", "Sem resposta"], ["feitos", "Concluídos"], ["correcao", "Com correção"]];
+const FILTROS: [string, string][] = [["todos", "Todos"], ["aligar", "A fazer"], ["naoatendeu", "Não atendeu"], ["feitos", "Contato feito"], ["correcao", "Com correção"]];
 const DONE = ["reuniao", "perdido", "venda"];
 /** Toque da cadência de cada etapa (copy aprovada em 05/11, nota "Copy do 1º contato…"). */
 const TOQUE: Record<string, string> = {
@@ -79,6 +79,11 @@ const TOQUE: Record<string, string> = {
  * Templates enviados à Meta em 05/11 (nota "Copy do 1º contato…" no CÉREBRO): texto do rascunho aprovado, para que serve,
  * quando sai, em que etapa entra e por qual número ele é julgado. O status vivo da Meta e os envios ainda não chegam ao painel.
  */
+type PeriodData = {
+  period: { from: string; to: string; days: number }; funnel: { label: string; count: number; detail?: string }[];
+  speed: { medianShift: number | null; medianOff: number | null; base: number; underTarget: number | null; noContact: number };
+  touch: SdrData["touch"]; losses: { reason: string; n: number }[]; calls: { total: number; atendeu: number }; byHour: { hour: number; inbound: number; outbound: number }[];
+};
 type Tpl = { id: string; nome: string; etapa: string | null; quando: string; objetivo: string; texto: string; botoes: string; metrica: string };
 const TEMPLATES: Tpl[] = [
   { id: "mm_contato_expediente_v1", nome: "1º contato · expediente", etapa: "NOVO LEAD", quando: "Na hora em que o lead preenche o quiz, de 8h15 às 17h30",
@@ -178,7 +183,7 @@ export default function ComercialSdr() {
     return {
       id: f.leadId, url: f.url, n: f.name, c: `Entrou ${ddmmhh(f.createdAt)}`, g: f.group, fat: f.revenue, ad: f.ad || f.campaign || "—",
       // Status: o CRM manda em venda, reunião e perdido; o clique do Henrique cobre o resto (não atendeu, atendeu).
-      fromCrm: !!f.crm, de: f.movedToday ? f.fromStage || f.stage : f.stage, para: f.crm?.stage || moves.get(f.leadId)?.to || f.stage, moved: f.movedToday || !!f.crm, st: f.crm?.status || res?.result || "aligar", reason: res?.reason || null, tags: f.tags,
+      fromCrm: !!f.crm, de: f.movedToday ? f.fromStage || f.stage : f.stage, para: f.crm?.stage || f.stage, moved: f.movedToday || !!f.crm, st: f.crm?.status || res?.result || "aligar", reason: res?.reason || null, tags: f.tags,
       call: (d!.activities?.ligar || []).find((a) => a.leadId === f.leadId), c2: d!.context?.[f.leadId],
       pergunta: (d!.activities?.responder || []).find((a) => a.leadId === f.leadId && !a.done),
       q: f.reason, cor: cor?.text || "", corSt: cor?.status || "", prop: cor?.proposal, corErr: cor?.error, move: moves.get(f.leadId),
@@ -257,30 +262,39 @@ function diasUteisRestantes(day: string) {
   return Math.max(1, n);
 }
 /** Meta do mês × ritmo: quantas vendas faltam e quantos contatos por dia isso pede, com as taxas reais (ou de referência). */
+/** Passo a passo do dia (fica fechado depois da primeira vez; a preferência fica só neste navegador). */
+function ComoUsar({ ini }: { ini: string }) {
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem("sdr-como-usar") !== "fechado"; } catch { return true; } });
+  const toggle = () => { setOpen(!open); try { localStorage.setItem("sdr-como-usar", open ? "fechado" : "aberto"); } catch { /* sem armazenamento */ } };
+  return <div className="rounded-lg border border-blue-200 bg-blue-50/60">
+    <button type="button" onClick={toggle} aria-expanded={open} className="flex w-full items-center justify-between px-4 py-2.5 text-left text-sm font-semibold text-blue-900">Como usar a lista do dia<ChevronDown className={cn("h-4 w-4 transition", open && "rotate-180")} /></button>
+    {open && <ol className="list-decimal space-y-1.5 px-9 pb-4 text-[13px] text-slate-700">
+      <li><b>Às 07:36</b> a rotina cria no DataCrazy as atividades "Ligar" do dia. <b>Às {ini}</b> a lista fecha e não muda mais durante o dia.</li>
+      <li><b>Comece por "Acabou de chegar"</b>: quem preencheu o formulário agora. Use "Copiar 1ª mensagem", mande no WhatsApp e ligue.</li>
+      <li><b>Depois a lista, de cima para baixo.</b> Abra o lead, leia a visão da IA e a mensagem sugerida, e faça o contato.</li>
+      <li><b>Marque o resultado no lead</b> (Não atendeu, Atendeu, Reunião ou Perdido com o motivo). Salva na hora, não precisa esperar rodada.</li>
+      <li><b>Atividade "Ligar" no DataCrazy:</b> por enquanto, conclua e escreva o resultado lá, como sempre. Quando a gravação do painel no CRM for ligada, o resultado que você marca aqui vai para a atividade, e a rotina das 07:36 do dia seguinte aplica no card e conclui sozinha.</li>
+      <li><b>Algo errado no card?</b> Escreva no campo de correção. A IA lê na próxima rodada e propõe como atualizar.</li>
+      <li><b>Etapas:</b> quem passa D1 → D2 → D3 é a rotina (07:36, 09:45 e 16:05), só quando a etapa venceu e o lead não respondeu; D7 vencido vai para "Não respondeu". Reunião e perda você move no DataCrazy, como já faz. "Prévia" no painel é só o que a rotina deve fazer: nada foi mudado.</li>
+      <li><b>Zerou a lista?</b> Clique em "Puxar mais 5".</li>
+    </ol>}
+  </div>;
+}
+
 function RitmoMeta({ d }: { d: SdrData }) {
-  const cfg = d.config, sc = d.metrics.score, g = d.goal, r = d.rates;
+  const cfg = d.config, sc = d.metrics.score, g = d.goal;
   const day = g?.day || new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
   const faltamVendas = Math.max(0, cfg.vendas - sc.wonMonth);
   const dias = diasUteisRestantes(day);
-  const ms = r?.meetingToSale ?? 40, am = r?.answerToMeeting ?? 25, ca = r?.contactToAnswer ?? 40;
-  const est = (v: number | null | undefined) => (v == null ? " (referência)" : "");
-  const reunioes = Math.ceil(faltamVendas / (ms / 100));
-  const atendidas = Math.ceil(reunioes / (am / 100));
-  const contatos = Math.ceil(atendidas / (ca / 100));
-  const porDia = Math.ceil(contatos / dias);
-  const sugerir = porDia > cfg.lig;
-  const rev = g?.revenue;
-  return <Box title="Meta do mês e ritmo" sub="Faturamento e reuniões vêm da aba Meta (Asaas e CRM). A conta usa as taxas dos últimos 14 dias; sem dados suficientes, usa a referência do plano.">
+  const rev = g?.revenue, meet = g?.meetings;
+  const hoje = d.metrics.activity?.[d.metrics.activity.length - 1];
+  // Só números realizados contra a meta. Nenhuma projeção com taxa de conversão (decisão do Kaue, 05/11).
+  return <Box title="Meta do mês" sub="Faturamento e reuniões vêm da aba Meta (Asaas e CRM). Vendas contam todas as fechadas no mês.">
     <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
       <Kpi title="Faturamento do mês" value={rev?.realized != null ? brl(rev.realized) : "—"} sub={rev?.goal ? `meta ${brl(rev.goal)} · faltam ${brl(rev.missingToGoal || 0)}` : "meta não cadastrada na aba Meta"} bar={rev?.goal && rev.realized != null ? (rev.realized / rev.goal) * 100 : undefined} />
       <Kpi title="Vendas novas" value={`${sc.wonMonth} / ${cfg.vendas}`} sub={`faltam ${faltamVendas} · ${dias} dias úteis`} bar={(sc.wonMonth / Math.max(1, cfg.vendas)) * 100} />
-      <Kpi title="Reuniões necessárias" value={String(reunioes)} sub={`reunião → venda ${ms}%${est(r?.meetingToSale)}`} />
-      <Kpi title="Contatos por dia" value={`${porDia}`} sub={`para ${contatos} contatos até o fim do mês · hoje a meta é ${cfg.lig}`} tone={sugerir ? "text-red-600" : "text-emerald-700"} />
-    </div>
-    <div className={cn("mx-4 mb-4 rounded-lg border px-3 py-2 text-sm", sugerir ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800")}>
-      {faltamVendas === 0 ? "Meta de vendas do mês batida." : sugerir
-        ? <>Com as taxas de hoje (atende {ca}%{est(r?.contactToAnswer)}, atendeu → reunião {am}%{est(r?.answerToMeeting)}), a meta de {cfg.lig} contatos/dia não fecha o mês. <b>Sugestão: subir para {porDia} contatos/dia</b> nas Configurações, ou melhorar a taxa que estiver mais baixa.</>
-        : <>No ritmo: {cfg.lig} contatos/dia bastam para as {faltamVendas} vendas que faltam, se as taxas se mantiverem (atende {ca}%{est(r?.contactToAnswer)}, atendeu → reunião {am}%{est(r?.answerToMeeting)}).</>}
+      <Kpi title="Reuniões no mês" value={meet ? `${meet.actual}${meet.goal ? ` / ${meet.goal}` : ""}` : String(sc.meetingsMonth)} sub={meet?.goal ? "meta da aba Meta" : "leads do mês com reunião"} bar={meet?.goal ? (meet.actual / meet.goal) * 100 : undefined} />
+      <Kpi title="Leads chamados hoje" value={`${hoje?.leadsMessaged || 0} / ${cfg.lig}`} sub="meta de contatos por dia (Configurações)" bar={((hoje?.leadsMessaged || 0) / Math.max(1, cfg.lig)) * 100} />
     </div>
   </Box>;
 }
@@ -291,10 +305,13 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   const [filtro, setFiltro] = useState("todos");
   const [aberto, setAberto] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const passa = (r: Row) => filtro === "todos" ? true : filtro === "feitos" ? DONE.includes(r.st) || r.st === "naoatendeu" || r.st === "atendeu" : filtro === "correcao" ? !!r.cor : r.st === filtro;
+  const msgHoje = new Set(d.metrics.activity?.[d.metrics.activity.length - 1]?.leadIds || []);
+  const contatado = (r: Row) => r.st !== "aligar" || !!r.call?.done || msgHoje.has(r.id);
+  const passa = (r: Row) => filtro === "todos" ? true : filtro === "feitos" ? contatado(r) : filtro === "aligar" ? !contatado(r) : filtro === "correcao" ? !!r.cor : r.st === filtro;
   const visiveis = rows.filter(passa);
-  // "Feito" = resultado marcado (ou o CRM já mostra reunião/venda/perda). Ligou sem resultado não conta.
-  const feitos = rows.filter((r) => r.st !== "aligar").length;
+  // "Feito" = contato feito hoje: resultado marcado no painel, CRM com reunião/venda/perda, atividade "Ligar" concluída no
+  // DataCrazy ou mensagem nossa enviada hoje pelo WhatsApp (o que o Henrique faz fora do painel também conta).
+  const feitos = rows.filter(contatado).length;
   const semResultado = rows.filter((r) => r.call?.done && r.st === "aligar").length;
   const esperando = rows.filter((r) => r.c2?.lastFrom === "lead" && r.c2.waitingSince && Date.now() - Date.parse(r.c2.waitingSince) > 2 * 3600_000).length;
   const perguntasAbertas = (d.activities?.responder || []).filter((q) => !q.done).length;
@@ -322,11 +339,12 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   }
 
   return <div className="space-y-4">
+    <ComoUsar ini={cfg.ini} />
     <RitmoMeta d={d} />
 
     <Box title="Hoje" sub="O que o Henrique já fez e o que está pendente">
       <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))]">
-        <Kpi title="Lista feita" value={`${feitos} / ${rows.length}`} sub={feitos === rows.length && rows.length ? "zerou a lista" : `${rows.length - feitos} a fazer`} bar={(feitos / Math.max(1, rows.length)) * 100} tone={feitos === rows.length && rows.length ? "text-emerald-700" : undefined} />
+        <Kpi title="Contato feito na lista" value={`${feitos} / ${rows.length}`} sub={feitos === rows.length && rows.length ? "zerou a lista" : `${rows.length - feitos} a fazer · conta painel, ligação concluída e WhatsApp`} bar={(feitos / Math.max(1, rows.length)) * 100} tone={feitos === rows.length && rows.length ? "text-emerald-700" : undefined} />
         <Kpi title="Leads chamados no WhatsApp" value={String(hoje?.leadsMessaged || 0)} sub={`${hoje?.sent || 0} mensagens · meta ${cfg.lig}${d.unlinked?.items?.length ? ` · +${d.unlinked.items.length} conversas sem lead no CRM` : ""}`} />
         <Kpi title="Reuniões hoje" value={String(reunioesHoje)} sub={`meta ${cfg.reun} por dia`} tone={reunioesHoje >= cfg.reun ? "text-emerald-700" : "text-amber-700"} />
         <Kpi title="Vendas hoje" value={String(vendasHoje)} sub="fechadas no CRM" tone={vendasHoje ? "text-emerald-700" : undefined} />
@@ -340,7 +358,7 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
 
     <AcabouDeChegar d={d} />
 
-    <Box title={`Os ${rows.length} de hoje`} sub={`Ordem: ${cfg.ordem.join(" → ")}. Dentro de cada grupo, quem fatura mais primeiro.${d.filaFixedAt ? ` Atualizada às ${hhmm(d.filaFixedAt)}.` : ""}`}
+    <Box title={`Os ${rows.length} de hoje`} sub={`Uma lista por dia: fecha às ${cfg.ini} e não muda mais (só entra lead no fim, pela rotina ou por "Puxar mais"). Ordem: ${cfg.ordem.join(" → ")}.${d.filaFixedAt ? ` Montada às ${hhmm(d.filaFixedAt)}.` : ""}`}
       right={<div className="flex flex-wrap gap-1.5">{FILTROS.map(([k, t]) => <Chip key={k} on={filtro === k} onClick={() => setFiltro(k)}>{t}</Chip>)}</div>}>
       {!rows.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead na fila agora. Use Atualizar → Só a fila do dia.</p>
         : !visiveis.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead neste filtro.</p>
@@ -390,15 +408,10 @@ function AcabouDeChegar({ d }: { d: SdrData }) {
     return { ...c, fora: r.fora, espera: Math.max(0, Math.floor((fim - r.at) / 1000)), naoComecou: !c.firstContactAt && now < r.at, restaH: Math.max(0, Math.ceil((Date.parse(c.createdAt) + 86_400_000 - now) / 3600_000)) };
   }).sort((a, b) => Number(!!a.firstContactAt) - Number(!!b.firstContactAt) || (TIER[b.group] ?? 0) - (TIER[a.group] ?? 0) || b.createdAt.localeCompare(a.createdAt));
   const semContato = itens.filter((i) => !i.firstContactAt && !i.naoComecou), atrasados = semContato.filter((i) => i.espera > metaS);
-  const feitos = itens.filter((i) => i.firstContactAt && !i.fora).map((i) => i.espera).sort((a, b) => a - b);
-  const mediana = feitos.length ? feitos[Math.floor(feitos.length / 2)] : null;
   return <Box className={atrasados.length ? "border-red-300 ring-2 ring-red-200" : semContato.length ? "border-amber-300 ring-1 ring-amber-200" : undefined}
     title={`Acabou de chegar${itens.length ? ` · ${itens.length} em 24 h` : ""}`}
-    sub={`Prioridade máxima, fora da lista do dia. O relógio conta até a 1ª mensagem ou ligação; meta ${cfg.speed} min no expediente (${cfg.ini}–${cfg.fim}). Passou de 24 h, o lead vai para a lista.${d.chegandoAt ? ` Conferido às ${hhmm(d.chegandoAt)} (a cada 2 min).` : ""}`}
-    right={<div className="flex flex-wrap gap-1.5">
-      {semContato.length > 0 && <Pill className={atrasados.length ? "animate-pulse bg-red-600 text-white" : "bg-amber-100 text-amber-800"}>{semContato.length} sem contato{atrasados.length ? ` · ${atrasados.length} passou da meta` : ""}</Pill>}
-      {mediana != null && <Pill className={mediana <= metaS ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}>tempo mediano {dur(mediana)}</Pill>}
-    </div>}>
+    sub={`Leads que preencheram o formulário nas últimas 24 h, na ordem de prioridade. Depois de 24 h, o lead passa para a lista.${d.chegandoAt ? ` Atualizado às ${hhmm(d.chegandoAt)}.` : ""}`}
+    right={semContato.length > 0 ? <Pill className={atrasados.length ? "animate-pulse bg-red-600 text-white" : "bg-amber-100 text-amber-800"}>{semContato.length} aguardando retorno</Pill> : undefined}>
     {!itens.length ? <p className="p-4 text-sm text-slate-500">{d.chegandoAt ? "Nenhum lead novo nas últimas 24 h." : "Ainda não conferido. A rotina roda a cada 2 min, das 7h às 22h."}</p>
       : itens.map((c) => {
         const ok = !!c.firstContactAt, late = !ok && !c.naoComecou && c.espera > metaS;
@@ -407,15 +420,15 @@ function AcabouDeChegar({ d }: { d: SdrData }) {
             <p className="flex flex-wrap items-center gap-1.5 font-semibold">{c.name}
               <Pill className={c.group === "100k+" ? "bg-violet-100 text-violet-800" : c.group === "Grupo A" ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-600"}>{c.group}</Pill>
               <span className="font-normal text-slate-500">{c.revenue}</span></p>
-            <p className="text-xs text-slate-500">Chegou às {hhmm(c.createdAt)}{c.fora ? " (fora do expediente: o relógio conta a partir da abertura)" : ""}{c.campaign ? ` · ${c.campaign}` : ""} · vai para a lista em {c.restaH} h</p>
+            <p className="text-xs text-slate-500">Chegou às {hhmm(c.createdAt)} · <b className="tabular-nums text-slate-700">há {dur(Math.max(0, Math.floor((now - Date.parse(c.createdAt)) / 1000)))}</b>{c.campaign ? ` · ${c.campaign}` : ""} · vai para a lista em {c.restaH} h</p>
             {c.group === "100k+" && <p className="mt-1 text-xs font-semibold text-violet-700">100k+: fluxo do Kaue (prioridade, reunião presencial ou por vídeo). O Henrique entra na ligação.</p>}
             {!!c.form?.length && <dl className="mt-1.5 grid max-w-2xl grid-cols-[minmax(0,11rem)_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-md bg-slate-50 px-2.5 py-1.5 text-xs">
               {c.form.map((f) => <Fragment key={f.label}><dt className="truncate text-slate-500" title={f.label}>{f.label}</dt><dd className="font-medium text-slate-800">{f.value}</dd></Fragment>)}</dl>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {ok ? <Pill className={c.espera <= metaS || c.fora ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}>1º contato em {dur(c.espera)} · {c.contactBy}</Pill>
-              : c.naoComecou ? <Pill className="bg-slate-100 text-slate-600">relógio começa às {cfg.ini}</Pill>
-              : <span className={cn("rounded-md px-2.5 py-1 font-mono text-base font-bold tabular-nums", late ? "animate-pulse bg-red-600 text-white" : "bg-amber-100 text-amber-900")}>⏱ {dur(c.espera)}</span>}
+            {ok ? <Pill className="bg-emerald-100 text-emerald-800">Retorno feito · {c.contactBy}</Pill>
+              : c.naoComecou ? <Pill className="bg-slate-100 text-slate-600">chegou fora do horário · retorno a partir das {cfg.ini}</Pill>
+              : <span title="Conta só o horário comercial" className={cn("rounded-md px-2.5 py-1 text-sm font-bold tabular-nums", late ? "animate-pulse bg-red-600 text-white" : "bg-amber-100 text-amber-900")}>Aguardando retorno · {dur(c.espera)}</span>}
             {!ok && c.group !== "100k+" && <Button size="sm" className="h-8" onClick={() => navigator.clipboard.writeText(msgT(c.name, c.fora || c.naoComecou)).then(() => toast.success("Mensagem copiada. Cole no WhatsApp do lead."), () => toast.error("Não consegui copiar."))}>Copiar 1ª mensagem</Button>}
             <Button size="sm" variant="outline" className="h-8" onClick={() => setLead({ id: c.leadId, name: c.name })}>Ver conversa</Button>
             {c.url && <a href={c.url} target="_blank" rel="noreferrer" className="text-xs font-medium text-blue-700 underline">Abrir no DataCrazy</a>}
@@ -561,12 +574,12 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
       className="grid w-full grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 md:grid-cols-[28px_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.8fr)_130px]">
       <span className="font-extrabold tabular-nums text-slate-400">{pos}</span>
       <span className="min-w-0"><b className={cn("block truncate text-sm", done && "text-slate-400 line-through")}>{r.n}</b><span className="block truncate text-xs text-slate-500">{r.c} · {r.fat}</span></span>
-      <span className="col-span-2 col-start-2 flex items-center gap-1.5 text-xs font-bold md:col-span-1 md:col-start-auto">{r.de !== r.para ? <><span className="font-semibold text-slate-400">{r.de}</span>→ <span className={r.move ? "text-violet-700" : undefined}>{r.para}</span></> : r.para}</span>
+      <span className="col-span-2 col-start-2 flex items-center gap-1.5 text-xs font-bold md:col-span-1 md:col-start-auto">{r.de !== r.para ? <><span className="font-semibold text-slate-400">{r.de}</span>→ <span>{r.para}</span></> : r.para}</span>
       <span className="col-span-2 col-start-2 truncate text-xs text-slate-500 md:col-span-1 md:col-start-auto">{TOQUE[r.para] || TOQUE[r.de] || r.q}</span>
       <span className="hidden flex-wrap gap-1 md:flex">{r.call?.done && <Pill className={r.st === "aligar" ? "bg-amber-50 text-amber-800" : "bg-emerald-100 text-emerald-800"}>{r.call.completedAt ? `Ligou ${hhmm(r.call.completedAt)}` : "Ligou"}{r.st === "aligar" && " · falta resultado"}</Pill>}
         {r.c2?.lastFrom === "lead" && r.c2.waitingSince && <Pill className="bg-red-50 text-red-700">Esperando há {since(r.c2.waitingSince)}</Pill>}
         {r.c2?.ctx && <Pill className={r.c2.ctx.temperatura === "quente" ? "bg-orange-100 text-orange-800" : r.c2.ctx.temperatura === "morna" ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-700"}>{r.c2.ctx.temperatura}</Pill>}
-        {r.g === "100k+" && <Pill className="bg-blue-50 text-blue-800">100k+</Pill>}{r.move && <Pill className="mr-1 bg-violet-50 text-violet-700">Rodada propôs {r.move.to}</Pill>}{corPill(r)}</span>
+        {r.g === "100k+" && <Pill className="bg-blue-50 text-blue-800">100k+</Pill>}{r.move && !r.moved && <Pill className="mr-1 bg-violet-50 text-violet-700" >Prévia: {r.move.to}</Pill>}{corPill(r)}</span>
       <span className="col-start-3 row-start-1 justify-self-end md:col-start-auto md:row-start-auto" title={r.fromCrm ? "Situação lida do CRM" : "Marcado pelo Henrique no painel"}><Pill className={ST[r.st]?.[1]}>{ST[r.st]?.[0] || r.st}{r.fromCrm && " · CRM"}</Pill></span>
     </button>
     {open && <div className="grid gap-4 px-4 pb-4 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:pl-14">
@@ -576,7 +589,7 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
         <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
           <dt className="font-semibold text-slate-500">Etapa</dt><dd>{r.moved
             ? <><span className="text-red-700 line-through">{r.de}</span> → <b>{r.move ? r.para : r.para}</b> <span className="text-xs text-slate-500">(movido no CRM hoje)</span></>
-            : r.move ? <><span className="text-red-700 line-through">{r.de}</span> → <b className="text-violet-700">{r.move.to}</b> <span className="text-xs text-violet-700">(proposto na rodada {hhmm(r.move.at)}, ainda não gravado)</span></>
+            : r.move ? <><span>{r.para}</span> <span className="text-xs text-violet-700">· prévia: deve ir para <b>{r.move.to}</b>. Nada foi mudado; quem muda a etapa no CRM é a rotina das 09:45 e das 16:05 (vence a etapa e o lead não respondeu, passa para a próxima).</span></>
             : <span>{r.para} <span className="text-xs text-slate-500">(sem mudança hoje)</span></span>}</dd>
           <dt className="font-semibold text-slate-500">Tags</dt><dd>{r.tags.map((t) => <span key={t} className="mr-1">{t}</span>)}{r.prop?.tags.map((t) => <span key={`p-${t}`} className="mr-1 font-bold text-emerald-700">+{t}</span>)}{!r.tags.length && !r.prop?.tags.length && <span className="text-slate-500">nenhuma</span>}</dd>
           <dt className="font-semibold text-slate-500">Prioridade</dt><dd>{r.q}</dd>
@@ -694,39 +707,52 @@ function GravacoesCrm({ d, names }: { d: SdrData; names: Map<string, string> }) 
 /* ---------- Automações ---------- */
 function AutomacoesTab({ d }: { d: SdrData }) {
   const qc = useQueryClient();
-  const [per, setPer] = useState<"hoje" | "7d" | "mes">("7d");
+  const [per, setPer] = useState<"hoje" | "7d" | "mes" | "custom">("7d");
+  const hojeBr = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  const [de, setDe] = useState(hojeBr.slice(0, 8) + "01"), [ate, setAte] = useState(hojeBr);
   const [fluxo, setFluxo] = useState(false);
-  const v = d.metrics.funnel[per], sp = d.metrics.speed, cfg = d.config, pr = d.metrics.periods?.[per];
+  const range = per === "hoje" ? [hojeBr, hojeBr] : per === "mes" ? [hojeBr.slice(0, 8) + "01", hojeBr] : per === "7d" ? [new Date(Date.now() - 3 * 3600_000 - 6 * 86_400_000).toISOString().slice(0, 10), hojeBr] : [de, ate];
+  const pq = useQuery<PeriodData>({ queryKey: ["comercial-sdr-periodo", range[0], range[1]], queryFn: () => apiRequest(`/api/comercial/sdr/periodo?from=${range[0]}&to=${range[1]}`, { noCache: true }) as Promise<PeriodData>, enabled: range[0] <= range[1], retry: false, refetchOnWindowFocus: false, refetchInterval: 60_000 });
+  const pm = pq.data, cfg = d.config;
+  const v = pm?.funnel || [], sp = pm?.speed, pr = pm?.period;
   const fn = v.map((x, i) => ({ label: x.label, count: x.count, note: i && v[i - 1].count ? `${Math.round((x.count / v[i - 1].count) * 100)}% da anterior` : "" }));
+  const periodoTxt = pr ? `de ${ddmm(pr.from)} a ${ddmm(pr.to)} (${pr.days} ${pr.days === 1 ? "dia" : "dias"})` : "…";
   const horarios = String(cfg.rot).split(" · ");
   return <div className="space-y-4">
+    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur">
+      <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Período de toda a aba</span>
+      {([["hoje", "Hoje"], ["7d", "Últimos 7 dias"], ["mes", "Mês até hoje"], ["custom", "Personalizado"]] as const).map(([k, t]) => <Chip key={k} on={per === k} onClick={() => setPer(k)}>{t}</Chip>)}
+      {per === "custom" && <span className="flex items-center gap-1.5 text-sm"><input type="date" aria-label="De" value={de} max={ate} onChange={(e) => setDe(e.target.value)} className="rounded-md border border-slate-200 px-2 py-1" /> a <input type="date" aria-label="Até" value={ate} min={de} max={hojeBr} onChange={(e) => setAte(e.target.value)} className="rounded-md border border-slate-200 px-2 py-1" /></span>}
+      <span className="text-sm font-semibold text-slate-700">{periodoTxt}</span>
+      {pq.isFetching && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+      {pq.isError && <span className="text-sm text-red-600">{(pq.error as Error).message}</span>}
+    </div>
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-      <Box title="Funil" sub={`Leads que entraram ${pr ? `de ${ddmm(pr.from)} a ${ddmm(pr.to)} (${pr.days} ${pr.days === 1 ? "dia" : "dias"})` : "no período"} e até onde cada um chegou, em qualquer data. Vendas de leads de outros meses que fecharam agora ficam em Custos › Vendas do mês por origem.`}
-        right={<div className="flex gap-1.5">{([["hoje", "Hoje"], ["7d", "Últimos 7 dias"], ["mes", "Mês até hoje"]] as const).map(([k, t]) => <Chip key={k} on={per === k} onClick={() => setPer(k)}>{t}</Chip>)}</div>}>
+      <Box title="Funil" sub={`Leads que entraram ${periodoTxt} e até onde cada um chegou, em qualquer data. Vendas de leads de outros períodos que fecharam agora ficam em Custos › Vendas do mês por origem.`}>
         <div className="space-y-2 p-4"><Bars rows={fn} color={(i) => (i === 5 ? "#16a34a" : i === 4 ? "#7c3aed" : "#0840A5")} />
           {v.filter((x) => x.detail).map((x) => <p key={x.label} className="rounded-md bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600"><b>{x.label}:</b> {x.detail}</p>)}
-          {per === "7d" && pr && pr.from.slice(0, 7) !== pr.to.slice(0, 7) && <p className="text-xs text-amber-700">Atenção: os últimos 7 dias pegam o fim de {MESES[Number(pr.from.slice(5, 7)) - 1]}. Por isso podem mostrar mais leads e vendas que o mês até hoje.</p>}
+          {pr && pr.from.slice(0, 7) !== pr.to.slice(0, 7) && <p className="text-xs text-amber-700">Atenção: o período pega mais de um mês ({MESES[Number(pr.from.slice(5, 7)) - 1]} e {MESES[Number(pr.to.slice(5, 7)) - 1]}). Por isso pode mostrar mais leads e vendas que o mês até hoje.</p>}
           <p className="pt-1 text-xs text-slate-500">"Ligação atendida" vem do resultado que o Henrique marca na Lista do dia.</p></div>
       </Box>
-      <Box title="Velocidade do 1º contato" sub={`Leads dos últimos 7 dias · ${sp.base} com mensagem nossa`}>
-        <div className="grid gap-4 p-4">
+      <Box title="Velocidade do 1º contato" sub={`Leads que entraram ${periodoTxt} · ${sp?.base ?? 0} com mensagem nossa`}>
+        {!sp ? <p className="p-4 text-sm text-slate-500">Calculando…</p> : <div className="grid gap-4 p-4">
           <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Mediana no expediente ({cfg.ini}–{cfg.fim})</p><p className={cn("text-2xl font-extrabold tabular-nums", sp.medianShift != null && sp.medianShift <= cfg.speed ? "text-emerald-700" : "text-slate-900")}>{mins(sp.medianShift)}</p></div>
           <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Até {cfg.speed} min (meta)</p>
             {sp.underTarget == null ? <p className="text-sm text-slate-500">—</p> : <><div className="my-1.5 h-2 overflow-hidden rounded-full border border-slate-200 bg-slate-100"><div className="h-full rounded-full bg-blue-700" style={{ width: `${sp.underTarget}%` }} /></div><p className="text-xs text-slate-500">{sp.underTarget}% dos leads</p></>}</div>
           <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Mediana fora do expediente</p><p className="font-extrabold tabular-nums">{mins(sp.medianOff)}</p></div>
           <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Ainda sem mensagem nossa</p><p className={cn("font-extrabold tabular-nums", sp.noContact ? "text-red-600" : "text-emerald-700")}>{sp.noContact} leads</p></div>
-        </div>
+        </div>}
       </Box>
     </div>
 
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-      <Box title="Resposta por toque" sub="Leads que entraram em cada etapa neste mês, quantos responderam enquanto estavam nela e quantos foram para reunião">
-        {d.touch.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Etapa / toque</th><th className={cn(th, "text-right")}>Entraram</th><th className={cn(th, "text-right")}>Responderam</th><th className={th}>Taxa</th><th className={cn(th, "text-right")}>Foram p/ reunião</th></tr></thead>
-          <tbody>{d.touch.map((t) => <tr key={t.stage}><td className={td}><b>{t.stage}</b><div className="text-xs text-slate-500">{TOQUE[t.stage] || ""}</div></td>
+      <Box title="Resposta por toque" sub={`Leads que entraram em cada etapa ${periodoTxt}, quantos responderam enquanto estavam nela e quantos foram para reunião`}>
+        {pm?.touch.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Etapa / toque</th><th className={cn(th, "text-right")}>Entraram</th><th className={cn(th, "text-right")}>Responderam</th><th className={th}>Taxa</th><th className={cn(th, "text-right")}>Foram p/ reunião</th></tr></thead>
+          <tbody>{pm.touch.map((t) => <tr key={t.stage}><td className={td}><b>{t.stage}</b><div className="text-xs text-slate-500">{TOQUE[t.stage] || ""}</div></td>
             <td className={cn(td, "text-right tabular-nums")}>{t.entered}</td><td className={cn(td, "text-right tabular-nums")}>{t.responded}</td>
             <td className={td}><div className="flex items-center gap-2"><div className="h-2 w-20 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-700" style={{ width: `${t.responseRate || 0}%` }} /></div><span className="tabular-nums text-xs">{t.responseRate ?? 0}%</span></div></td>
             <td className={cn(td, "text-right tabular-nums")}>{t.toMeeting}</td></tr>)}</tbody></table></div>
-          : <p className="p-4 text-sm text-slate-500">Nenhum lead entrou na cadência neste mês ainda.</p>}
+          : <p className="p-4 text-sm text-slate-500">Nenhum lead entrou na cadência neste período.</p>}
       </Box>
       <AlertasSquad d={d} />
     </div>
@@ -750,9 +776,9 @@ function AutomacoesTab({ d }: { d: SdrData }) {
           <Pill className="bg-amber-50 text-amber-800">Rascunho · inativo</Pill></div>)}
         <p className="px-4 py-3 text-xs text-slate-500">Os fluxos em tempo real (quiz → 1º contato, avisos T-30 e T-5, funil 100k+) rodam no DataCrazy e ainda não informam o painel. Rascunho novo fica guardado e só passa a valer depois de montado e aprovado.</p>
       </Box>
-      <Box title="Perdas registradas no mês" sub="Motivo escolhido pelo Henrique na Fila do dia">
-        {d.metrics.losses.length ? <div className="p-4"><Bars rows={d.metrics.losses.map((l) => ({ label: l.reason, count: l.n }))} color={() => "#dc2626"} /></div>
-          : <p className="p-4 text-sm text-slate-500">Nenhuma perda registrada neste mês.</p>}
+      <Box title="Perdas registradas" sub={`Motivo escolhido na Lista do dia, ${periodoTxt}`}>
+        {pm?.losses.length ? <div className="p-4"><Bars rows={pm.losses.map((l) => ({ label: l.reason, count: l.n }))} color={() => "#dc2626"} /></div>
+          : <p className="p-4 text-sm text-slate-500">Nenhuma perda registrada neste período.</p>}
       </Box>
     </div>
     <NovoFluxo open={fluxo} onClose={() => setFluxo(false)} onSaved={() => { setFluxo(false); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }} />
@@ -765,16 +791,14 @@ const ddmm = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
 /** Cada template: o que diz, para que serve, quando sai e o número que o julga. Até a Meta aprovar, o número é o do toque manual do Henrique na mesma etapa. */
 function TemplatesMeta({ d }: { d: SdrData }) {
   const [aberto, setAberto] = useState<string | null>(null);
-  const touch = new Map(d.touch.map((t) => [t.stage, t]));
-  return <Box title="Templates na Meta" sub="10 templates enviados para aprovação em 05/11 (conta 1499981701530153), todos ainda pendentes. Enquanto não aprovam, o Henrique manda o mesmo texto à mão e o número ao lado é desse envio manual, na mesma etapa.">
-    <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Template</th><th className={th}>Para que serve</th><th className={th}>Julgado por</th><th className={cn(th, "text-right")}>Hoje, no envio manual (mês)</th></tr></thead>
+  return <Box title="Templates na Meta" sub="10 templates enviados para aprovação em 05/11 (conta 1499981701530153), todos pendentes. Nenhum foi enviado ainda, então nenhum tem número. Os números aparecem aqui depois do primeiro envio de verdade.">
+    <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Template</th><th className={th}>Para que serve</th><th className={th}>Vai ser julgado por</th><th className={cn(th, "text-right")}>Resultado</th></tr></thead>
       <tbody>{TEMPLATES.map((t) => {
-        const tc = t.etapa ? touch.get(t.etapa) : null;
         return <Fragment key={t.id}><tr className="cursor-pointer hover:bg-slate-50" onClick={() => setAberto(aberto === t.id ? null : t.id)}>
           <td className={td}><b>{t.nome}</b><div className="text-xs text-slate-500">{t.quando}</div><Pill className="mt-1 bg-amber-50 text-amber-800">Pendente na Meta</Pill></td>
           <td className={cn(td, "text-[13px]")}>{t.objetivo}</td>
           <td className={cn(td, "text-xs text-slate-600")}>{t.metrica}</td>
-          <td className={cn(td, "text-right text-xs tabular-nums")}>{tc ? <><b className="text-sm">{tc.responseRate ?? 0}%</b> responderam<div className="text-slate-500">{tc.responded} de {tc.entered} em {t.etapa} · {tc.toMeeting} reunião</div></> : <span className="text-slate-400">{t.etapa ? "sem lead na etapa no mês" : "sem envio manual"}</span>}</td>
+          <td className={cn(td, "text-right text-xs text-slate-400")}>Ainda não enviado</td>
         </tr>
         {aberto === t.id && <tr><td colSpan={4} className="border-b border-slate-100 bg-slate-50/70 px-4 py-3 text-[13px]">
           <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Texto (rascunho aprovado; a versão final está no gerenciador da Meta)</p>
