@@ -1,4 +1,5 @@
 import { Router } from "express";
+import crypto from "crypto";
 import { MarketResearchController } from "../controllers/marketResearchController";
 import { AsaasController } from "../controllers/asaasController";
 import { ContractsService } from "../services/contractsService";
@@ -25,9 +26,14 @@ router.post("/callback", (req, res) => marketController.receiveMarketResearch(re
 router.post("/pricing-callback", (req, res) => marketController.receivePricing(req, res));
 router.post("/asaas-checkout", (req, res) => asaasController.handleWebhook(req, res));
 // Central · Contratos: cobranças do Asaas (somente grava no painel; nunca escreve no Asaas).
+// Configurar no Asaas (Integrações › Webhooks): URL /api/webhooks/asaas-contratos e o mesmo token de ASAAS_CONTRACTS_WEBHOOK_TOKEN.
+const sameToken = (received: unknown, expected: string) => {
+  const a = Buffer.from(String(received || "")), b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
 router.post("/asaas-contratos", async (req, res) => {
-  const expected = process.env.ASAAS_CONTRACTS_WEBHOOK_TOKEN;
-  if (!expected || req.headers["asaas-access-token"] !== expected) return res.status(401).json({ error: "token inválido" });
+  const expected = process.env.ASAAS_CONTRACTS_WEBHOOK_TOKEN?.trim();
+  if (!expected || !sameToken(req.headers["asaas-access-token"], expected)) return res.status(401).json({ error: "token inválido" });
   try {
     return res.json(await ContractsService.handleAsaasWebhook(req.body));
   } catch (error: any) {

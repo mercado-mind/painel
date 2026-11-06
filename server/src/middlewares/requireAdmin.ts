@@ -14,7 +14,7 @@ export function isActiveAdmin(user: AuthenticatedRequest["user"]): boolean {
 }
 
 /** Acessos extras que o admin libera por usuário (Gestão de usuários): somam às abas do cargo. */
-export const EXTRA_SECTIONS = ["marketing", "comercial", "meta"] as const;
+export const EXTRA_SECTIONS = ["marketing", "comercial", "meta", "processos"] as const;
 export type ExtraSection = (typeof EXTRA_SECTIONS)[number];
 export const cleanExtraAccess = (value: unknown): ExtraSection[] =>
     Array.isArray(value) ? EXTRA_SECTIONS.filter((s) => value.includes(s)) : [];
@@ -51,6 +51,26 @@ export function goalsViewOf(user: AuthenticatedRequest["user"]) {
     };
 }
 export type GoalsView = ReturnType<typeof goalsViewOf>;
+
+/**
+ * Base de Conhecimento: quem lê e o que vê.
+ * "time" = admin, funcionário e acessos ativos (vê tudo); "cliente" = cliente ativo (vê só o que é para clientes).
+ */
+export const KB_CLIENT_ROLES = ["cliente", "cliente_saas", "cliente_white_label"];
+export function kbViewerKind(user: AuthenticatedRequest["user"]): "time" | "cliente" | null {
+    if (isActiveAdmin(user)) return "time";
+    if (user?.isActive !== true) return null;
+    if (user.role === "funcionario" || user.role === "acessos") return "time";
+    if (KB_CLIENT_ROLES.includes(String(user.role))) return "cliente";
+    return null;
+}
+export function canReadKb(user: AuthenticatedRequest["user"]): boolean {
+    return kbViewerKind(user) !== null;
+}
+/** Base de Conhecimento: cadastrar e publicar processos = admin ou acesso extra "processos". */
+export function canEditKb(user: AuthenticatedRequest["user"]): boolean {
+    return hasSection(user, "processos");
+}
 
 export function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     if (!isActiveAdmin(req.user)) return res.status(403).json({ error: "Acesso exclusivo para administradores" });

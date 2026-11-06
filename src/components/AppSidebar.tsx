@@ -21,7 +21,8 @@ import {
   BriefcaseBusiness,
   Gauge,
   ChevronDown,
-  Target
+  Target,
+  BookOpen
 } from "lucide-react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -176,6 +177,8 @@ const allItems = [
 
   // Other items
   { title: "Logs de Uso", url: "/log", icon: ScrollText, value: "log", roles: ["funcionario"] },
+  // Base de Conhecimento: abre em área própria (sem este menu). O time vê tudo; o cliente ativo vê o que é para clientes.
+  { title: "Base de Conhecimento", url: "/base-de-conhecimento", icon: BookOpen, value: "kb", roles: ["admin", "funcionario", "acessos", "cliente", "cliente_saas", "cliente_white_label"] },
 ];
 
 export function AppSidebar() {
@@ -229,7 +232,7 @@ export function AppSidebar() {
     if (item.value === "operational_management" && !isActiveAdmin(activeRole, roleData)) return false;
 
     if (isMarketResearchOnly) {
-      return ["pricing", "dashboard", "settings"].includes(item.value);
+      return ["pricing", "dashboard", "settings", "kb"].includes(item.value);
     }
     if (item.requiredTier && (activeRole === 'cliente' || activeRole === 'cliente_saas')) {
       return tier === item.requiredTier;
@@ -239,7 +242,7 @@ export function AppSidebar() {
 
   // Acessos extras (Gestão de usuários): Marketing, Comercial e Meta entram depois da última aba do cargo,
   // mas nunca abaixo de Configurações. O admin já vê tudo na ordem normal.
-  const EXTRA_ITEM: Record<ExtraSection, string> = { marketing: "marketing", comercial: "comercial", meta: "goals" };
+  const EXTRA_ITEM: Record<ExtraSection, string> = { marketing: "marketing", comercial: "comercial", meta: "goals", processos: "kb" };
   // Meta: também para funcionário e para quem tem Marketing ou Comercial (cada um vê só os blocos dele).
   const extraItems = activeRole && activeRole !== "admin" && !isMarketResearchOnly
     ? (Object.keys(EXTRA_ITEM) as ExtraSection[])
