@@ -160,17 +160,27 @@ export class AuthController {
 
             // Usar estritamente o que está no .env do ambiente
             const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
+            // Conexão iniciada pelo link de onboarding do cliente: o state é aleatório (onb_…) e volta para o link.
+            const fromOnboarding = String(state || "").startsWith("onb_");
+            const back = (status: string) => res.redirect(fromOnboarding
+                ? `${frontendUrl}/cadastro-cliente-retorno?ml=${status}`
+                : `${frontendUrl}/obrigado?auth=${status}`);
 
             if (error) {
                 console.error("[ML OAuth] Erro do Mercado Livre:", error);
-                return res.redirect(`${frontendUrl}/obrigado?auth=failed`);
+                return back("failed");
             }
 
             if (!code || !state) {
-                return res.redirect(`${frontendUrl}/obrigado?auth=failed_missing_params`);
+                return back("failed_missing_params");
             }
 
-            const ownerId = String(state);
+            let ownerId = String(state);
+            if (fromOnboarding) {
+                const { data: link } = await supabase.from("client_onboarding_links").select("created_user_id").eq("ml_oauth_state", ownerId).maybeSingle();
+                if (!link?.created_user_id) return back("failed");
+                ownerId = String(link.created_user_id);
+            }
 
             // 1. Obter tokens (Usando URLs do .env)
             const clientId = process.env.ML_CLIENT_ID;
@@ -194,7 +204,7 @@ export class AuthController {
             if (!tokenResponse.ok) {
                 const errText = await tokenResponse.text();
                 console.error("[ML OAuth] Falha no Token Exchange:", errText);
-                return res.redirect(`${frontendUrl}/obrigado?auth=failed_exchange`);
+                return back("failed_exchange");
             }
 
             const tokenData = await tokenResponse.json();
@@ -224,7 +234,7 @@ export class AuthController {
 
             if (duplicateToken) {
                 console.warn(`[ML OAuth] BLOQUEADO: conta ML ${mlUserId} já vinculada a ${duplicateToken.owner_id}, tentativa de vincular a ${ownerId}`);
-                return res.redirect(`${frontendUrl}/obrigado?auth=duplicate`);
+                return back("duplicate");
             }
 
             // 3. Preparar e Salvar Tokens
@@ -291,12 +301,13 @@ export class AuthController {
 
             logSystemEvent('info', `ML Auth vinculado com sucesso para user ${ownerId}`);
 
-            return res.redirect(`${frontendUrl}/obrigado?auth=success`);
+            return back("success");
 
         } catch (error: any) {
             console.error("[ML OAuth] Erro Crítico:", error);
             const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
-            return res.redirect(`${frontendUrl}/obrigado?auth=error`);
+            const fromOnboarding = String(req.query.state || "").startsWith("onb_");
+            return res.redirect(fromOnboarding ? `${frontendUrl}/cadastro-cliente-retorno?ml=error` : `${frontendUrl}/obrigado?auth=error`);
         }
     }
 

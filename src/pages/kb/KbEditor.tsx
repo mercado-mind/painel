@@ -142,6 +142,17 @@ export default function KbEditor() {
                 </div>
                 <p className="mt-1.5 text-xs text-[#4A5873]">{draft.audience === "operacional" ? "Só o time Mercado Mind vê." : draft.audience === "clientes" ? "Clientes ativos veem (o time também)." : "O time e os clientes ativos veem."}</p>
               </fieldset>
+              {draft.audience !== "operacional" && (
+                <label className="mb-4 block text-sm font-bold">Mostrar no onboarding do cliente
+                  <select value={draft.onboardingStep || ""} onChange={(e) => set({ onboardingStep: (e.target.value || null) as KbContentView["onboardingStep"] })} className={`${inputCls} mt-1.5 h-11`}>
+                    <option value="">Não mostrar</option>
+                    <option value="ml">Etapa: conectar o Mercado Livre</option>
+                    <option value="colaborador">Etapa: acesso de colaborador</option>
+                    <option value="custo">Etapa: planilha de custo</option>
+                  </select>
+                  <span className="mt-1 block text-xs font-normal text-[#4A5873]">O passo a passo aparece para o cliente no link do formulário, depois do cadastro. Vale a versão publicada mais recente.</span>
+                </label>
+              )}
               <label htmlFor="ed-title" className="mb-1.5 block text-sm font-bold">Título</label>
               <input id="ed-title" value={draft.title} onChange={(e) => set({ title: e.target.value })} maxLength={120} placeholder="Ex.: Criação e publicação de anúncios" className={`${inputCls} h-12 text-[17px] font-bold`} />
               <div className="mt-3.5 grid grid-cols-1 gap-3.5 md:grid-cols-3">

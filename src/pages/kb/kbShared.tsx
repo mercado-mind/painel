@@ -1,6 +1,6 @@
 import { Fragment, ReactNode, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Loader2, LogOut, Settings2 } from "lucide-react";
+import { ExternalLink, Loader2, LogOut, PlayCircle, Settings2 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { canEditKb, canReadKb, kbViewerKind, KB_PREFIX } from "@/lib/routeAccess";
 
@@ -12,6 +12,7 @@ export type KbAudience = "operacional" | "clientes" | "todos";
 export const AUDIENCE_LABEL: Record<KbAudience, string> = { operacional: "Só o time", clientes: "Clientes", todos: "Time e clientes" };
 export interface KbContentView {
   audience: KbAudience;
+  onboardingStep?: "ml" | "colaborador" | "custo" | null;
   title: string; summary: string; categoryId: string | null; executor: string; minutes: number | null; trailPosition: number | null;
   prerequisites: string[]; warning: string; steps: KbStepView[];
 }
@@ -122,5 +123,32 @@ export function KbShell({ children, editor = false, search }: { children: ReactN
       </header>
       {children}
     </div>
+  );
+}
+
+/** Print ou vídeo de um passo (YouTube, Loom, Vimeo e Drive viram player). */
+export function MediaView({ m }: { m: KbContentView["steps"][number]["media"][number] }) {
+  if (m.kind === "image") {
+    return (
+      <figure className="m-0">
+        {m.src ? <a href={m.src} target="_blank" rel="noreferrer"><img src={m.src} alt={m.caption || "Print do passo"} loading="lazy" className="w-full rounded-xl border border-[#DCE4F3] bg-[#EEF2F9] object-contain" /></a>
+          : <div className="flex h-40 items-center justify-center rounded-xl bg-[#EEF2F9] text-sm text-[#4A5873]">Imagem indisponível</div>}
+        {m.caption && <figcaption className="mt-1.5 text-[13px] text-[#4A5873]">{m.caption}</figcaption>}
+      </figure>
+    );
+  }
+  return (
+    <figure className="m-0">
+      {m.embed ? (
+        <div className="relative w-full overflow-hidden rounded-xl bg-[#081226]" style={{ paddingTop: "56.25%" }}>
+          <iframe src={m.embed} title={m.caption || "Vídeo do passo"} className="absolute inset-0 h-full w-full" allow="autoplay; fullscreen; picture-in-picture" allowFullScreen loading="lazy" referrerPolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups" />
+        </div>
+      ) : (
+        <a href={m.url} target="_blank" rel="noreferrer" className="flex h-40 flex-col items-center justify-center gap-2 rounded-xl bg-[#081226] text-sm font-semibold text-[#DCE6FF] hover:text-white">
+          <PlayCircle className="h-10 w-10" /> Abrir o vídeo <ExternalLink className="h-3.5 w-3.5" />
+        </a>
+      )}
+      {m.caption && <figcaption className="mt-1.5 text-[13px] text-[#4A5873]">{m.caption}</figcaption>}
+    </figure>
   );
 }
