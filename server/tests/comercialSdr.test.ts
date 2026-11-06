@@ -18,7 +18,7 @@ test("sdr: grupo pela faixa de faturamento do quiz", () => {
   assert.equal(leadGroup(null), "Sem dado");
 });
 
-test("sdr: fila só com Leads Tráfego abertos, grupos ligados, novos primeiro e limite da configuração", () => {
+test("sdr: fila só com Leads Tráfego abertos, grupos ligados, sem os de menos de 24 h (ficam em Acabou de chegar) e limite da configuração", () => {
   const leads = [
     lead("novo", "2026-11-05T15:00:00Z", "30–50k"), lead("velho", "2026-10-20T12:00:00Z", "10–30k"), lead("cem", "2026-10-28T12:00:00Z", "100k+"),
     lead("b", "2026-11-05T15:30:00Z", "Até 10k"), lead("ganho", "2026-10-01T12:00:00Z", "30–50k"), lead("remk", "2026-10-01T12:00:00Z", "30–50k"),
@@ -29,12 +29,15 @@ test("sdr: fila só com Leads Tráfego abertos, grupos ligados, novos primeiro e
   ];
   const events: StageEvent[] = [{ business_id: "2", lead_id: "velho", from_stage: "D2", to_stage: "D1", to_status: "in_process", observed_at: "2026-11-05T12:00:00Z" }];
   const fila = buildFila(leads, businesses, events, DEFAULT_SDR_CONFIG, NOW);
-  assert.deepEqual(fila.map((f) => f.leadId), ["novo", "cem", "velho"]);
-  assert.equal(fila[2].fromStage, "D2");
-  assert.equal(fila[2].movedToday, true);
+  assert.deepEqual(fila.map((f) => f.leadId), ["cem", "velho"]);
+  assert.equal(fila[1].fromStage, "D2");
+  assert.equal(fila[1].movedToday, true);
   assert.equal(fila[0].movedToday, false);
   const comB = cleanSdrConfig({ grupos: { "Grupo B": true }, fila: 5 });
-  assert.ok(buildFila(leads, businesses, events, comB, NOW).some((f) => f.leadId === "b"));
+  assert.ok(!buildFila(leads, businesses, events, comB, NOW).some((f) => f.leadId === "b" || f.leadId === "novo"));
+  // Passou de 24 h ainda em NOVO LEAD: volta para a lista como lead novo.
+  const ontem = buildFila([lead("onti", "2026-11-04T10:00:00Z", "30–50k")], [biz("9", "onti", "NOVO LEAD", "2026-11-04T10:00:00Z")], [], DEFAULT_SDR_CONFIG, NOW);
+  assert.equal(ontem[0]?.reason, "Lead novo do quiz (menos de 24 h)");
   const um = cleanSdrConfig({ fila: 5 });
   assert.equal(buildFila(leads, businesses, events, { ...um, fila: 1 } as any, NOW).length, 1);
 });
@@ -352,4 +355,17 @@ test("sdr crm: texto da atividade nunca é cortado; se não couber, só a nota",
   const { withResultLine, withoutPanelLines } = await import("../src/services/sdrCrmWrite");
   assert.equal(withResultLine("x".repeat(3990), "[Painel SDR] linha longa demais"), null);
   assert.equal(withoutPanelLines("Ligar\n[Painel SDR] a\nnota do Henrique"), "Ligar\nnota do Henrique");
+});
+
+test("sdr novos: primeiro contato nosso e do lead depois da chegada, sem a mensagem automática do site", async () => {
+  const { firstTouches } = await import("../src/services/sdrNovos");
+  const created = "2026-11-05T12:00:00.000Z";
+  const msgs = [
+    { id: "4", createdAt: "2026-11-05T12:09:00.000Z", received: true, body: "Oi, tudo bem?" },
+    { id: "3", createdAt: "2026-11-05T12:04:00.000Z", received: false, body: "Olá! Aqui é o Henrique" },
+    { id: "2", createdAt: "2026-11-05T12:06:00.000Z", received: false, body: "Segue" },
+    { id: "1", createdAt: "2026-11-04T10:00:00.000Z", received: false, body: "antiga" },
+  ];
+  assert.deepEqual(firstTouches(msgs, created), { firstOutAt: "2026-11-05T12:04:00.000Z", firstInAt: "2026-11-05T12:09:00.000Z" });
+  assert.deepEqual(firstTouches([], created), { firstOutAt: null, firstInAt: null });
 });

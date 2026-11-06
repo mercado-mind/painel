@@ -162,6 +162,18 @@ async function syncLeads(key: string) {
     return rows.length;
 }
 
+/** Leads criados desde `sinceIso` (Operação SDR, "Acabou de chegar"): leitura curta, grava em crm_leads como o sync. */
+export async function syncRecentLeads(key: string, sinceIso: string, ownDeadline?: number): Promise<Row[]> {
+    const rows: Row[] = [];
+    for (let skip = 0; skip <= 300; skip += 100) {
+        const page = listOf(await dcGet("leads", { "complete[additionalFields]": "true", take: "100", skip: String(skip), "filter[createdAtGreaterOrEqual]": sinceIso }, key, ownDeadline));
+        for (const r of page) { const row = leadRow(r); if (row) rows.push(row); }
+        if (page.length < 100) break;
+    }
+    await upsert("crm_leads", rows, "id");
+    return rows;
+}
+
 /** Todos os negócios; registra mudança de etapa/status e a foto do dia. */
 async function syncBusinesses(key: string) {
     const fresh: ReturnType<typeof normalizeBusiness>[] = [];

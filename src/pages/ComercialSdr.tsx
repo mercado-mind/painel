@@ -49,7 +49,7 @@ type SdrData = {
   corrections: Record<string, { text: string; at: string; by: string; status: string; proposal?: Proposal; error?: string }>;
   aiUsage: { months: Record<string, Usage>; days: Record<string, Usage>; aiReady?: boolean; checkedAt?: string };
   results: Record<string, { result: string; reason: string | null; at: string }>;
-  rounds: Round[]; updatedAt?: string | null; isAdmin?: boolean; crmWrites?: CrmWrite[];
+  rounds: Round[]; updatedAt?: string | null; isAdmin?: boolean; crmWrites?: CrmWrite[]; chegando?: Chegou[]; chegandoAt?: string | null;
 };
 
 const TABS: [string, string][] = [["fila", "Fila do dia"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["aprendizado", "Aprendizado semanal"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
@@ -307,6 +307,8 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
       </div> : null}
     </Box>
 
+    <AcabouDeChegar d={d} />
+
     <Box title={`Os ${rows.length} de hoje`} sub={`Ordem: ${cfg.ordem.join(" → ")}. Dentro de cada grupo, quem fatura mais primeiro.${d.filaFixedAt ? ` Atualizada às ${hhmm(d.filaFixedAt)}.` : ""}`}
       right={<div className="flex flex-wrap gap-1.5">{FILTROS.map(([k, t]) => <Chip key={k} on={filtro === k} onClick={() => setFiltro(k)}>{t}</Chip>)}</div>}>
       {!rows.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead na fila agora. Use Atualizar → Só a fila do dia.</p>
@@ -322,6 +324,66 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
     <Retirados d={d} inFila={new Set(rows.map((r) => r.id))} />
     <GravacoesCrm d={d} names={new Map(rows.map((r) => [r.id, r.n]))} />
   </div>;
+}
+
+type Chegou = { leadId: string; name: string; createdAt: string; revenue: string; group: string; campaign: string | null; ad: string | null; firstContactAt: string | null; contactBy: string | null; url?: string | null };
+const TIER: Record<string, number> = { "100k+": 3, "Grupo A": 2, "Sem dado": 1, "Grupo B": 0 };
+/** Quando o relógio começa: chegou no expediente = na hora; fora dele = no próximo início do expediente (seg a sex, se for o caso). */
+function relogioDesde(createdAt: string, ini: string, fim: string, dias: string) {
+  const t = Date.parse(createdAt), br = new Date(t - 3 * 3600_000); // relógio de Brasília em UTC
+  const toMin = (h: string) => { const [a, b] = h.split(":").map(Number); return a * 60 + (b || 0); };
+  const m = br.getUTCHours() * 60 + br.getUTCMinutes(), iniM = toMin(ini), fimM = toMin(fim), soUteis = /sexta/i.test(dias);
+  const util = (d: Date) => !soUteis || (d.getUTCDay() >= 1 && d.getUTCDay() <= 5);
+  if (util(br) && m >= iniM && m < fimM) return { at: t, fora: false };
+  const d = new Date(br); if (m >= fimM || !util(br)) d.setUTCDate(d.getUTCDate() + 1);
+  while (!util(d)) d.setUTCDate(d.getUTCDate() + 1);
+  d.setUTCHours(Math.floor(iniM / 60), iniM % 60, 0, 0);
+  return { at: d.getTime() + 3 * 3600_000, fora: true };
+}
+const dur = (s: number) => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}`;
+
+/** Leads das últimas 24 h, fora da lista do dia, com cronômetro até o primeiro contato. Passou de 24 h, vai para a lista. */
+function AcabouDeChegar({ d }: { d: SdrData }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  const [lead, setLead] = useState<{ id: string; name: string } | null>(null);
+  const cfg = d.config, now = Date.now(), metaS = cfg.speed * 60;
+  const itens = (d.chegando || []).map((c) => {
+    const r = relogioDesde(c.createdAt, cfg.ini, cfg.fim, cfg.dias);
+    const fim = c.firstContactAt ? Date.parse(c.firstContactAt) : now;
+    return { ...c, fora: r.fora, espera: Math.max(0, Math.floor((fim - r.at) / 1000)), naoComecou: !c.firstContactAt && now < r.at, restaH: Math.max(0, Math.ceil((Date.parse(c.createdAt) + 86_400_000 - now) / 3600_000)) };
+  }).sort((a, b) => Number(!!a.firstContactAt) - Number(!!b.firstContactAt) || (TIER[b.group] ?? 0) - (TIER[a.group] ?? 0) || b.createdAt.localeCompare(a.createdAt));
+  const semContato = itens.filter((i) => !i.firstContactAt && !i.naoComecou), atrasados = semContato.filter((i) => i.espera > metaS);
+  const feitos = itens.filter((i) => i.firstContactAt && !i.fora).map((i) => i.espera).sort((a, b) => a - b);
+  const mediana = feitos.length ? feitos[Math.floor(feitos.length / 2)] : null;
+  return <Box className={atrasados.length ? "border-red-300 ring-2 ring-red-200" : semContato.length ? "border-amber-300 ring-1 ring-amber-200" : undefined}
+    title={`Acabou de chegar${itens.length ? ` · ${itens.length} em 24 h` : ""}`}
+    sub={`Prioridade máxima, fora da lista do dia. O relógio conta até a 1ª mensagem ou ligação; meta ${cfg.speed} min no expediente (${cfg.ini}–${cfg.fim}). Passou de 24 h, o lead vai para a lista.${d.chegandoAt ? ` Conferido às ${hhmm(d.chegandoAt)} (a cada 2 min).` : ""}`}
+    right={<div className="flex flex-wrap gap-1.5">
+      {semContato.length > 0 && <Pill className={atrasados.length ? "animate-pulse bg-red-600 text-white" : "bg-amber-100 text-amber-800"}>{semContato.length} sem contato{atrasados.length ? ` · ${atrasados.length} passou da meta` : ""}</Pill>}
+      {mediana != null && <Pill className={mediana <= metaS ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}>tempo mediano {dur(mediana)}</Pill>}
+    </div>}>
+    {!itens.length ? <p className="p-4 text-sm text-slate-500">{d.chegandoAt ? "Nenhum lead novo nas últimas 24 h." : "Ainda não conferido. A rotina roda a cada 2 min, das 7h às 22h."}</p>
+      : itens.map((c) => {
+        const ok = !!c.firstContactAt, late = !ok && !c.naoComecou && c.espera > metaS;
+        return <div key={c.leadId} className={cn("grid gap-2 border-b border-slate-100 px-4 py-3 text-[13px] last:border-0 md:grid-cols-[minmax(0,1fr)_auto] md:items-center", late && "bg-red-50/70", !ok && !late && !c.naoComecou && "bg-amber-50/50")}>
+          <div className="min-w-0">
+            <p className="flex flex-wrap items-center gap-1.5 font-semibold">{c.name}
+              <Pill className={c.group === "100k+" ? "bg-violet-100 text-violet-800" : c.group === "Grupo A" ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-600"}>{c.group}</Pill>
+              <span className="font-normal text-slate-500">{c.revenue}</span></p>
+            <p className="text-xs text-slate-500">Chegou às {hhmm(c.createdAt)}{c.fora ? " (fora do expediente: o relógio conta a partir da abertura)" : ""}{c.campaign ? ` · ${c.campaign}` : ""} · vai para a lista em {c.restaH} h</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {ok ? <Pill className={c.espera <= metaS || c.fora ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}>1º contato em {dur(c.espera)} · {c.contactBy}</Pill>
+              : c.naoComecou ? <Pill className="bg-slate-100 text-slate-600">relógio começa às {cfg.ini}</Pill>
+              : <span className={cn("rounded-md px-2.5 py-1 font-mono text-base font-bold tabular-nums", late ? "animate-pulse bg-red-600 text-white" : "bg-amber-100 text-amber-900")}>⏱ {dur(c.espera)}</span>}
+            <Button size="sm" variant="outline" className="h-8" onClick={() => setLead({ id: c.leadId, name: c.name })}>Ver conversa</Button>
+            {c.url && <a href={c.url} target="_blank" rel="noreferrer" className="text-xs font-medium text-blue-700 underline">Abrir no DataCrazy</a>}
+          </div>
+        </div>;
+      })}
+    <MensagensLead lead={lead} onClose={() => setLead(null)} />
+  </Box>;
 }
 
 /** Quantos leads o Henrique chamou e quantas mensagens mandou, só com leads. Cada dia abre a lista e as mensagens. */
@@ -798,13 +860,14 @@ function ConversasTab({ d }: { d: SdrData }) {
   const cv = d.metrics.conversations;
   const [f, setF] = useState("nos");
   const [busca, setBusca] = useState("");
+  const [grupo, setGrupo] = useState("todos");
   const [aberto, setAberto] = useState<string | null>(null);
   const filaIds = useMemo(() => new Set(d.fila.map((x) => x.leadId)), [d.fila]);
   const all = d.conversations || [];
   const hoje = all.filter((c) => c.inToday + c.outToday > 0);
   const match = (k: string, c: Conv) => k === "todas" ? true : k === "nos" ? c.lastFrom === "lead" : k === "lead" ? c.lastFrom === "nos" : k === "hoje" ? c.inToday + c.outToday > 0
     : k === "parado" ? c.lastFrom === "nos" && Date.now() - Date.parse(c.lastAt) > 3 * 86_400_000 : k === "nunca" ? !c.responded : filaIds.has(c.leadId);
-  const passa = (c: Conv) => match(f, c);
+  const passa = (c: Conv) => match(f, c) && (grupo === "todos" || c.group === grupo);
   const termo = busca.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const lista = all.filter(passa).filter((c) => !termo || c.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(termo))
     .sort((a, b) => f === "nos" ? String(a.waitingSince).localeCompare(String(b.waitingSince)) : b.lastAt.localeCompare(a.lastAt));
@@ -821,7 +884,8 @@ function ConversasTab({ d }: { d: SdrData }) {
     <Box title="Conversas" sub="Últimos 30 dias, atualizadas de hora em hora pelo CRM (os leads da lista de hoje, a cada 10 min)"
       right={<input aria-label="Buscar lead" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar lead pelo nome" className="w-56 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm" />}>
       <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-4 py-2.5">{CONV_FILTROS.map(([k, t]) => <Chip key={k} on={f === k} onClick={() => setF(k)}>{t} <span className="opacity-60">{all.filter((c) => match(k, c)).length}</span></Chip>)}</div>
-      {lista.length ? <div>{lista.slice(0, 150).map((c) => <ConvRow key={c.leadId} c={c} ctx={d.context?.[c.leadId]} cor={d.corrections[c.leadId]} inFila={filaIds.has(c.leadId)} open={aberto === c.leadId} toggle={() => setAberto(aberto === c.leadId ? null : c.leadId)} />)}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 px-4 py-2 text-xs"><span className="mr-1 font-semibold text-slate-500">Grupo:</span>{["todos", "100k+", "Grupo A", "Grupo B", "Sem dado"].map((g) => <Chip key={g} on={grupo === g} onClick={() => setGrupo(g)}>{g === "todos" ? "Todos" : g} <span className="opacity-60">{all.filter((c) => match(f, c) && (g === "todos" || c.group === g)).length}</span></Chip>)}</div>
+      {lista.length ? <div>{lista.slice(0, 400).map((c) => <ConvRow key={c.leadId} c={c} ctx={d.context?.[c.leadId]} cor={d.corrections[c.leadId]} inFila={filaIds.has(c.leadId)} open={aberto === c.leadId} toggle={() => setAberto(aberto === c.leadId ? null : c.leadId)} />)}
         {lista.length > 150 && <p className="px-4 py-2 text-xs text-slate-500">Mostrando 150 de {lista.length}. Use a busca para achar um lead.</p>}</div>
         : <p className="p-4 text-sm text-slate-500">Nenhuma conversa neste filtro.</p>}
     </Box>
@@ -901,11 +965,13 @@ function ConvRow({ c, ctx, cor, inFila, open, toggle }: { c: Conv; ctx?: Ctx; co
   const qc = useQueryClient();
   const [text, setText] = useState(cor?.text || "");
   const [busy, setBusy] = useState(false);
+  const [ver, setVer] = useState(false);
   async function run(fn: () => Promise<any>, ok?: string) {
     setBusy(true);
     try { const r = await fn(); toast.success(ok || r?.message || "Feito."); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
   return <div className="border-b border-slate-100 last:border-0">
+    <MensagensLead lead={ver ? { id: c.leadId, name: c.name } : null} onClose={() => setVer(false)} />
     <button type="button" onClick={toggle} aria-expanded={open} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-slate-50 md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.6fr)_minmax(0,1fr)_auto]">
       <span className="min-w-0"><b className="block truncate">{c.name}</b><span className="text-xs text-slate-500">{c.group} · entrou {ddmmhh(c.createdAt).slice(0, 5)}</span></span>
       <span className="hidden text-xs font-semibold md:block">{c.stage}</span>
@@ -923,7 +989,10 @@ function ConvRow({ c, ctx, cor, inFila, open, toggle }: { c: Conv; ctx?: Ctx; co
         {ctx?.ctx ? <VisaoIA c={ctx} /> : <div className="rounded-md border border-dashed border-slate-300 bg-slate-50 p-2.5 text-[13px] text-slate-600">A IA ainda não leu esta conversa.
           <Button size="sm" variant="outline" className="ml-2 h-7" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/contexto", { leadId: c.leadId }))}>Ler com a IA agora</Button></div>}
         {ctx?.ctx && <Button size="sm" variant="outline" className="h-7 self-start" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/contexto", { leadId: c.leadId }))}>Ler de novo</Button>}
-        <a href={c.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 self-start text-xs font-bold text-blue-700">Abrir no DataCrazy <ExternalLink className="h-3 w-3" /></a>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="sm" variant="outline" className="h-7" onClick={() => setVer(true)}>Ver conversa</Button>
+          <a href={c.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-blue-700">Abrir no DataCrazy <ExternalLink className="h-3 w-3" /></a>
+        </div>
       </div>
       <div className="flex flex-col gap-2">
         <label htmlFor={`cv-${c.leadId}`} className="flex flex-col gap-1 text-xs font-semibold text-slate-600">O que aconteceu (a IA atualiza o card na próxima rodada)

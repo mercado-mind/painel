@@ -11,6 +11,7 @@ import { getComercialSyncQueue, getSdrRoundQueue } from "../queues/comercialQueu
 import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
 import { SDR_CRM_WRITES_KEY, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
+import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
 import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
@@ -150,13 +151,26 @@ router.get("/sdr", async (req, res) => {
         // Anúncios velhos (mais de 1 dia): pede a busca na Meta em segundo plano (o worker busca; mesma busca não duplica).
         const metaDay = metaUntilRows[0]?.day as string | undefined;
         if (!metaDay || metaDay < brDay(Date.now() - 86_400_000)) enqueueMarketingFill({ kind: "meta", since: monthStart, until: brDay(), force: true }).catch(() => undefined);
-        const fila = filaToday.items.map((f) => ({ ...f, url: leadUrl(f.leadId), crm: crm.get(f.leadId) || null }));
+        // "Acabou de chegar": leads das últimas 24 h, fora da lista do dia, com o primeiro contato (mensagem nossa ou resultado de ligação).
+        const cheg = await readCfg<ChegandoState>(SDR_KEYS.chegando, { at: "", items: [] });
+        const dayResults = results[brDay()] || {};
+        const firstOutMirror = new Map<string, string>();
+        for (const m of d.messages as any[]) if (!m.inbound && m.lead_id && (!firstOutMirror.get(m.lead_id) || m.created_at < firstOutMirror.get(m.lead_id)!)) firstOutMirror.set(m.lead_id, m.created_at);
+        const minIso = (...v: (string | null | undefined)[]) => v.filter((x): x is string => !!x).sort()[0] || null;
+        const chegando = cheg.items.filter((i) => Date.now() - Date.parse(i.createdAt) < NEW_WINDOW_H * 3600_000).map((i) => {
+            const mirror = firstOutMirror.get(i.leadId), call = dayResults[i.leadId]?.at;
+            const firstContactAt = minIso(i.firstOutAt, mirror && mirror >= i.createdAt ? mirror : null, call && call >= i.createdAt ? call : null);
+            return { ...i, firstContactAt, contactBy: !firstContactAt ? null : firstContactAt === call ? "ligação" : "mensagem", url: leadUrl(i.leadId), crm: crm.get(i.leadId) || null };
+        });
+        const chegIds = new Set(chegando.map((c) => c.leadId));
+        const fila = filaToday.items.filter((f) => !chegIds.has(f.leadId)).map((f) => ({ ...f, url: leadUrl(f.leadId), crm: crm.get(f.leadId) || null }));
         const spendMonth = spendRows ? Math.round(spendRows.reduce((s: number, r: any) => s + Number(r.spend || 0), 0) * 100) / 100 : null;
         const metrics = sdrMetrics(d.leads as any, d.businesses as any, d.events as any, d.messages as any, results, cfg, spendMonth, Date.now(), metaNames);
         const today = brDay();
         metrics.conversations.awaitingUs = metrics.conversations.awaitingUs.map((a) => ({ ...a, url: leadUrl(a.leadId) }));
         const inFila = new Set([...fila.map((f) => f.leadId), ...metrics.conversations.awaitingUs.map((a) => a.leadId)]);
         return res.json({
+            chegando, chegandoAt: cheg.at || null,
             config: cfg, history: history.slice(0, 50), fila, filaFixedAt: filaToday.fixedAt, filaFromRoutine: snap?.day === today ? snap.fromRoutine ?? null : null, metrics, flows,
             activities: activities?.day === today ? activities : null, metaUntil: metaUntilRows[0]?.day ?? null,
             closer: closerToday(d.leads as any, d.businesses as any, d.events as any),
