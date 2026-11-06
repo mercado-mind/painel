@@ -8,6 +8,7 @@ import { dcGet, findLeadId, internalPhoneKeys, leadRow, listOf, messageRow, norm
 import { readCfg, writeCfg } from "./comercialData";
 import { SDR_KEYS, formRevenue, groupOf, isAbandoned, isInternalLead, prettyRevenue } from "./comercialSdr";
 import { cacheMessages } from "./sdrMonitor";
+import { bumpPulse } from "./sdrLead";
 
 export const NEW_WINDOW_H = 24;
 const STAGE_NOVO_LEAD = "517ea189-0e1d-4ac9-9075-a4ee491e4bf8";
@@ -76,6 +77,9 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
   } catch { /* segue só com os leads novos */ }
   // Fora: quiz abandonado, telefone interno e lead interno (ex.: "BRIEFING HENRIQUE (interno)", tag Interno).
   const leads = rows.filter((l: any) => l.created_at >= limit && !isAbandoned(l) && !isInternalLead(l) && (!l.phone_key || !internal.has(l.phone_key)));
+  // Diagnóstico: por que cada chegada recente ficou de fora (aparece em crm_config › sdr_chegando › dropped).
+  const dropped = rows.filter((l: any) => l.created_at >= limit && !leads.includes(l)).slice(0, 10)
+    .map((l: any) => ({ name: l.name, why: isAbandoned(l) ? "quiz abandonado" : isInternalLead(l) ? "lead interno/teste" : "telefone interno" }));
   const items: Chegando[] = leads.map((l: any) => {
     const p0 = prevBy.get(String(l.id)), p = p0 && p0.createdAt === l.created_at ? p0 : undefined, rev = formRevenue(l); // nova chegada do mesmo lead zera o contato anterior
     return {
@@ -107,6 +111,7 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
       await cacheMessages(it.leadId, msgs).catch(() => undefined);
     } catch { /* tenta na próxima rodada */ }
   }
-  await writeCfg(SDR_KEYS.chegando, { at: new Date(now).toISOString(), items });
+  await writeCfg(SDR_KEYS.chegando, { at: new Date(now).toISOString(), items, dropped, rowsSeen: rows.length });
+  await bumpPulse("novos").catch(() => undefined); // a tela confere o pulso a cada 4 s e recarrega na hora
   return { ok: true, summary: `${items.length} chegaram em 24 h · ${items.filter((i) => !i.firstOutAt).length} sem contato · ${reads} conversas lidas` };
 }
