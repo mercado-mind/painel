@@ -529,7 +529,7 @@ function CloserHoje({ d, inFila }: { d: SdrData; inFila: Set<string> }) {
   return <Box title="Reuniões e fechamentos de hoje" sub="Quem andou no funil do closer hoje (Reunião agendada, Proposta enviada, Fechado, No-show)"
     right={v.length ? <Pill className="bg-emerald-100 text-emerald-800">{won.length} fechamento(s){won.length ? ` · ${brl(won.reduce((s, x) => s + (x.value || 0), 0))}` : ""}</Pill> : undefined}>
     {v.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Hora</th><th className={th}>Lead</th><th className={th}>Etapa</th><th className={th}>Origem</th><th className={th}>Lead entrou</th><th className={th}>Na lista do SDR?</th><th className={cn(th, "text-right")}>Valor</th></tr></thead>
-      <tbody>{v.map((x) => <tr key={x.leadId}><td className={cn(td, "tabular-nums")}>{hhmm(x.at)}</td><td className={cn(td, "font-semibold")}>{x.name}</td>
+      <tbody>{v.map((x, i) => <tr key={`${x.leadId}-${x.at}-${i}`}><td className={cn(td, "tabular-nums")}>{hhmm(x.at)}</td><td className={cn(td, "font-semibold")}>{x.name}</td>
         <td className={td}><span className="text-slate-400">{x.from || "—"}</span> → <b className={x.won ? "text-emerald-700" : undefined}>{x.to}</b></td>
         <td className={cn(td, "max-w-[16rem] truncate text-xs text-slate-600")} title={x.campaign || ""}>{x.ad || x.campaign || "sem campanha"}</td>
         <td className={cn(td, "tabular-nums")}>{x.createdAt ? ddmmhh(x.createdAt).slice(0, 5) : "—"}</td>
@@ -964,7 +964,7 @@ function VendasOrigem({ d }: { d: SdrData }) {
       <Kpi title="Orgânico" value={String(k.organico.n)} sub={valor(k.organico.value)} />
     </div>
     {v.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Lead</th><th className={th}>Origem</th><th className={th}>De onde veio</th><th className={th}>Lead entrou</th><th className={cn(th, "text-right")}>Dias até fechar</th><th className={cn(th, "text-right")}>Valor</th></tr></thead>
-      <tbody>{v.map((x) => <tr key={x.leadId}><td className={cn(td, "font-semibold")}>{x.name}</td><td className={td}><Pill className={KIND[x.kind][1]}>{KIND[x.kind][0]}</Pill></td>
+      <tbody>{v.map((x, i) => <tr key={`${x.leadId}-${i}`}><td className={cn(td, "font-semibold")}>{x.name}</td><td className={td}><Pill className={KIND[x.kind][1]}>{KIND[x.kind][0]}</Pill></td>
         <td className={cn(td, "max-w-[22rem] text-xs text-slate-600")}>{x.kind === "organico" ? [x.source, ...x.tags].filter(Boolean).join(" · ") || "sem origem registrada" : <>{x.campaign || "—"}{x.ad && <div className="text-slate-400">{x.ad}</div>}</>}</td>
         <td className={cn(td, "tabular-nums")}>{ddmmhh(x.leadAt).slice(0, 5)}</td><td className={cn(td, "text-right tabular-nums")}>{x.days}</td><td className={cn(td, "text-right tabular-nums")}>{valor(x.value)}</td></tr>)}</tbody></table></div>
       : <p className="px-4 pb-4 text-sm text-slate-500">Nenhuma venda fechada neste mês ainda.</p>}
