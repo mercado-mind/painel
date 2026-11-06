@@ -23,6 +23,9 @@ export const getSdrRoundQueue = () => (sdrQueue ??= new Queue(SDR_ROUND_QUEUE, {
 export async function registerSdrMonitorSchedule() {
     await getSdrRoundQueue().upsertJobScheduler("sdr-monitor-v1", { pattern: "*/10 7-19 * * 1-6", tz: "America/Sao_Paulo" },
         { name: "sdr-monitor", data: {}, opts: { attempts: 1, removeOnComplete: 50, removeOnFail: 50 } });
+    // "Acabou de chegar": leads das últimas 24 h e o primeiro contato, a cada 2 min das 7h às 22h, todos os dias.
+    await getSdrRoundQueue().upsertJobScheduler("sdr-novos-v1", { pattern: "*/2 7-22 * * *", tz: "America/Sao_Paulo" },
+        { name: "sdr-novos", data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 20 } });
     // Aprendizado semanal: sexta às 17h.
     await getSdrRoundQueue().upsertJobScheduler("sdr-learning-v1", { pattern: "0 17 * * 5", tz: "America/Sao_Paulo" },
         { name: "sdr-learning", data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 20 } });

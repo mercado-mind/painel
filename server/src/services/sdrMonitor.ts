@@ -248,7 +248,8 @@ export async function runSdrMessagesFor(leadId: string): Promise<{ ok: boolean; 
   const key = process.env.DATACRAZY_API_KEY?.trim();
   if (!key || !monitorEnabled()) return { ok: false, summary: "indisponível" };
   const { data: convs } = await supabase.from("crm_conversations").select("id").eq("lead_id", leadId).limit(1);
-  const convId = (convs || [])[0]?.id;
+  // Lead que acabou de chegar ainda não está no espelho de conversas (sync de hora em hora): usa a conversa achada pelo "Acabou de chegar".
+  const convId = (convs || [])[0]?.id || (await readCfg<{ items: { leadId: string; convId: string | null }[] }>(SDR_KEYS.chegando, { items: [] })).items.find((i) => i.leadId === leadId)?.convId;
   if (!convId) { await cacheMessages(leadId, []); return { ok: true, summary: "sem conversa" }; }
   const messages = listOf(await dcGet(`conversations/${convId}/messages`, { take: String(MAX_MESSAGES), skip: "0" }, key, Date.now() + 60_000));
   await fillTranscripts(messages, leadId).catch(() => undefined);

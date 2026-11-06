@@ -6,7 +6,7 @@ import { indexByLead, leadFacts, median, type Business, type Lead, type Message,
 
 /** Consumo da API do Claude gravado pelo robô (lido pela API do painel, que não carrega o SDK). */
 export const SDR_USAGE_KEY = "sdr_usage";
-export const SDR_KEYS = { msgs: "sdr_msgs", unlinked: "sdr_unlinked", learning: "sdr_learning", returned: "sdr_returned", activities: "sdr_activities", context: "sdr_context", fila: "sdr_fila", config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
+export const SDR_KEYS = { chegando: "sdr_chegando", msgs: "sdr_msgs", unlinked: "sdr_unlinked", learning: "sdr_learning", returned: "sdr_returned", activities: "sdr_activities", context: "sdr_context", fila: "sdr_fila", config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
 
 export type SdrConfig = {
   fila: number; lig: number; reun: number; vendas: number; meta: number; super: number;
@@ -165,6 +165,7 @@ export function buildFila(leads: (Lead & { tags?: unknown })[], businesses: Busi
     const group = groupOf(l as any);
     if (!cfg.grupos[group]) continue;
     const ageH = (now - Date.parse(l.created_at)) / 3600_000;
+    if (ageH < 24) continue; // menos de 24 h fica no bloco "Acabou de chegar", fora da lista do dia
     const ev = lastEvent.get(b.id);
     // Motivo (a ordem entre motivos vem das Configurações). Respondeu e espera há 2 h+ vem antes de tudo que é só cadência.
     let reason = "Cadência D1 a D7, do mais antigo";
