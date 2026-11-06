@@ -6,7 +6,7 @@ import { indexByLead, leadFacts, median, type Business, type Lead, type Message,
 
 /** Consumo da API do Claude gravado pelo robô (lido pela API do painel, que não carrega o SDK). */
 export const SDR_USAGE_KEY = "sdr_usage";
-export const SDR_KEYS = { activities: "sdr_activities", context: "sdr_context", fila: "sdr_fila", config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
+export const SDR_KEYS = { returned: "sdr_returned", activities: "sdr_activities", context: "sdr_context", fila: "sdr_fila", config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
 
 export type SdrConfig = {
   fila: number; lig: number; reun: number; vendas: number; meta: number; super: number;
@@ -392,4 +392,26 @@ export function itemsForLeads(ids: string[], leads: (Lead & { tags?: unknown })[
     });
   }
   return out;
+}
+
+const DAY_STAGES = ["Reunião agendada", "Proposta enviada", "Fechado", "No-show"];
+/** Reuniões, propostas e fechamentos que aconteceram hoje (caminho do closer), com a origem do lead. */
+export function closerToday(leads: Lead[], businesses: Business[], events: StageEvent[], now = Date.now()) {
+  const day = brDay(now);
+  const byLead = new Map(leads.map((l) => [String(l.id), l]));
+  const bizById = new Map(businesses.map((b) => [b.id, b]));
+  const last = new Map<string, StageEvent>();
+  for (const e of events) {
+    if (!e.lead_id || !e.to_stage || !DAY_STAGES.includes(e.to_stage) || brDay(Date.parse(e.observed_at)) !== day) continue;
+    const cur = last.get(e.lead_id);
+    if (!cur || e.observed_at > cur.observed_at) last.set(e.lead_id, e);
+  }
+  return [...last.values()].map((e) => {
+    const l = byLead.get(e.lead_id!) as any, b = bizById.get(e.business_id);
+    return {
+      leadId: e.lead_id!, name: l?.name || b?.lead_name || "Sem nome", from: e.from_stage, to: e.to_stage!, at: e.observed_at,
+      won: b?.status === "won" || e.to_stage === "Fechado", value: b?.status === "won" ? Number(b?.total || 0) : null,
+      campaign: l?.campaign ?? null, ad: l?.ad ?? null, createdAt: l?.created_at ?? null, group: l ? groupOf(l) : "Sem dado",
+    };
+  }).sort((a, b) => b.at.localeCompare(a.at));
 }

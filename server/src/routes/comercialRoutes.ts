@@ -7,7 +7,7 @@ import { assertMarketingDevelopment } from "../services/marketingStore";
 import { lastComercialSync } from "../services/comercialSync";
 import { loadComercialData as loadAll, readAll, readCfg, sdrConfig, writeCfg } from "../services/comercialData";
 import { getComercialSyncQueue, getSdrRoundQueue } from "../queues/comercialQueue";
-import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
+import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin, somente leitura do CRM). */
@@ -150,7 +150,9 @@ router.get("/sdr", async (req, res) => {
         return res.json({
             config: cfg, history: history.slice(0, 50), fila, filaFixedAt: filaToday.fixedAt, filaFromRoutine: snap?.day === today ? snap.fromRoutine ?? null : null, metrics, flows,
             activities: activities?.day === today ? activities : null, metaUntil: metaUntilRows[0]?.day ?? null,
-            context: Object.fromEntries(fila.map((f) => [f.leadId, contextAll[f.leadId]]).filter(([, v]) => v)),
+            closer: closerToday(d.leads as any, d.businesses as any, d.events as any),
+            context: Object.fromEntries([...fila.map((f) => f.leadId), ...((activities?.day === today ? activities.retirados : []) || []).map((a: any) => a.leadId)]
+                .filter(Boolean).map((id: string) => [id, contextAll[id]]).filter(([, v]) => v)),
             aiUsage: await readCfg<any>(SDR_USAGE_KEY, { months: {}, days: {} }),
             corrections: Object.fromEntries(Object.entries(corrections).filter(([id]) => inFila.has(id))),
             results: results[today] || {}, isAdmin: isActiveAdmin((req as any).user),
@@ -240,6 +242,27 @@ router.post("/sdr/rodada/:id/cancelar", async (req, res) => {
         await writeCfg(SDR_KEYS.rounds, rounds);
         return res.json({ round: r });
     } catch { return res.status(503).json({ error: "Não foi possível cancelar a rodada." }); }
+});
+/** Devolve à lista do dia um lead que a rotina retirou (ou qualquer lead): entra logo depois dos leads da rotina. */
+router.post("/sdr/devolver", async (req, res) => {
+    const leadId = String(req.body?.leadId || "");
+    if (!LEAD_ID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    try {
+        assertMarketingDevelopment();
+        if (!(await leadExists(leadId))) return res.status(404).json({ error: "Lead não encontrado no painel." });
+        const today = brDay();
+        const ret = await readCfg<{ day: string; ids: string[] }>(SDR_KEYS.returned, { day: today, ids: [] });
+        const ids = ret.day === today ? ret.ids : [];
+        if (!ids.includes(leadId)) ids.push(leadId);
+        await writeCfg(SDR_KEYS.returned, { day: today, ids: ids.slice(-50) });
+        const snap = await readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null);
+        if (snap?.day === today && !snap.items.some((i) => i.leadId === leadId)) {
+            const d = await loadAll();
+            const [item] = itemsForLeads([leadId], d.leads as any, d.businesses as any, d.events as any, `Devolvido à lista por ${who(req)}`);
+            if (item) { const pos = snap.fromRoutine ?? 0; snap.items.splice(pos, 0, item); snap.fromRoutine = pos + 1; await writeCfg(SDR_KEYS.fila, snap); }
+        }
+        return res.json({ ok: true });
+    } catch { return res.status(503).json({ error: "Não foi possível devolver o lead à lista." }); }
 });
 /** Rascunho de fluxo novo: só fica guardado (nasce inativo). Quem executa fluxo é o motor da fase 2, nunca esta tela. */
 const FLOW_FIELDS: Record<string, string[]> = {

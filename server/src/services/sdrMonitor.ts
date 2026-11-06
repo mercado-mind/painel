@@ -13,7 +13,7 @@ import { SDR_KEYS, brDay, buildFila, groupOf, itemsForLeads, type FilaSnapshot }
 import { addUsage, emptyUsage, hasApiKey, recordUsage, summarizeLead, type LeadContext, type Usage } from "./sdrRobot";
 
 type Act = { id: string; leadId: string | null; leadName: string; title: string; description: string; startDate: string | null; done: boolean; completedAt: string | null };
-export type SdrActivities = { day: string; at: string; ligar: Act[]; responder: Act[] };
+export type SdrActivities = { day: string; at: string; ligar: Act[]; responder: Act[]; retirados: Act[] };
 export type ContextEntry = {
   checkedAt: string; lastMessageId: string | null; lastAt: string | null; lastFrom: "lead" | "nos" | null; waitingSince: string | null;
   messages: number; audios: number; ctx?: LeadContext; ctxAt?: string; ctxError?: string;
@@ -60,6 +60,8 @@ export function toAct(a: any): Act {
 }
 export const isLigar = (t: string) => /^\s*ligar\s*:/i.test(t);
 export const isResponder = (t: string) => /^\s*responder\s*:/i.test(t);
+/** Lead que a rotina tirou da lista ("NÃO LIGAR — motivo", "NÃO RESPONDER — motivo"). */
+export const isRetirado = (t: string) => /^\s*n[aã]o\s+(ligar|responder)\b/i.test(t);
 
 /** Texto que a IA lê: campos do formulário, notas do CRM e a conversa (o mais antigo primeiro). */
 export function leadDataText(lead: any, stage: string, notes: any[], messages: any[]): string {
@@ -104,13 +106,16 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
     acts.push(...page.map(toAct));
     if (page.length < 100) break;
   }
-  const activities: SdrActivities = { day, at: new Date(now).toISOString(), ligar: acts.filter((a) => isLigar(a.title)), responder: acts.filter((a) => isResponder(a.title)) };
+  const activities: SdrActivities = { day, at: new Date(now).toISOString(), ligar: acts.filter((a) => isLigar(a.title)), responder: acts.filter((a) => isResponder(a.title)),
+    retirados: acts.filter((a) => isRetirado(a.title) && !/briefing/i.test(a.leadName)) };
   await writeCfg(SDR_KEYS.activities, activities);
 
   // 2. Lista do dia: rotina primeiro, completa até a meta pela prioridade.
   const cfg = await sdrConfig();
   const d = await loadComercialData();
-  const routineIds = [...new Set(activities.ligar.map((a) => a.leadId).filter((x): x is string => !!x))];
+  // Leads devolvidos à lista no painel (hoje) entram junto com os da rotina.
+  const returned = await readCfg<{ day: string; ids: string[] }>(SDR_KEYS.returned, { day: "", ids: [] });
+  const routineIds = [...new Set([...activities.ligar.map((a) => a.leadId), ...(returned.day === day ? returned.ids : [])].filter((x): x is string => !!x))];
   const fromRoutine = itemsForLeads(routineIds, d.leads as any, d.businesses as any, d.events as any, "Lista da rotina (atividade Ligar)", now);
   const have = new Set(fromRoutine.map((i) => i.leadId));
   const fill = buildFila(d.leads as any, d.businesses as any, d.events as any, { ...cfg, fila: 10_000 }, now).filter((f) => !have.has(f.leadId)).slice(0, Math.max(0, cfg.fila - fromRoutine.length));
@@ -119,7 +124,10 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
   await writeCfg(SDR_KEYS.fila, snap);
 
   // 3. Conversa e visão da IA de cada lead da lista.
-  const ids = items.slice(0, MAX_LEADS).map((i) => i.leadId);
+  // Retirados também ganham a visão da IA (para alguém decidir se devolve à lista).
+  const retiradosItems = itemsForLeads([...new Set(activities.retirados.map((a) => a.leadId).filter((x): x is string => !!x && !have.has(x)))], d.leads as any, d.businesses as any, d.events as any, "Retirado pela rotina", now);
+  const toRead = [...items, ...retiradosItems].slice(0, MAX_LEADS);
+  const ids = toRead.map((i) => i.leadId);
   const { data: convs } = await supabase.from("crm_conversations").select("id, lead_id, last_message_at").in("lead_id", ids);
   const convOf = new Map<string, string>();
   for (const c of (convs || []) as any[]) if (!convOf.has(c.lead_id)) convOf.set(c.lead_id, String(c.id));
@@ -129,7 +137,7 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
   const usageAll = await readCfg<{ days: Record<string, Usage> }>("sdr_usage", { days: {} } as any);
   const spentToday = usageAll.days?.[day]?.usd || 0;
   let read = 0, updated = 0, failed = 0;
-  for (const it of items.slice(0, MAX_LEADS)) {
+  for (const it of toRead) {
     if (Date.now() > deadline) break;
     const convId = convOf.get(it.leadId);
     let messages: any[] = [];

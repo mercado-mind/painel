@@ -31,7 +31,8 @@ type Metrics = {
 };
 type SdrData = {
   config: Config; history: { at: string; by: string; change: string }[]; fila: FilaItem[]; filaFixedAt: string | null; filaFromRoutine: number | null; metrics: Metrics; flows: Flow[];
-  activities: { day: string; at: string; ligar: Act[]; responder: Act[] } | null; metaUntil: string | null; context: Record<string, Ctx>;
+  activities: { day: string; at: string; ligar: Act[]; responder: Act[]; retirados?: Act[] } | null; metaUntil: string | null; context: Record<string, Ctx>;
+  closer: { leadId: string; name: string; from: string | null; to: string; at: string; won: boolean; value: number | null; campaign: string | null; ad: string | null; createdAt: string | null; group: string }[];
   corrections: Record<string, { text: string; at: string; by: string; status: string; proposal?: Proposal; error?: string }>;
   aiUsage: { months: Record<string, Usage>; days: Record<string, Usage>; aiReady?: boolean; checkedAt?: string };
   results: Record<string, { result: string; reason: string | null; at: string }>;
@@ -253,7 +254,60 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
         : !visiveis.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead neste filtro.</p>
         : visiveis.map((r) => <LeadRow key={r.id} r={r} pos={rows.indexOf(r) + 1} open={aberto === r.id} toggle={() => setAberto(aberto === r.id ? null : r.id)} onResult={resultado} onCorrect={corrigir} />)}
     </Box>
+
+    <CloserHoje d={d} inFila={new Set(rows.map((r) => r.id))} />
+    <Retirados d={d} inFila={new Set(rows.map((r) => r.id))} />
   </div>;
+}
+
+/** Reuniões, propostas e fechamentos de hoje: o caminho do closer, que não passa pela lista do SDR. */
+function CloserHoje({ d, inFila }: { d: SdrData; inFila: Set<string> }) {
+  const v = d.closer || [];
+  const won = v.filter((x) => x.won);
+  return <Box title="Reuniões e fechamentos de hoje" sub="Quem andou no funil do closer hoje (Reunião agendada, Proposta enviada, Fechado, No-show)"
+    right={v.length ? <Pill className="bg-emerald-100 text-emerald-800">{won.length} fechamento(s){won.length ? ` · ${brl(won.reduce((s, x) => s + (x.value || 0), 0))}` : ""}</Pill> : undefined}>
+    {v.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Hora</th><th className={th}>Lead</th><th className={th}>Etapa</th><th className={th}>Origem</th><th className={th}>Lead entrou</th><th className={th}>Na lista do SDR?</th><th className={cn(th, "text-right")}>Valor</th></tr></thead>
+      <tbody>{v.map((x) => <tr key={x.leadId}><td className={cn(td, "tabular-nums")}>{hhmm(x.at)}</td><td className={cn(td, "font-semibold")}>{x.name}</td>
+        <td className={td}><span className="text-slate-400">{x.from || "—"}</span> → <b className={x.won ? "text-emerald-700" : undefined}>{x.to}</b></td>
+        <td className={cn(td, "max-w-[16rem] truncate text-xs text-slate-600")} title={x.campaign || ""}>{x.ad || x.campaign || "sem campanha"}</td>
+        <td className={cn(td, "tabular-nums")}>{x.createdAt ? ddmmhh(x.createdAt).slice(0, 5) : "—"}</td>
+        <td className={td}>{inFila.has(x.leadId) ? <Pill className="bg-blue-50 text-blue-700">sim</Pill> : <Pill className="border border-slate-200 bg-slate-100 text-slate-500">não</Pill>}</td>
+        <td className={cn(td, "text-right tabular-nums")}>{x.value ? brl(x.value) : "—"}</td></tr>)}</tbody></table></div>
+      : <p className="p-4 text-sm text-slate-500">Nenhuma reunião ou fechamento registrado hoje no CRM.</p>}
+  </Box>;
+}
+
+/** Leads que a rotina tirou da lista ("NÃO LIGAR"), com o motivo, a visão da IA e o botão para devolver. */
+function Retirados({ d, inFila }: { d: SdrData; inFila: Set<string> }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [aberto, setAberto] = useState<string | null>(null);
+  const v = (d.activities?.retirados || []).filter((a) => a.leadId);
+  async function devolver(leadId: string, nome: string) {
+    setBusy(leadId);
+    try { await apiPost("/api/comercial/sdr/devolver", { leadId }); toast.success(`${nome} voltou para a lista de hoje.`); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
+  }
+  return <Box title="Retirados pela rotina" sub="A rotina tirou estes leads da lista de hoje. Confira o motivo com a visão da IA e devolva se estiver errado."
+    right={v.length ? <Pill className="bg-amber-50 text-amber-800">{v.length} retirado(s)</Pill> : undefined}>
+    {v.length ? v.map((a) => {
+      const crm = d.closer.find((x) => x.leadId === a.leadId);
+      const motivo = a.title.replace(/^\s*n[aã]o\s+(ligar|responder)\s*[—–-]?\s*/i, "").replace(/\s*\([^)]*\)\s*$/, "");
+      const open = aberto === a.leadId;
+      return <div key={a.id} className="border-b border-slate-100 last:border-0">
+        <button type="button" onClick={() => setAberto(open ? null : a.leadId)} aria-expanded={open} className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left text-sm hover:bg-slate-50">
+          <span className="min-w-0"><b>{a.leadName}</b> <span className="text-xs text-slate-500">· {motivo || "sem motivo escrito"}</span></span>
+          <span className="flex items-center gap-2">{crm && <Pill className={crm.won ? "bg-emerald-600 text-white" : "bg-emerald-100 text-emerald-800"}>{crm.won ? "Fechou hoje" : crm.to}</Pill>}
+            {inFila.has(a.leadId!) && <Pill className="bg-blue-50 text-blue-700">Devolvido à lista</Pill>}<ChevronDown className={cn("h-4 w-4 text-slate-400 transition", open && "rotate-180")} /></span>
+        </button>
+        {open && <div className="flex flex-col gap-2 px-4 pb-3">
+          {a.description && <p className="text-xs text-slate-600"><b>Motivo da rotina:</b> {a.description}</p>}
+          <VisaoIA c={d.context?.[a.leadId!]} />
+          {!inFila.has(a.leadId!) && <Button size="sm" className="h-8 self-start" disabled={busy === a.leadId} onClick={() => devolver(a.leadId!, a.leadName)}>Devolver à lista de hoje</Button>}
+        </div>}
+      </div>;
+    }) : <p className="p-4 text-sm text-slate-500">A rotina não retirou ninguém hoje.</p>}
+  </Box>;
 }
 
 function corPill(r: Row) {
