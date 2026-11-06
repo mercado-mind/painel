@@ -71,6 +71,10 @@ const SCOPES: [string, string, string][] = [
 ];
 const ROUND_TARGETS: [string, string][] = [["fila", "Os leads da fila de hoje"], ["esperando", "Quem espera nosso retorno"], ["grupo-a", "Todo o Grupo A"], ["100k", "Todos os 100k+"], ["grupo-b", "Todo o Grupo B"], ["base", "Toda a base aberta"]];
 const LOSS = ["Lixo / não é lead", "Sem caixa", "Fora do perfil", "Sumiu", "Decisor ausente", "Escolheu concorrente"];
+/** Marca na hora, na tela, que o lead foi aprovado (o CRM confirma em seguida); se der erro, a tela volta ao que o servidor diz. */
+function marcarAprovado(qc: ReturnType<typeof useQueryClient>, ids: string[]) {
+  qc.setQueryData<SdrData>(["comercial-sdr"], (d) => d && { ...d, fila: d.fila.map((f) => ids.includes(f.leadId) && f.aprovar ? { ...f, aprovar: { ...f.aprovar, done: "pedido" } } : f) });
+}
 const emContato = (r: Row) => r.tags.includes("Respondeu") || r.c2?.lastFrom === "lead";
 const FILTROS: [string, string][] = [["todos", "A decidir"], ["aprovados", "Aprovados hoje"], ["aligar", "A fazer"], ["naoatendeu", "Não atendeu"], ["feitos", "Contato feito"], ["correcao", "Com correção"]];
 const DONE = ["reuniao", "perdido", "venda"];
@@ -380,12 +384,13 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
     const mudam = prontos.filter((r) => r.ap!.to).length;
     if (!window.confirm(`Aprovar ${prontos.length} leads (${mudam} mudam de etapa)? Confira antes: ${prontos.map((r) => `${r.n} (${r.ap!.to ? `${r.ap!.from} → ${r.ap!.to}` : r.ap!.from})`).join("; ")}`)) return;
     setBusy(true);
+    marcarAprovado(qc, prontos.map((r) => r.id));
     try {
       const out: { results: { leadId: string; status: string; error?: string }[] } = await apiPost("/api/comercial/sdr/aprovar", { items: prontos.map((r) => ({ leadId: r.id, to: r.ap!.to })) });
       const erros = out.results.filter((x) => x.status === "erro");
       toast.success(`${out.results.length - erros.length} aprovados${erros.length ? ` · ${erros.length} com problema` : ""}.`);
-      qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
-    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+      if (erros.length) qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
+    } catch (e) { toast.error((e as Error).message); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } finally { setBusy(false); }
   }
   async function resultado(r: Row, st: string, reason?: string) {
     try {
@@ -712,12 +717,12 @@ function AprovarBox({ r }: { r: Row }) {
   const refresh = () => qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
   async function aprovar() {
     setBusy(true);
+    marcarAprovado(qc, [r.id]); // some da lista já; o CRM confirma em segundo plano
     try {
       const out: { results: { status: string; error?: string }[] } = await apiPost("/api/comercial/sdr/aprovar", { items: [{ leadId: r.id, to: a.to }] });
       const x = out.results[0];
-      if (x?.status === "erro") toast.error(x.error || "Não foi possível aprovar."); else toast.success(`${r.n}: aprovado${x?.status === "simulado" ? " (simulação: a gravação no CRM está desligada)" : ""}.`);
-      refresh();
-    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+      if (x?.status === "erro") { toast.error(x.error || "Não foi possível aprovar."); refresh(); } else toast.success(`${r.n}: aprovado${x?.status === "simulado" ? " (simulação: a gravação no CRM está desligada)" : ""}.`);
+    } catch (e) { toast.error((e as Error).message); refresh(); } finally { setBusy(false); }
   }
   async function moverManual() {
     setBusy(true);
