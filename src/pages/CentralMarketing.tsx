@@ -17,7 +17,7 @@ type Ig = { feed: number; reels: number; stories: number; limite: { usado: numbe
 type Alerta = { nivel: "critico" | "atencao"; texto: string; detalhe: string; cardId?: string; url?: string };
 type Hoje = { dia: string; metas: { feed: number; reels: number; stories: number; caixinhas?: number }; cards: CardMkt[]; aguardando: CardMkt[]; instagram: Ig; alertas: Alerta[];
   melhorOntem: (Post & { mediana: number; selo: "replicar" | "ajustar" | "parar" }) | null;
-  esperando?: number; esperandoPorTipo?: { stories: CardMkt[]; reels: CardMkt[]; feed: CardMkt[] }; semaforo?: Semaforo[]; proximo?: (CardMkt & { minutos: number; alerta: boolean }) | null; semana?: Array<DiaInd & { cumprido: boolean | null }> };
+  esperando?: number; esperandoPorTipo?: { stories: CardMkt[]; reels: CardMkt[]; feed: CardMkt[] }; semaforo?: Semaforo[]; proximo?: (CardMkt & { minutos: number; alerta: boolean }) | null; semana?: DiaSemana[] };
 type Sinal = "verde" | "amarelo" | "vermelho" | "cinza";
 type Semaforo = { chave: string; label: string; feito: number | null; meta: number; sinal: Sinal };
 type DiaInd = { dia: string; previstos: number; feed: number; reels: number; stories: number | null; caixinha: number | null; cumprido: boolean };
@@ -27,7 +27,7 @@ const SINAL: Record<Sinal, [string, string]> = { verde: ["bg-emerald-500", "bate
 const GROUPS: Array<[string, Array<[string, string]>]> = [
   ["Operar", [["hoje", "Hoje"], ["stories", "Stories"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
   ["Produzir", [["videos3d", "Vídeos 3D"]]],
-    ["Aprender", [["metricas", "Métricas"], ["formatos", "Formatos"], ["radar", "Radar"], ["pago", "Orgânico → Pago"]]],
+    ["Aprender", [["metas", "Metas do mês"], ["metricas", "Métricas"], ["formatos", "Formatos"], ["radar", "Radar"], ["pago", "Orgânico → Pago"]]],
   ["Ajustes", [["rotinas", "Configurações"], ["midia", "Banco de fotos"], ["automacoes", "Automações"]]],
 ];
 type Post = { id: string; data: string; tipo: "carrossel" | "reel" | "foto"; legenda: string; link: string; thumb: string | null; alcance: number; views: number; salvos: number; compart: number; coment: number; curtidas: number; salvosMil: number; enviosMil: number; forca?: number; selo?: "replicar" | "ajustar" | "parar" };
@@ -198,7 +198,7 @@ function HojeView() {
           <LinhaStories n={storiesHoje.filter((c) => c.state === "revisao").length} dia={q.data.dia} />
           {storiesHoje.length > 0 && !storiesHoje.some((c) => c.state === "revisao") && <p className="mt-2 text-xs text-slate-500">{storiesHoje.length} stories de hoje já aprovados ou publicados.</p>}
         </CardContent></Card>
-        <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Aguardando você <span className="text-sm font-normal text-slate-500">próximos 4 dias</span></CardTitle></CardHeader><CardContent>
+        <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Aguardando você <span className="text-sm font-normal text-slate-500">próximos 7 dias, o mais perto primeiro</span></CardTitle></CardHeader><CardContent>
           {posts.length ? posts.map((c) => <div key={c.id} className="grid grid-cols-[60px_44px_1fr_auto] items-center gap-3 border-t border-slate-100 py-3 first:border-t-0">
             <span className="text-sm font-semibold text-slate-500">{c.day ? ddmm(c.day) : ""} {c.hour}</span><Miniatura c={c} />
             <div className="min-w-0"><NavLink to={abrirCard(c)} className="block truncate font-medium hover:text-blue-700">{c.title}</NavLink><p className="text-xs text-slate-500">{FORMATO[c.formato]}</p><SeloSituacao c={c} /></div>
@@ -223,6 +223,19 @@ function HojeView() {
   </div>;
 }
 
+// Cor do dia (Kaue, 06/11): passado verde/amarelo/vermelho; futuro mostra se já há post aprovado para a data.
+type Cobertura = { aprovados: number; emRevisao: number; meta: number };
+type DiaSemana = DiaInd & { cumprido: boolean | null; nivel?: Sinal | null; cobertura?: Cobertura | null };
+const COR_NIVEL: Record<string, string> = { verde: "border-emerald-600 bg-emerald-500", amarelo: "border-amber-500 bg-amber-400", vermelho: "border-red-700 bg-red-600" };
+function corDia(d: DiaSemana) {
+  if (d.nivel) return COR_NIVEL[d.nivel];
+  if (d.cobertura) return d.cobertura.aprovados >= d.cobertura.meta ? "border-emerald-500 bg-emerald-100" : d.cobertura.aprovados ? "border-amber-400 bg-amber-50" : "border-red-400 bg-white";
+  return "border-slate-300 bg-white";
+}
+function dicaDia(d: DiaSemana) {
+  const base = `${ddmm(d.dia)}: ${d.feed} feed, ${d.reels} reels${d.stories != null ? `, ${d.stories} stories` : ""}`;
+  return d.cobertura && !d.nivel ? `${ddmm(d.dia)}: ${d.cobertura.aprovados} de ${d.cobertura.meta} posts aprovados${d.cobertura.emRevisao ? `, ${d.cobertura.emRevisao} em revisão` : ""}` : base;
+}
 // Leitura em 10 segundos: semáforo das metas, cards esperando, próximo post e a semana.
 function DezSegundos({ h }: { h: Hoje }) {
   const p = h.proximo, sem = h.semana || [];
@@ -244,9 +257,10 @@ function DezSegundos({ h }: { h: Hoje }) {
             <div className="mt-1 flex flex-wrap items-center gap-2"><SeloSituacao c={p} />{p.alerta && <b className="text-sm text-red-700">Sai em menos de 2 h e não está aprovado</b>}</div></div></>
           : <p className="text-sm text-slate-500">Nenhum post agendado nos próximos 14 dias.</p>}
       </div>
-      <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-slate-500">Semana (grade cumprida)</p>
-        <div className="mt-2 flex justify-between">{sem.map((d) => <span key={d.dia} className="flex flex-col items-center gap-1 text-[11px] text-slate-500" title={`${ddmm(d.dia)}: ${d.feed} feed, ${d.reels} reels`}>
-          <i className={`h-5 w-5 rounded-full border-2 ${d.cumprido === null ? "border-slate-200" : d.cumprido ? "border-emerald-600 bg-emerald-500" : "border-slate-400"}`} />{WEEKDAY[new Date(d.dia + "T12:00:00Z").getUTCDay()]}</span>)}</div></div>
+      <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-center justify-between"><p className="text-xs font-semibold uppercase text-slate-500">Semana (grade cumprida)</p><NavLink to="/marketing/central/metas" className="text-xs font-semibold text-blue-700 hover:underline">Ver mês →</NavLink></div>
+        <div className="mt-2 flex justify-between">{sem.map((d) => <span key={d.dia} className="flex flex-col items-center gap-1 text-[11px] text-slate-500" title={dicaDia(d)}>
+          <i className={`h-5 w-5 rounded-full border-2 ${corDia(d)}`} />{WEEKDAY[new Date(d.dia + "T12:00:00Z").getUTCDay()]}</span>)}</div>
+        <p className="mt-2 text-[10px] text-slate-400">verde bateu · amarelo parcial · vermelho abaixo da metade · contorno: futuro (cheio = já tem post aprovado)</p></div>
     </div>
   </div>;
 }
@@ -1124,7 +1138,7 @@ export default function CentralMarketing() {
         <NavLink key={v} to={`/marketing/central/${v}`} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-1.5 text-sm font-semibold ${isActive ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-900"}`}>{l}</NavLink>)}</nav>
     </div>
     {(view === "hoje" || view === "aprovar" || view === "calendario") && <FaixaDatas />}
-    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <div className="flex flex-col gap-4"><GerarPauta /><ReorganizarSemana /><CalendarioView /></div>, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView />, videos3d: <Videos3dView /> }[view] || <HojeView />}
+    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <div className="flex flex-col gap-4"><GerarPauta /><ReorganizarSemana /><CalendarioView /></div>, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, metricas: <MetricasView />, metas: <MetasView />, pago: <PagoView />, rotinas: <RotinasView />, videos3d: <Videos3dView /> }[view] || <HojeView />}
   </div>;
 }
 
@@ -1179,6 +1193,46 @@ function AprenderInsights() {
     </div>
     <div className="grid gap-3 lg:grid-cols-2">{a.insights.map((i) => <Card key={i.id}><CardHeader className="pb-1"><CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">{i.titulo}<span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${cor[i.confianca]}`}>{i.confianca === "sinal" ? `sinal, n=${i.n}` : i.confianca === "dado" ? `n=${i.n}` : "sem medição"}</span></CardTitle></CardHeader>
       <CardContent className="text-sm text-slate-700"><p>{i.texto}</p>{i.linhas.length > 0 && <ul className="mt-2 flex flex-col gap-1 text-xs text-slate-600">{i.linhas.map((l) => <li key={l.rotulo} className="flex justify-between gap-2"><span className="min-w-0 truncate">{l.rotulo}</span><span className="shrink-0">{l.valor}{l.n < i.minimo ? ` · sinal, n=${l.n}` : ` · n=${l.n}`}</span></li>)}</ul>}</CardContent></Card>)}</div>
+  </div>;
+}
+
+// Metas do mês (Kaue, 06/11): cada dia com o que saiu contra a meta; daqui para frente, o que já está aprovado para a data.
+type LinhaMeta = DiaSemana & { tempo: "passado" | "hoje" | "futuro" | "sem-dado" };
+function MetasView() {
+  const [mes, setMes] = useState(() => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 7));
+  const [filtro, setFiltro] = useState<"todos" | "falhou" | "futuro-vazio">("todos");
+  const q = useQuery<{ mes: string; metas: Hoje["metas"]; linhas: LinhaMeta[]; erroInstagram: string | null }>({ queryKey: ["central-marketing", "metas", mes], queryFn: () => apiRequest(`/api/central-marketing/metas?mes=${mes}`, { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
+  const anda = (n: number) => { const [a, m] = mes.split("-").map(Number); const d = new Date(Date.UTC(a, m - 1 + n, 1)); setMes(d.toISOString().slice(0, 7)); };
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const { linhas, metas } = q.data;
+  const passados = linhas.filter((l) => l.nivel), cont = (n: string) => passados.filter((l) => l.nivel === n).length;
+  const futuros = linhas.filter((l) => l.tempo === "futuro" || l.tempo === "hoje");
+  const vazios = futuros.filter((l) => l.cobertura && l.cobertura.aprovados < l.cobertura.meta);
+  const vis = linhas.filter((l) => filtro === "todos" ? true : filtro === "falhou" ? l.nivel === "amarelo" || l.nivel === "vermelho" : vazios.includes(l));
+  const nomeMes = new Date(mes + "-15T12:00:00Z").toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  return <div className="flex flex-col gap-4">
+    <div className="flex flex-wrap items-center gap-2"><Button size="sm" variant="outline" onClick={() => anda(-1)}>←</Button><b className="text-lg capitalize">{nomeMes}</b><Button size="sm" variant="outline" onClick={() => anda(1)}>→</Button>
+      <span className="ml-auto flex gap-1">{([["todos", "Todos os dias"], ["falhou", "Onde não bati"], ["futuro-vazio", "Próximos sem post"]] as const).map(([k, r]) => <Button key={k} size="sm" variant={filtro === k ? "default" : "outline"} onClick={() => setFiltro(k)}>{r}</Button>)}</span></div>
+    <p className="text-sm text-slate-600">Meta por dia: {metas.feed} feed, {metas.reels} Reels e {metas.stories} stories (qualquer story conta, não só caixinha).</p>
+    {q.data.erroInstagram && <p className="text-sm text-amber-700">Instagram: {q.data.erroInstagram}</p>}
+    <div className="grid gap-3 sm:grid-cols-4">
+      <Kpi label="Dias que bati" value={String(cont("verde"))} hint={`de ${passados.length} dias com dado`} />
+      <Kpi label="Parcial" value={String(cont("amarelo"))} hint="saiu mais da metade do feed + Reels" />
+      <Kpi label="Abaixo" value={String(cont("vermelho"))} hint="menos da metade ou nada" />
+      <Kpi label="Próximos dias sem post suficiente" value={String(vazios.length)} hint="aprovados abaixo da meta de feed + Reels" />
+    </div>
+    <Card><CardContent className="overflow-x-auto p-0"><table className="w-full text-sm">
+      <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="p-2">Dia</th><th className="p-2">Situação</th><th className="p-2">Feed</th><th className="p-2">Reels</th><th className="p-2">Stories</th><th className="p-2">Agenda</th></tr></thead>
+      <tbody>{vis.map((l) => <tr key={l.dia} className="border-t border-slate-100">
+        <td className="whitespace-nowrap p-2 font-medium">{WEEKDAY[new Date(l.dia + "T12:00:00Z").getUTCDay()]} {ddmm(l.dia)}{l.tempo === "hoje" && <span className="ml-1 rounded bg-blue-100 px-1 text-xs text-blue-800">hoje</span>}</td>
+        <td className="p-2"><span className="flex items-center gap-2"><i className={`h-3.5 w-3.5 rounded-full border-2 ${corDia(l)}`} />{l.tempo === "sem-dado" ? "sem dado (mais de 28 dias)" : l.nivel === "verde" ? "bateu" : l.nivel === "amarelo" ? "parcial" : l.nivel === "vermelho" ? "abaixo" : l.tempo === "hoje" ? "em andamento" : "futuro"}</span></td>
+        <td className="p-2">{l.tempo === "futuro" || l.tempo === "sem-dado" ? "—" : `${l.feed}/${metas.feed}`}</td>
+        <td className="p-2">{l.tempo === "futuro" || l.tempo === "sem-dado" ? "—" : `${l.reels}/${metas.reels}`}</td>
+        <td className="p-2">{l.tempo === "futuro" || l.stories == null ? "—" : `${l.stories}/${metas.stories}`}</td>
+        <td className="p-2">{l.cobertura ? <NavLink to={`/marketing/central/calendario?dia=${l.dia}`} className={l.cobertura.aprovados >= l.cobertura.meta ? "text-emerald-700" : "font-semibold text-red-700 hover:underline"}>{l.cobertura.aprovados}/{l.cobertura.meta} aprovados{l.cobertura.emRevisao ? ` · ${l.cobertura.emRevisao} em revisão` : ""}</NavLink> : <span className="text-slate-400">{l.previstos} previstos</span>}</td>
+      </tr>)}</tbody></table>
+      {!vis.length && <p className="p-4 text-sm text-slate-500">Nenhum dia neste filtro.</p>}</CardContent></Card>
   </div>;
 }
 
@@ -1364,9 +1418,9 @@ function CaixinhaFilaCard({ c, vencida, hojeEncerrado, onOpen }: { c: CardMkt; v
 function CaixinhasFila({ hoje, modo, setModo }: { hoje: string; modo: ModoGerar; setModo: (m: ModoGerar) => void }) {
   const qc = useQueryClient();
   const [aberto, setAberto] = useState<string | null>(null);
-  const [texto, setTexto] = useState(""), [qtd, setQtd] = useState(10);
+  const [texto, setTexto] = useState(""), [qtd, setQtd] = useState(3), [visual, setVisual] = useState<"variado" | "equipe" | "liso">("variado"), [abertura, setAbertura] = useState("");
   const q = useFilaCaixinhas();
-  const gerar = useMutation({ mutationFn: (destino: "hoje" | "fila") => apiRequest("/api/central-marketing/caixinhas/gerar", { method: "POST", body: JSON.stringify({ texto, destino, quantidade: qtd, ...(modo === "gravar" ? { modo } : {}) }) }), onSuccess: () => { toast.success("Pedido enviado ao Mac (até alguns minutos)."); qc.invalidateQueries({ queryKey: ["central-marketing", "caixinhas-fila"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const gerar = useMutation({ mutationFn: (destino: "hoje" | "fila") => apiRequest("/api/central-marketing/caixinhas/gerar", { method: "POST", body: JSON.stringify({ texto, destino, quantidade: qtd, visual, abertura, ...(modo === "gravar" ? { modo } : {}) }) }), onSuccess: () => { toast.success("Pedido enviado ao Mac (até alguns minutos)."); qc.invalidateQueries({ queryKey: ["central-marketing", "caixinhas-fila"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const mover = useMutation({ mutationFn: ({ id, dia }: { id: string; dia: string }) => apiRequest(`/api/central-marketing/caixinhas/${id}/mover`, { method: "POST", body: JSON.stringify({ dia }) }), onSuccess: () => { toast.success("Caixinha movida"); qc.invalidateQueries({ queryKey: ["central-marketing"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
@@ -1374,8 +1428,8 @@ function CaixinhasFila({ hoje, modo, setModo }: { hoje: string; modo: ModoGerar;
   const rotuloDia = (x: string) => `${WEEKDAY[new Date(x + "T12:00:00Z").getUTCDay()]} ${ddmm(x)}`;
   const hojeTravado = d.hojeEncerrado && modo !== "gravar"; // pergunta para gravar não é publicada: a caixinha encerrada não importa
   return <div className="flex flex-col gap-4 border-t border-slate-200 pt-4">
-    <h2 className="text-lg font-bold text-slate-900">Fila de caixinhas</h2>
-    <p className="-mt-3 text-sm text-slate-500">Fila sem data: aprovou, entra no próximo dia incompleto.</p>
+    <h2 className="text-lg font-bold text-slate-900">Caixinhas sob demanda</h2>
+    <p className="-mt-3 text-sm text-slate-500">Peça quando quiser usar: tema, fundo e abertura do seu jeito. A fila guarda só o que você mandar para ela.</p>
     <div className={`rounded-xl p-4 ${d.hoje.completo ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}><b className="text-3xl">{d.hoje.aprovadas}/{d.meta}</b> <span className="text-sm font-semibold">aprovadas para hoje</span>
       <p className="text-sm">{d.fila.length} na fila esperando você.{d.proximoDia ? ` A próxima aprovada entra em ${rotuloDia(d.proximoDia)}.` : ""} Nada sai antes de você abrir a caixinha do dia.</p></div>
     <Card id="gerar-caixinhas"><CardHeader className="pb-2"><CardTitle className="text-base">Gerar mais caixinhas</CardTitle></CardHeader><CardContent className="flex flex-col gap-2">
@@ -1384,6 +1438,8 @@ function CaixinhasFila({ hoje, modo, setModo }: { hoje: string; modo: ModoGerar;
       </div>
       <label className="flex flex-col gap-1 text-sm font-semibold">O que você quer?<input type="text" maxLength={200} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Ex.: publicidade, ou como escolher o ROAS na promoção" className="rounded-md border border-slate-300 p-2 font-normal" /></label>
       <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col text-sm">Fundo<select value={visual} onChange={(e) => setVisual(e.target.value as typeof visual)} className="rounded-md border border-slate-300 p-1.5"><option value="variado">Variado (azul, degradê e fotos)</option><option value="equipe">Só fotos reais da equipe</option><option value="liso">Só azul (sem foto)</option></select></label>
+        <label className="flex min-w-48 flex-1 flex-col text-sm">Abertura da resposta (opcional)<input type="text" maxLength={120} value={abertura} onChange={(e) => setAbertura(e.target.value)} placeholder="Ex.: Essa chegou de um aluno da comunidade:" className="rounded-md border border-slate-300 p-1.5" /></label>
         <label className="flex flex-col text-sm">Quantidade<input type="number" min={1} max={30} value={qtd} onChange={(e) => setQtd(Number(e.target.value))} className="w-24 rounded-md border border-slate-300 p-1.5" /></label>
         <Button disabled={gerar.isPending || gerando || hojeTravado || qtd < 1 || qtd > 30} title={hojeTravado ? "A caixinha de hoje já foi encerrada" : undefined} onClick={() => gerar.mutate("hoje")}>{gerando ? "Gerando…" : "Gerar para hoje"}</Button>
         <Button variant="outline" disabled={gerar.isPending || gerando || qtd < 1 || qtd > 30} onClick={() => gerar.mutate("fila")}>Gerar para a fila</Button></div>
@@ -1557,7 +1613,8 @@ function Videos3dView() {
 }
 
 // O que o Aprender tirou dos 28 dias e vai na próxima pauta (Kaue, 06/11): visível antes de gerar, com tirar, editar e acrescentar.
-type Diretriz = { id: string; tipo: "replicar" | "evitar" | "variar" | "minha"; texto: string; base: string; ativa: boolean; editada?: boolean };
+type Diretriz = { id: string; tipo: "replicar" | "evitar" | "variar" | "minha"; texto: string; base: string; ativa: boolean; editada?: boolean;
+  post?: { link: string; thumb: string | null; legenda: string; tipo: string; dia: string; slot: string; intencao: string; alcance: number; salvos: number; envios: number; porMil: number; medianaPorMil: number } };
 const COR_DIR: Record<Diretriz["tipo"], [string, string]> = { replicar: ["bg-emerald-100 text-emerald-800", "Replicar"], evitar: ["bg-red-100 text-red-700", "Evitar"], variar: ["bg-amber-100 text-amber-800", "Variar"], minha: ["bg-blue-100 text-blue-800", "Sua regra"] };
 function DiretrizesPauta() {
   const qc = useQueryClient();
@@ -1573,7 +1630,12 @@ function DiretrizesPauta() {
         <div className="flex flex-wrap items-start gap-2"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${COR_DIR[d.tipo][0]}`}>{COR_DIR[d.tipo][1]}</span>
           {edit?.id === d.id ? <textarea rows={2} value={edit.texto} onChange={(e) => setEdit({ id: d.id, texto: e.target.value })} className="min-w-0 flex-1 rounded-md border border-slate-300 p-1.5 text-sm" />
             : <span className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${d.ativa ? "" : "line-through"}`}>{d.texto}{d.editada && <i className="text-xs text-slate-400"> (editada)</i>}</span>}</div>
-        <div className="flex flex-wrap items-center gap-2 pl-1 text-xs text-slate-500"><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{d.base}</span>
+        {d.post ? <a href={d.post.link} target="_blank" rel="noreferrer" className="flex min-w-0 gap-3 rounded-md bg-slate-50 p-2 hover:bg-slate-100">
+          {d.post.thumb ? <img src={d.post.thumb} alt="" className="h-16 w-14 shrink-0 rounded object-cover" /> : <span className="grid h-16 w-14 shrink-0 place-items-center rounded bg-slate-200 text-[10px] text-slate-500">sem capa</span>}
+          <span className="flex min-w-0 flex-col gap-0.5 text-xs"><b className="text-slate-800">Post de {d.post.dia} às {d.post.slot} · {d.post.tipo} · intenção {d.post.intencao}</b>
+            <span className="grid grid-cols-2 gap-x-3 sm:grid-cols-4"><span>Alcance <b>{nf(d.post.alcance)}</b></span><span>Salvos <b>{d.post.salvos}</b></span><span>Envios <b>{d.post.envios}</b></span><span>A cada mil <b>{String(d.post.porMil).replace(".", ",")}</b> <i className="not-italic text-slate-400">(mediana {String(d.post.medianaPorMil).replace(".", ",")})</i></span></span>
+            <span className="text-blue-700">Abrir no Instagram →</span></span></a> : null}
+        <div className="flex flex-wrap items-center gap-2 pl-1 text-xs text-slate-500"><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{d.post ? "\"A cada mil\" = salvos + envios para cada mil pessoas alcançadas." : d.base}</span>
           {edit?.id === d.id ? <><Button size="sm" disabled={m.isPending} onClick={() => m.mutate({ acao: "editar", id: d.id, texto: edit.texto })}>Salvar</Button><Button size="sm" variant="ghost" onClick={() => setEdit(null)}>Cancelar</Button></>
             : <>{d.ativa && <Button size="sm" variant="ghost" onClick={() => setEdit({ id: d.id, texto: d.texto })}>Editar</Button>}
               <Button size="sm" variant="ghost" disabled={m.isPending} onClick={() => m.mutate({ acao: d.tipo === "minha" ? "apagar" : d.ativa ? "tirar" : "voltar", id: d.id })}>{d.tipo === "minha" ? "Apagar" : d.ativa ? "Tirar" : "Voltar"}</Button></>}</div>
@@ -1585,16 +1647,34 @@ function DiretrizesPauta() {
   </div>;
 }
 
+// Vagas da semana antes de gerar (Kaue + Redator, 06/11): horário, intenção, o que mede e o que já ocupa.
+type Vaga = { dia: string; hora: number; funil: string; familia: string; mede: string; ocupado: { id: string; titulo: string; state: State } | null };
+function VagasPauta() {
+  const q = useQuery<{ semana: string; vagas: Vaga[] }>({ queryKey: ["central-marketing", "pauta-vagas"], queryFn: () => apiRequest("/api/central-marketing/pauta/vagas", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado, staleTime: 2 * 60_000 });
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const livres = q.data.vagas.filter((v) => !v.ocupado), dias = [...new Set(q.data.vagas.map((v) => v.dia))];
+  const COR_FUNIL: Record<string, string> = { topo: "bg-sky-100 text-sky-800", meio: "bg-violet-100 text-violet-800", fundo: "bg-orange-100 text-orange-800" };
+  return <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-white p-3">
+    <p className="text-sm font-bold">Vagas da semana de {ddmm(q.data.semana)} <span className="font-normal text-slate-500">· {livres.length} livres de {q.data.vagas.length}. A pauta preenche só as livres.</span></p>
+    <div className="overflow-x-auto"><table className="text-xs"><thead><tr><th className="pr-2 text-left font-normal text-slate-500">Dia</th>{GRADE_PAUTA.map((h) => <th key={h} className="px-1 text-left font-normal text-slate-500">{h}h</th>)}</tr></thead>
+      <tbody>{dias.map((d) => <tr key={d}><td className="whitespace-nowrap pr-2 text-slate-600">{WEEKDAY[new Date(d + "T12:00:00Z").getUTCDay()]} {ddmm(d)}</td>{GRADE_PAUTA.map((h) => { const v = q.data!.vagas.find((x) => x.dia === d && x.hora === h)!;
+        return <td key={h} className="p-0.5 align-top">{v.ocupado ? <span title={v.ocupado.titulo} className="block w-36 truncate rounded bg-slate-100 px-1.5 py-1 text-slate-500">{v.ocupado.titulo.replace(/^@[^—]+—\s*\d{2}\/\d{2}\s*—\s*/, "")}</span>
+          : <span className="flex w-36 flex-col rounded border border-emerald-300 bg-emerald-50 px-1.5 py-1"><span><span className={`rounded px-1 font-semibold ${COR_FUNIL[v.funil]}`}>{v.funil}</span> {v.familia}</span><span className="text-slate-500">mede: {v.mede}</span></span>}</td>; })}</tr>)}</tbody></table></div>
+  </div>;
+}
+const GRADE_PAUTA = [10, 12, 18];
+
 function GerarPauta() {
   const qc = useQueryClient();
-  const [abrir, setAbrir] = useState(false), [txt, setTxt] = useState("");
+  const [abrir, setAbrir] = useState(true), [txt, setTxt] = useState("");
   const q = useQuery<{ pauta: { estado: string; parado?: boolean; semana: string; criados: number; comArte?: number | null; vagas: number } | null }>({ queryKey: ["central-marketing", "pauta"], queryFn: () => apiRequest("/api/central-marketing/pauta", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
     refetchInterval: (qq) => (["pedido", "andamento"].includes((qq.state.data as any)?.pauta?.estado) ? 30_000 : false) });
   const m = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/pauta", { method: "POST", body: JSON.stringify({ prioridade: txt }) }), onSuccess: () => { toast.success("Pedido enviado ao Mac."); qc.invalidateQueries({ queryKey: ["central-marketing", "pauta"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const p = q.data?.pauta, gerando = p?.estado === "pedido" || p?.estado === "andamento";
   return <div className="flex flex-col gap-2 rounded-xl border border-blue-200 bg-blue-50/40 p-3">
     <div className="flex items-center justify-between gap-2"><b className="text-sm">Gerar pauta da próxima semana</b><Button size="sm" variant="outline" onClick={() => setAbrir(!abrir)}>{abrir ? "Fechar" : "Abrir"}</Button></div>
-    {abrir && <><DiretrizesPauta /><input maxLength={300} aria-label="Prioridade" value={txt} onChange={(e) => setTxt(e.target.value)} className="min-w-0 rounded-md border border-slate-300 p-2 text-sm" placeholder="Prioridade da semana, ex.: Black" />
+    {abrir && <><VagasPauta /><DiretrizesPauta /><input maxLength={300} aria-label="Prioridade" value={txt} onChange={(e) => setTxt(e.target.value)} className="min-w-0 rounded-md border border-slate-300 p-2 text-sm" placeholder="Prioridade da semana, ex.: Black" />
       <Button size="sm" className="w-fit" disabled={m.isPending || gerando} onClick={() => m.mutate()}>{gerando ? "Gerando…" : p?.estado === "erro" ? "Tentar de novo" : "Gerar pauta da semana"}</Button>
       <p className="text-xs text-slate-500">Preenche só horários vazios. Os cards nascem em revisão, com texto e legenda, e o Mac gera a arte. Arte que não passa na conferência fica marcada e não publica até ser refeita.</p>
       {p?.estado === "pronta" && <p className="text-sm text-emerald-700">Última: {p.criados} card(s) de {p.vagas} vaga(s){p.comArte != null ? `, ${p.comArte} com arte pronta` : ""}, semana de {ddmm(p.semana)}.</p>}
