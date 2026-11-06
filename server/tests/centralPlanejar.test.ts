@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { corrigirPlano, periodoPlano, planejar, produzirPlano, SISTEMA_LIST_ID, toPlano, ultimoPlano } from "../src/services/centralMarketingService";
+import { aprovarPostsPlano, corrigirPlano, editarPostPlano, periodoPlano, planejar, produzirPlano, removerPostPlano, SISTEMA_LIST_ID, toPlano, ultimoPlano } from "../src/services/centralMarketingService";
 
 const AGORA = Date.parse("2026-11-06T15:00:00Z"); // sexta, 12h em São Paulo
 const tags = (...n: string[]) => n.map((name) => ({ name }));
@@ -21,8 +21,10 @@ function banco(tarefas: Record<string, any>) {
   };
   return { f, log, tarefas };
 }
-const plano = (estado: string[], posts: any[] = [{ id: "2026-11-07-10", dia: "2026-11-07", hora: 10, formato: "Carrossel", tema: "Margem", gancho: "Sua margem mente", porque: "salvos", funil: "meio" }]) =>
-  ({ id: "evpl0001", name: "[Planejar] 2026-11-06 a 2026-11-09", list: { id: SISTEMA_LIST_ID }, tags: tags("planejar", ...estado), date_created: String(AGORA - 60_000), date_updated: String(AGORA - 60_000), description: JSON.stringify({ instrucoes: [], plano: { posts, resumo: "ok", mudancas: [] } }) });
+const P1 = { id: "2026-11-07-10", dia: "2026-11-07", hora: 10, formato: "Carrossel", tema: "Margem", gancho: "Sua margem mente", porque: "salvos", funil: "meio" };
+const P2 = { id: "2026-11-08-12", dia: "2026-11-08", hora: 12, formato: "Frase", tema: "Placar", gancho: "Faturamento é placar", porque: "topo", funil: "topo" };
+const plano = (estado: string[], posts: any[] = [P1], extra: any = {}) =>
+  ({ id: "evpl0001", name: "[Planejar] 2026-11-06 a 2026-11-08", list: { id: SISTEMA_LIST_ID }, tags: tags("planejar", ...estado), date_created: String(AGORA - 60_000), date_updated: String(AGORA - 60_000), description: JSON.stringify({ instrucoes: [], plano: { posts, resumo: "ok", mudancas: [] }, ...extra }) });
 
 test("planejar: períodos da tela", () => {
   assert.deepEqual(periodoPlano("semana", AGORA), { de: "2026-11-06", ate: "2026-11-08" });
@@ -40,24 +42,39 @@ test("planejar: cria o pedido para o Mac e recusa outro enquanto monta", async (
   assert.equal((await ultimoPlano(b.f, AGORA))?.estado, "pedido");
 });
 
-test("planejar: correção volta para o Mac com travados e trocas; travado não é trocado", async () => {
-  const b = banco({ evpl0001: plano(["planejar-pronto"]) });
-  await corrigirPlano("evpl0001", "troca o de sábado", ["2026-11-07-10"], ["2026-11-07-10", "2026-11-08-12"], "kaue", b.f, AGORA);
+test("planejar: correção volta para o Mac; aprovado, editado e outros dias (correção de um dia) ficam travados", async () => {
+  const b = banco({ evpl0001: plano(["planejar-pronto"], [P1, P2], { aprovados: [] }) });
+  await corrigirPlano("evpl0001", "mais bastidor", [], ["2026-11-08-12"], "kaue", b.f, AGORA, "2026-11-08");
   const j = JSON.parse(b.tarefas.evpl0001.description);
-  assert.deepEqual([j.travados, j.riscados, j.instrucoes.length], [["2026-11-07-10"], ["2026-11-08-12"], 1]);
+  assert.deepEqual([j.travados, j.riscados], [["2026-11-07-10"], ["2026-11-08-12"]]);
+  assert.match(j.instrucoes[0].texto, /^Só no dia 08\/11: mais bastidor/);
   assert.equal(toPlano(b.tarefas.evpl0001, AGORA).estado, "pedido");
   await assert.rejects(corrigirPlano("evpl0001", "", [], [], "kaue", banco({ evpl0001: plano(["planejar-pronto"]) }).f, AGORA), /Escreva/);
 });
 
-test("planejar: produzir manda o plano aprovado ao gerador e não produz duas vezes", async () => {
-  const b = banco({ evpl0001: plano(["planejar-pronto"]) });
-  await produzirPlano("evpl0001", "kaue", b.f, AGORA);
+test("planejar: edição direta cria, move e trava; remover tira do plano", async () => {
+  const b = banco({ evpl0001: plano(["planejar-pronto"], [P1], { aprovados: ["2026-11-07-10"] }) });
+  await editarPostPlano("evpl0001", { id: "2026-11-07-10", dia: "2026-11-07", hora: 18, formato: "História", tema: "Primeiro cliente", gancho: "Ele quase desistiu" }, b.f, AGORA);
+  let p = toPlano(b.tarefas.evpl0001, AGORA);
+  assert.deepEqual(p.posts.map((x) => [x.id, x.formato, x.aprovado, x.editado]), [["2026-11-07-18", "História", true, true]]);
+  await editarPostPlano("evpl0001", { dia: "2026-11-08", hora: 10, formato: "Carrossel", tema: "Novo", gancho: "Gancho novo" }, b.f, AGORA);
+  await assert.rejects(editarPostPlano("evpl0001", { dia: "2026-11-20", hora: 10, formato: "Carrossel", tema: "x x", gancho: "y y" }, b.f, AGORA), /dia do período/);
+  await assert.rejects(editarPostPlano("evpl0001", { dia: "2026-11-08", hora: 12, formato: "Live", tema: "x x", gancho: "y y" }, b.f, AGORA), /formato/);
+  await removerPostPlano("evpl0001", "2026-11-07-18", b.f, AGORA);
+  p = toPlano(b.tarefas.evpl0001, AGORA);
+  assert.deepEqual(p.posts.map((x) => x.id), ["2026-11-08-10"]);
+});
+
+test("planejar: montar só os aprovados; o resto continua no plano", async () => {
+  const b = banco({ evpl0001: plano(["planejar-pronto"], [P1, P2]) });
+  await assert.rejects(produzirPlano("evpl0001", "kaue", b.f, AGORA), /Aprove pelo menos/);
+  await aprovarPostsPlano("evpl0001", ["2026-11-07-10"], true, b.f, AGORA);
+  assert.deepEqual(await produzirPlano("evpl0001", "kaue", b.f, AGORA), { montados: 1, restam: 1 });
   const ger = Object.values(b.tarefas).find((t: any) => String(t.name).startsWith("[GerarPauta]")) as any;
   assert.equal(ger.name, "[GerarPauta] 2026-11-02");
-  assert.equal(JSON.parse(ger.description).plano[0].tema, "Margem");
-  assert.ok(ger.tags.some((g: any) => g.name === "gerar-pauta-pedido"));
-  assert.equal(toPlano(b.tarefas.evpl0001, AGORA).estado, "produzido");
-  await assert.rejects(produzirPlano("evpl0001", "kaue", b.f, AGORA), /já foi para produção/);
+  assert.deepEqual(JSON.parse(ger.description).plano.map((x: any) => x.tema), ["Margem"]);
+  const p = toPlano(b.tarefas.evpl0001, AGORA);
+  assert.deepEqual([p.estado, p.posts.map((x) => x.id)], ["pronto", ["2026-11-08-12"]]);
   await assert.rejects(produzirPlano("evpl0001", "kaue", banco({ evpl0001: plano(["planejar-andamento"]) }).f, AGORA), /não está pronto/);
 });
 
