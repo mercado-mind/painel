@@ -3,13 +3,14 @@
  * - resultado da ligação → nota no lead + linha no texto da atividade "Ligar" do dia;
  * - proposta da IA (a partir da nota do Henrique) → nota no lead com cenário e próxima ação.
  * A API pública do DataCrazy não conclui atividade (testado em 05/11/2026): o Henrique conclui no DataCrazy.
- * Nada muda etapa, etiqueta ou dispara mensagem. Interruptor SDR_CRM_WRITE (desligado = só registra o que faria).
+ * - aprovação do dia → move a etapa do negócio (só da cadência do funil SDR), soma tags que já existem e anota.
+ * Nunca envia mensagem. Interruptor SDR_CRM_WRITE (desligado = só registra o que faria).
  * Cada gravação fica em sdr_crm_writes com o antes e o depois, e o texto da atividade pode ser desfeito.
  */
 import { paceCrmRequest } from "./marketingLeadsService";
 import { dcGet, listOf } from "./comercialSync";
 import { readCfg, writeCfg } from "./comercialData";
-import { SDR_KEYS, brDay } from "./comercialSdr";
+import { SDR_CADENCE_STAGE_IDS, SDR_KEYS, brDay } from "./comercialSdr";
 import type { SdrActivities } from "./sdrMonitor";
 
 export const SDR_CRM_WRITES_KEY = "sdr_crm_writes";
@@ -20,7 +21,7 @@ export const RESULT_LABEL: Record<string, string> = { naoatendeu: "Não atendeu"
 
 export type CrmWrite = {
   id: string; at: string; by: string; leadId: string; kind: "resultado" | "proposta" | "desfazer" | "aprovacao";
-  status: "gravado" | "simulado" | "erro" | "desfeito" | "pedido"; mode: "real" | "simulado";
+  status: "gravado" | "simulado" | "erro" | "desfeito" | "pedido" | "parcial"; mode: "real" | "simulado";
   note?: string; activityId?: string | null; before?: string | null; after?: string | null; error?: string; undoOf?: string; sig?: string;
   stage?: { businessId: string; fromId: string; from: string; toId: string | null; to: string | null } | null; tags?: string[];
 };
@@ -89,15 +90,18 @@ export async function runSdrWrite(job: CrmWriteJob): Promise<{ ok: boolean; summ
   const log = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
   const entry = log.find((w) => w.id === job.writeId);
   if (!entry || entry.status !== "pedido") return { ok: false, summary: "pedido não encontrado ou já feito" };
+  let moved = false; // aprovação: a etapa já foi movida (se o resto falhar, o registro fica "parcial")
   try {
     if (job.kind === "desfazer" && log.find((w) => w.id === job.undoOf)?.kind === "aprovacao") {
       const orig = log.find((w) => w.id === job.undoOf)!;
       const st = orig.stage;
-      if (!st?.toId || orig.status !== "gravado" || orig.mode !== "real") { await patchLog(job.writeId, { status: "erro", error: "Nada para desfazer na etapa." }); return { ok: false, summary: "nada para desfazer" }; }
+      if (!st?.toId || !["gravado", "parcial"].includes(orig.status) || orig.mode !== "real") { await patchLog(job.writeId, { status: "erro", error: "Nada para desfazer na etapa." }); return { ok: false, summary: "nada para desfazer" }; }
       if (real) {
         const cur = await dcGet(`businesses/${st.businessId}`, {}, key!);
+        if (Date.now() - Date.parse(orig.at) > 24 * 3600_000) throw new Error("Passou de 24 h: desfaça à mão no DataCrazy.");
         if (String(cur?.stageId || cur?.stage?.id || "") !== st.toId) throw new Error("A etapa mudou de novo no CRM: desfaça à mão no DataCrazy.");
         await dcSend("POST", "businesses/actions/move", { ids: [st.businessId], destinationStageId: st.fromId }, key!);
+        await dcSend("POST", `leads/${orig.leadId}/notes`, { note: `${MARK} ${brDay()} · desfeito: etapa volta para ${st.from}${orig.tags?.length ? ` (a tag ${orig.tags.join(", ")} continua)` : ""}` }, key!);
       }
       await patchLog(job.writeId, { status: real ? "gravado" : "simulado", mode: real ? "real" : "simulado", leadId: orig.leadId, stage: { ...st, fromId: st.toId, from: st.to || "", toId: st.fromId, to: st.from } });
       if (real) await patchLog(orig.id, { status: "desfeito" });
@@ -105,6 +109,7 @@ export async function runSdrWrite(job: CrmWriteJob): Promise<{ ok: boolean; summ
     }
     if (job.kind === "aprovacao") {
       if (!LEAD_UUID.test(job.leadId) || !LEAD_UUID.test(job.businessId) || !LEAD_UUID.test(job.fromId) || (job.toId && !LEAD_UUID.test(job.toId))) throw new Error("dados inválidos");
+      if (job.toId && !SDR_CADENCE_STAGE_IDS.includes(job.fromId)) throw new Error("O negócio não está na cadência do funil SDR: mova no DataCrazy.");
       const note = `${MARK} ${brDay()} · ${clean(job.note, 200)}${job.to ? ` · etapa ${job.from} → ${job.to}` : ""}${job.tags.length ? ` · tag ${job.tags.join(", ")}` : ""} · aprovado por ${shortWho(job.by)}`;
       let tagsAdded: string[] = [];
       if (real) {
@@ -112,14 +117,23 @@ export async function runSdrWrite(job: CrmWriteJob): Promise<{ ok: boolean; summ
         const biz = await dcGet(`businesses/${job.businessId}`, {}, key!);
         if (String(biz?.leadId || biz?.lead?.id || "") !== job.leadId) throw new Error("O negócio não é deste lead.");
         if (String(biz?.stageId || biz?.stage?.id || "") !== job.fromId) throw new Error(`A etapa mudou no CRM depois da revisão (não está mais em ${job.from}). Atualize e revise de novo.`);
-        if (job.toId) await dcSend("POST", "businesses/actions/move", { ids: [job.businessId], destinationStageId: job.toId }, key!);
+        const stage = { businessId: job.businessId, fromId: job.fromId, from: job.from, toId: job.toId, to: job.to };
+        if (job.toId) {
+          await dcSend("POST", "businesses/actions/move", { ids: [job.businessId], destinationStageId: job.toId }, key!);
+          await patchLog(job.writeId, { stage, mode: "real" }); // já moveu: se o resto falhar, fica "parcial" e não deixa aprovar de novo
+          moved = true;
+        }
         // 2. Tags: soma às que o lead já tem (o PATCH troca a lista inteira). Só usa tag que já existe no CRM.
         if (job.tags.length) {
           const lead = await dcGet(`leads/${job.leadId}`, {}, key!);
-          const have = (Array.isArray(lead?.tags) ? lead.tags : []).map((t: any) => ({ id: String(t?.id || ""), name: String(t?.name || "") })).filter((t: any) => t.id);
+          // Só mexe nas tags se a lista atual veio completa (senão o PATCH apagaria as tags do lead).
+          if (!Array.isArray(lead?.tags) || lead.tags.some((t: any) => !t?.id)) throw new Error("Não consegui ler as tags atuais do lead: tag não aplicada.");
+          const have = lead.tags.map((t: any) => ({ id: String(t.id), name: String(t?.name || "") }));
           const all = listOf(await dcGet("tags", { take: "200", skip: "0" }, key!));
           const want = job.tags.map((n) => all.find((t: any) => String(t?.name || "").toLowerCase() === n.toLowerCase())).filter((t: any) => t && !have.some((h: any) => h.id === String(t.id)));
           if (want.length) {
+            const again = await dcGet(`leads/${job.leadId}`, {}, key!); // confere que ninguém mexeu nas tags no meio
+            if (!Array.isArray(again?.tags) || again.tags.length !== have.length) throw new Error("As tags do lead mudaram agora: tag não aplicada.");
             await dcSend("PATCH", `leads/${job.leadId}`, { tags: [...have.map((h: any) => ({ id: h.id })), ...want.map((t: any) => ({ id: String(t.id) }))] }, key!);
             tagsAdded = want.map((t: any) => String(t.name));
           }
@@ -168,7 +182,8 @@ export async function runSdrWrite(job: CrmWriteJob): Promise<{ ok: boolean; summ
     await patchLog(job.writeId, { status: real ? "gravado" : "simulado", mode: real ? "real" : "simulado", note, activityId: after ? act!.id : null, before: after ? before : null, after });
     return { ok: true, summary: `${real ? "gravado" : "simulado"}: ${job.kind}${after ? " + atividade" : ""}` };
   } catch (e: any) {
-    await patchLog(job.writeId, { status: "erro", error: String(e?.message || e).slice(0, 200) });
+    const partial = moved;
+    await patchLog(job.writeId, { status: partial ? "parcial" : "erro", error: `${partial ? "Etapa movida; " : ""}${String(e?.message || e)}`.slice(0, 200) });
     return { ok: false, summary: String(e?.message || e) };
   }
 }

@@ -66,8 +66,10 @@ async function playbookBlock(): Promise<{ type: "text"; text: string; cache_cont
   catch { return []; }
 }
 let client: Anthropic | null = null;
-const getClient = () => (client ??= new Anthropic({ timeout: 60_000, maxRetries: 1 }));
-export const hasApiKey = () => !!process.env.ANTHROPIC_API_KEY?.trim();
+/** Chave própria da Operação SDR (ANTHROPIC_API_KEY_SDR) ou, se não houver, a geral do servidor. */
+export const sdrApiKey = () => process.env.ANTHROPIC_API_KEY_SDR?.trim() || process.env.ANTHROPIC_API_KEY?.trim() || "";
+const getClient = () => (client ??= new Anthropic({ apiKey: sdrApiKey(), timeout: 60_000, maxRetries: 1 }));
+export const hasApiKey = () => !!sdrApiKey();
 
 /** Valida e limita a resposta da IA antes de qualquer uso (o código decide, a IA só sugere). */
 export function cleanProposal(p: Proposal): Proposal {

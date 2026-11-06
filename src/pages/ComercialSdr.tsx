@@ -323,10 +323,11 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   // Prontos para aprovar: contato feito, nada faltando e ainda não aprovados hoje.
   const prontos = rows.filter((r) => r.ap && !r.ap.missing && !r.ap.done && (r.ap.to || r.ap.tags.length || r.ap.note));
   async function aprovarTodos() {
-    if (!window.confirm(`Aprovar as mudanças de ${prontos.length} leads? Confira antes: ${prontos.map((r) => `${r.n} (${r.ap!.to ? `${r.ap!.from} → ${r.ap!.to}` : r.ap!.from})`).join("; ")}`)) return;
+    const mudam = prontos.filter((r) => r.ap!.to).length;
+    if (!window.confirm(`Aprovar ${prontos.length} leads (${mudam} mudam de etapa)? Confira antes: ${prontos.map((r) => `${r.n} (${r.ap!.to ? `${r.ap!.from} → ${r.ap!.to}` : r.ap!.from})`).join("; ")}`)) return;
     setBusy(true);
     try {
-      const out: { results: { leadId: string; status: string; error?: string }[] } = await apiPost("/api/comercial/sdr/aprovar", { leadIds: prontos.map((r) => r.id) });
+      const out: { results: { leadId: string; status: string; error?: string }[] } = await apiPost("/api/comercial/sdr/aprovar", { items: prontos.map((r) => ({ leadId: r.id, to: r.ap!.to })) });
       const erros = out.results.filter((x) => x.status === "erro");
       toast.success(`${out.results.length - erros.length} aprovados${erros.length ? ` · ${erros.length} com problema` : ""}.`);
       qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
@@ -673,14 +674,14 @@ function AprovarBox({ r }: { r: Row }) {
   async function aprovar() {
     setBusy(true);
     try {
-      const out: { results: { status: string; error?: string }[] } = await apiPost("/api/comercial/sdr/aprovar", { leadIds: [r.id] });
+      const out: { results: { status: string; error?: string }[] } = await apiPost("/api/comercial/sdr/aprovar", { items: [{ leadId: r.id, to: a.to }] });
       const x = out.results[0];
       if (x?.status === "erro") toast.error(x.error || "Não foi possível aprovar."); else toast.success(`${r.n}: aprovado${x?.status === "simulado" ? " (simulação: a gravação no CRM está desligada)" : ""}.`);
       qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
   return <div className={cn("rounded-md border p-2.5 text-[13px]", a.done ? "border-emerald-200 bg-emerald-50" : a.missing ? "border-amber-200 bg-amber-50" : "border-violet-200 bg-white")}>
-    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{a.done ? "Aprovado hoje" : "Para aprovar"}</p>
+    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{a.done === "parcial" ? "Aprovado em parte (a etapa mudou; veja Gravações no CRM)" : a.done ? "Aprovado hoje" : "Para aprovar"}</p>
     {a.missing ? <p className="font-medium text-amber-800">Falta: {a.missing}</p> : nada ? <p className="text-slate-500">Nada muda no card hoje.</p> : <>
       <ul className="space-y-0.5">
         <li><b>Etapa:</b> {a.to ? <><span className="text-slate-400 line-through">{a.from}</span> → <b>{a.to}</b></> : <>{a.from} (fica)</>}</li>
@@ -719,10 +720,10 @@ function PropostaBox({ p, leadId, status }: { p: Proposal; leadId?: string; stat
   </div>;
 }
 
-type CrmWrite = { stage?: { from: string; to: string | null; toId: string | null } | null; id: string; at: string; by: string; leadId: string; kind: "resultado" | "proposta" | "desfazer" | "aprovacao"; status: "gravado" | "simulado" | "erro" | "desfeito" | "pedido"; mode: "real" | "simulado"; note?: string; activityId?: string | null; error?: string; undoOf?: string };
+type CrmWrite = { stage?: { from: string; to: string | null; toId: string | null } | null; id: string; at: string; by: string; leadId: string; kind: "resultado" | "proposta" | "desfazer" | "aprovacao"; status: "gravado" | "simulado" | "erro" | "desfeito" | "pedido" | "parcial"; mode: "real" | "simulado"; note?: string; activityId?: string | null; error?: string; undoOf?: string };
 const WST: Record<CrmWrite["status"], [string, string]> = {
   pedido: ["Na fila", "bg-blue-50 text-blue-700"], gravado: ["Gravado no CRM", "bg-emerald-100 text-emerald-800"],
-  simulado: ["Simulado (gravação desligada)", "bg-slate-100 text-slate-600"], erro: ["Erro", "bg-rose-100 text-rose-700"], desfeito: ["Desfeito", "bg-amber-100 text-amber-800"],
+  simulado: ["Simulado (gravação desligada)", "bg-slate-100 text-slate-600"], erro: ["Erro", "bg-rose-100 text-rose-700"], desfeito: ["Desfeito", "bg-amber-100 text-amber-800"], parcial: ["Em parte", "bg-amber-100 text-amber-800"],
 };
 function GravacoesCrm({ d, names }: { d: SdrData; names: Map<string, string> }) {
   const qc = useQueryClient();
@@ -742,7 +743,7 @@ function GravacoesCrm({ d, names }: { d: SdrData; names: Map<string, string> }) 
       </div>
       <div className="flex items-center gap-2">
         <Pill className={WST[w.status][1]}>{WST[w.status][0]}</Pill>
-        {d.isAdmin && w.status === "gravado" && w.mode === "real" && (w.activityId || w.stage?.toId) && w.kind !== "desfazer" && <Button size="sm" variant="outline" className="h-7" disabled={busy === w.id} onClick={() => desfazer(w.id)}>Desfazer</Button>}
+        {d.isAdmin && (w.status === "gravado" || w.status === "parcial") && w.mode === "real" && (w.activityId || w.stage?.toId) && w.kind !== "desfazer" && <Button size="sm" variant="outline" className="h-7" disabled={busy === w.id} onClick={() => desfazer(w.id)}>Desfazer</Button>}
       </div>
     </div>) : <p className="p-4 text-sm text-slate-500">Nada gravado hoje.</p>}
   </Box>;

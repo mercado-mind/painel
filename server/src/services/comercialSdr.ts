@@ -646,6 +646,9 @@ export function rates14(results: SdrResultsByDay, leads: Lead[], businesses: Bus
 /* ---------- Aprovação do dia: o que vai mudar no card de cada lead (o Henrique só revisa e aprova) ---------- */
 
 /** Etapas no DataCrazy (IDs lidos da API em 05/11/2026). */
+/** Etapas da cadência do funil SDR (Leads Tráfego): só daqui a aprovação move. */
+export const SDR_CADENCE_STAGE_IDS = ["517ea189-0e1d-4ac9-9075-a4ee491e4bf8", "107e933c-f066-4552-97cc-bdb183659c9f", "6a1c81b5-ab6a-4243-b77c-eca911a9d01b", "c77ba3c5-9bc5-4fc5-8c4f-536cd4a1b6d4",
+  "f80fb442-d705-4b7d-ad24-cdbe0ffcaccb", "ca20d3bc-85e3-4296-9c18-d65ab8e21335", "b6fb284c-9108-4d67-a653-50d8c77051a0", "ddffa4fd-2b94-459b-af87-7d450241cb13", "9c4931dd-708f-43a3-a6d2-81abaf501f91"];
 export const STAGE_IDS: Record<string, string> = {
   "NOVO LEAD": "517ea189-0e1d-4ac9-9075-a4ee491e4bf8", D0: "107e933c-f066-4552-97cc-bdb183659c9f", D1: "6a1c81b5-ab6a-4243-b77c-eca911a9d01b",
   D2: "c77ba3c5-9bc5-4fc5-8c4f-536cd4a1b6d4", D3: "f80fb442-d705-4b7d-ad24-cdbe0ffcaccb", D4: "ca20d3bc-85e3-4296-9c18-d65ab8e21335",
@@ -671,13 +674,15 @@ export function proposeApproval(i: {
 }): Approval {
   const from = i.stage, r = i.result?.result, why = (s: string) => s;
   if (i.crmStatus === "venda") return { from, to: null, tags: [], note: "", why: "Venda no CRM", missing: null };
+  // Reunião ou perda já registradas em outro negócio do lead (ex.: com o closer): a cadência não anda por aqui.
+  if (!r && (i.crmStatus === "reuniao" || i.crmStatus === "perdido")) return { from, to: null, tags: [], note: "", why: `Já está em ${i.crmStatus === "reuniao" ? "reunião" : "perdido"} no CRM`, missing: null };
   if (r === "reuniao") return { from, to: from === "Reunião agendada" ? null : "Reunião agendada", tags: ["Ligação agendada"], note: "Reunião marcada", why: why("Você marcou: reunião"), missing: null };
   if (r === "perdido") return { from, to: from === "Perdido" ? null : "Perdido", tags: [], note: `Perdido · motivo: ${i.result?.reason || "—"}`, why: why(`Você marcou: perdido (${i.result?.reason || "sem motivo"})`), missing: i.result?.reason ? null : "Escolha o motivo da perda" };
   if (i.respondedSinceStage) return { from, to: null, tags: ["Respondeu"], note: r === "atendeu" ? "Atendeu a ligação; conversa em andamento" : "Respondeu; conversa em andamento", why: "O lead respondeu: fica na etapa e você segue a conversa", missing: null };
   if (r === "atendeu") return { from, to: null, tags: [], note: "Atendeu a ligação", why: "Você marcou: atendeu. Fica na etapa", missing: null };
   if (r === "naoatendeu" || i.contactedToday) {
     const to = NEXT_STAGE[from] || null;
-    return { from, to, tags: [], note: r === "naoatendeu" ? "Não atendeu" : "Contato feito, sem resposta", why: to ? `Sem resposta: amanhã vai para ${to}` : "Sem próxima etapa na cadência", missing: null };
+    return { from, to, tags: [], note: r === "naoatendeu" ? "Não atendeu" : "Contato feito, sem resposta", why: to ? `Sem resposta: vai para ${to}, que é o toque do próximo dia` : "Sem próxima etapa na cadência", missing: null };
   }
   return { from, to: null, tags: [], note: "", why: "", missing: "Faça o contato e marque o resultado" };
 }
