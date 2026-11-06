@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alertas, aplicarReorganizacao, aprovarCard, caixinhasNoDia, CENTRAL_LIST_ID, classificarProblema, corrigirCapa, dayStart, detalhar, diaAceitaCaixinha, ehResumoDoDia, enviarCapa, enquadrarCapa, escolherDia, estadoPedidoMac, filaCaixinhas, filtrarMudancas, GRADE_HORAS, indicadoresDias, limparCacheConfig, METAS, METAS_PADRAO, montarFilaCaixinhas, moverCaixinha, pedirGerarCaixinhas, pedirPauta, pedirRefazerArte, planejarPublicacao, proximoHorario, REGRAS, resumoIA, revisaoDaSemana, semaforoHoje, SISTEMA_LIST_ID, storiesHistorico, sugestaoDoDia, tipoComentario, toCard, ultimaPauta } from "../src/services/centralMarketingService";
+import { alertas, aplicarReorganizacao, aprovarCard, caixinhasNoDia, CENTRAL_LIST_ID, classificarProblema, corrigirCapa, dayStart, detalhar, diaAceitaCaixinha, ehResumoDoDia, enviarCapa, enquadrarCapa, escolherDia, estadoPedidoMac, filaCaixinhas, filtrarMudancas, GRADE_HORAS, indicadoresDias, limparCacheConfig, METAS, METAS_PADRAO, montarFilaCaixinhas, moverCaixinha, pedirGerarCaixinhas, pedirPauta, pedirRefazerArte, planejarPublicacao, proximoHorario, REGRAS, revisaoDaSemana, semaforoHoje, SISTEMA_LIST_ID, storiesHistorico, tipoComentario, toCard, ultimaPauta } from "../src/services/centralMarketingService";
 import * as servico from "../src/services/centralMarketingService";
 
 const AGORA = Date.parse("2026-11-04T15:00:00Z"); // quarta, 12h em São Paulo
@@ -121,16 +121,12 @@ test("N: trocar a mídia limpa as etiquetas portao-*", async () => {
 
 // F
 const ev = (id: string, name: string, criado: number, texto: string) => ({ id, name, tags: tags("resumo"), list: { id: SISTEMA_LIST_ID }, date_created: String(criado), markdown_description: texto });
-test("F: resumo, sugestão e revisão separados pelo título", async () => {
+test("F: revisão e contagem de stories separadas pelo título", async () => {
   const b = banco({
     s1: ev("s1", "Sugestão do dia — 2026-11-04", 3, "Fazer um Reels. 2 de 10 stories."),
     v1: ev("v1", "Revisão da semana — 2026-11-04", 2, "Antiga"), v2: ev("v2", "Revisão da semana", 5, "Nova"),
     r1: ev("r1", "Resumo do dia 2026-11-04", 1, "Fato: tudo certo. 7 de 10 stories"),
   });
-  const r = await resumoIA("2026-11-04", b.f);
-  assert.deepEqual(r?.linhas, ["Fato: tudo certo. 7 de 10 stories"]);
-  assert.match((await sugestaoDoDia("2026-11-04", b.f))!.texto, /Fazer um Reels/);
-  assert.equal(await sugestaoDoDia("2026-11-05", b.f), null);
   assert.equal((await revisaoDaSemana(b.f))!.texto, "Nova");
   assert.deepEqual(await storiesHistorico(b.f), { "2026-11-04": 7 }); // sugestão não vira contagem de stories
   assert.equal(ehResumoDoDia("Sugestão do dia — x"), false);

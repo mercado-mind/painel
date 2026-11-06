@@ -105,7 +105,9 @@ export function formRevenue(l: LeadExtra): string | null {
 }
 /** Quiz/formulário abandonado: não entra em nenhuma conta do Comercial (decisão do Kaue, 05/11). */
 /** Lead interno do time (ex.: "BRIEFING HENRIQUE (interno)", tag Interno): fora de toda conta e lista. */
-export const isInternalLead = (l: LeadExtra & { name?: string | null }) => /\binterno\b|^briefing\b/i.test(String(l.name || "")) || tagNames(l).some((t) => /^interno$/i.test(t));
+/** Lead interno ou de teste: "BRIEFING HENRIQUE (interno)", tag Interno, nome com "teste" ou telefone de um dígito só (11111111111). */
+export const isInternalLead = (l: LeadExtra & { name?: string | null; phone_key?: string | null }) =>
+  /\binterno\b|^briefing\b|\btest(e|es)?\b/i.test(String(l.name || "")) || tagNames(l).some((t) => /^interno$/i.test(t)) || /^(\d)\1{7,}$/.test(String(l.phone_key || ""));
 export const isAbandoned = (l: LeadExtra) => tagNames(l).some((t) => /quiz n[aã]o conclu[ií]do|form(ul[aá]rio)? abandonado|quiz abandonado/i.test(t));
 /** Lead de tráfego pago: tem campanha ou anúncio da Meta, ou a etiqueta de tráfego. */
 export const isPaidLead = (l: LeadExtra & { campaign?: string | null; ad?: string | null }) => !!(l.campaign || l.ad) || tagNames(l).some((t) => /tr[aá]fego/i.test(t));
@@ -161,9 +163,15 @@ export function buildFila(leads: (Lead & { tags?: unknown })[], businesses: Busi
   for (const e of events) if (e.observed_at >= todayIso && (!lastEvent.get(e.business_id) || e.observed_at > lastEvent.get(e.business_id)!.observed_at)) lastEvent.set(e.business_id, e);
   const rank = (key: string) => { const i = cfg.ordem.indexOf(key); return i < 0 ? 99 : i; };
   const items: (FilaItem & { _p: number; _t: number; _r: number })[] = [];
+  // Um item por lead: com mais de um negócio aberto no funil, fica o que andou por último.
+  const open = new Map<string, Business>();
   for (const b of businesses) {
     if (b.pipeline_name !== "Leads Tráfego" || b.status !== "in_process" || !QUEUE_STAGES.includes(b.stage_name ?? "")) continue;
-    const l = byLead.get(String(b.lead_id)); if (!l) continue;
+    const k = String(b.lead_id), cur = open.get(k);
+    if (!cur || String(b.last_moved_at ?? "") > String(cur.last_moved_at ?? "")) open.set(k, b);
+  }
+  for (const b of open.values()) {
+    const l = byLead.get(String(b.lead_id)); if (!l || isInternalLead(l as any)) continue;
     const group = groupOf(l as any);
     if (!cfg.grupos[group]) continue;
     const ageH = (now - Date.parse(l.created_at)) / 3600_000;
