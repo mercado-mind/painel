@@ -33,7 +33,7 @@ const COST_TEMPLATE = "﻿SKU;Nome do produto;Custo do produto (R$);Custo da emb
 const dateBr = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "");
 
 async function call(path: string, init?: RequestInit) {
-  const res = await fetch(`${API_BASE_URL}/api/client-onboarding/forms/${path}`, init);
+  const res = await fetch(`${API_BASE_URL}/api/client-onboarding/forms/${path}`, { cache: "no-store", ...init });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || "Não foi possível concluir. Tente de novo.");
   return data;

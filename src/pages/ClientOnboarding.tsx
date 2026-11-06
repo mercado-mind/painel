@@ -34,6 +34,7 @@ export default function ClientOnboarding() {
       try {
         const response = await fetch(`${API_BASE_URL}/api/client-onboarding/forms/${encodeURIComponent(token)}`, {
           signal: controller.signal,
+          cache: "no-store",
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || "Link de cadastro inválido");
@@ -48,7 +49,11 @@ export default function ClientOnboarding() {
       }
     };
     loadForm();
-    return () => controller.abort();
+    // Voltou do Mercado Livre pelo botão "voltar": o navegador restaura a página antiga da memória.
+    // Recarrega para mostrar onde o cliente realmente parou.
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) window.location.reload(); };
+    window.addEventListener("pageshow", onPageShow);
+    return () => { controller.abort(); window.removeEventListener("pageshow", onPageShow); };
   }, [token]);
 
   const submitForm = async (event: FormEvent<HTMLFormElement>) => {
