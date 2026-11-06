@@ -2,7 +2,7 @@ import { Router } from "express";
 import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireSection } from "../middlewares/requireAdmin";
-import { aprender, alertas, horariosLivres, diretrizes, ajustarDiretriz, sugestoesV3d, marcarSugestaoV3d, nivelDia, coberturaDia, vagasPauta, avisosDatas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, estadoCorrecoes, editarLegenda, jaGravei, desfazerGravei, painelVideos3d, pedirVideo3d, detalheVideo3d, aprovarPautaV3d, corrigirV3d, aprovarVideoV3d, tentarDeNovoV3d, excluirVideo3d, resolverPedido, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
+import { aprender, alertas, horariosLivres, diretrizes, ajustarDiretriz, sugestoesV3d, marcarSugestaoV3d, nivelDia, coberturaDia, ultimoPlano, planejar, corrigirPlano, produzirPlano, avisosDatas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, estadoCorrecoes, editarLegenda, jaGravei, desfazerGravei, painelVideos3d, pedirVideo3d, detalheVideo3d, aprovarPautaV3d, corrigirV3d, aprovarVideoV3d, tentarDeNovoV3d, excluirVideo3d, resolverPedido, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, listaDescartes } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -43,9 +43,11 @@ router.get("/reorganizar", acao(async () => ({ reorganizacao: await ultimaReorga
 router.post("/reorganizar", acao((r) => pedirReorganizacao(r.body?.instrucao, r.body?.incluirAprovados, quemE(r)), "Não foi possível pedir."));
 router.post("/reorganizar/:id/aplicar", acao((r) => aplicarReorganizacao(r.params.id, r.body?.confirmaAprovados === true), "Não foi possível aplicar."));
 
-router.get("/pauta/vagas", acao((r) => vagasPauta(isDay(r.query.semana) ? String(r.query.semana) : null), "Não foi possível ler as vagas."));
 router.get("/pauta", acao(async () => ({ pauta: await ultimaPauta() }), "Não foi possível ler a pauta."));
-router.post("/pauta", acao(async (r) => { await pedirPauta(r.body?.prioridade, r.body?.semana, quemE(r)); }, "Não foi possível pedir a pauta."));
+router.get("/planejar", acao(async () => ({ plano: await ultimoPlano(), producao: await ultimaPauta() }), "Não foi possível ler o plano."));
+router.post("/planejar", acao((r) => planejar(r.body?.periodo, r.body?.instrucao, quemE(r)), "Não foi possível pedir o plano."));
+router.post("/planejar/:id/corrigir", acao(async (r) => { await corrigirPlano(r.params.id, r.body?.texto, r.body?.travados, r.body?.riscados, quemE(r)); }, "Não foi possível enviar a correção."));
+router.post("/planejar/:id/produzir", acao(async (r) => { await produzirPlano(r.params.id, quemE(r)); }, "Não foi possível mandar produzir."));
 router.get("/videos3d-sugestoes", acao(() => sugestoesV3d(), "Não foi possível ler as sugestões."));
 router.post("/videos3d-sugestoes/:id/tirar", acao(async (r) => { await marcarSugestaoV3d(r.params.id); }, "Não foi possível tirar a sugestão."));
 router.get("/diretrizes", acao(() => diretrizes(), "Não foi possível ler as diretrizes."));
