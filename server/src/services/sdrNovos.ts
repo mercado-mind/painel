@@ -44,7 +44,9 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
   const internal = await internalPhoneKeys();
   const rows = await syncRecentLeads(key, since, deadline);
   const limit = new Date(now - NEW_WINDOW_H * 3600_000).toISOString();
-  const leads = rows.filter((l: any) => l.created_at >= limit && !isAbandoned(l) && (!l.phone_key || !internal.has(l.phone_key)));
+  // Fora: quiz abandonado, telefone interno e lead interno (ex.: "BRIEFING HENRIQUE (interno)", tag Interno).
+  const isInternal = (l: any) => /\binterno\b|briefing/i.test(String(l.name || "")) || (Array.isArray(l.tags) ? l.tags : []).some((t: any) => /^interno$/i.test(String(t?.name ?? t)));
+  const leads = rows.filter((l: any) => l.created_at >= limit && !isAbandoned(l) && !isInternal(l) && (!l.phone_key || !internal.has(l.phone_key)));
   const items: Chegando[] = leads.map((l: any) => {
     const p = prevBy.get(String(l.id)), rev = formRevenue(l);
     return {
