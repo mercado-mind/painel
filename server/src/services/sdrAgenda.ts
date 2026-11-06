@@ -121,13 +121,13 @@ export async function runSdrAgenda(now = Date.now()): Promise<{ ok: boolean; sum
     } catch (e: any) { errors++; await supabase.from("sdr_agenda").update({ remind_error: String(e?.message || "falha").slice(0, 200), updated_at: new Date().toISOString() }).eq("id", r.id); }
   }
   // 2) Horários escolhidos pelos botões: leads das últimas 24 h que ainda não têm ligação na agenda.
-  const cheg = await readCfg<{ items: { leadId: string; name: string; createdAt: string; convId: string | null }[] }>(SDR_KEYS.chegando, { items: [] });
+  const cheg = await readCfg<{ items: { leadId: string; name: string; createdAt: string; convId: string | null; inCount?: number }[] }>(SDR_KEYS.chegando, { items: [] });
   const { data: have } = await supabase.from("sdr_agenda").select("lead_id").gte("created_at", new Date(now - 36 * 3600_000).toISOString());
   const haveSet = new Set((have || []).map((h: any) => String(h.lead_id)));
   let reads = 0;
   for (const it of cheg.items) {
     if (reads >= 4) break;
-    if (!it.convId || haveSet.has(it.leadId)) continue;
+    if (!it.convId || haveSet.has(it.leadId) || it.inCount === 0) continue; // sem resposta do lead não há horário a ler
     reads++;
     try {
       const messages = listOf(await dcGet(`conversations/${it.convId}/messages`, { take: "15", skip: "0" }, key, now + 40_000));

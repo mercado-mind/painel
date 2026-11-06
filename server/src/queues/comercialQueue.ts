@@ -26,8 +26,8 @@ export async function registerSdrMonitorSchedule() {
     // "Acabou de chegar": leads das últimas 24 h e o primeiro contato, a cada 30 s, o dia todo (a tela confere o pulso a cada 4 s).
     await getSdrRoundQueue().upsertJobScheduler("sdr-novos-v1", { every: 30_000 },
         { name: "sdr-novos", data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 20 } });
-    // Agenda de ligações: lembretes (30 min, 5 min, "já tô te ligando") e horários escolhidos pelos botões, a cada minuto, 7h às 19h, seg a sáb.
-    await getSdrRoundQueue().upsertJobScheduler("sdr-agenda-v1", { pattern: "* 7-19 * * 1-6", tz: "America/Sao_Paulo" },
+    // Agenda de ligações: lembretes (30 min, 5 min, "já tô te ligando") e horários escolhidos pelos botões, a cada minuto, o dia todo (o horário que o lead escolhe pode chegar à noite ou no fim de semana).
+    await getSdrRoundQueue().upsertJobScheduler("sdr-agenda-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-agenda", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Aprendizado semanal desativado (fora do foco): remove o agendamento antigo.
     await getSdrRoundQueue().removeJobScheduler("sdr-learning-v1").catch(() => undefined);
