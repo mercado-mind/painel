@@ -46,7 +46,7 @@
         "commerce:queue:pilot": "tsx src/commerceQueuePilot.ts",
         "commerce:prod:pilot": "node dist/commerceProdPilot.js",
         "central:importar": "tsx src/scripts/centralImportarClickup.ts",
-        "test:central": "tsx --test tests/centralMarketing.test.ts tests/centralCaixinhaDia.test.ts tests/centralCaixinhasFotos.test.ts tests/centralClickupLimiter.test.ts tests/centralLegendaPublicador.test.ts tests/centralSugestaoThumbs.test.ts tests/centralSupabase.test.ts tests/centralLote2.test.ts tests/centralLote3.test.ts tests/centralLote4.test.ts tests/centralVideo3d.test.ts tests/centralDatas.test.ts",
+        "test:central": "tsx --test tests/centralMarketing.test.ts tests/centralCaixinhaDia.test.ts tests/centralCaixinhasFotos.test.ts tests/centralClickupLimiter.test.ts tests/centralLegendaPublicador.test.ts tests/centralSugestaoThumbs.test.ts tests/centralSupabase.test.ts tests/centralLote2.test.ts tests/centralLote3.test.ts tests/centralLote4.test.ts tests/centralVideo3d.test.ts tests/centralDatas.test.ts tests/centralOpcoes.test.ts",
         "clickup:reconcile": "tsx src/clickupReconcile.ts",
         "build": "tsc",
         "test:marketing": "tsx --test tests/marketingLeads.test.ts tests/centralSugestaoThumbs.test.ts tests/marketingRoutes.test.ts tests/marketingStore.test.ts tests/marketingGraphShape.test.ts tests/marketingSummary.test.ts tests/comercial.test.ts tests/comercialSdr.test.ts tests/robotSettings.test.ts tests/routeAccess.test.ts",
