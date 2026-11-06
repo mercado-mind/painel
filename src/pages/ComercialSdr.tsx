@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ExternalLink, Loader2 } from "lucide-react";
@@ -14,7 +14,8 @@ type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, bo
 type FilaItem = { crm: { status: "venda" | "reuniao" | "perdido"; stage: string; at: string | null } | null; leadId: string; businessId: string; name: string; revenue: string; group: string; ad: string | null; campaign: string | null; stage: string; fromStage: string | null; movedToday: boolean; createdAt: string; tags: string[]; reason: string; url: string };
 type Act = { id: string; leadId: string | null; leadName: string; title: string; description: string; startDate: string | null; done: boolean; completedAt: string | null };
 type Ctx = { checkedAt: string; lastAt: string | null; lastFrom: "lead" | "nos" | null; waitingSince: string | null; messages: number; audios: number; ctxAt?: string; ctxError?: string;
-  ctx?: { cenario: string; situacao: string; sinais: { sinal: string; evidencia: string }[]; abordagem: string; temperatura: "fria" | "morna" | "quente"; trava?: { tipo: string; onde: string; trecho: string; fazer: string } } };
+  waitingAudio?: boolean;
+  ctx?: { cenario: string; situacao: string; sinais: { sinal: string; evidencia: string }[]; abordagem: string; mensagem?: string; temperatura: "fria" | "morna" | "quente"; trava?: { tipo: string; onde: string; trecho: string; fazer: string } } };
 type Conv = { leadId: string; name: string; stage: string; group: string; createdAt: string; lastAt: string; lastFrom: "lead" | "nos"; waitingSince: string | null; inToday: number; outToday: number; total: number; responded: boolean; url: string; hasContext: boolean };
 type LProp = { id: string; titulo: string; tipo: string; problema: string; acao: string; impacto: string; como_medir: string; evidencia: string; status: "pendente" | "aprovada" | "recusada"; decidedBy?: string; decidedAt?: string };
 type Usage = { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; usd: number };
@@ -28,7 +29,7 @@ type Metrics = {
   score: { calls: number; answered: number; meetings: number; yesterday: { calls: number; answered: number; meetings: number; lost: number }; wonMonth: number; wonMonthValue: number; meetingsMonth: number };
   costs: { spendMonth: number | null; leadsMonth: number; meetingsMonth: number; wonMonth: number; wonMonthValue: number; perLead: number | null; perMeeting: number | null; perSale: number | null; leadToMeeting: number | null; meetingToSale: number | null; olderWon: number; olderWonValue: number };
   losses: { reason: string; n: number }[];
-  activity: { day: string; sent: number; leadsMessaged: number; newLeads: number; received: number; leadsReplied: number }[];
+  activity: { day: string; sent: number; leadsMessaged: number; newLeads: number; received: number; leadsReplied: number; leadIds: string[] }[];
   hours: { rows: { hour: number; sent: number; replied: number; leadMsgs: number; rate: number | null }[]; best: { hour: number; sent: number; replied: number; rate: number | null }[] };
   salesOrigin: { leadId: string; name: string; value: number; wonAt: string; leadAt: string; kind: "pago-mes" | "pago-anterior" | "organico"; campaign: string | null; ad: string | null; source: string | null; tags: string[]; days: number }[];
   salesByKind: Record<"pago-mes" | "pago-anterior" | "organico", { n: number; value: number }>;
@@ -40,6 +41,9 @@ type SdrData = {
   conversations: Conv[]; signals: { sinal: string; n: number; leads: string[] }[];
   stalls: { leadId: string; name: string; lastAt: string | null; tipo: string; onde: string; trecho: string; fazer: string; url: string }[];
   audio: { pending: number; ready: boolean };
+  unlinked: { day: string; items: { convId: string; name: string; phone: string; lastAt: string }[] };
+  rates: { contactToAnswer: number | null; answerToMeeting: number | null; meetingToSale: number | null; base: Record<string, number> };
+  goal: { revenue: { realized: number | null; goal: number | null; superGoal: number | null; missingToGoal: number | null }; meetings: { actual: number; goal: number | null } | null; elapsed: number; day: string } | null;
   learning: { weeks: { week: string; at: string; resumo: string; proposals: LProp[] }[]; playbook: { at: string; texto: string; origem: string }[] };
   closer: { leadId: string; name: string; from: string | null; to: string; at: string; won: boolean; value: number | null; campaign: string | null; ad: string | null; createdAt: string | null; group: string }[];
   corrections: Record<string, { text: string; at: string; by: string; status: string; proposal?: Proposal; error?: string }>;
@@ -121,7 +125,7 @@ function Bars({ rows, color }: { rows: { label: string; count: number; note?: st
 const th = "whitespace-nowrap border-b border-slate-200 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-400";
 const td = "border-b border-slate-100 px-3 py-2.5 align-middle";
 
-type Row = { call?: Act; c2?: Ctx; fromCrm: boolean; id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string; move?: { to: string; at: string } };
+type Row = { pergunta?: Act; call?: Act; c2?: Ctx; fromCrm: boolean; id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string; move?: { to: string; at: string } };
 
 /** Comercial › Operação SDR: a fila do dia do Henrique e o controle das automações, lado a lado com o Claude. Só dados reais. */
 export default function ComercialSdr() {
@@ -145,6 +149,7 @@ export default function ComercialSdr() {
       // Status: o CRM manda em venda, reunião e perdido; o clique do Henrique cobre o resto (não atendeu, atendeu).
       fromCrm: !!f.crm, de: f.movedToday ? f.fromStage || f.stage : f.stage, para: f.crm?.stage || moves.get(f.leadId)?.to || f.stage, moved: f.movedToday || !!f.crm, st: f.crm?.status || res?.result || "aligar", reason: res?.reason || null, tags: f.tags,
       call: (d!.activities?.ligar || []).find((a) => a.leadId === f.leadId), c2: d!.context?.[f.leadId],
+      pergunta: (d!.activities?.responder || []).find((a) => a.leadId === f.leadId && !a.done),
       q: f.reason, cor: cor?.text || "", corSt: cor?.status || "", prop: cor?.proposal, corErr: cor?.error, move: moves.get(f.leadId),
     };
   });
@@ -212,23 +217,59 @@ export default function ComercialSdr() {
 }
 
 /* ---------- Fila do dia ---------- */
+/** Dias úteis (seg–sex) de hoje até o fim do mês, em Brasília. */
+function diasUteisRestantes(day: string) {
+  const [y, m, dd] = day.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  let n = 0;
+  for (let i = dd; i <= last; i++) { const w = new Date(Date.UTC(y, m - 1, i)).getUTCDay(); if (w > 0 && w < 6) n++; }
+  return Math.max(1, n);
+}
+/** Meta do mês × ritmo: quantas vendas faltam e quantos contatos por dia isso pede, com as taxas reais (ou de referência). */
+function RitmoMeta({ d }: { d: SdrData }) {
+  const cfg = d.config, sc = d.metrics.score, g = d.goal, r = d.rates;
+  const day = g?.day || new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  const faltamVendas = Math.max(0, cfg.vendas - sc.wonMonth);
+  const dias = diasUteisRestantes(day);
+  const ms = r?.meetingToSale ?? 40, am = r?.answerToMeeting ?? 25, ca = r?.contactToAnswer ?? 40;
+  const est = (v: number | null | undefined) => (v == null ? " (referência)" : "");
+  const reunioes = Math.ceil(faltamVendas / (ms / 100));
+  const atendidas = Math.ceil(reunioes / (am / 100));
+  const contatos = Math.ceil(atendidas / (ca / 100));
+  const porDia = Math.ceil(contatos / dias);
+  const sugerir = porDia > cfg.lig;
+  const rev = g?.revenue;
+  return <Box title="Meta do mês e ritmo" sub="Faturamento e reuniões vêm da aba Meta (Asaas e CRM). A conta usa as taxas dos últimos 14 dias; sem dados suficientes, usa a referência do plano.">
+    <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
+      <Kpi title="Faturamento do mês" value={rev?.realized != null ? brl(rev.realized) : "—"} sub={rev?.goal ? `meta ${brl(rev.goal)} · faltam ${brl(rev.missingToGoal || 0)}` : "meta não cadastrada na aba Meta"} bar={rev?.goal && rev.realized != null ? (rev.realized / rev.goal) * 100 : undefined} />
+      <Kpi title="Vendas novas" value={`${sc.wonMonth} / ${cfg.vendas}`} sub={`faltam ${faltamVendas} · ${dias} dias úteis`} bar={(sc.wonMonth / Math.max(1, cfg.vendas)) * 100} />
+      <Kpi title="Reuniões necessárias" value={String(reunioes)} sub={`reunião → venda ${ms}%${est(r?.meetingToSale)}`} />
+      <Kpi title="Contatos por dia" value={`${porDia}`} sub={`para ${contatos} contatos até o fim do mês · hoje a meta é ${cfg.lig}`} tone={sugerir ? "text-red-600" : "text-emerald-700"} />
+    </div>
+    <div className={cn("mx-4 mb-4 rounded-lg border px-3 py-2 text-sm", sugerir ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800")}>
+      {faltamVendas === 0 ? "Meta de vendas do mês batida." : sugerir
+        ? <>Com as taxas de hoje (atende {ca}%{est(r?.contactToAnswer)}, atendeu → reunião {am}%{est(r?.answerToMeeting)}), a meta de {cfg.lig} contatos/dia não fecha o mês. <b>Sugestão: subir para {porDia} contatos/dia</b> nas Configurações, ou melhorar a taxa que estiver mais baixa.</>
+        : <>No ritmo: {cfg.lig} contatos/dia bastam para as {faltamVendas} vendas que faltam, se as taxas se mantiverem (atende {ca}%{est(r?.contactToAnswer)}, atendeu → reunião {am}%{est(r?.answerToMeeting)}).</>}
+    </div>
+  </Box>;
+}
+
 function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: string, target?: string) => Promise<void> }) {
   const qc = useQueryClient();
-  const cfg = d.config, sc = d.metrics.score;
+  const cfg = d.config;
   const [filtro, setFiltro] = useState("todos");
   const [aberto, setAberto] = useState<string | null>(null);
-  const passa = (r: Row) => filtro === "todos" ? true : filtro === "feitos" ? DONE.includes(r.st) : filtro === "correcao" ? !!r.cor : r.st === filtro;
+  const [busy, setBusy] = useState(false);
+  const passa = (r: Row) => filtro === "todos" ? true : filtro === "feitos" ? DONE.includes(r.st) || r.st === "naoatendeu" || r.st === "atendeu" : filtro === "correcao" ? !!r.cor : r.st === filtro;
   const visiveis = rows.filter(passa);
-  const novos = rows.filter((r) => r.q.startsWith("Lead novo")).length;
-  const pend = rows.filter((r) => r.st === "aligar").length;
-  const corPend = rows.filter((r) => r.corSt === "fila").length;
-  // Ligação feita = atividade "Ligar" concluída no DataCrazy ou resultado marcado no painel.
-  const ligarDone = (d.activities?.ligar || []).filter((a) => a.done).length;
-  const called = new Set([...(d.activities?.ligar || []).filter((a) => a.done).map((a) => a.leadId), ...Object.keys(d.results)]);
-  const calls = Math.max(called.size, sc.calls);
-  const semResultado = rows.filter((r) => r.call?.done && !d.results[r.id] && !r.fromCrm).length;
-  const perguntas = [...(d.activities?.responder || [])].sort((a, b) => Number(a.done) - Number(b.done));
-  const perguntasAbertas = perguntas.filter((q) => !q.done).length;
+  // "Feito" = resultado marcado (ou o CRM já mostra reunião/venda/perda). Ligou sem resultado não conta.
+  const feitos = rows.filter((r) => r.st !== "aligar").length;
+  const semResultado = rows.filter((r) => r.call?.done && r.st === "aligar").length;
+  const esperando = rows.filter((r) => r.c2?.lastFrom === "lead" && r.c2.waitingSince && Date.now() - Date.parse(r.c2.waitingSince) > 2 * 3600_000).length;
+  const perguntasAbertas = (d.activities?.responder || []).filter((q) => !q.done).length;
+  const hoje = d.metrics.activity?.[d.metrics.activity.length - 1];
+  const reunioesHoje = (d.closer || []).filter((x) => x.to === "Reunião agendada").length;
+  const vendasHoje = (d.closer || []).filter((x) => x.won).length;
 
   async function resultado(r: Row, st: string, reason?: string) {
     try { await apiPost("/api/comercial/sdr/resultado", { leadId: r.id, result: st, reason }); toast.success(`${r.n}: ${ST[st][0]}`); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }
@@ -240,55 +281,57 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
     catch (e) { toast.error((e as Error).message); return; }
     if (agora) await pedir("correcoes", "fila"); else toast.success("Salvo. Entra na próxima rodada.");
   }
+  async function puxarMais() {
+    setBusy(true);
+    try { const r = await apiPost("/api/comercial/sdr/mais", { n: 5 }) as any; toast.success(`${r.added} lead(s) entraram no fim da lista.`); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  }
 
   return <div className="space-y-4">
-    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(160px,1fr))]">
-      <Kpi title="Ligações hoje" value={`${calls} / ${cfg.lig}`} sub={`${ligarDone} atividades Ligar concluídas · meta ${cfg.lig}`} bar={(calls / Math.max(1, cfg.lig)) * 100} />
-      <Kpi title="Atenderam" value={String(sc.answered)} sub={calls ? `${Math.round((sc.answered / calls) * 100)}% das ligações · ${semResultado} sem resultado` : "nenhuma ligação ainda"} tone={semResultado ? "text-amber-700" : undefined} />
-      <Kpi title="Reuniões hoje" value={String(sc.meetings)} sub={`meta: ${cfg.reun} por dia útil`} tone={sc.meetings >= cfg.reun ? "text-emerald-700" : "text-amber-700"} />
-      <Kpi title="Vendas no mês" value={`${sc.wonMonth} / ${cfg.vendas}`} sub={`pago e orgânico${sc.wonMonthValue ? ` · ${brl(sc.wonMonthValue)}` : ""}`} tone={sc.wonMonth ? "text-emerald-700" : undefined} />
-      <Kpi title="A ligar agora" value={String(pend)} sub={`de ${rows.length} na fila`} />
-    </div>
+    <RitmoMeta d={d} />
 
-    <AtividadeHenrique d={d} />
-
-    <Box title="Resumo do dia" sub="Calculado do CRM e do que o Henrique registra aqui">
-      <div className="grid gap-4 p-4 text-sm [grid-template-columns:repeat(auto-fit,minmax(220px,1fr))]">
-        <div><p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Ontem</p><ul className="list-disc space-y-1 pl-4">
-          <li>{sc.yesterday.calls} ligações registradas · {sc.yesterday.answered} atenderam</li><li>{sc.yesterday.meetings} reuniões agendadas · {sc.yesterday.lost} perdidos</li></ul></div>
-        <div><p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Hoje</p><ul className="list-disc space-y-1 pl-4">
-          <li>{novos} leads novos do quiz na fila</li><li>{d.metrics.conversations.awaitingUsTotal} leads responderam e esperam nosso retorno</li><li>{d.metrics.speed.noContact} leads dos últimos 7 dias ainda sem nenhuma mensagem nossa</li></ul></div>
-        <div><p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Correções do Henrique</p>
-          <p>{corPend ? `${corPend} esperando a próxima rodada do Claude.` : "Nenhuma correção pendente."}</p></div>
+    <Box title="Hoje" sub="O que o Henrique já fez e o que está pendente">
+      <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))]">
+        <Kpi title="Lista feita" value={`${feitos} / ${rows.length}`} sub={feitos === rows.length && rows.length ? "zerou a lista" : `${rows.length - feitos} a fazer`} bar={(feitos / Math.max(1, rows.length)) * 100} tone={feitos === rows.length && rows.length ? "text-emerald-700" : undefined} />
+        <Kpi title="Leads chamados no WhatsApp" value={String(hoje?.leadsMessaged || 0)} sub={`${hoje?.sent || 0} mensagens · meta ${cfg.lig}${d.unlinked?.items?.length ? ` · +${d.unlinked.items.length} conversas sem lead no CRM` : ""}`} />
+        <Kpi title="Reuniões hoje" value={String(reunioesHoje)} sub={`meta ${cfg.reun} por dia`} tone={reunioesHoje >= cfg.reun ? "text-emerald-700" : "text-amber-700"} />
+        <Kpi title="Vendas hoje" value={String(vendasHoje)} sub="fechadas no CRM" tone={vendasHoje ? "text-emerald-700" : undefined} />
       </div>
+      {(semResultado || esperando || perguntasAbertas) ? <div className="flex flex-wrap gap-2 px-4 pb-4 text-sm">
+        {semResultado > 0 && <button type="button" onClick={() => setFiltro("aligar")}><Pill className="bg-amber-50 text-amber-800">{semResultado} ligou e falta o resultado</Pill></button>}
+        {esperando > 0 && <Pill className="bg-red-50 text-red-700">{esperando} da lista esperando a gente há 2 h+</Pill>}
+        {perguntasAbertas > 0 && <Pill className="bg-amber-50 text-amber-800">{perguntasAbertas} pergunta(s) do Claude abertas (aparecem no lead)</Pill>}
+      </div> : null}
     </Box>
 
-    <Box title="Perguntas para o Henrique" sub={d.activities ? `Atividades "Responder" de hoje no DataCrazy · lidas às ${hhmm(d.activities.at)}` : "Aparecem quando o monitor ler as atividades de hoje no DataCrazy"}
-      right={perguntas.length ? <Pill className={perguntasAbertas ? "bg-amber-50 text-amber-800" : "bg-emerald-100 text-emerald-800"}>{perguntasAbertas ? `${perguntasAbertas} abertas` : "Todas respondidas"}</Pill> : undefined}>
-      {perguntas.length ? <div>{perguntas.map((q) => <div key={q.id} className="flex gap-3 border-b border-slate-100 px-4 py-2.5 text-sm last:border-0">
-        <Pill className={cn("mt-0.5 self-start", q.done ? "bg-emerald-100 text-emerald-800" : "bg-amber-50 text-amber-800")}>{q.done ? "Respondida" : "Aberta"}</Pill>
-        <div className="min-w-0"><b className="block">{q.title.replace(/^\s*responder\s*:\s*/i, "")}</b><span className="text-xs text-slate-500">{q.description}</span></div>
-      </div>)}</div> : <p className="p-4 text-sm text-slate-500">Nenhuma pergunta para hoje.</p>}
-    </Box>
-
-    <Box title={`Os ${rows.length} de hoje`} sub={d.filaFixedAt ? `${d.filaFromRoutine ?? 0} da rotina (atividades Ligar) + ${rows.length - (d.filaFromRoutine ?? 0)} pela prioridade, até a meta de ${cfg.fila} · atualizada às ${hhmm(d.filaFixedAt)}` : `Ainda sem leitura hoje: lista calculada agora · meta de ${cfg.fila} leads`} right={<div className="flex flex-wrap gap-1.5">{FILTROS.map(([k, t]) => <Chip key={k} on={filtro === k} onClick={() => setFiltro(k)}>{t}</Chip>)}</div>}>
-      {!rows.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead na fila agora. Entram aqui os negócios abertos do funil Leads Tráfego nos grupos ligados em Configurações.</p>
+    <Box title={`Os ${rows.length} de hoje`} sub={`Ordem: ${cfg.ordem.join(" → ")}. Dentro de cada grupo, quem fatura mais primeiro.${d.filaFixedAt ? ` Atualizada às ${hhmm(d.filaFixedAt)}.` : ""}`}
+      right={<div className="flex flex-wrap gap-1.5">{FILTROS.map(([k, t]) => <Chip key={k} on={filtro === k} onClick={() => setFiltro(k)}>{t}</Chip>)}</div>}>
+      {!rows.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead na fila agora. Use Atualizar → Só a fila do dia.</p>
         : !visiveis.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead neste filtro.</p>
         : visiveis.map((r) => <LeadRow key={r.id} r={r} pos={rows.indexOf(r) + 1} open={aberto === r.id} toggle={() => setAberto(aberto === r.id ? null : r.id)} onResult={resultado} onCorrect={corrigir} />)}
+      {rows.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-3 text-sm">
+        <span className="text-slate-500">{feitos === rows.length ? "Lista zerada. Quer seguir?" : "Quando a lista zerar, puxe mais leads pela mesma ordem."}</span>
+        <Button size="sm" variant={feitos === rows.length ? "default" : "outline"} disabled={busy} onClick={puxarMais}>Puxar mais 5</Button></div>}
     </Box>
 
+    <AtividadeHenrique d={d} />
     <CloserHoje d={d} inFila={new Set(rows.map((r) => r.id))} />
     <Retirados d={d} inFila={new Set(rows.map((r) => r.id))} />
   </div>;
 }
 
-/** Quantos leads o Henrique chamou e quantas mensagens mandou, só com leads (cliente, time e número sem cadastro ficam fora). */
+/** Quantos leads o Henrique chamou e quantas mensagens mandou, só com leads. Cada dia abre a lista e as mensagens. */
 function AtividadeHenrique({ d }: { d: SdrData }) {
   const a = d.metrics.activity || [];
+  const [dia, setDia] = useState<string | null>(null);
+  const [lead, setLead] = useState<{ id: string; name: string } | null>(null);
   const hoje = a[a.length - 1];
-  const media = a.length ? Math.round(a.slice(0, -1).reduce((s, x) => s + x.leadsMessaged, 0) / Math.max(1, a.length - 1)) : 0;
+  const media = a.length > 1 ? Math.round(a.slice(0, -1).reduce((s, x) => s + x.leadsMessaged, 0) / (a.length - 1)) : 0;
   const diaSem = (day: string) => ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(`${day}T12:00:00Z`).getUTCDay()];
-  return <Box title="Henrique no WhatsApp" sub="Só conversas com leads · conta pelas mensagens do CRM (atualiza de hora em hora)">
+  const conv = new Map((d.conversations || []).map((c) => [c.leadId, c]));
+  const sel = a.find((x) => x.day === dia);
+  const unl = d.unlinked?.day === dia ? d.unlinked.items : [];
+  return <Box title="Henrique no WhatsApp" sub="Só conversas com leads do CRM · clique num dia para ver quem ele chamou e as mensagens">
     {hoje ? <>
       <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))]">
         <Kpi title="Leads chamados hoje" value={String(hoje.leadsMessaged)} sub={`média dos 6 dias antes: ${media}`} tone={hoje.leadsMessaged >= media ? "text-emerald-700" : "text-amber-700"} />
@@ -296,12 +339,53 @@ function AtividadeHenrique({ d }: { d: SdrData }) {
         <Kpi title="Mensagens enviadas" value={String(hoje.sent)} sub={hoje.leadsMessaged ? `${Math.round(hoje.sent / hoje.leadsMessaged)} por lead` : "—"} />
         <Kpi title="Leads que responderam" value={String(hoje.leadsReplied)} sub={`${hoje.received} mensagens recebidas`} />
       </div>
-      <div className="overflow-x-auto border-t border-slate-100"><table className="w-full text-sm"><thead><tr><th className={th}>Dia</th><th className={cn(th, "text-right")}>Leads chamados</th><th className={cn(th, "text-right")}>1º contato</th><th className={cn(th, "text-right")}>Mensagens</th><th className={cn(th, "text-right")}>Responderam</th></tr></thead>
-        <tbody>{[...a].reverse().map((x, i) => <tr key={x.day} className={i === 0 ? "bg-blue-50/40" : undefined}><td className={td}>{diaSem(x.day)} {x.day.slice(8)}/{x.day.slice(5, 7)}</td>
+      {(d.unlinked?.items?.length || 0) > 0 && <p className="mx-4 mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">Hoje houve também <b>{d.unlinked.items.length} conversas que o DataCrazy não ligou a nenhum lead</b> (normalmente o telefone está diferente do cadastro). Elas não entram nas contas; abra o dia de hoje para ver os nomes e corrigir o cadastro.</p>}
+      <div className="overflow-x-auto border-t border-slate-100"><table className="w-full text-sm"><thead><tr><th className={th}>Dia</th><th className={cn(th, "text-right")}>Leads chamados</th><th className={cn(th, "text-right")}>1º contato</th><th className={cn(th, "text-right")}>Mensagens</th><th className={cn(th, "text-right")}>Responderam</th><th className={th}></th></tr></thead>
+        <tbody>{[...a].reverse().map((x) => <tr key={x.day} onClick={() => setDia(dia === x.day ? null : x.day)} className={cn("cursor-pointer hover:bg-slate-50", dia === x.day && "bg-blue-50/60")}>
+          <td className={td}>{diaSem(x.day)} {x.day.slice(8)}/{x.day.slice(5, 7)}</td>
           <td className={cn(td, "text-right font-semibold tabular-nums")}>{x.leadsMessaged}</td><td className={cn(td, "text-right tabular-nums")}>{x.newLeads}</td>
-          <td className={cn(td, "text-right tabular-nums")}>{x.sent}</td><td className={cn(td, "text-right tabular-nums")}>{x.leadsReplied}</td></tr>)}</tbody></table></div>
+          <td className={cn(td, "text-right tabular-nums")}>{x.sent}</td><td className={cn(td, "text-right tabular-nums")}>{x.leadsReplied}</td>
+          <td className={cn(td, "text-right")}><ChevronDown className={cn("inline h-4 w-4 text-slate-400 transition", dia === x.day && "rotate-180")} /></td></tr>)}</tbody></table></div>
+      {sel && <div className="border-t border-slate-100 p-4">
+        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Leads chamados em {diaSem(sel.day)} {sel.day.slice(8)}/{sel.day.slice(5, 7)} ({sel.leadIds.length})</p>
+        <div className="grid gap-1.5 [grid-template-columns:repeat(auto-fill,minmax(230px,1fr))]">{sel.leadIds.map((id) => { const c = conv.get(id); return <button key={id} type="button" onClick={() => setLead({ id, name: c?.name || "Lead" })} className="flex items-center justify-between gap-2 rounded-md border border-slate-200 px-2.5 py-1.5 text-left text-sm hover:border-blue-300 hover:bg-blue-50/40">
+          <span className="min-w-0"><b className="block truncate">{c?.name || "Lead"}</b><span className="text-xs text-slate-500">{c ? `${c.stage} · ${c.lastFrom === "lead" ? "esperando a gente" : "última msg nossa"}` : ""}</span></span><span className="text-xs font-semibold text-blue-700">mensagens</span></button>; })}</div>
+        {unl.length > 0 && <><p className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-amber-800">Conversas sem lead no CRM ({unl.length})</p>
+          <div className="grid gap-1.5 [grid-template-columns:repeat(auto-fill,minmax(230px,1fr))]">{unl.map((u) => <div key={u.convId} className="rounded-md border border-amber-200 bg-amber-50/50 px-2.5 py-1.5 text-sm"><b className="block truncate">{u.name}</b><span className="text-xs text-slate-500">{u.phone} · {hhmm(u.lastAt)}</span></div>)}</div></>}
+      </div>}
     </> : <p className="p-4 text-sm text-slate-500">Sem mensagens registradas.</p>}
+    <MensagensLead lead={lead} onClose={() => setLead(null)} />
   </Box>;
+}
+
+/** Conversa do lead no WhatsApp (as últimas 40 mensagens, com áudios transcritos quando houver). */
+function MensagensLead({ lead, onClose }: { lead: { id: string; name: string } | null; onClose: () => void }) {
+  const [entry, setEntry] = useState<{ at: string; items: { at: string; from: "lead" | "nos"; text: string }[] } | null>(null);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (!lead) return;
+    let alive = true, tries = 0;
+    setEntry(null); setLoading(true);
+    const load = async () => {
+      try {
+        const r = await apiRequest(`/api/comercial/sdr/mensagens/${lead.id}`, { noCache: true }) as any;
+        const fresh = r?.entry && Date.now() - Date.parse(r.entry.at) < 10 * 60_000;
+        if (alive && r?.entry) setEntry(r.entry);
+        if (!fresh && tries === 0) await apiPost("/api/comercial/sdr/mensagens", { leadId: lead.id }).catch(() => undefined);
+        if (alive && !fresh && tries++ < 12) setTimeout(load, 5000); else if (alive) setLoading(false);
+      } catch { if (alive) setLoading(false); }
+    };
+    load();
+    return () => { alive = false; };
+  }, [lead?.id]);
+  return <Sheet open={!!lead} onOpenChange={(o) => !o && onClose()}>
+    <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+      <SheetHeader><SheetTitle>{lead?.name}</SheetTitle><SheetDescription>{entry ? `Mensagens lidas do DataCrazy às ${hhmm(entry.at)}` : "Buscando as mensagens no DataCrazy…"}{loading && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}</SheetDescription></SheetHeader>
+      <div className="mt-4 flex flex-col gap-2">{entry?.items.length ? entry.items.map((m, i) => <div key={i} className={cn("max-w-[85%] rounded-lg px-3 py-2 text-sm", m.from === "nos" ? "self-end bg-emerald-50 text-slate-800" : "self-start border border-slate-200 bg-white")}>
+        <p className="whitespace-pre-wrap">{m.text}</p><p className="mt-0.5 text-right text-[10px] text-slate-400">{m.from === "nos" ? "Henrique" : "Lead"} · {m.at ? ddmmhh(m.at) : ""}</p></div>)
+        : !loading && <p className="text-sm text-slate-500">Sem mensagens.</p>}</div>
+    </SheetContent>
+  </Sheet>;
 }
 
 /** Reuniões, propostas e fechamentos de hoje: o caminho do closer, que não passa pela lista do SDR. */
@@ -400,6 +484,7 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
         <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-blue-700">Abrir no DataCrazy <ExternalLink className="h-3 w-3" /></a>
       </div>
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+        {r.pergunta && <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[13px]"><b className="text-amber-800">Pergunta do Claude:</b> {r.pergunta.title.replace(/^\s*responder\s*:\s*/i, "").replace(/\s*\([^)]*\)\s*$/, "")}<div className="text-xs text-slate-600">{r.pergunta.description}</div><div className="mt-1 text-[11px] text-slate-500">Responda no campo abaixo: a IA aplica no card.</div></div>}
         <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Resultado da ligação</h4>
         <div className="flex flex-wrap gap-1.5">{[["naoatendeu", "Não atendeu"], ["atendeu", "Atendeu"], ["reuniao", "Agendou reunião"]].map(([k, t]) =>
           <Button key={k} size="sm" variant="outline" className={cn("h-8", r.st === k && "border-blue-700 bg-blue-50 text-blue-800")} onClick={() => { setPerda(false); onResult(r, k); }}>{t}</Button>)}
@@ -434,9 +519,13 @@ function VisaoIA({ c }: { c?: Ctx }) {
       <p className="mt-1 text-slate-600"><b>Agora:</b> {x.situacao}</p>
       {x.sinais.length > 0 && <div className="mt-1.5 space-y-1">{x.sinais.map((g, i) => <div key={i} className="rounded border border-sky-100 bg-white px-2 py-1 text-xs"><b>{g.sinal}</b><span className="text-slate-500"> · "{g.evidencia}"</span></div>)}</div>}
       <p className="mt-1.5"><b>Como abrir a ligação:</b> {x.abordagem}</p>
+      {x.mensagem && <div className="mt-1.5 rounded border border-sky-100 bg-white p-2 text-xs"><div className="mb-1 flex items-center justify-between gap-2"><b className="text-sky-800">Mensagem sugerida para o WhatsApp</b>
+        <button type="button" className="rounded border border-slate-200 px-2 py-0.5 text-[11px] font-semibold hover:bg-slate-50" onClick={async () => { try { await navigator.clipboard.writeText(x.mensagem!); toast.success("Mensagem copiada."); } catch { toast.error("Não deu para copiar; selecione o texto."); } }}>Copiar</button></div>
+        <p className="whitespace-pre-wrap text-slate-700">{x.mensagem}</p><p className="mt-1 text-[11px] text-slate-400">Troque [nome] pelo nome do lead antes de enviar.</p></div>}
       {x.trava && x.trava.tipo !== "Nenhuma" && <div className="mt-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs"><b className="text-amber-800">Travou: {x.trava.tipo}.</b> {x.trava.onde} <span className="text-slate-600">O que fazer: {x.trava.fazer}</span></div>}
     </> : <p className="text-slate-500">{c.ctxError || "Ainda sem visão: aparece na próxima leitura."}</p>}
-    {c.audios > 0 && <p className="mt-1 text-xs text-amber-800">{c.audios} áudio(s) na conversa ainda sem transcrição (entram na próxima leitura depois de transcritos).</p>}
+    {c.waitingAudio && <p className="mt-1 text-xs text-sky-800">Ouvindo os áudios da conversa antes de montar a visão…</p>}
+    {c.audios > 0 && !c.waitingAudio && <p className="mt-1 text-xs text-amber-800">{c.audios} áudio(s) na conversa ainda sem transcrição (entram na próxima leitura depois de transcritos).</p>}
   </div>;
 }
 
@@ -464,9 +553,9 @@ function AutomacoesTab({ d }: { d: SdrData }) {
   const horarios = String(cfg.rot).split(" · ");
   return <div className="space-y-4">
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-      <Box title="Funil" sub="Leads pela data de entrada; reunião e venda pela data em que aconteceram" right={<div className="flex gap-1.5">{([["hoje", "Hoje"], ["7d", "7 dias"], ["mes", "Mês"]] as const).map(([k, t]) => <Chip key={k} on={per === k} onClick={() => setPer(k)}>{t}</Chip>)}</div>}>
+      <Box title="Funil" sub="Só os leads que entraram no período, e até onde cada um chegou (em qualquer data). Vendas de leads antigos ficam em Custos › Vendas do mês por origem." right={<div className="flex gap-1.5">{([["hoje", "Hoje"], ["7d", "7 dias"], ["mes", "Mês"]] as const).map(([k, t]) => <Chip key={k} on={per === k} onClick={() => setPer(k)}>{t}</Chip>)}</div>}>
         <div className="space-y-2 p-4"><Bars rows={fn} color={(i) => (i === 5 ? "#16a34a" : i === 4 ? "#7c3aed" : "#0840A5")} />
-          <p className="pt-1 text-xs text-slate-500">"Ligação atendida" vem do que o Henrique registra na Fila do dia. "Escolheu horário" entra quando o painel ler os botões dos templates.</p></div>
+          <p className="pt-1 text-xs text-slate-500">"Ligação atendida" vem do resultado que o Henrique marca na Fila do dia.</p></div>
       </Box>
       <Box title="Velocidade do 1º contato" sub={`Leads dos últimos 7 dias · ${sp.base} com mensagem nossa`}>
         <div className="grid gap-4 p-4">
@@ -693,13 +782,35 @@ function ConversasTab({ d }: { d: SdrData }) {
 
     <div className="grid gap-4 lg:grid-cols-2">
       <MelhoresHorarios d={d} />
-      <Box title="Objeções e sinais frequentes" sub="O que a IA leu nas conversas analisadas (lista do dia, retirados e quem você pediu)">
-        {d.signals.length ? <div className="space-y-2 p-4">{d.signals.map((g) => <div key={g.sinal} className="text-sm"><div className="flex items-center justify-between gap-2"><b>{g.sinal}</b><Pill className="bg-violet-50 text-violet-700">{g.n}</Pill></div><p className="text-xs text-slate-500">{g.leads.join(", ")}</p></div>)}</div>
-          : <SemFonte>A IA ainda não leu conversas suficientes. Os sinais aparecem conforme o monitor lê os leads.</SemFonte>}
-      </Box>
+      <ObjecoesTabela d={d} />
     </div>
     <Travas d={d} />
   </div>;
+}
+
+/** Como contornar (Squad de CRM + banco de objeções do CÉREBRO), por palavra-chave do sinal lido pela IA. */
+const CONTORNO: [RegExp, string][] = [
+  [/s[oó]cio|esposa|marido|decisor/i, "\"Ótimo, traz ele no diagnóstico: aí ele vê os números junto e vocês decidem com tudo na mesa.\""],
+  [/pre[cç]o|quanto custa|valor|caro|fora da realidade/i, "\"Antes do valor, vamos ver quanto está vazando hoje em Ads e preço. Esse é o número que importa.\" Preço só na ligação, nunca por mensagem."],
+  [/caixa|dinheiro|or[cç]amento|limite|cart[aã]o/i, "\"Tem entrada mais parcelas ou PIX, a gente acha um formato.\" Se for sem caixa de verdade: anote a data de retorno."],
+  [/ag[eê]ncia|equipe|fa[cç]o sozinho|j[aá] tem/i, "\"O diagnóstico mostra o que a sua equipe não está vendo. Aí você decide.\""],
+  [/mentoria|curso|j[aá] fiz/i, "\"Mentoria ensina. A gente executa a conta todo dia com você.\" Se a mentoria termina em breve, marque o retorno para essa data."],
+  [/tempo|quando|prazo|resultado/i, "\"Te mostro na call como são as primeiras semanas.\" Não prometa data de resultado."],
+  [/garantia/i, "\"Garantia de resultado ninguém sério dá. O contrato tem a de arrependimento.\""],
+  [/estoque|n[aã]o vende|n[aã]o fatura|come[cç]ando/i, "Fora do perfil de gestão agora: ofereça a comunidade e marque retorno. Não vale reunião."],
+  [/sumiu|n[aã]o responde|sil[eê]ncio|engajamento baixo/i, "Mude o canal: áudio curto do Henrique + 2 horários concretos para a ligação."],
+];
+const contornoDe = (sinal: string) => CONTORNO.find(([re]) => re.test(sinal))?.[1] || "Sem roteiro no banco ainda: anote como o lead reagiu, entra no aprendizado semanal.";
+function ObjecoesTabela({ d }: { d: SdrData }) {
+  const [aberto, setAberto] = useState<string | null>(null);
+  const v = d.signals || [];
+  return <Box title="Objeções e sinais frequentes" sub="Lidos pela IA nas conversas analisadas · clique para ver os leads">
+    {v.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Objeção / sinal</th><th className={cn(th, "text-right")}>Leads</th><th className={th}>Como contornar</th></tr></thead>
+      <tbody>{v.map((g) => <Fragment key={g.sinal}><tr onClick={() => setAberto(aberto === g.sinal ? null : g.sinal)} className="cursor-pointer align-top hover:bg-slate-50">
+        <td className={cn(td, "font-semibold")}>{g.sinal}</td><td className={cn(td, "text-right tabular-nums")}><Pill className="bg-violet-50 text-violet-700">{g.n}</Pill></td><td className={cn(td, "text-xs text-slate-600")}>{contornoDe(g.sinal)}</td></tr>
+        {aberto === g.sinal && <tr><td colSpan={3} className="bg-slate-50 px-3 py-2 text-xs text-slate-600">Leads: {g.leads.join(", ")}{g.n > g.leads.length ? ` e mais ${g.n - g.leads.length}` : ""}. Abra em Conversas (busca pelo nome) para ler a visão de cada um.</td></tr>}</Fragment>)}</tbody></table></div>
+      : <SemFonte>A IA ainda não leu conversas suficientes. Aparece conforme o monitor lê os leads.</SemFonte>}
+  </Box>;
 }
 
 /** Melhores horários: quando mandamos e o lead responde em até 2 h (14 dias). */

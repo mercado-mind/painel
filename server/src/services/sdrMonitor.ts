@@ -9,7 +9,7 @@ import { supabase } from "../config/supabase";
 import { DEVELOPMENT_SUPABASE_REF } from "../config/supabaseProject";
 import { dcGet, listOf } from "./comercialSync";
 import { loadComercialData, readCfg, sdrConfig, writeCfg } from "./comercialData";
-import { SDR_KEYS, brDay, buildFila, groupOf, itemsForLeads, type FilaSnapshot } from "./comercialSdr";
+import { SDR_KEYS, brDay, buildFila, groupOf, itemsForLeads, waitingMap, type FilaSnapshot } from "./comercialSdr";
 import { fillTranscripts } from "./sdrTranscribe";
 import { addUsage, emptyUsage, hasApiKey, recordUsage, summarizeLead, type LeadContext, type Usage } from "./sdrRobot";
 
@@ -17,7 +17,7 @@ type Act = { id: string; leadId: string | null; leadName: string; title: string;
 export type SdrActivities = { day: string; at: string; ligar: Act[]; responder: Act[]; retirados: Act[] };
 export type ContextEntry = {
   checkedAt: string; lastMessageId: string | null; lastAt: string | null; lastFrom: "lead" | "nos" | null; waitingSince: string | null;
-  messages: number; audios: number; ctx?: LeadContext; ctxAt?: string; ctxError?: string;
+  messages: number; audios: number; ctx?: LeadContext; ctxAt?: string; ctxError?: string; pendingSince?: string; waitingAudio?: boolean;
 };
 
 const MAX_LEADS = 30;
@@ -80,6 +80,20 @@ export function leadDataText(lead: any, stage: string, notes: any[], messages: a
   return hideName(`Etapa atual: ${stage}\nGrupo: ${groupOf(lead)}\n\nFormulário:\n${fields || "- sem campos"}\n\nNotas do CRM:\n${ns || "- sem notas"}\n\nConversa no WhatsApp:\n${msgs || "- sem mensagens"}`, lead?.name);
 }
 
+export type MsgCache = Record<string, { at: string; items: { at: string; from: "lead" | "nos"; text: string }[] }>;
+/** Guarda as últimas mensagens de um lead para o Kaue revisar na tela (até 80 leads, 3 dias). */
+export async function cacheMessages(leadId: string, messages: any[]) {
+  const all = await readCfg<MsgCache>(SDR_KEYS.msgs, {});
+  all[leadId] = { at: new Date().toISOString(), items: [...messages].reverse().slice(-40).map((m: any) => {
+    const isAudio = (m?.attachments || []).some((a: any) => /audio/i.test(String(a?.type || a?.mimeType || "")));
+    const text = String(m?.body || "").slice(0, 600) + (isAudio ? (m.__transcript ? ` 🎙 ${String(m.__transcript).slice(0, 600)}` : " 🎙 [áudio]") : "");
+    return { at: String(m?.createdAt || ""), from: m?.received ? "lead" as const : "nos" as const, text: text.trim() || "[anexo]" };
+  }) };
+  const cutoff = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const keep = Object.entries(all).filter(([, v]) => v.at >= cutoff).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 80);
+  await writeCfg(SDR_KEYS.msgs, Object.fromEntries(keep));
+}
+
 /** Estado da conversa pelas mensagens mais recentes (a API devolve da mais nova para a mais antiga). */
 export function conversationState(messages: any[]) {
   const real = messages.filter((m) => !m?.isInternal && !m?.deleted && !/^\s*ol[aá][\s,!.]*vim atrav[eé]s do site/i.test(String(m?.body || "")));
@@ -124,7 +138,7 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
   const routineIds = [...new Set([...activities.ligar.map((a) => a.leadId), ...(returned.day === day ? returned.ids : [])].filter((x): x is string => !!x))];
   const fromRoutine = itemsForLeads(routineIds, d.leads as any, d.businesses as any, d.events as any, "Lista da rotina (atividade Ligar)", now);
   const have = new Set(fromRoutine.map((i) => i.leadId));
-  const fill = buildFila(d.leads as any, d.businesses as any, d.events as any, { ...cfg, fila: 10_000 }, now).filter((f) => !have.has(f.leadId)).slice(0, Math.max(0, cfg.fila - fromRoutine.length));
+  const fill = buildFila(d.leads as any, d.businesses as any, d.events as any, { ...cfg, fila: 10_000 }, now, waitingMap(d.messages as any)).filter((f) => !have.has(f.leadId)).slice(0, Math.max(0, cfg.fila - fromRoutine.length));
   const items = [...fromRoutine, ...fill];
   const snap: FilaSnapshot = { day, at: new Date(now).toISOString(), roundId: "monitor", size: cfg.fila, items, fromRoutine: fromRoutine.length };
   await writeCfg(SDR_KEYS.fila, snap);
@@ -151,6 +165,7 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
     catch { failed++; continue; }
     const st = conversationState(messages);
     await fillTranscripts(messages, it.leadId).catch(() => undefined);
+    await cacheMessages(it.leadId, messages).catch(() => undefined);
     const prev = context[it.leadId];
     const pend = pendingAudios(messages);
     const entry: ContextEntry = { ...(prev || {}), checkedAt: new Date().toISOString(), ...st, messages: messages.length };
@@ -158,7 +173,11 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
     const stale = !prev?.ctx || prev.lastMessageId !== st.lastMessageId || !prev.ctxAt || Date.now() - Date.parse(prev.ctxAt) > 24 * 3600_000 || (prev.audios ?? 0) > pend;
     entry.audios = prev?.ctx ? (prev.audios ?? pend) : pend;
     const coolingDown = !!prev?.ctxError && Date.now() - Date.parse(prev.checkedAt) < 3600_000; // falhou há menos de 1 h: não paga de novo
-    if (stale && !coolingDown && hasApiKey() && usage.input + usage.output + usage.cacheWrite < budget && spentToday + usage.usd < DAILY_USD()) {
+    // Áudio esperando transcrição: segura a visão até 20 min para a IA já ler o que o lead falou.
+    entry.pendingSince = pend > 0 ? (prev?.pendingSince || new Date().toISOString()) : undefined;
+    const waitingAudio = pend > 0 && Date.now() - Date.parse(entry.pendingSince!) < 20 * 60_000;
+    entry.waitingAudio = waitingAudio;
+    if (stale && !coolingDown && !waitingAudio && hasApiKey() && usage.input + usage.output + usage.cacheWrite < budget && spentToday + usage.usd < DAILY_USD()) {
       let notes: any[] = [];
       try { notes = listOf(await dcGet(`leads/${it.leadId}/notes`, {}, key, deadline)); } catch { /* sem notas */ }
       const r = await summarizeLead(leadDataText(byLead.get(it.leadId), it.stage, notes, messages));
@@ -169,6 +188,26 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
     }
     context[it.leadId] = entry;
   }
+  // Conversas de hoje que o DataCrazy não ligou a nenhum lead (telefone diferente do cadastro): nome do contato para revisar.
+  try {
+    const { data: unl } = await supabase.from("crm_conversations").select("id, last_message_at").is("lead_id", null).gte("last_message_at", start).limit(60);
+    const prevU = await readCfg<{ day: string; items: any[] }>(SDR_KEYS.unlinked, { day, items: [] });
+    const known = new Map((prevU.day === day ? prevU.items : []).map((x: any) => [x.convId, x]));
+    const items: any[] = [];
+    for (const c of (unl || []) as any[]) {
+      let row = known.get(String(c.id));
+      if (!row && Date.now() < deadline) {
+        try {
+          const conv: any = await dcGet(`conversations/${c.id}`, {}, key, deadline);
+          const cv = conv?.data ?? conv;
+          const phone = String(cv?.contactPhone || cv?.contactId || "");
+          row = { convId: String(c.id), name: String(cv?.contactName || cv?.name || "Sem nome").slice(0, 80), phone: phone ? `${phone.slice(0, 4)}…${phone.slice(-2)}` : "", isGroup: !!cv?.isGroup };
+        } catch { continue; }
+      }
+      if (row && !row.isGroup) items.push({ ...row, lastAt: c.last_message_at });
+    }
+    await writeCfg(SDR_KEYS.unlinked, { day, items });
+  } catch { /* segue sem a lista */ }
   // Guarda só os leads da lista e os 100 mais recentes (nada cresce sem limite).
   const keep = Object.entries(context).sort((a, b) => b[1].checkedAt.localeCompare(a[1].checkedAt)).slice(0, 100);
   await writeCfg(SDR_KEYS.context, Object.fromEntries(keep));
@@ -193,6 +232,7 @@ export async function runSdrContextFor(leadId: string): Promise<{ ok: boolean; s
   try { notes = listOf(await dcGet(`leads/${leadId}/notes`, {}, key, deadline)); } catch { /* sem notas */ }
   const stage = (d.businesses as any[]).filter((b) => b.lead_id === leadId).sort((a, b) => String(b.last_moved_at).localeCompare(String(a.last_moved_at)))[0]?.stage_name || "—";
   await fillTranscripts(messages, leadId).catch(() => undefined);
+  await cacheMessages(leadId, messages).catch(() => undefined);
   const r = await summarizeLead(leadDataText(lead, stage, notes, messages));
   await recordUsage(r.usage);
   const context = await readCfg<Record<string, ContextEntry>>(SDR_KEYS.context, {});
@@ -201,4 +241,17 @@ export async function runSdrContextFor(leadId: string): Promise<{ ok: boolean; s
   const keep = Object.entries(context).sort((a, b) => b[1].checkedAt.localeCompare(a[1].checkedAt)).slice(0, 150);
   await writeCfg(SDR_KEYS.context, Object.fromEntries(keep));
   return { ok: !!r.context, summary: r.context ? "visão atualizada" : r.error || "falhou" };
+}
+
+/** Busca as mensagens de um lead para a tela (sem IA). */
+export async function runSdrMessagesFor(leadId: string): Promise<{ ok: boolean; summary: string }> {
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (!key || !monitorEnabled()) return { ok: false, summary: "indisponível" };
+  const { data: convs } = await supabase.from("crm_conversations").select("id").eq("lead_id", leadId).limit(1);
+  const convId = (convs || [])[0]?.id;
+  if (!convId) { await cacheMessages(leadId, []); return { ok: true, summary: "sem conversa" }; }
+  const messages = listOf(await dcGet(`conversations/${convId}/messages`, { take: String(MAX_MESSAGES), skip: "0" }, key, Date.now() + 60_000));
+  await fillTranscripts(messages, leadId).catch(() => undefined);
+  await cacheMessages(leadId, messages);
+  return { ok: true, summary: `${messages.length} mensagens` };
 }
