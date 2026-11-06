@@ -149,8 +149,18 @@ export default function KbEditor() {
                     <option value="ml">Etapa: conectar o Mercado Livre</option>
                     <option value="colaborador">Etapa: acesso de colaborador</option>
                     <option value="custo">Etapa: planilha de custo</option>
+                    <option value="extra">Nova etapa (este processo vira uma etapa)</option>
                   </select>
-                  <span className="mt-1 block text-xs font-normal text-[#4A5873]">O passo a passo aparece para o cliente no link do formulário, depois do cadastro. Vale a versão publicada mais recente.</span>
+                  <span className="mt-1 block text-xs font-normal text-[#4A5873]">
+                    {draft.onboardingStep === "extra"
+                      ? "O título deste processo vira uma etapa nova no link do cliente, depois das etapas fixas. O cliente lê o passo a passo e toca em \"Já fiz esta etapa\"."
+                      : "O passo a passo aparece para o cliente no link do formulário, depois do cadastro. Vale a versão publicada mais recente."}
+                  </span>
+                </label>
+              )}
+              {draft.audience !== "operacional" && draft.onboardingStep === "extra" && (
+                <label className="mb-4 block text-sm font-bold">Ordem da etapa
+                  <input type="number" min={1} max={50} value={draft.onboardingOrder ?? ""} onChange={(e) => set({ onboardingOrder: e.target.value === "" ? null : Number(e.target.value) })} placeholder="1 = logo depois da planilha de custo" className={`${inputCls} mt-1.5 h-11`} />
                 </label>
               )}
               <label htmlFor="ed-title" className="mb-1.5 block text-sm font-bold">Título</label>
