@@ -4,12 +4,13 @@
  * Leitura curta do DataCrazy: leads novos (1 chamada), conversas recentes (1 chamada) e as mensagens só de quem
  * ainda não recebeu contato (no máximo 8 por rodada). Grava em crm_leads (como o sync) e em crm_config › sdr_chegando.
  */
-import { dcGet, findLeadId, internalPhoneKeys, listOf, messageRow, phoneKey, syncRecentLeads, COEX_INSTANCE_ID } from "./comercialSync";
+import { dcGet, findLeadId, internalPhoneKeys, leadRow, listOf, messageRow, normalizeBusiness, phoneKey, syncRecentLeads, COEX_INSTANCE_ID } from "./comercialSync";
 import { readCfg, writeCfg } from "./comercialData";
 import { SDR_KEYS, formRevenue, groupOf, isAbandoned, isInternalLead, prettyRevenue } from "./comercialSdr";
 import { cacheMessages } from "./sdrMonitor";
 
 export const NEW_WINDOW_H = 24;
+const STAGE_NOVO_LEAD = "517ea189-0e1d-4ac9-9075-a4ee491e4bf8";
 const MAX_MSG_READS = 8;
 
 export type Chegando = {
@@ -59,10 +60,24 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
   const internal = await internalPhoneKeys();
   const rows = await syncRecentLeads(key, since, deadline);
   const limit = new Date(now - NEW_WINDOW_H * 3600_000).toISOString();
+  // Quem já era lead e preencheu o quiz de novo ganha um negócio novo em NOVO LEAD: conta como chegada (hora = a do negócio).
+  try {
+    const have = new Set(rows.map((r: any) => String(r.id)));
+    const newest = new Map<string, string>();
+    for (const b of listOf(await dcGet("businesses", { take: "60", skip: "0", "filter[stageId]": STAGE_NOVO_LEAD }, key, deadline)).map(normalizeBusiness)) {
+      if (b.stage_id !== STAGE_NOVO_LEAD || b.status !== "in_process" || !b.lead_id || !b.last_moved_at || b.last_moved_at < limit || have.has(b.lead_id)) continue;
+      if (!newest.get(b.lead_id) || b.last_moved_at > newest.get(b.lead_id)!) newest.set(b.lead_id, b.last_moved_at);
+    }
+    for (const [leadId, at] of [...newest].slice(0, 4)) {
+      const raw = await dcGet(`leads/${leadId}`, {}, key, deadline);
+      const row = leadRow(raw?.data ?? raw);
+      if (row) rows.push({ ...row, created_at: at }); // só em memória: o espelho de leads não muda
+    }
+  } catch { /* segue só com os leads novos */ }
   // Fora: quiz abandonado, telefone interno e lead interno (ex.: "BRIEFING HENRIQUE (interno)", tag Interno).
   const leads = rows.filter((l: any) => l.created_at >= limit && !isAbandoned(l) && !isInternalLead(l) && (!l.phone_key || !internal.has(l.phone_key)));
   const items: Chegando[] = leads.map((l: any) => {
-    const p = prevBy.get(String(l.id)), rev = formRevenue(l);
+    const p0 = prevBy.get(String(l.id)), p = p0 && p0.createdAt === l.created_at ? p0 : undefined, rev = formRevenue(l); // nova chegada do mesmo lead zera o contato anterior
     return {
       leadId: String(l.id), name: String(l.name || "Sem nome").slice(0, 80), createdAt: l.created_at, revenue: rev ? prettyRevenue(rev) : l.revenue || "Não informado",
       group: groupOf(l), campaign: l.campaign ?? null, ad: l.ad ?? null,
