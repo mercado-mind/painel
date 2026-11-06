@@ -32,10 +32,15 @@ export function monitorEnabled(): boolean {
 const FIELD_ALLOW = /faturamento|marketplace|modelo|s[oó]cio|objetivo|afiliad|campanha|an[uú]ncio|iniciar|possui empresa|delegar|contratou|investe|ads|publicidade|nicho|categoria/i;
 /** Troca o nome do lead por [nome] em qualquer texto (nome completo e cada parte com 3+ letras). */
 export function hideName(text: string, name: string | null | undefined): string {
-  const parts = String(name || "").split(/[\s|]+/).map((p) => p.trim()).filter((p) => p.length >= 3 && !/^(empres|loja|ltda|me)/i.test(p));
-  let out = text;
-  for (const p of parts.sort((a, b) => b.length - a.length)) out = out.replace(new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[nome]");
-  return out;
+  const fold = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const parts = fold(String(name || "")).split(/[\s|]+/).map((p) => p.trim()).filter((p) => p.length >= 3 && !/^(empres|loja|ltda|me$)/i.test(p));
+  if (!parts.length) return text;
+  // Compara sem acento (Júnior = Junior) e devolve o texto original com [nome] no lugar.
+  const folded = fold(text);
+  const re = new RegExp(`\\b(${parts.sort((a, b) => b.length - a.length).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "gi");
+  let out = "", last = 0, m: RegExpExecArray | null;
+  while ((m = re.exec(folded))) { out += text.slice(last, m.index) + "[nome]"; last = m.index + m[0].length; }
+  return out + text.slice(last);
 }
 const MAX_MESSAGES = 40;
 
