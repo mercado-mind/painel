@@ -165,3 +165,28 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
   const summary = `lista com ${items.length} leads (${fromRoutine.length} da rotina) · ${read} conversas lidas · ${updated} visões da IA atualizadas${failed ? ` · ${failed} falhas de leitura` : ""}`;
   return { ok: true, summary, usage };
 }
+
+/** Lê um lead só, sob demanda (botão "Ler com a IA agora" na aba Conversas). */
+export async function runSdrContextFor(leadId: string): Promise<{ ok: boolean; summary: string }> {
+  if (!monitorEnabled()) return { ok: false, summary: "monitor desligado neste ambiente" };
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (!key || !hasApiKey()) return { ok: false, summary: "faltam chaves no servidor" };
+  const deadline = Date.now() + 3 * 60_000;
+  const d = await loadComercialData();
+  const lead = d.leads.find((l: any) => String(l.id) === leadId);
+  if (!lead) return { ok: false, summary: "lead não encontrado" };
+  const { data: convs } = await supabase.from("crm_conversations").select("id").eq("lead_id", leadId).limit(1);
+  const convId = (convs || [])[0]?.id;
+  const messages = convId ? listOf(await dcGet(`conversations/${convId}/messages`, { take: String(MAX_MESSAGES), skip: "0" }, key, deadline)) : [];
+  let notes: any[] = [];
+  try { notes = listOf(await dcGet(`leads/${leadId}/notes`, {}, key, deadline)); } catch { /* sem notas */ }
+  const stage = (d.businesses as any[]).filter((b) => b.lead_id === leadId).sort((a, b) => String(b.last_moved_at).localeCompare(String(a.last_moved_at)))[0]?.stage_name || "—";
+  const r = await summarizeLead(leadDataText(lead, stage, notes, messages));
+  await recordUsage(r.usage);
+  const context = await readCfg<Record<string, ContextEntry>>(SDR_KEYS.context, {});
+  context[leadId] = { ...(context[leadId] || {}), checkedAt: new Date().toISOString(), ...conversationState(messages), messages: messages.length,
+    ...(r.context ? { ctx: r.context, ctxAt: new Date().toISOString(), ctxError: undefined } : { ctxError: r.error }) };
+  const keep = Object.entries(context).sort((a, b) => b[1].checkedAt.localeCompare(a[1].checkedAt)).slice(0, 150);
+  await writeCfg(SDR_KEYS.context, Object.fromEntries(keep));
+  return { ok: !!r.context, summary: r.context ? "visão atualizada" : r.error || "falhou" };
+}

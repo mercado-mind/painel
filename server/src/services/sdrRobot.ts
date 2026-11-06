@@ -60,6 +60,11 @@ Regras:
 - proxima_data só quando a nota cita dia ou hora. Use o formato AAAA-MM-DD HH:MM no horário de Brasília, partindo da data de hoje informada.
 - Confiança baixa quando a nota é ambígua.`;
 
+/** Regras aprovadas no aprendizado semanal: entram como segundo bloco de instrução (em cache) nas leituras da IA. */
+async function playbookBlock(): Promise<{ type: "text"; text: string; cache_control?: { type: "ephemeral" } }[]> {
+  try { const { playbookText } = await import("./sdrLearning"); const t = await playbookText(); return t ? [{ type: "text", text: `Playbook aprovado pelo time (siga estas regras):\n${t}`, cache_control: { type: "ephemeral" } }] : []; }
+  catch { return []; }
+}
 let client: Anthropic | null = null;
 const getClient = () => (client ??= new Anthropic({ timeout: 60_000, maxRetries: 1 }));
 export const hasApiKey = () => !!process.env.ANTHROPIC_API_KEY?.trim();
@@ -90,7 +95,7 @@ export async function proposeFromNote(lead: { stage: string; group: string; reve
   try {
     const response = await getClient().messages.parse({
       model, max_tokens: 4000,
-      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
+      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }, ...(await playbookBlock())],
       output_config: { effort: "low", format: zodOutputFormat(ProposalSchema) },
       messages: [{
         role: "user",
@@ -143,7 +148,7 @@ export async function summarizeLead(data: string): Promise<{ context: LeadContex
   try {
     const response = await getClient().messages.parse({
       model, max_tokens: 4000,
-      system: [{ type: "text", text: CONTEXT_SYSTEM, cache_control: { type: "ephemeral" } }],
+      system: [{ type: "text", text: CONTEXT_SYSTEM, cache_control: { type: "ephemeral" } }, ...(await playbookBlock())],
       output_config: { effort: "low", format: zodOutputFormat(LeadContextSchema) },
       messages: [{ role: "user", content: `<dados_do_lead>\n${maskNote(data).replace(/<\/?dados_do_lead>/gi, "")}\n</dados_do_lead>` }],
     });

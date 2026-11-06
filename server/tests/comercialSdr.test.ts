@@ -274,3 +274,22 @@ test("sdr: retirados pela rotina e reuniões/fechamentos de hoje (caminho do clo
   assert.deepEqual(c.map((x) => [x.leadId, x.to]), [["paulo", "Fechado"], ["katia", "Reunião agendada"]]); // só o que andou hoje, o mais recente por lead
   assert.equal(c[0].value, 2100); assert.equal(c[0].won, true);
 });
+
+test("sdr: resposta por toque, lista de conversas, sinais agrupados e semana do aprendizado", async () => {
+  const { responseByStage, conversationList, signalsSummary } = await import("../src/services/comercialSdr");
+  const { weekKey } = await import("../src/services/sdrLearning");
+  const NOW4 = Date.parse("2026-11-05T22:00:00Z");
+  const ev = (b: string, l: string, from: string | null, to: string, at: string) => ({ business_id: b, lead_id: l, from_stage: from, to_stage: to, to_status: "in_process", observed_at: at });
+  const events = [ev("1", "a", "NOVO LEAD", "D1", "2026-11-02T12:00:00Z"), ev("1", "a", "D1", "Reunião agendada", "2026-11-03T12:00:00Z"), ev("2", "b", "NOVO LEAD", "D1", "2026-11-02T12:00:00Z"), ev("2", "b", "D1", "D2", "2026-11-03T12:00:00Z")];
+  const msgs = [{ lead_id: "a", created_at: "2026-11-02T15:00:00Z", inbound: true, auto_site: false }, { lead_id: "b", created_at: "2026-11-04T15:00:00Z", inbound: true, auto_site: false }];
+  const t = responseByStage([], events as any, msgs, "2026-11-01", NOW4);
+  assert.deepEqual(t.map((r) => [r.stage, r.entered, r.responded, r.toMeeting]), [["D1", 2, 1, 1], ["D2", 1, 1, 0]]);
+  const conv = conversationList([lead("a", "2026-11-02T12:00:00Z", "30–50k"), lead("b", "2026-11-02T12:00:00Z", "30–50k")], [], [
+    { lead_id: "a", created_at: "2026-11-05T13:00:00Z", inbound: false, auto_site: false }, { lead_id: "a", created_at: "2026-11-05T14:00:00Z", inbound: true, auto_site: false },
+    { lead_id: "b", created_at: "2026-11-01T14:00:00Z", inbound: false, auto_site: false }], NOW4);
+  assert.equal(conv[0].leadId, "a"); assert.equal(conv[0].lastFrom, "lead"); assert.equal(conv[0].waitingSince, "2026-11-05T14:00:00Z"); assert.equal(conv[0].inToday, 1);
+  assert.equal(conv[1].responded, false);
+  const sig = signalsSummary({ a: { ctx: { sinais: [{ sinal: "Vai falar com o sócio", evidencia: "x" }] } }, b: { ctx: { sinais: [{ sinal: "vai falar com o sócio (decisor)", evidencia: "y" }] } } }, new Map([["a", "Ana"], ["b", "Beto"]]));
+  assert.equal(sig[0].n, 2); assert.deepEqual(sig[0].leads, ["Ana", "Beto"]);
+  assert.equal(weekKey(Date.parse("2026-11-06T20:00:00Z")), "2026-S45");
+});
