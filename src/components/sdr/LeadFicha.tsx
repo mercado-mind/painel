@@ -107,8 +107,7 @@ export function LeadFicha({ lead, onClose }: { lead: { id: string; name: string 
               {phone ? <>
                 <span className="rounded-md bg-slate-900 px-2.5 py-1 text-sm font-bold tabular-nums text-white">{phone}</span>
                 <Button size="sm" variant="outline" className="h-8" onClick={() => navigator.clipboard.writeText(phone.replace(/\s/g, "")).then(() => toast.success("Telefone copiado."), () => toast.error("Não consegui copiar."))}><Copy className="mr-1 h-3.5 w-3.5" />Copiar</Button>
-                <a href={`tel:${phone.replace(/\s/g, "")}`} className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-sm font-medium hover:bg-slate-50"><Phone className="h-3.5 w-3.5" />Ligar</a>
-                <a href={waLink(phone)} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-sm font-medium hover:bg-slate-50"><MessageCircle className="h-3.5 w-3.5" />Abrir no celular</a>
+                <a href={waLink(phone)} target="_blank" rel="noreferrer" title="Abre a conversa no WhatsApp; toque no ícone de chamada para ligar pelo WhatsApp" className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-600 px-3 text-sm font-semibold text-white hover:bg-emerald-700"><Phone className="h-3.5 w-3.5" />Ligar pelo WhatsApp</a>
               </> : <span className="inline-flex items-center gap-1.5 text-sm text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" />Buscando o telefone no DataCrazy…</span>}
               <Button size="sm" variant="ghost" className="ml-auto h-8" onClick={() => atualizar(true)} title="Ler de novo no DataCrazy"><RefreshCw className="mr-1 h-3.5 w-3.5" />Atualizar</Button>
             </div>

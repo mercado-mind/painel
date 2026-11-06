@@ -125,10 +125,10 @@ export function Composer({ leadId, items }: { leadId: string; items: Msg[] }) {
     {items.length > 0 && !aberta && <p className="mb-2 rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">A janela de 24 h do WhatsApp está fechada (o lead não respondeu nas últimas 24 h). Texto livre não é entregue: a cadência chama o lead com template. Quando ele responder, a janela abre de novo.</p>}
     {aberta && <p className="mb-1 text-[11px] text-slate-500">Janela aberta por mais {Math.floor(resta / 3600_000)}h{String(Math.floor((resta % 3600_000) / 60_000)).padStart(2, "0")}.</p>}
     <textarea value={text} onChange={(e) => setText(e.target.value)} maxLength={1000} disabled={!aberta && items.length > 0} placeholder="Escreva a resposta ao lead…"
-      onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) enviar(); }}
+      onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) enviar(); } }}
       className="min-h-[72px] w-full resize-y rounded-md border border-slate-200 bg-white p-2 text-sm disabled:bg-slate-50" />
     <div className="mt-1.5 flex items-center gap-2"><Button size="sm" className="h-8" disabled={busy || !text.trim() || (!aberta && items.length > 0)} onClick={enviar}>{busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1 h-3.5 w-3.5" />}Enviar no WhatsApp</Button>
-      <span className="text-[11px] text-slate-400">Ctrl+Enter envia</span></div>
+      <span className="text-[11px] text-slate-400">Enter envia · Shift+Enter quebra a linha</span></div>
   </div>;
 }
 

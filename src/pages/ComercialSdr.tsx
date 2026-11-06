@@ -56,7 +56,7 @@ type SdrData = {
   rounds: Round[]; updatedAt?: string | null; isAdmin?: boolean; crmWrites?: CrmWrite[]; chegando?: Chegou[]; chegandoAt?: string | null;
 };
 
-const TABS: [string, string][] = [["fila", "Fila do dia"], ["agenda", "Agenda de ligações"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
+const TABS: [string, string][] = [["fila", "Fila do dia"], ["contato", "Em contato"], ["agenda", "Agenda de ligações"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
 const ST: Record<string, [string, string]> = {
   aligar: ["A ligar", "bg-slate-100 text-slate-600 border border-slate-200"], naoatendeu: ["Não atendeu", "bg-amber-50 text-amber-800"],
   atendeu: ["Atendeu", "bg-indigo-50 text-indigo-700"], reuniao: ["Reunião agendada", "bg-emerald-100 text-emerald-800"], venda: ["Venda", "bg-emerald-600 text-white"], perdido: ["Perdido", "bg-red-50 text-red-700"],
@@ -71,7 +71,8 @@ const SCOPES: [string, string, string][] = [
 ];
 const ROUND_TARGETS: [string, string][] = [["fila", "Os leads da fila de hoje"], ["esperando", "Quem espera nosso retorno"], ["grupo-a", "Todo o Grupo A"], ["100k", "Todos os 100k+"], ["grupo-b", "Todo o Grupo B"], ["base", "Toda a base aberta"]];
 const LOSS = ["Lixo / não é lead", "Sem caixa", "Fora do perfil", "Sumiu", "Decisor ausente", "Escolheu concorrente"];
-const FILTROS: [string, string][] = [["todos", "Todos"], ["aligar", "A fazer"], ["naoatendeu", "Não atendeu"], ["feitos", "Contato feito"], ["correcao", "Com correção"]];
+const emContato = (r: Row) => r.tags.includes("Respondeu") || r.c2?.lastFrom === "lead";
+const FILTROS: [string, string][] = [["todos", "A decidir"], ["aprovados", "Aprovados hoje"], ["aligar", "A fazer"], ["naoatendeu", "Não atendeu"], ["feitos", "Contato feito"], ["correcao", "Com correção"]];
 const DONE = ["reuniao", "perdido", "venda"];
 /** Toque da cadência de cada etapa (copy aprovada em 05/11, nota "Copy do 1º contato…"). */
 const TOQUE: Record<string, string> = {
@@ -266,6 +267,7 @@ export default function ComercialSdr() {
         : q.error ? <Card className="border-amber-200 bg-amber-50"><CardContent className="p-4 text-sm text-amber-800">{(q.error as Error).message || "Erro ao carregar."}</CardContent></Card>
         : d && <>
           {tab === "fila" && <FilaTab rows={rows} d={d} pedir={pedir} />}
+          {tab === "contato" && <ContatoTab rows={rows} d={d} />}
           {tab === "agenda" && <AgendaTab />}
           {tab === "automacoes" && <AutomacoesTab d={d} />}
           {tab === "custos" && <CustosTab d={d} />}
@@ -325,6 +327,33 @@ function RitmoMeta({ d }: { d: SdrData }) {
   </Box>;
 }
 
+/** Quem já respondeu: sai da fila do dia e fica aqui, como a etapa "em contato" do DataCrazy. Se a IA leu um agendamento na conversa, a mudança aparece pronta para aprovar. */
+function ContatoTab({ rows, d }: { rows: Row[]; d: SdrData }) {
+  const [aberto, setAberto] = useState<string | null>(null);
+  const abrirFicha = useFicha();
+  const noContato = rows.filter(emContato).sort((a, b) => String(a.c2?.waitingSince || "z").localeCompare(String(b.c2?.waitingSince || "z")));
+  const ids = new Set(rows.map((r) => r.id));
+  const novos = (d.chegando || []).filter((c) => c.lastIn && !ids.has(c.leadId)).sort((a, b) => String(b.lastIn!.at).localeCompare(String(a.lastIn!.at)));
+  const qc = useQueryClient();
+  async function resultado(r: Row, st: string, reason?: string) {
+    try { await apiPost("/api/comercial/sdr/resultado", { leadId: r.id, result: st, reason }); toast.success(`${r.n}: ${ST[st][0]}`); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } catch (e) { toast.error((e as Error).message); }
+  }
+  async function corrigir(r: Row, text: string) {
+    if (!text.trim()) { toast.error("Escreva a correção antes de salvar."); return; }
+    try { await apiPost("/api/comercial/sdr/correcao", { leadId: r.id, text }); toast.success("Salvo. Entra na próxima rodada."); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } catch (e) { toast.error((e as Error).message); }
+  }
+  return <div className="space-y-4">
+    <Box title={`Em contato · ${noContato.length + novos.length}`} sub="Leads que já responderam. Quem espera resposta nossa há mais tempo aparece primeiro. Abra o lead para ver a conversa, responder e aprovar a mudança que a IA sugeriu.">
+      {!noContato.length && !novos.length ? <p className="p-4 text-sm text-slate-500">Ninguém respondeu ainda.</p> : <>
+        {novos.map((c) => <div key={c.leadId} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm">
+          <div className="min-w-0"><b>{c.name}</b> <span className="text-xs text-slate-500">chegou às {hhmm(c.createdAt)} · {c.group}</span>
+            <p className="mt-0.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs text-blue-900"><b>Respondeu às {hhmm(c.lastIn!.at)}:</b> “{c.lastIn!.text}”</p></div>
+          <Button size="sm" className="h-8" onClick={() => abrirFicha({ id: c.leadId, name: c.name })}>Abrir e responder</Button></div>)}
+        {noContato.map((r) => <LeadRow key={r.id} r={r} pos={noContato.indexOf(r) + 1} open={aberto === r.id} toggle={() => setAberto(aberto === r.id ? null : r.id)} onResult={resultado} onCorrect={corrigir} />)}</>}
+    </Box>
+  </div>;
+}
+
 function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: string, target?: string) => Promise<void> }) {
   const qc = useQueryClient();
   const cfg = d.config;
@@ -333,7 +362,7 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   const [busy, setBusy] = useState(false);
   const msgHoje = new Set(d.metrics.activity?.[d.metrics.activity.length - 1]?.leadIds || []);
   const contatado = (r: Row) => r.st !== "aligar" || !!r.call?.done || msgHoje.has(r.id);
-  const passa = (r: Row) => filtro === "todos" ? true : filtro === "feitos" ? contatado(r) : filtro === "aligar" ? !contatado(r) : filtro === "correcao" ? !!r.cor : r.st === filtro;
+  const passa = (r: Row) => filtro === "todos" ? !r.ap?.done && !emContato(r) : filtro === "aprovados" ? !!r.ap?.done : filtro === "feitos" ? contatado(r) : filtro === "aligar" ? !contatado(r) : filtro === "correcao" ? !!r.cor : r.st === filtro;
   const visiveis = rows.filter(passa);
   // "Feito" = contato feito hoje: resultado marcado no painel, CRM com reunião/venda/perda, atividade "Ligar" concluída no
   // DataCrazy ou mensagem nossa enviada hoje pelo WhatsApp (o que o Henrique faz fora do painel também conta).
@@ -398,7 +427,7 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
     <AcabouDeChegar d={d} />
 
     <Box title={`Os ${rows.length} de hoje`} sub={`Uma lista por dia: fecha às ${cfg.ini} e não muda mais (só entra lead no fim, pela rotina ou por "Puxar mais"). Ordem: ${cfg.ordem.join(" → ")}.${d.filaFixedAt ? ` Montada às ${hhmm(d.filaFixedAt)}.` : ""}`}
-      right={<div className="flex flex-wrap gap-1.5">{FILTROS.map(([k, t]) => <Chip key={k} on={filtro === k} onClick={() => setFiltro(k)}>{t}</Chip>)}</div>}>
+      right={<div className="flex flex-wrap gap-1.5">{FILTROS.map(([k, t]) => <Chip key={k} on={filtro === k} onClick={() => setFiltro(k)}>{t}{k === "aprovados" ? ` ${rows.filter((r) => r.ap?.done).length}/${rows.length}` : k === "todos" ? ` ${rows.filter((r) => !r.ap?.done && !emContato(r)).length}` : ""}</Chip>)}</div>}>
       {!rows.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead na fila agora. Use Atualizar → Só a fila do dia.</p>
         : !visiveis.length ? <p className="p-4 text-sm text-slate-500">Nenhum lead neste filtro.</p>
         : visiveis.map((r) => <LeadRow key={r.id} r={r} pos={rows.indexOf(r) + 1} open={aberto === r.id} toggle={() => setAberto(aberto === r.id ? null : r.id)} onResult={resultado} onCorrect={corrigir} />)}
@@ -461,14 +490,15 @@ function AcabouDeChegar({ d }: { d: SdrData }) {
               <Pill className={c.group === "100k+" ? "bg-violet-100 text-violet-800" : c.group === "Grupo A" ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-600"}>{c.group}</Pill>
               <span className="font-normal text-slate-500">{c.revenue}</span></p>
             <p className="text-xs text-slate-500">Chegou às {hhmm(c.createdAt)} · <b className="tabular-nums text-slate-700">há {dur(Math.max(0, Math.floor((now - Date.parse(c.createdAt)) / 1000)))}</b>{c.campaign ? ` · ${c.campaign}` : ""} · vai para a lista em {c.restaH} h</p>
-            {c.group === "100k+" && <p className="mt-1 text-xs font-semibold text-violet-700">100k+: fluxo do Kaue (prioridade, reunião presencial ou por vídeo). O Henrique entra na ligação.</p>}
+            {c.group === "100k+" && <p className="mt-1 text-xs font-semibold text-violet-700">100k+: fluxo do Kaue. O Henrique entra na ligação.</p>}
+            {(() => { const fecha = c.lastIn ? Date.parse(c.lastIn.at) + 86_400_000 : 0, aberta = fecha > now + 60_000;
+              return aberta ? <p className="mt-1"><span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">Pode responder pelo painel, sem custo · fecha às {hhmm(new Date(fecha).toISOString())}</span></p>
+                : <p className="mt-1"><span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">{c.lastIn ? "Janela de 24 h fechada" : "Ainda não respondeu: só template ou o celular"}</span></p>; })()}
             <div className="mt-1.5 max-w-2xl text-xs">
               {c.lastIn ? <p className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-blue-900"><b>Respondeu às {hhmm(c.lastIn.at)}:</b> “{c.lastIn.text}”{(c.inCount || 0) > 1 ? ` · ${c.inCount} mensagens dele` : ""}</p>
                 : c.lastOut || (c.outCount || 0) > 0 || c.firstContactAt ? <p className="rounded-md bg-slate-50 px-2.5 py-1.5 text-slate-600">{c.lastOut ? <>Última mensagem nossa às {hhmm(c.lastOut.at)}: “{c.lastOut.text.slice(0, 120)}”. </> : "Já houve contato. "}<b>Ele ainda não respondeu.</b></p>
                 : Date.now() - Date.parse(c.createdAt) > 10 * 60_000 ? <p className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 font-semibold text-red-700">Nenhuma mensagem saiu para este lead (a automação de 1º contato não disparou). Use “Copiar 1ª mensagem” e mande pelo celular.</p> : null}
             </div>
-            {!!c.form?.length && <dl className="mt-1.5 grid max-w-2xl grid-cols-[minmax(0,11rem)_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-md bg-slate-50 px-2.5 py-1.5 text-xs">
-              {c.form.map((f) => <Fragment key={f.label}><dt className="truncate text-slate-500" title={f.label}>{f.label}</dt><dd className="font-medium text-slate-800">{f.value}</dd></Fragment>)}</dl>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {ok ? <Pill className="bg-emerald-100 text-emerald-800">Retorno feito · {c.contactBy}</Pill>
@@ -595,7 +625,15 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
         {r.ap?.done ? <Pill className="bg-emerald-100 text-emerald-800">Aprovado</Pill> : r.ap && !r.ap.missing ? <Pill className="bg-violet-100 text-violet-800">Revisar e aprovar</Pill> : null}{r.g === "100k+" && <Pill className="bg-blue-50 text-blue-800">100k+</Pill>}{r.move && !r.moved && <Pill className="mr-1 bg-violet-50 text-violet-700" >Prévia: {r.move.to}</Pill>}{corPill(r)}</span>
       <span className="col-start-3 row-start-1 flex items-center gap-1.5 justify-self-end md:col-start-auto md:row-start-auto" title={r.fromCrm ? "Situação lida do CRM" : "Marcado pelo Henrique no painel"}><Pill className={ST[r.st]?.[1]}>{ST[r.st]?.[0] || r.st}{r.fromCrm && " · CRM"}</Pill></span>
     </button>
-    {open && <div className="grid gap-4 px-4 pb-4 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:pl-14">
+    {open && <div className="flex flex-col gap-3 px-4 pb-4 md:pl-14">
+      {r.ap ? <AprovarBox r={r} /> : <div className="rounded-lg border border-slate-200 bg-white p-3 text-[13px] text-slate-600">A IA ainda não sugeriu nada para este lead. Abra a ficha para ver a conversa e responder.</div>}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="sm" className="h-9" onClick={() => abrirFicha({ id: r.id, name: r.n })}>Abrir ficha e conversa</Button>
+        <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-blue-700">DataCrazy <ExternalLink className="h-3 w-3" /></a>
+      </div>
+      <details className="group rounded-lg border border-slate-200 bg-white">
+        <summary className="cursor-pointer select-none px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Ver detalhes (visão da IA, o que mudou, correções e resultado da ligação)</summary>
+        <div className="grid gap-4 p-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
         <VisaoIA c={r.c2} />
         <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">O que mudou hoje</h4>
@@ -613,14 +651,9 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
         <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Cenário [AUTO]</p>
         <div className="rounded-md border border-slate-200 border-l-[3px] border-l-blue-700 bg-white px-2.5 py-2 text-[13px]">{r.prop?.cenario || <span className="text-slate-500">Sem cenário novo hoje. Escreva uma correção ao lado e a IA monta o cenário na próxima rodada.</span>}</div>
         <p className="text-xs text-slate-500">O texto do Henrique no card nunca é sobrescrito.</p>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button size="sm" className="h-8" onClick={() => abrirFicha({ id: r.id, name: r.n })}>Abrir ficha (telefone, conversa, qualificação)</Button>
-          <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-blue-700">DataCrazy <ExternalLink className="h-3 w-3" /></a>
-        </div>
       </div>
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
         {r.pergunta && <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[13px]"><b className="text-amber-800">Pergunta do Claude:</b> {r.pergunta.title.replace(/^\s*responder\s*:\s*/i, "").replace(/\s*\([^)]*\)\s*$/, "")}<div className="text-xs text-slate-600">{r.pergunta.description}</div><div className="mt-1 text-[11px] text-slate-500">Responda no campo abaixo: a IA aplica no card.</div></div>}
-        {r.ap && <AprovarBox r={r} />}
         <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Resultado da ligação</h4>
         <div className="flex flex-wrap gap-1.5">{[["naoatendeu", "Não atendeu"], ["atendeu", "Atendeu"], ["reuniao", "Agendou reunião"]].map(([k, t]) =>
           <Button key={k} size="sm" variant="outline" className={cn("h-8", r.st === k && "border-blue-700 bg-blue-50 text-blue-800")} onClick={() => { setPerda(false); onResult(r, k); }}>{t}</Button>)}
@@ -639,6 +672,8 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
         {r.corErr && <p className="text-xs text-red-700">{r.corErr}</p>}
         {r.prop && <PropostaBox p={r.prop} leadId={r.id} status={r.corSt} />}
       </div>
+        </div>
+      </details>
     </div>}
   </div>;
 }
@@ -670,27 +705,54 @@ function VisaoIA({ c }: { c?: Ctx }) {
 function AprovarBox({ r }: { r: Row }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const [manual, setManual] = useState(false), [para, setPara] = useState("D1"), [motivo, setMotivo] = useState(LOSS[0]);
+  const [obs, setObs] = useState(""), [obsOpen, setObsOpen] = useState(false);
   const a = r.ap!;
   const nada = !a.to && !a.tags.length && !a.note;
+  const refresh = () => qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
   async function aprovar() {
     setBusy(true);
     try {
       const out: { results: { status: string; error?: string }[] } = await apiPost("/api/comercial/sdr/aprovar", { items: [{ leadId: r.id, to: a.to }] });
       const x = out.results[0];
       if (x?.status === "erro") toast.error(x.error || "Não foi possível aprovar."); else toast.success(`${r.n}: aprovado${x?.status === "simulado" ? " (simulação: a gravação no CRM está desligada)" : ""}.`);
-      qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
+      refresh();
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
-  return <div className={cn("rounded-md border p-2.5 text-[13px]", a.done ? "border-emerald-200 bg-emerald-50" : a.missing ? "border-amber-200 bg-amber-50" : "border-violet-200 bg-white")}>
-    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{a.done === "parcial" ? "Aprovado em parte (a etapa mudou; veja Gravações no CRM)" : a.done ? "Aprovado hoje" : "Para aprovar"}</p>
-    {a.missing ? <p className="font-medium text-amber-800">Falta: {a.missing}</p> : nada ? <p className="text-slate-500">Nada muda no card hoje.</p> : <>
-      <ul className="space-y-0.5">
-        <li><b>Etapa:</b> {a.to ? <><span className="text-slate-400 line-through">{a.from}</span> → <b>{a.to}</b></> : <>{a.from} (fica)</>}</li>
-        {a.tags.length > 0 && <li><b>Tag:</b> {a.tags.join(", ")}</li>}
-        {a.note && <li><b>Nota no card:</b> {a.note}</li>}
-      </ul>
-      {a.why && <p className="mt-1 text-xs text-slate-500">{a.why}</p>}
-      {!a.done && <Button size="sm" className="mt-2 h-8" disabled={busy} onClick={aprovar}>Aprovar</Button>}
+  async function moverManual() {
+    setBusy(true);
+    try { await apiPost(`/api/comercial/sdr/lead/${r.id}/mover`, { to: para, reason: para === "Perdido" ? motivo : undefined }); toast.success(`${r.n}: pedido para ir a ${para}.`); setManual(false); refresh(); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  }
+  async function observar() {
+    if (!obs.trim()) return;
+    setBusy(true);
+    try { await apiPost(`/api/comercial/sdr/lead/${r.id}/nota`, { text: obs.trim() }); toast.success("Observação salva no card do lead."); setObs(""); setObsOpen(false); refresh(); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  }
+  const muda = !!a.to && a.to !== a.from;
+  return <div className={cn("rounded-lg border-2 p-3 text-[13px]", a.done ? "border-emerald-300 bg-emerald-50" : a.missing ? "border-amber-300 bg-amber-50" : "border-violet-300 bg-white")}>
+    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">{a.done === "parcial" ? "Aprovado em parte (a etapa mudou; veja Gravações no CRM)" : a.done ? "Aprovado hoje" : "O que a IA sugere para este lead"}</p>
+    {a.missing ? <p className="font-semibold text-amber-800">Falta antes: {a.missing}</p> : nada ? <p className="text-slate-500">Nada muda no card hoje.</p> : <>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="rounded-md bg-slate-100 px-2.5 py-1 font-semibold text-slate-700"><span className="mr-1 text-[11px] font-medium text-slate-500">Está em</span>{a.from}</span>
+        <span className="text-lg text-slate-400" aria-hidden>→</span>
+        <span className={cn("rounded-md px-2.5 py-1 font-bold", muda ? "bg-violet-600 text-white" : "bg-slate-100 text-slate-700")}><span className="mr-1 text-[11px] font-medium opacity-80">{muda ? "Vai para" : "Fica em"}</span>{muda ? a.to : a.from}</span>
+      </div>
+      {a.why && <p className="mt-2 rounded-md bg-violet-50 px-2.5 py-1.5 text-slate-800"><b>Por quê:</b> {a.why}</p>}
+      {(a.tags.length > 0 || a.note) && <ul className="mt-2 space-y-0.5 text-slate-700">
+        {a.tags.length > 0 && <li><b>Tag que será colocada:</b> {a.tags.map((t) => <span key={t} className="ml-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">{t}</span>)}</li>}
+        {a.note && <li><b>Nota que será escrita no card:</b> {a.note}</li>}
+      </ul>}
+      {!a.done && <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button size="sm" className="h-9 bg-emerald-600 px-4 hover:bg-emerald-700" disabled={busy} onClick={aprovar}>Aprovar{muda ? ` e mover para ${a.to}` : ""}</Button>
+        <Button size="sm" variant="outline" className="h-9" disabled={busy} onClick={() => { setObsOpen((v) => !v); setManual(false); }}>Escrever observação</Button>
+        <Button size="sm" variant="outline" className="h-9" disabled={busy} onClick={() => { setManual((v) => !v); setObsOpen(false); }}>Mover para outra etapa</Button>
+      </div>}
+      {obsOpen && <div className="mt-2 flex flex-col gap-1.5"><textarea value={obs} onChange={(e) => setObs(e.target.value)} maxLength={500} placeholder="Ex.: ela pediu para ligar só depois do dia 10." className="min-h-[64px] rounded-md border border-slate-200 bg-white p-2 text-sm" /><Button size="sm" className="h-8 w-fit" disabled={busy || !obs.trim()} onClick={observar}>Salvar observação</Button></div>}
+      {manual && <div className="mt-2 flex flex-wrap items-center gap-2"><select aria-label="Mover para" value={para} onChange={(e) => setPara(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm">{["D1", "D2", "D3", "D4", "D5", "D6", "D7", "Reunião agendada", "Perdido"].filter((m) => m !== a.from).map((m) => <option key={m}>{m}</option>)}</select>
+        {para === "Perdido" && <select aria-label="Motivo da perda" value={motivo} onChange={(e) => setMotivo(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm">{LOSS.map((m) => <option key={m}>{m}</option>)}</select>}
+        <Button size="sm" className="h-8" disabled={busy} onClick={moverManual}>Mover</Button></div>}
     </>}
   </div>;
 }
