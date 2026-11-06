@@ -16,6 +16,7 @@ async function extraAccessOf(userId: string): Promise<string[]> {
 }
 import { MLApiClient } from "../services/mlApiClient";
 import { dispatchCommerceInitialBackfill } from "../commerceDailyDispatcher";
+import { mlOAuthForwardUrl } from "../services/onboardingStepsRules";
 
 const AUTH_PROVIDER_TIMEOUT_MS = 30_000;
 const REFRESH_RESULT_TTL_MS = 2 * 60_000;
@@ -153,24 +154,40 @@ export class AuthController {
         }
     }
 
-    // GET /api/auth/ml/callback
+    // GET /api/auth/ml/callback (as duas telas de retorno: painel → /obrigado; link de onboarding → volta ao link)
     async handleMLCallback(req: Request, res: Response) {
         try {
             const { code, state, error } = req.query;
 
             // Usar estritamente o que está no .env do ambiente
             const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
+            // Conexão iniciada pelo link de onboarding do cliente: o state é aleatório (onb_…) e volta para o link.
+            const fromOnboarding = String(state || "").startsWith("onb_");
+            const back = (status: string) => res.redirect(fromOnboarding
+                ? `${frontendUrl}/cadastro-cliente-retorno?ml=${status}`
+                : `${frontendUrl}/obrigado?auth=${status}`);
 
             if (error) {
                 console.error("[ML OAuth] Erro do Mercado Livre:", error);
-                return res.redirect(`${frontendUrl}/obrigado?auth=failed`);
+                return back("failed");
             }
 
             if (!code || !state) {
-                return res.redirect(`${frontendUrl}/obrigado?auth=failed_missing_params`);
+                return back("failed_missing_params");
             }
 
-            const ownerId = String(state);
+            let ownerId = String(state);
+            if (fromOnboarding) {
+                const { data: link } = await supabase.from("client_onboarding_links").select("created_user_id").eq("ml_oauth_state", ownerId).maybeSingle();
+                if (!link?.created_user_id) {
+                    // O app do ML só volta para a URL de produção. Um onboarding iniciado na homologação
+                    // não existe neste banco: repassa o retorno para a API da homologação (ML_OAUTH_FORWARD_URL).
+                    const forward = mlOAuthForwardUrl(ownerId, String(code));
+                    if (forward) return res.redirect(forward);
+                    return back("failed");
+                }
+                ownerId = String(link.created_user_id);
+            }
 
             // 1. Obter tokens (Usando URLs do .env)
             const clientId = process.env.ML_CLIENT_ID;
@@ -194,7 +211,7 @@ export class AuthController {
             if (!tokenResponse.ok) {
                 const errText = await tokenResponse.text();
                 console.error("[ML OAuth] Falha no Token Exchange:", errText);
-                return res.redirect(`${frontendUrl}/obrigado?auth=failed_exchange`);
+                return back("failed_exchange");
             }
 
             const tokenData = await tokenResponse.json();
@@ -224,7 +241,7 @@ export class AuthController {
 
             if (duplicateToken) {
                 console.warn(`[ML OAuth] BLOQUEADO: conta ML ${mlUserId} já vinculada a ${duplicateToken.owner_id}, tentativa de vincular a ${ownerId}`);
-                return res.redirect(`${frontendUrl}/obrigado?auth=duplicate`);
+                return back("duplicate");
             }
 
             // 3. Preparar e Salvar Tokens
@@ -240,8 +257,9 @@ export class AuthController {
                 .eq("owner_id", ownerId)
                 .maybeSingle();
 
+            let saveError: any = null;
             if (existingToken) {
-                await supabase.from("ml_tokens").update({
+                ({ error: saveError } = await supabase.from("ml_tokens").update({
                     owner_id: ownerId,
                     ml_user_id: mlUserId,
                     access_token: encryptedAccess,
@@ -250,9 +268,9 @@ export class AuthController {
                     ml_user_data: userData,
                     refresh_fail_count: 0, // Reset manual
                     updated_at: new Date().toISOString()
-                }).eq("id", existingToken.id);
+                }).eq("id", existingToken.id));
             } else {
-                await supabase.from("ml_tokens").insert({
+                ({ error: saveError } = await supabase.from("ml_tokens").insert({
                     owner_id: ownerId,
                     ml_user_id: mlUserId,
                     access_token: encryptedAccess,
@@ -261,7 +279,11 @@ export class AuthController {
                     ml_user_data: userData,
                     refresh_fail_count: 0, // Novo registro começa em 0
                     updated_at: new Date().toISOString()
-                });
+                }));
+            }
+            if (saveError) {
+                console.error(`[ML OAuth] Não foi possível salvar o token de ${ownerId}:`, saveError.message || saveError);
+                return back("failed");
             }
 
             // 4. Vínculo Automático para Clientes (SaaS ou Manual) apenas se não houver gestor vinculado
@@ -291,12 +313,13 @@ export class AuthController {
 
             logSystemEvent('info', `ML Auth vinculado com sucesso para user ${ownerId}`);
 
-            return res.redirect(`${frontendUrl}/obrigado?auth=success`);
+            return back("success");
 
         } catch (error: any) {
             console.error("[ML OAuth] Erro Crítico:", error);
             const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
-            return res.redirect(`${frontendUrl}/obrigado?auth=error`);
+            const fromOnboarding = String(req.query.state || "").startsWith("onb_");
+            return res.redirect(fromOnboarding ? `${frontendUrl}/cadastro-cliente-retorno?ml=error` : `${frontendUrl}/obrigado?auth=error`);
         }
     }
 
@@ -1538,6 +1561,14 @@ export class AuthController {
 
             console.log(`[DeleteClient] ID de autenticação identificado: ${authUserId || 'Nenhum'}`);
 
+            // Contrato ativo em Jurídico › Contratos: não exclui (o faturamento depende dele).
+            const { data: activeContracts, error: activeError } = await supabase.from('contracts')
+                .select('id, ml_tokens!inner(owner_id)').eq('status', 'ativo').eq('ml_tokens.owner_id', owner_id).limit(1);
+            if (activeError) throw activeError;
+            if (activeContracts && activeContracts.length) {
+                return res.status(409).json({ error: 'Este cliente tem contrato ativo em Jurídico › Contratos. Cancele o contrato (com data e motivo) antes de excluir o cliente.' });
+            }
+
             // 3. Deletar Dados em Cascata (Ordem: Tabelas dependentes primeiro)
 
             // item_pricing
@@ -1566,8 +1597,21 @@ export class AuthController {
                 console.log("✓ subscriptions limpas");
             }
 
-            // ml_tokens
-            await supabase.from('ml_tokens').delete().eq('owner_id', owner_id);
+            // ml_tokens: contratos não podem ser apagados (histórico financeiro). O contrato guarda o nome da loja,
+            // então o vínculo é solto antes de excluir o cliente. Contrato ativo bloqueia: cancele antes.
+            const { data: tokenRows, error: tokenLookupError } = await supabase.from('ml_tokens').select('id').eq('owner_id', owner_id);
+            if (tokenLookupError) throw tokenLookupError;
+            const tokenIds = (tokenRows || []).map((t: any) => t.id);
+            if (tokenIds.length) {
+                const { error: unlinkLinksError } = await supabase.from('client_onboarding_links').update({ ml_token_id: null }).in('ml_token_id', tokenIds);
+                if (unlinkLinksError) throw unlinkLinksError;
+                const { error: unlinkClientLinksError } = await supabase.from('client_links').update({ ml_token_id: null }).in('ml_token_id', tokenIds);
+                if (unlinkClientLinksError) throw unlinkClientLinksError;
+                const { error: unlinkContractsError } = await supabase.from('contracts').update({ ml_token_id: null }).in('ml_token_id', tokenIds).neq('status', 'ativo');
+                if (unlinkContractsError) throw unlinkContractsError;
+            }
+            const { error: tokenDeleteError } = await supabase.from('ml_tokens').delete().eq('owner_id', owner_id);
+            if (tokenDeleteError) throw new Error(`Não foi possível excluir o cliente: ${tokenDeleteError.message}`);
             console.log("✓ ml_tokens excluído");
 
             // user_roles e auth final
