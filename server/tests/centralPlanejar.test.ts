@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aprovarPostsPlano, corrigirPlano, editarPostPlano, horasFeed, lerConfig, periodoPlano, planejar, produzirPlano, removerPostPlano, SISTEMA_LIST_ID, toPlano, ultimoPlano } from "../src/services/centralMarketingService";
+import { aprovarPostsPlano, gerarPostAgora, corrigirPlano, editarPostPlano, horasFeed, lerConfig, periodoPlano, planejar, produzirPlano, removerPostPlano, SISTEMA_LIST_ID, toPlano, ultimoPlano } from "../src/services/centralMarketingService";
 
 const AGORA = Date.parse("2026-11-06T15:00:00Z"); // sexta, 12h em São Paulo
 const tags = (...n: string[]) => n.map((name) => ({ name }));
@@ -115,4 +115,25 @@ test("planejar: pedido parado há mais de 15 min vira erro e libera um novo", as
   const r = await planejar("2026-11-09", "2026-11-15", "", "kaue", b.f, AGORA);
   assert.equal(r.id, "evpl0001");
   assert.deepEqual(b.tarefas.evpl0001.tags.map((g: any) => g.name), ["planejar", "planejar-pedido"]);
+});
+
+test("planejar: gerar um post agora com formato, tema e pedido, sem frase de capa; fila sem duas no mesmo horário", async () => {
+  const b = banco({ evpl0001: plano(["planejar-pronto"], [P1, P2]) });
+  await assert.rejects(gerarPostAgora({ dia: "2026-11-07", hora: 10, formato: "Carrossel", tema: "", pedido: "curto" }, "kaue", b.f, AGORA), /Escolha o formato e um tema/);
+  await assert.rejects(gerarPostAgora({ dia: "2026-11-06", hora: 12, formato: "Carrossel", tema: "Ads" }, "kaue", b.f, AGORA), /em cima da hora/);
+  await gerarPostAgora({ id: "2026-11-07-10", dia: "2026-11-07", hora: 10, formato: "Carrossel", tema: "Publicidade no Mercado Livre", pedido: "case de cliente que dobrou vendas com Ads" }, "kaue", b.f, AGORA);
+  const ger = Object.values(b.tarefas).find((t: any) => String(t.name).startsWith("[GerarPauta]")) as any;
+  assert.equal(ger.name, "[GerarPauta] 2026-11-02");
+  assert.deepEqual(JSON.parse(ger.description).plano, [{ dia: "2026-11-07", hora: 10, formato: "Carrossel", tema: "Publicidade no Mercado Livre", gancho: "", porque: "", funil: "", pedido: "case de cliente que dobrou vendas com Ads" }]);
+  assert.deepEqual(toPlano(b.tarefas.evpl0001, AGORA).posts.map((x) => x.id), ["2026-11-08-12"]); // a ideia virou post
+  await assert.rejects(gerarPostAgora({ dia: "2026-11-07", hora: 10, formato: "Frase", tema: "Outro" }, "kaue", b.f, AGORA), /já está sendo criado/);
+  await gerarPostAgora({ dia: "2026-11-07", hora: 12, formato: "Frase", tema: "Bastidores" }, "kaue", b.f, AGORA); // outro horário entra na fila
+  assert.equal(Object.values(b.tarefas).filter((t: any) => String(t.name).startsWith("[GerarPauta]")).length, 2);
+});
+
+test("planejar: ideia sem frase de capa vale; pedido fica guardado", async () => {
+  const b = banco({ evpl0001: plano(["planejar-pronto"], []) });
+  await editarPostPlano("evpl0001", { dia: "2026-11-09", hora: 10, formato: "Frase", tema: "", pedido: "frase sobre margem real do vendedor" }, b.f, AGORA);
+  const p = toPlano(b.tarefas.evpl0001, AGORA).posts[0];
+  assert.deepEqual([p.tema, p.gancho, p.pedido], ["frase sobre margem real do vendedor", "", "frase sobre margem real do vendedor"]);
 });
