@@ -39,6 +39,7 @@ test("planejar: horários do feed vêm dos Ajustes, um por post da meta", () => 
   assert.deepEqual(horasFeed(4, [9, 13, 19]), [9, 10, 13, 19]); // meta 4 com 3 horários: completa com o primeiro livre
   assert.deepEqual(horasFeed(2, [18, 10, 12]), [10, 12]);
   assert.deepEqual(lerConfig(JSON.stringify({ metas: { feed: 4 }, regras: { horas_feed: [8, 12, 15, 20, 99] } })).regras.horas_feed, [8, 12, 15, 20]);
+  assert.deepEqual(lerConfig(JSON.stringify({ metas: { feed: 6 } })).regras.horas_feed, [8, 10, 12, 15, 18, 20]); // Ajustes mostram os horários que valem
 });
 
 test("planejar: um rascunho só; preencher outra semana reaproveita o card e trava as ideias que já existem", async () => {
@@ -83,6 +84,14 @@ test("planejar: edição direta cria, move e trava; remover tira do plano", asyn
   await removerPostPlano("evpl0001", "2026-11-07-18", b.f, AGORA);
   p = toPlano(b.tarefas.evpl0001, AGORA);
   assert.deepEqual(p.posts.map((x) => x.id), ["2026-11-08-10"]);
+});
+
+test("planejar: arrastar uma ideia sobre a outra troca as duas de lugar, com as marcas de cada uma", async () => {
+  const b = banco({ evpl0001: plano(["planejar-pronto"], [P1, P2], { aprovados: ["2026-11-08-12"] }) });
+  await assert.rejects(editarPostPlano("evpl0001", { ...P1, dia: "2026-11-08", hora: 12 }, b.f, AGORA), /Arraste uma sobre a outra/);
+  await editarPostPlano("evpl0001", { ...P1, dia: "2026-11-08", hora: 12, trocar: true }, b.f, AGORA);
+  const p = toPlano(b.tarefas.evpl0001, AGORA);
+  assert.deepEqual(p.posts.map((x) => [x.id, x.tema, x.aprovado]), [["2026-11-07-10", "Placar", true], ["2026-11-08-12", "Margem", false]]);
 });
 
 test("planejar: montar só os aprovados; o resto continua no plano", async () => {
