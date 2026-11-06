@@ -23,7 +23,8 @@ type Proposal = { cenario: string; etapa: string; tags: string[]; proxima_acao: 
 type Round = { id: string; at: string; by: string; scope: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro" | "cancelada"; summary?: string; progress?: { step: string; pct: number; at: string }; pickedAt?: string; doneAt?: string; usage?: Usage; details?: { moves?: { leadId: string; name: string; from: string; to: string }[] } };
 type Flow = { id: string; nome: string; gatilho: string; etapa: string; condicao: string; espera: number; mensagem: string; depois: string; status: string; at: string; by: string };
 type Metrics = {
-  funnel: Record<"hoje" | "7d" | "mes", { label: string; count: number }[]>;
+  funnel: Record<"hoje" | "7d" | "mes", { label: string; count: number; detail?: string }[]>;
+  periods?: Record<"hoje" | "7d" | "mes", { from: string; to: string; days: number }>;
   speed: { medianShift: number | null; medianOff: number | null; base: number; underTarget: number | null; noContact: number };
   conversations: { withConversation: number; responded: number; awaitingLead3d: number; awaitingUs: { leadId: string; name: string; since: string; url: string }[]; awaitingUsTotal: number; byHour: { hour: number; inbound: number; outbound: number }[] };
   score: { calls: number; answered: number; meetings: number; yesterday: { calls: number; answered: number; meetings: number; lost: number }; wonMonth: number; wonMonthValue: number; meetingsMonth: number };
@@ -74,11 +75,41 @@ const TOQUE: Record<string, string> = {
   "NOVO LEAD": "1º contato · T1", D0: "1º contato · T1", D1: "D1 · tentei te ligar", D2: "D2 · vídeo do Kaue", D3: "D3 · case de cliente",
   D4: "sem toque (só ligação)", D5: "D5 · aula da comunidade", D6: "sem toque (só ligação)", D7: "D7 · encerramento",
 };
-/** Templates enviados à Meta em 05/11 (nota "Copy do 1º contato…" no CÉREBRO). Status, envios e custo ainda não chegam ao painel. */
-const TEMPLATES: [string, string][] = [
-  ["mm_contato_expediente_v1", "1º contato · expediente"], ["mm_contato_fora_expediente_v1", "1º contato · fora do horário"], ["mm_quiz_abandonado_v1", "Quiz abandonado"],
-  ["mm_contato_100k_v1", "1º contato · 100k+"], ["mm_cadencia_d1_v1", "D1 · tentei ligar"], ["mm_cadencia_d2_v1", "D2 · vídeo do Kaue"], ["mm_cadencia_d3_v1", "D3 · case de cliente"],
-  ["mm_cadencia_d5_vespera_v1", "D5 · véspera da aula"], ["mm_cadencia_d5_dia_v1", "D5 · dia da aula"], ["mm_cadencia_d7_v1", "D7 · encerramento"],
+/**
+ * Templates enviados à Meta em 05/11 (nota "Copy do 1º contato…" no CÉREBRO): texto do rascunho aprovado, para que serve,
+ * quando sai, em que etapa entra e por qual número ele é julgado. O status vivo da Meta e os envios ainda não chegam ao painel.
+ */
+type Tpl = { id: string; nome: string; etapa: string | null; quando: string; objetivo: string; texto: string; botoes: string; metrica: string };
+const TEMPLATES: Tpl[] = [
+  { id: "mm_contato_expediente_v1", nome: "1º contato · expediente", etapa: "NOVO LEAD", quando: "Na hora em que o lead preenche o quiz, de 8h15 às 17h30",
+    objetivo: "Falar com o lead nos primeiros minutos e marcar a ligação de diagnóstico", texto: "Oi {nome}, tudo bem? Aqui é o Henrique, da Mercado Mind. Acabei de ver que você preencheu o nosso quiz sobre o seu Mercado Livre e quero te ligar rapidinho, uns 5 minutos, pra entender melhor sua operação e já deixar o seu caso com prioridade aqui com a gente. Qual horário fica bom pra você?",
+    botoes: "Pode ser agora · Mais tarde hoje · Amanhã", metrica: "% que toca num botão ou responde, e % com ligação feita no mesmo dia" },
+  { id: "mm_contato_fora_expediente_v1", nome: "1º contato · fora do horário", etapa: "NOVO LEAD", quando: "Lead que chega à noite, de madrugada ou no fim de semana",
+    objetivo: "Não deixar o lead esfriar até a abertura e já sair com horário escolhido", texto: "Oi {nome}, tudo bem? Aqui é o Henrique, da Mercado Mind. Vi que você preencheu o nosso quiz sobre o seu Mercado Livre. Amanhã, a partir das 8h15, te ligo rapidinho, uns 5 minutos, pra entender sua operação. Qual horário fica melhor pra você?",
+    botoes: "Logo cedo · Fim da manhã · À tarde", metrica: "% que escolhe um horário antes da abertura e % atendido no horário escolhido" },
+  { id: "mm_quiz_abandonado_v1", nome: "Quiz abandonado", etapa: null, quando: "Quem começou o quiz e não terminou",
+    objetivo: "Recuperar o lead que desistiu no meio do formulário", texto: "Oi {nome}, tudo bem? Aqui é o Henrique, da Mercado Mind. Vi que você começou o nosso quiz sobre o Mercado Livre e não chegou ao final. Aconteceu alguma coisa? Se preferir, te ligo rapidinho e a gente resolve por aqui mesmo.",
+    botoes: "Pode me ligar · Tenho uma dúvida · Prefiro por aqui", metrica: "% recuperado (respondeu ou terminou o quiz). Esses leads ficam fora das contas do funil" },
+  { id: "mm_contato_100k_v1", nome: "1º contato · 100k+", etapa: "NOVO LEAD", quando: "Lead que declara faturamento de R$ 100 mil ou mais (assina o Kaue)",
+    objetivo: "Tratar o lead grande com prioridade e levar a reunião presencial ou por vídeo", texto: "Reconhece o faturamento e o formulário, diz que esse perfil recebe prioridade porque pede diagnóstico mais profundo e pergunta se pode explicar. Depois, em texto livre: visita, escritório ou vídeo.",
+    botoes: "Pode explicar · Prefiro por ligação", metrica: "% que vai para reunião (presencial ou vídeo) e vendas desse grupo" },
+  { id: "mm_cadencia_d1_v1", nome: "D1 · tentei te ligar", etapa: "D1", quando: "Dia seguinte, quando a ligação não foi atendida",
+    objetivo: "Converter a ligação perdida em horário marcado", texto: "Oi {nome}, tentei te ligar agora há pouco e não consegui falar. Qual horário é melhor pra eu te ligar?",
+    botoes: "Pode ligar agora · Mais tarde hoje · Amanhã cedo", metrica: "% que responde no D1 e % que vira reunião" },
+  { id: "mm_cadencia_d2_v1", nome: "D2 · vídeo do Kaue", etapa: "D2", quando: "Segundo dia sem resposta",
+    objetivo: "Dar valor antes de pedir de novo: vídeo recente do Kaue", texto: "Oi {nome}! Saiu um vídeo novo no perfil do Kaue que tem tudo a ver com quem vende no Mercado Livre: {link}. Dá uma olhada e me conta o que achou.",
+    botoes: "Já vi, gostei · Pode me ligar", metrica: "% que responde e % que pede ligação" },
+  { id: "mm_cadencia_d3_v1", nome: "D3 · case de cliente", etapa: "D3", quando: "Terceiro dia sem resposta",
+    objetivo: "Prova: caso real de cliente parecido com o lead", texto: "Oi {nome}, separei um caso de cliente que lembra bem o seu momento: {resumo} {link}. Quer que eu te explique como foi?",
+    botoes: "Quero saber · Pode me ligar", metrica: "% que responde e % que vai para reunião" },
+  { id: "mm_cadencia_d5_vespera_v1", nome: "D5 · véspera da aula", etapa: "D5", quando: "Véspera da aula aberta da comunidade",
+    objetivo: "Trazer o lead frio para a aula aberta", texto: "Oi {nome}, amanhã tem aula aberta na nossa comunidade de vendedores do Mercado Livre. Quer que eu te mande o acesso?",
+    botoes: "Quero o acesso · Pode me ligar", metrica: "% que pede o acesso e % que assiste" },
+  { id: "mm_cadencia_d5_dia_v1", nome: "D5 · dia da aula", etapa: "D5", quando: "No dia da aula, para quem pediu o acesso",
+    objetivo: "Entregar o acesso e lembrar do horário", texto: "Hoje tem aula às {hora}. Aqui o acesso: {link}", botoes: "—", metrica: "% que entra na aula" },
+  { id: "mm_cadencia_d7_v1", nome: "D7 · encerramento", etapa: "D7", quando: "Último toque da cadência",
+    objetivo: "Encerrar com a porta aberta, sem pressão", texto: "Oi {nome}, não consegui falar contigo nesses dias. Fico por aqui se o momento mudar, é só me chamar. A conversa rápida de diagnóstico continua de pé.",
+    botoes: "Pode me ligar", metrica: "% que volta a responder depois do encerramento" },
 ];
 const usd = (n: number) => `US$ ${n.toLocaleString("pt-BR", { minimumFractionDigits: n < 1 ? 4 : 2, maximumFractionDigits: n < 1 ? 4 : 2 })}`;
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
@@ -326,7 +357,12 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   </div>;
 }
 
-type Chegou = { leadId: string; name: string; createdAt: string; revenue: string; group: string; campaign: string | null; ad: string | null; firstContactAt: string | null; contactBy: string | null; url?: string | null };
+type Chegou = { leadId: string; name: string; createdAt: string; revenue: string; group: string; campaign: string | null; ad: string | null; firstContactAt: string | null; contactBy: string | null; url?: string | null; form?: { label: string; value: string }[] };
+const primeiroNome = (n: string) => n.trim().split(/\s+/)[0] || "";
+/** Mensagem do 1º contato pronta para o Henrique copiar enquanto o template não é aprovado (texto do rascunho T1/T2). */
+const msgT = (nome: string, fora: boolean) => fora
+  ? `Oi ${primeiroNome(nome)}, tudo bem? Aqui é o Henrique, da Mercado Mind. Vi que você preencheu o nosso quiz sobre o seu Mercado Livre. Amanhã, a partir das 8h15, te ligo rapidinho, uns 5 minutos, pra entender sua operação. Qual horário fica melhor pra você?`
+  : `Oi ${primeiroNome(nome)}, tudo bem? Aqui é o Henrique, da Mercado Mind. Acabei de ver que você preencheu o nosso quiz sobre o seu Mercado Livre e quero te ligar rapidinho, uns 5 minutos, pra entender melhor sua operação e já deixar o seu caso com prioridade aqui com a gente. Qual horário fica bom pra você?`;
 const TIER: Record<string, number> = { "100k+": 3, "Grupo A": 2, "Sem dado": 1, "Grupo B": 0 };
 /** Quando o relógio começa: chegou no expediente = na hora; fora dele = no próximo início do expediente (seg a sex, se for o caso). */
 function relogioDesde(createdAt: string, ini: string, fim: string, dias: string) {
@@ -372,11 +408,15 @@ function AcabouDeChegar({ d }: { d: SdrData }) {
               <Pill className={c.group === "100k+" ? "bg-violet-100 text-violet-800" : c.group === "Grupo A" ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-600"}>{c.group}</Pill>
               <span className="font-normal text-slate-500">{c.revenue}</span></p>
             <p className="text-xs text-slate-500">Chegou às {hhmm(c.createdAt)}{c.fora ? " (fora do expediente: o relógio conta a partir da abertura)" : ""}{c.campaign ? ` · ${c.campaign}` : ""} · vai para a lista em {c.restaH} h</p>
+            {c.group === "100k+" && <p className="mt-1 text-xs font-semibold text-violet-700">100k+: fluxo do Kaue (prioridade, reunião presencial ou por vídeo). O Henrique entra na ligação.</p>}
+            {!!c.form?.length && <dl className="mt-1.5 grid max-w-2xl grid-cols-[minmax(0,11rem)_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-md bg-slate-50 px-2.5 py-1.5 text-xs">
+              {c.form.map((f) => <Fragment key={f.label}><dt className="truncate text-slate-500" title={f.label}>{f.label}</dt><dd className="font-medium text-slate-800">{f.value}</dd></Fragment>)}</dl>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {ok ? <Pill className={c.espera <= metaS || c.fora ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}>1º contato em {dur(c.espera)} · {c.contactBy}</Pill>
               : c.naoComecou ? <Pill className="bg-slate-100 text-slate-600">relógio começa às {cfg.ini}</Pill>
               : <span className={cn("rounded-md px-2.5 py-1 font-mono text-base font-bold tabular-nums", late ? "animate-pulse bg-red-600 text-white" : "bg-amber-100 text-amber-900")}>⏱ {dur(c.espera)}</span>}
+            {!ok && c.group !== "100k+" && <Button size="sm" className="h-8" onClick={() => navigator.clipboard.writeText(msgT(c.name, c.fora || c.naoComecou)).then(() => toast.success("Mensagem copiada. Cole no WhatsApp do lead."), () => toast.error("Não consegui copiar."))}>Copiar 1ª mensagem</Button>}
             <Button size="sm" variant="outline" className="h-8" onClick={() => setLead({ id: c.leadId, name: c.name })}>Ver conversa</Button>
             {c.url && <a href={c.url} target="_blank" rel="noreferrer" className="text-xs font-medium text-blue-700 underline">Abrir no DataCrazy</a>}
           </div>
@@ -656,14 +696,17 @@ function AutomacoesTab({ d }: { d: SdrData }) {
   const qc = useQueryClient();
   const [per, setPer] = useState<"hoje" | "7d" | "mes">("7d");
   const [fluxo, setFluxo] = useState(false);
-  const v = d.metrics.funnel[per], sp = d.metrics.speed, cfg = d.config;
+  const v = d.metrics.funnel[per], sp = d.metrics.speed, cfg = d.config, pr = d.metrics.periods?.[per];
   const fn = v.map((x, i) => ({ label: x.label, count: x.count, note: i && v[i - 1].count ? `${Math.round((x.count / v[i - 1].count) * 100)}% da anterior` : "" }));
   const horarios = String(cfg.rot).split(" · ");
   return <div className="space-y-4">
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-      <Box title="Funil" sub="Só os leads que entraram no período, e até onde cada um chegou (em qualquer data). Vendas de leads antigos ficam em Custos › Vendas do mês por origem." right={<div className="flex gap-1.5">{([["hoje", "Hoje"], ["7d", "7 dias"], ["mes", "Mês"]] as const).map(([k, t]) => <Chip key={k} on={per === k} onClick={() => setPer(k)}>{t}</Chip>)}</div>}>
+      <Box title="Funil" sub={`Leads que entraram ${pr ? `de ${ddmm(pr.from)} a ${ddmm(pr.to)} (${pr.days} ${pr.days === 1 ? "dia" : "dias"})` : "no período"} e até onde cada um chegou, em qualquer data. Vendas de leads de outros meses que fecharam agora ficam em Custos › Vendas do mês por origem.`}
+        right={<div className="flex gap-1.5">{([["hoje", "Hoje"], ["7d", "Últimos 7 dias"], ["mes", "Mês até hoje"]] as const).map(([k, t]) => <Chip key={k} on={per === k} onClick={() => setPer(k)}>{t}</Chip>)}</div>}>
         <div className="space-y-2 p-4"><Bars rows={fn} color={(i) => (i === 5 ? "#16a34a" : i === 4 ? "#7c3aed" : "#0840A5")} />
-          <p className="pt-1 text-xs text-slate-500">"Ligação atendida" vem do resultado que o Henrique marca na Fila do dia.</p></div>
+          {v.filter((x) => x.detail).map((x) => <p key={x.label} className="rounded-md bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600"><b>{x.label}:</b> {x.detail}</p>)}
+          {per === "7d" && pr && pr.from.slice(0, 7) !== pr.to.slice(0, 7) && <p className="text-xs text-amber-700">Atenção: os últimos 7 dias pegam o fim de {MESES[Number(pr.from.slice(5, 7)) - 1]}. Por isso podem mostrar mais leads e vendas que o mês até hoje.</p>}
+          <p className="pt-1 text-xs text-slate-500">"Ligação atendida" vem do resultado que o Henrique marca na Lista do dia.</p></div>
       </Box>
       <Box title="Velocidade do 1º contato" sub={`Leads dos últimos 7 dias · ${sp.base} com mensagem nossa`}>
         <div className="grid gap-4 p-4">
@@ -688,11 +731,7 @@ function AutomacoesTab({ d }: { d: SdrData }) {
       <AlertasSquad d={d} />
     </div>
 
-    <Box title="Templates na Meta" sub="Conta 1499981701530153 · enviados para aprovação em 05/11">
-      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Template</th><th className={th}>Status, envios e custo</th></tr></thead>
-        <tbody>{TEMPLATES.map(([id, nome]) => <tr key={id}><td className={td}><b>{nome}</b><div className="font-mono text-[11px] text-slate-500">{id}</div></td><td className={cn(td, "text-slate-500")}>ainda não lidos pelo painel</td></tr>)}</tbody></table></div>
-      <SemFonte>Para mostrar status (aprovado, pausado), envios, respostas e custo de cada template, o painel precisa ler a conta do WhatsApp Business na Meta. Isso entra na fase 2, com acesso só de leitura.</SemFonte>
-    </Box>
+    <TemplatesMeta d={d} />
 
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <Box title="Fluxos e rotinas" right={<Button size="sm" onClick={() => setFluxo(true)}>+ Novo fluxo</Button>}>
@@ -718,6 +757,33 @@ function AutomacoesTab({ d }: { d: SdrData }) {
     </div>
     <NovoFluxo open={fluxo} onClose={() => setFluxo(false)} onSaved={() => { setFluxo(false); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }} />
   </div>;
+}
+
+const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const ddmm = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+
+/** Cada template: o que diz, para que serve, quando sai e o número que o julga. Até a Meta aprovar, o número é o do toque manual do Henrique na mesma etapa. */
+function TemplatesMeta({ d }: { d: SdrData }) {
+  const [aberto, setAberto] = useState<string | null>(null);
+  const touch = new Map(d.touch.map((t) => [t.stage, t]));
+  return <Box title="Templates na Meta" sub="10 templates enviados para aprovação em 05/11 (conta 1499981701530153), todos ainda pendentes. Enquanto não aprovam, o Henrique manda o mesmo texto à mão e o número ao lado é desse envio manual, na mesma etapa.">
+    <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Template</th><th className={th}>Para que serve</th><th className={th}>Julgado por</th><th className={cn(th, "text-right")}>Hoje, no envio manual (mês)</th></tr></thead>
+      <tbody>{TEMPLATES.map((t) => {
+        const tc = t.etapa ? touch.get(t.etapa) : null;
+        return <Fragment key={t.id}><tr className="cursor-pointer hover:bg-slate-50" onClick={() => setAberto(aberto === t.id ? null : t.id)}>
+          <td className={td}><b>{t.nome}</b><div className="text-xs text-slate-500">{t.quando}</div><Pill className="mt-1 bg-amber-50 text-amber-800">Pendente na Meta</Pill></td>
+          <td className={cn(td, "text-[13px]")}>{t.objetivo}</td>
+          <td className={cn(td, "text-xs text-slate-600")}>{t.metrica}</td>
+          <td className={cn(td, "text-right text-xs tabular-nums")}>{tc ? <><b className="text-sm">{tc.responseRate ?? 0}%</b> responderam<div className="text-slate-500">{tc.responded} de {tc.entered} em {t.etapa} · {tc.toMeeting} reunião</div></> : <span className="text-slate-400">{t.etapa ? "sem lead na etapa no mês" : "sem envio manual"}</span>}</td>
+        </tr>
+        {aberto === t.id && <tr><td colSpan={4} className="border-b border-slate-100 bg-slate-50/70 px-4 py-3 text-[13px]">
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Texto (rascunho aprovado; a versão final está no gerenciador da Meta)</p>
+          <p className="max-w-3xl rounded-md border border-slate-200 bg-white p-2.5">{t.texto}</p>
+          <p className="mt-1.5 text-xs text-slate-600"><b>Botões:</b> {t.botoes} · <span className="font-mono">{t.id}</span></p>
+        </td></tr>}</Fragment>;
+      })}</tbody></table></div>
+    <SemFonte>Quando aprovarem, cada template passa a mostrar envios, entregues, lidos, toques em botão e custo, lidos da conta do WhatsApp Business na Meta (só leitura). Isso precisa de um token de leitura no servidor.</SemFonte>
+  </Box>;
 }
 
 function Node({ ic, cls, label, children }: { ic: string; cls: string; label: string; children: React.ReactNode }) {
