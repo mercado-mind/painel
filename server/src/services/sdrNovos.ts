@@ -66,11 +66,14 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
   try {
     const have = new Set(rows.map((r: any) => String(r.id)));
     const newest = new Map<string, string>();
-    for (const b of listOf(await dcGet("businesses", { take: "60", skip: "0", "filter[stageId]": STAGE_NOVO_LEAD }, key, deadline)).map(normalizeBusiness)) {
+    const listed = listOf(await dcGet("businesses", { take: "60", skip: "0", "filter[stageId]": STAGE_NOVO_LEAD }, key, deadline)).map(normalizeBusiness);
+    const stamps = listed.map((b) => b.last_moved_at || "").sort();
+    repeatInfo = `lista ${listed.length} · etapas ${new Set(listed.map((b) => b.stage_name)).size} · de ${stamps[0] || "-"} a ${stamps[stamps.length - 1] || "-"} · `;
+    for (const b of listed) {
       if (b.stage_id !== STAGE_NOVO_LEAD || b.status !== "in_process" || !b.lead_id || !b.last_moved_at || b.last_moved_at < limit || have.has(b.lead_id)) continue;
       if (!newest.get(b.lead_id) || b.last_moved_at > newest.get(b.lead_id)!) newest.set(b.lead_id, b.last_moved_at);
     }
-    repeatInfo = `negócios novos: ${newest.size}`;
+    repeatInfo += `negócios novos: ${newest.size}`;
     for (const [leadId, at] of [...newest].slice(0, 4)) {
       const raw = await dcGet(`leads/${leadId}`, {}, key, deadline);
       const row = leadRow(raw?.data ?? raw);
