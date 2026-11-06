@@ -14,6 +14,7 @@ import {
 import { contractTypeOf, isShortLinkCode, parseOnboardingContract, shortLinkCode } from "../services/onboardingContractRules";
 import { ContractsService } from "../services/contractsService";
 import { OnboardingStepsService } from "../services/onboardingStepsService";
+import { clientStepsOpen } from "../services/onboardingStepsRules";
 
 const LINK_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
@@ -387,9 +388,9 @@ export class ClientOnboardingController {
         try {
             // Formulário já enviado (link novo): o link vira a página das próximas etapas.
             if (isShortLinkCode(req.params.token)) {
-                const { data: done } = await supabase.from("client_onboarding_links").select("status")
+                const { data: done } = await supabase.from("client_onboarding_links").select("status, created_user_id, panel_created_at")
                     .eq("token_hash", hashClientOnboardingToken(req.params.token)).maybeSingle();
-                if ((done as any)?.status === "completed") return res.json({ valid: true, completed: true });
+                if (done && clientStepsOpen(done as any)) return res.json({ valid: true, completed: true });
             }
             const { payload, tokenHash } = await resolveLinkToken(req.params.token);
             const { data: link, error } = await supabase.from("client_onboarding_links")

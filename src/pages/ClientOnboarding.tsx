@@ -57,12 +57,18 @@ export default function ClientOnboarding() {
     setSubmitting(true);
     try {
       const formData = new FormData(event.currentTarget);
-      const response = await fetch(
-        `${API_BASE_URL}/api/client-onboarding/forms/${encodeURIComponent(token)}/submit`,
-        { method: "POST", body: formData }
-      );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || "Não foi possível concluir o cadastro");
+      // O cadastro retoma de onde parou: se a configuração falhar no meio (ClickUp, planilhas),
+      // reenvia sozinho mais duas vezes antes de seguir para as etapas.
+      for (let attempt = 1; ; attempt += 1) {
+        const response = await fetch(
+          `${API_BASE_URL}/api/client-onboarding/forms/${encodeURIComponent(token)}/submit`,
+          { method: "POST", body: formData }
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Não foi possível concluir o cadastro");
+        if (!data.processing || attempt >= 3) break;
+        await new Promise((resolve) => setTimeout(resolve, attempt * 4000));
+      }
       setAccepted(true);
     } catch (requestError: unknown) {
       setError(errorMessage(requestError));

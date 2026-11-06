@@ -68,12 +68,22 @@ export class ClientOnboardingClickUpService {
     }
 
     static async createTask(listId: string, taskPayload: ClickUpTaskPayload) {
-        return withRetry(async () => {
-            await this.waitForMutationSlot();
-            const response = await axios.post(`https://api.clickup.com/api/v2/list/${listId}/task`, taskPayload, { headers: this.jsonHeaders() });
-            if (!response.data?.id) throw new Error("O ClickUp não retornou o ID da tarefa criada");
-            return response.data as OnboardingClickUpTask;
-        }, { label: `ClickUp create task ${taskPayload.name}` });
+        // A lista acabou de ser criada e já recebeu outras tarefas: um 404 aqui é instabilidade do ClickUp
+        // (aconteceu em 06/11 na "Reunião de alinhamento"). Tenta de novo antes de desistir.
+        for (let attempt = 1; ; attempt += 1) {
+            try {
+                return await withRetry(async () => {
+                    await this.waitForMutationSlot();
+                    const response = await axios.post(`https://api.clickup.com/api/v2/list/${listId}/task`, taskPayload, { headers: this.jsonHeaders() });
+                    if (!response.data?.id) throw new Error("O ClickUp não retornou o ID da tarefa criada");
+                    return response.data as OnboardingClickUpTask;
+                }, { label: `ClickUp create task ${taskPayload.name}` });
+            } catch (error) {
+                if (attempt >= 3 || !axios.isAxiosError(error) || error.response?.status !== 404) throw error;
+                console.warn(`[ClientOnboarding] ClickUp 404 ao criar "${taskPayload.name}" (${attempt}/3); tentando de novo.`);
+                await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+            }
+        }
     }
 
     static async listTasks(listId: string) {

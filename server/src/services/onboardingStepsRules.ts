@@ -3,6 +3,16 @@
 /** Depois de enviar o formulário, o link continua aberto para as etapas por este tempo. */
 export const ONBOARDING_STEPS_WINDOW_DAYS = 30;
 
+/**
+ * O cliente segue para as etapas assim que o acesso dele ao painel existe.
+ * O que vem depois (tarefas do ClickUp, planilhas) é do time: se falhar, aparece em "Precisa de atenção" na aba Clientes.
+ */
+export function clientStepsOpen(link: { status?: string | null; created_user_id?: string | null; panel_created_at?: string | null }) {
+    if (!link.created_user_id) return false;
+    if (link.status === "completed") return true;
+    return (link.status === "failed" || link.status === "processing") && !!link.panel_created_at;
+}
+
 /** 1 de 4 = só o formulário; cada etapa concluída soma uma. Convite enviado conta (o time confirma depois). */
 export function onboardingProgress(s: { ml: boolean; invited: boolean; cost: boolean }) {
     const done = 1 + Number(s.ml) + Number(s.invited) + Number(s.cost);

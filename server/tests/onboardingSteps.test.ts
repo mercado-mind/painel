@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { costSheetFileError, mlOAuthForwardUrl, onboardingProgress } from "../src/services/onboardingStepsRules";
+import { clientStepsOpen, costSheetFileError, mlOAuthForwardUrl, onboardingProgress } from "../src/services/onboardingStepsRules";
 import { sanitizeContent } from "../src/services/kbRules";
 
 test("progresso: formulário conta 1 de 4; convite e 'envio depois' contam", () => {
@@ -32,4 +32,13 @@ test("retorno do ML de um onboarding da homologação é repassado só com state
     assert.equal(mlOAuthForwardUrl(st, "TG-1", "http://homolog.example.app"), null);
     assert.equal(mlOAuthForwardUrl("onb_x", "TG-1", "https://h.app"), null);
     assert.equal(mlOAuthForwardUrl("2cea5b5d-cb19-44ff-a7f0-f4ab05a8fb88", "TG-1", "https://h.app"), null);
+});
+
+test("etapas abrem assim que o acesso do cliente existe, mesmo se o ClickUp falhar depois", () => {
+    assert.equal(clientStepsOpen({ status: "completed", created_user_id: "u" }), true);
+    assert.equal(clientStepsOpen({ status: "failed", created_user_id: "u", panel_created_at: "2026-11-06" }), true);
+    assert.equal(clientStepsOpen({ status: "failed", created_user_id: "u", panel_created_at: null }), false);
+    assert.equal(clientStepsOpen({ status: "failed", created_user_id: null }), false);
+    assert.equal(clientStepsOpen({ status: "pending", created_user_id: null }), false);
+    assert.equal(clientStepsOpen({ status: "cancelled", created_user_id: "u", panel_created_at: "x" }), false);
 });

@@ -8,11 +8,11 @@ import { supabase } from "../config/supabase";
 import { hashClientOnboardingToken } from "../utils/onboardingToken";
 import { isShortLinkCode } from "./onboardingContractRules";
 import { KbService } from "./kbService";
-import { onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError } from "./onboardingStepsRules";
+import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError } from "./onboardingStepsRules";
 
 export const COST_BUCKET = "onboarding-custos";
 
-const LINK_FIELDS = "id, status, completed_at, created_user_id, submitted_client_name, submitted_responsible_name, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_path, cost_sheet_name, cost_sheet_url, cost_sheet_at, cost_sheet_later_at";
+const LINK_FIELDS = "id, status, completed_at, panel_created_at, created_user_id, submitted_client_name, submitted_responsible_name, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_path, cost_sheet_name, cost_sheet_url, cost_sheet_at, cost_sheet_later_at";
 
 export class OnboardingStepsError extends Error {
     constructor(message: string, public status = 400) { super(message); }
@@ -25,8 +25,8 @@ async function linkForSteps(token: string) {
     if (error) throw error;
     const link: any = data;
     if (!link) throw new OnboardingStepsError("Link inválido", 404);
-    if (link.status !== "completed" || !link.created_user_id) throw new OnboardingStepsError("Envie primeiro os seus dados no formulário.", 409);
-    const age = Date.now() - new Date(link.completed_at || 0).getTime();
+    if (!clientStepsOpen(link)) throw new OnboardingStepsError("Recebemos os seus dados e estamos finalizando o seu acesso. Abra este link de novo em alguns minutos.", 409);
+    const age = Date.now() - new Date(link.completed_at || link.panel_created_at || 0).getTime();
     if (age > ONBOARDING_STEPS_WINDOW_DAYS * 86_400_000) throw new OnboardingStepsError("Este link já foi encerrado. Fale com o nosso time no WhatsApp.", 410);
     return link;
 }
