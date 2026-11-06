@@ -1,0 +1,32 @@
+// Regras puras do onboarding em etapas (testadas em tests/onboardingSteps.test.ts).
+
+/** Depois de enviar o formulário, o link continua aberto para as etapas por este tempo. */
+export const ONBOARDING_STEPS_WINDOW_DAYS = 30;
+
+/** 1 de 4 = só o formulário; cada etapa concluída soma uma. Convite enviado conta (o time confirma depois). */
+export function onboardingProgress(s: { ml: boolean; invited: boolean; cost: boolean }) {
+    const done = 1 + Number(s.ml) + Number(s.invited) + Number(s.cost);
+    return { done, total: 4, complete: done === 4 };
+}
+
+const COST_EXT = /\.(xlsx|xls|csv|ods|pdf)$/i;
+export const COST_MAX_BYTES = 20 * 1024 * 1024;
+export function costSheetFileError(file: { originalname: string; size: number }): string | null {
+    if (!COST_EXT.test(file.originalname || "")) return "Envie a planilha em Excel (.xlsx, .xls), CSV, ODS ou PDF.";
+    if (file.size > COST_MAX_BYTES) return "O arquivo pode ter no máximo 20 MB.";
+    if (file.size === 0) return "O arquivo está vazio.";
+    return null;
+}
+
+/**
+ * Retorno do Mercado Livre de um onboarding que não está neste banco (iniciado na homologação):
+ * repassa code e state para a API configurada em ML_OAUTH_FORWARD_URL. Só states "onb_" do formato gerado aqui.
+ */
+export function mlOAuthForwardUrl(state: string, code: string, base = process.env.ML_OAUTH_FORWARD_URL): string | null {
+    if (!base || !/^onb_[0-9a-f]{36}$/.test(state) || !code || code.length > 200) return null;
+    let u: URL;
+    try { u = new URL(base); } catch { return null; }
+    if (u.protocol !== "https:") return null;
+    const api = u.origin + (u.pathname.replace(/\/+$/, "").endsWith("/api") ? u.pathname.replace(/\/+$/, "") : `${u.pathname.replace(/\/+$/, "")}/api`);
+    return `${api}/auth/ml/callback?code=${encodeURIComponent(code)}&state=${state}`;
+}
