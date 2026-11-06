@@ -7,7 +7,7 @@
  * Cada gravação fica em sdr_crm_writes com o antes e o depois, e o texto da atividade pode ser desfeito.
  */
 import { paceCrmRequest } from "./marketingLeadsService";
-import { dcGet } from "./comercialSync";
+import { dcGet, listOf } from "./comercialSync";
 import { readCfg, writeCfg } from "./comercialData";
 import { SDR_KEYS, brDay } from "./comercialSdr";
 import type { SdrActivities } from "./sdrMonitor";
@@ -19,14 +19,16 @@ const MARK = "[Painel SDR]";
 export const RESULT_LABEL: Record<string, string> = { naoatendeu: "Não atendeu", atendeu: "Atendeu", reuniao: "Reunião marcada", perdido: "Perdido" };
 
 export type CrmWrite = {
-  id: string; at: string; by: string; leadId: string; kind: "resultado" | "proposta" | "desfazer";
+  id: string; at: string; by: string; leadId: string; kind: "resultado" | "proposta" | "desfazer" | "aprovacao";
   status: "gravado" | "simulado" | "erro" | "desfeito" | "pedido"; mode: "real" | "simulado";
   note?: string; activityId?: string | null; before?: string | null; after?: string | null; error?: string; undoOf?: string; sig?: string;
+  stage?: { businessId: string; fromId: string; from: string; toId: string | null; to: string | null } | null; tags?: string[];
 };
 export type CrmWriteJob =
   | { kind: "resultado"; writeId: string; leadId: string; result: string; reason: string | null; by: string }
   | { kind: "proposta"; writeId: string; leadId: string; cenario: string; proxima_acao: string; proxima_data: string | null; confianca: string; by: string }
-  | { kind: "desfazer"; writeId: string; undoOf: string; by: string };
+  | { kind: "desfazer"; writeId: string; undoOf: string; by: string }
+  | { kind: "aprovacao"; writeId: string; leadId: string; businessId: string; fromId: string; from: string; toId: string | null; to: string | null; tags: string[]; note: string; by: string };
 
 /** Interruptor: desligado por padrão. Ligado só com SDR_CRM_WRITE=true no worker. */
 export const crmWriteEnabled = () => process.env.SDR_CRM_WRITE?.trim() === "true";
@@ -88,6 +90,46 @@ export async function runSdrWrite(job: CrmWriteJob): Promise<{ ok: boolean; summ
   const entry = log.find((w) => w.id === job.writeId);
   if (!entry || entry.status !== "pedido") return { ok: false, summary: "pedido não encontrado ou já feito" };
   try {
+    if (job.kind === "desfazer" && log.find((w) => w.id === job.undoOf)?.kind === "aprovacao") {
+      const orig = log.find((w) => w.id === job.undoOf)!;
+      const st = orig.stage;
+      if (!st?.toId || orig.status !== "gravado" || orig.mode !== "real") { await patchLog(job.writeId, { status: "erro", error: "Nada para desfazer na etapa." }); return { ok: false, summary: "nada para desfazer" }; }
+      if (real) {
+        const cur = await dcGet(`businesses/${st.businessId}`, {}, key!);
+        if (String(cur?.stageId || cur?.stage?.id || "") !== st.toId) throw new Error("A etapa mudou de novo no CRM: desfaça à mão no DataCrazy.");
+        await dcSend("POST", "businesses/actions/move", { ids: [st.businessId], destinationStageId: st.fromId }, key!);
+      }
+      await patchLog(job.writeId, { status: real ? "gravado" : "simulado", mode: real ? "real" : "simulado", leadId: orig.leadId, stage: { ...st, fromId: st.toId, from: st.to || "", toId: st.fromId, to: st.from } });
+      if (real) await patchLog(orig.id, { status: "desfeito" });
+      return { ok: true, summary: `etapa desfeita ${orig.id}` };
+    }
+    if (job.kind === "aprovacao") {
+      if (!LEAD_UUID.test(job.leadId) || !LEAD_UUID.test(job.businessId) || !LEAD_UUID.test(job.fromId) || (job.toId && !LEAD_UUID.test(job.toId))) throw new Error("dados inválidos");
+      const note = `${MARK} ${brDay()} · ${clean(job.note, 200)}${job.to ? ` · etapa ${job.from} → ${job.to}` : ""}${job.tags.length ? ` · tag ${job.tags.join(", ")}` : ""} · aprovado por ${shortWho(job.by)}`;
+      let tagsAdded: string[] = [];
+      if (real) {
+        // 1. Confere que o negócio é do lead e continua na etapa que o Henrique viu.
+        const biz = await dcGet(`businesses/${job.businessId}`, {}, key!);
+        if (String(biz?.leadId || biz?.lead?.id || "") !== job.leadId) throw new Error("O negócio não é deste lead.");
+        if (String(biz?.stageId || biz?.stage?.id || "") !== job.fromId) throw new Error(`A etapa mudou no CRM depois da revisão (não está mais em ${job.from}). Atualize e revise de novo.`);
+        if (job.toId) await dcSend("POST", "businesses/actions/move", { ids: [job.businessId], destinationStageId: job.toId }, key!);
+        // 2. Tags: soma às que o lead já tem (o PATCH troca a lista inteira). Só usa tag que já existe no CRM.
+        if (job.tags.length) {
+          const lead = await dcGet(`leads/${job.leadId}`, {}, key!);
+          const have = (Array.isArray(lead?.tags) ? lead.tags : []).map((t: any) => ({ id: String(t?.id || ""), name: String(t?.name || "") })).filter((t: any) => t.id);
+          const all = listOf(await dcGet("tags", { take: "200", skip: "0" }, key!));
+          const want = job.tags.map((n) => all.find((t: any) => String(t?.name || "").toLowerCase() === n.toLowerCase())).filter((t: any) => t && !have.some((h: any) => h.id === String(t.id)));
+          if (want.length) {
+            await dcSend("PATCH", `leads/${job.leadId}`, { tags: [...have.map((h: any) => ({ id: h.id })), ...want.map((t: any) => ({ id: String(t.id) }))] }, key!);
+            tagsAdded = want.map((t: any) => String(t.name));
+          }
+        }
+        await dcSend("POST", `leads/${job.leadId}/notes`, { note }, key!);
+      }
+      await patchLog(job.writeId, { status: real ? "gravado" : "simulado", mode: real ? "real" : "simulado", note,
+        stage: { businessId: job.businessId, fromId: job.fromId, from: job.from, toId: job.toId, to: job.to }, tags: real ? tagsAdded : job.tags });
+      return { ok: true, summary: `${real ? "gravado" : "simulado"}: aprovação${job.to ? ` ${job.from}→${job.to}` : ""}` };
+    }
     if (job.kind === "desfazer") {
       const orig = log.find((w) => w.id === job.undoOf);
       if (!orig?.activityId || orig.kind !== "resultado" || orig.status !== "gravado" || orig.mode !== "real" || !LEAD_UUID.test(orig.activityId)) { await patchLog(job.writeId, { status: "erro", error: "Nada para desfazer no texto da atividade." }); return { ok: false, summary: "nada para desfazer" }; }

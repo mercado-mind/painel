@@ -12,7 +12,7 @@ import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
 import { SDR_CRM_WRITES_KEY, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
-import { periodMetrics, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
+import { periodMetrics, proposeApproval, STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin). Lê o CRM; a única gravação no DataCrazy é a da Operação SDR (sdrCrmWrite, após clique humano). */
@@ -127,6 +127,26 @@ router.post("/refresh", async (_req, res) => {
 /* ---------- Operação SDR (fila do Henrique e loop com o Claude). Guarda em crm_config; ao DataCrazy vão só as notas e a linha da atividade pedidas por clique (sdrCrmWrite, interruptor SDR_CRM_WRITE). ---------- */
 const who = (req: any) => String(req.user?.email || req.user?.id || "Painel").slice(0, 80);
 
+/** Proposta do dia de cada lead da lista (mesma regra das rotinas), com o negócio e a etapa atual no CRM. */
+function approvalsFor(items: { leadId: string; businessId: string; stage: string; crm?: any }[], d: any, results: Record<string, any>, ligar: any[], context: Record<string, any>, now = Date.now()) {
+    const today = brDay(now);
+    const bizById = new Map((d.businesses as any[]).map((b) => [String(b.id), b]));
+    const inbound = new Map<string, string[]>(), outToday = new Set<string>();
+    for (const m of d.messages as any[]) {
+        if (!m.lead_id) continue;
+        if (m.inbound && !m.auto_site) inbound.set(m.lead_id, [...(inbound.get(m.lead_id) || []), m.created_at]);
+        else if (!m.inbound && brDay(Date.parse(m.created_at)) === today) outToday.add(m.lead_id);
+    }
+    return new Map(items.map((f) => {
+        const b = bizById.get(String(f.businessId));
+        const since = String(b?.last_moved_at || "");
+        const c = context[f.leadId];
+        const responded = (inbound.get(f.leadId) || []).some((t) => t >= since) || (c?.lastFrom === "lead" && String(c.lastAt || "") >= since);
+        const contacted = outToday.has(f.leadId) || ligar.some((a: any) => a.leadId === f.leadId && a.done) || (c?.lastFrom === "nos" && brDay(Date.parse(String(c.lastAt || 0))) === today);
+        const a = proposeApproval({ stage: b?.stage_name || f.stage, result: results[f.leadId] || null, respondedSinceStage: responded, contactedToday: contacted, crmStatus: f.crm?.status || null });
+        return [f.leadId, { ...a, businessId: b ? String(b.id) : null, fromId: b?.stage_id ? String(b.stage_id) : null, toId: a.to ? STAGE_IDS[a.to] || null : null }];
+    }));
+}
 router.get("/sdr", async (req, res) => {
     try {
         assertMarketingDevelopment();
@@ -163,7 +183,11 @@ router.get("/sdr", async (req, res) => {
             return { ...i, firstContactAt, contactBy: !firstContactAt ? null : firstContactAt === call ? "ligação" : "mensagem", url: leadUrl(i.leadId), crm: crm.get(i.leadId) || null };
         });
         const chegIds = new Set(chegando.map((c) => c.leadId));
-        const fila = filaToday.items.filter((f) => !chegIds.has(f.leadId)).map((f) => ({ ...f, url: leadUrl(f.leadId), crm: crm.get(f.leadId) || null }));
+        const fila0 = filaToday.items.filter((f) => !chegIds.has(f.leadId)).map((f) => ({ ...f, url: leadUrl(f.leadId), crm: crm.get(f.leadId) || null }));
+        const aprov = approvalsFor(fila0, d, results[brDay()] || {}, activities?.day === brDay() ? activities.ligar : [], contextAll);
+        const writesNow = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
+        const approvedToday = new Map(writesNow.filter((w) => w.kind === "aprovacao" && brDay(Date.parse(w.at)) === brDay() && w.status !== "erro").map((w) => [w.leadId, w.status]));
+        const fila = fila0.map((f) => ({ ...f, aprovar: { ...aprov.get(f.leadId), done: approvedToday.get(f.leadId) || null } }));
         const spendMonth = spendRows ? Math.round(spendRows.reduce((s: number, r: any) => s + Number(r.spend || 0), 0) * 100) / 100 : null;
         const metrics = sdrMetrics(d.leads as any, d.businesses as any, d.events as any, d.messages as any, results, cfg, spendMonth, Date.now(), metaNames);
         const today = brDay();
@@ -257,6 +281,34 @@ async function requestCrmWrite(req: any, job: NewCrmJob): Promise<CrmWrite | nul
     }
     return entry;
 }
+/** Aprovar as mudanças do dia (um lead ou vários): o servidor refaz a proposta e só grava o que o Henrique viu na tela. */
+router.post("/sdr/aprovar", async (req, res) => {
+    const ids: string[] = (Array.isArray(req.body?.leadIds) ? req.body.leadIds : [req.body?.leadId]).map(String).filter((x: string) => CRM_UUID.test(x)).slice(0, 40);
+    if (!ids.length) return res.status(400).json({ error: "Lead inválido." });
+    try {
+        assertMarketingDevelopment();
+        const [d, results, snap, activities, context] = await Promise.all([loadAll(), readCfg<SdrResultsByDay>(SDR_KEYS.results, {}), readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null), readCfg<any>(SDR_KEYS.activities, null), readCfg<Record<string, any>>(SDR_KEYS.context, {})]);
+        const cfg = await sdrConfig();
+        const items = filaForToday(snap, d.leads as any, d.businesses as any, d.events as any, cfg).items.filter((f) => ids.includes(f.leadId));
+        const crm = crmStatusByLead(d.businesses as any);
+        const aprov = approvalsFor(items.map((f) => ({ ...f, crm: crm.get(f.leadId) || null })), d, results[brDay()] || {}, activities?.day === brDay() ? activities.ligar : [], context);
+        const log = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
+        const out: { leadId: string; status: string; error?: string }[] = [];
+        for (const id of ids) {
+            const a: any = aprov.get(id);
+            if (!a) { out.push({ leadId: id, status: "erro", error: "Não está na lista de hoje." }); continue; }
+            if (a.missing) { out.push({ leadId: id, status: "erro", error: a.missing }); continue; }
+            if (!a.to && !a.tags.length && !a.note) { out.push({ leadId: id, status: "erro", error: "Nada para aprovar." }); continue; }
+            if (log.some((w) => w.kind === "aprovacao" && w.leadId === id && brDay(Date.parse(w.at)) === brDay() && w.status !== "erro")) { out.push({ leadId: id, status: "erro", error: "Já aprovado hoje." }); continue; }
+            if (!a.businessId || !a.fromId || (a.to && !a.toId)) { out.push({ leadId: id, status: "erro", error: "Negócio ou etapa não encontrados no CRM." }); continue; }
+            try {
+                const w = await requestCrmWrite(req, { kind: "aprovacao", leadId: id, businessId: a.businessId, fromId: a.fromId, from: a.from, toId: a.toId, to: a.to, tags: a.tags, note: a.note, by: who(req) });
+                out.push({ leadId: id, status: w ? w.status : "repetido" });
+            } catch (e: any) { out.push({ leadId: id, status: "erro", error: e?.limit ? "Limite do dia atingido." : "Não foi possível pedir." }); }
+        }
+        return res.status(202).json({ results: out });
+    } catch { return res.status(503).json({ error: "Não foi possível aprovar agora." }); }
+});
 /** Aplicar no CRM a proposta da IA (feita a partir da nota do Henrique): só a nota com cenário e próxima ação. */
 router.post("/sdr/crm/aplicar", async (req, res) => {
     const leadId = String(req.body?.leadId || "");
@@ -288,7 +340,7 @@ router.post("/sdr/crm/desfazer/:id", async (req, res) => {
         assertMarketingDevelopment();
         const log = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
         const w = log.find((x) => x.id === id);
-        if (!w || w.kind !== "resultado" || w.status !== "gravado" || w.mode !== "real" || !w.activityId || log.some((x) => x.undoOf === id && x.status !== "erro")) return res.status(409).json({ error: "Essa gravação não tem o que desfazer." });
+        if (!w || !["resultado", "aprovacao"].includes(w.kind) || w.status !== "gravado" || w.mode !== "real" || (w.kind === "resultado" ? !w.activityId : !w.stage?.toId) || log.some((x) => x.undoOf === id && x.status !== "erro")) return res.status(409).json({ error: "Essa gravação não tem o que desfazer." });
         const entry = await requestCrmWrite(req, { kind: "desfazer", undoOf: id, by: who(req) });
         return res.status(202).json({ write: entry });
     } catch { return res.status(503).json({ error: "Não foi possível desfazer agora." }); }

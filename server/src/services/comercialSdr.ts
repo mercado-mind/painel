@@ -642,3 +642,42 @@ export function rates14(results: SdrResultsByDay, leads: Lead[], businesses: Bus
     base: { called, answered, meet, meetings60, won60, contacted14 },
   };
 }
+
+/* ---------- Aprovação do dia: o que vai mudar no card de cada lead (o Henrique só revisa e aprova) ---------- */
+
+/** Etapas no DataCrazy (IDs lidos da API em 05/11/2026). */
+export const STAGE_IDS: Record<string, string> = {
+  "NOVO LEAD": "517ea189-0e1d-4ac9-9075-a4ee491e4bf8", D0: "107e933c-f066-4552-97cc-bdb183659c9f", D1: "6a1c81b5-ab6a-4243-b77c-eca911a9d01b",
+  D2: "c77ba3c5-9bc5-4fc5-8c4f-536cd4a1b6d4", D3: "f80fb442-d705-4b7d-ad24-cdbe0ffcaccb", D4: "ca20d3bc-85e3-4296-9c18-d65ab8e21335",
+  D5: "b6fb284c-9108-4d67-a653-50d8c77051a0", D6: "ddffa4fd-2b94-459b-af87-7d450241cb13", D7: "9c4931dd-708f-43a3-a6d2-81abaf501f91",
+  "NÃO RESPONDEU": "82e9cd6c-27bf-4d5c-8c3a-3d01a00e4ce2", "Reunião agendada": "5898ef1a-337d-49f2-945c-ad22e2f8aa74", Perdido: "926744f2-4093-489f-a3c9-e49100bd4469",
+};
+const NEXT_STAGE: Record<string, string> = { "NOVO LEAD": "D1", D0: "D1", D1: "D2", D2: "D3", D3: "D4", D4: "D5", D5: "D6", D6: "D7", D7: "NÃO RESPONDEU" };
+
+export type Approval = {
+  from: string; to: string | null; tags: string[]; note: string; why: string;
+  missing: string | null; // o que falta o Henrique fazer antes de aprovar
+};
+
+/**
+ * Proposta do dia para um lead da lista, pela mesma regra das rotinas (e sem IA):
+ * - reunião marcada → "Reunião agendada"; perdido → "Perdido" (com o motivo);
+ * - respondeu (mensagem do lead depois que entrou na etapa) → fica na etapa, tag "Respondeu";
+ * - contato feito e sem resposta (não atendeu, ligação concluída ou mensagem nossa hoje) → próxima etapa da cadência;
+ * - sem contato hoje → nada a aprovar: falta fazer o contato.
+ */
+export function proposeApproval(i: {
+  stage: string; result?: { result: string; reason: string | null } | null; respondedSinceStage: boolean; contactedToday: boolean; crmStatus?: string | null;
+}): Approval {
+  const from = i.stage, r = i.result?.result, why = (s: string) => s;
+  if (i.crmStatus === "venda") return { from, to: null, tags: [], note: "", why: "Venda no CRM", missing: null };
+  if (r === "reuniao") return { from, to: from === "Reunião agendada" ? null : "Reunião agendada", tags: ["Ligação agendada"], note: "Reunião marcada", why: why("Você marcou: reunião"), missing: null };
+  if (r === "perdido") return { from, to: from === "Perdido" ? null : "Perdido", tags: [], note: `Perdido · motivo: ${i.result?.reason || "—"}`, why: why(`Você marcou: perdido (${i.result?.reason || "sem motivo"})`), missing: i.result?.reason ? null : "Escolha o motivo da perda" };
+  if (i.respondedSinceStage) return { from, to: null, tags: ["Respondeu"], note: r === "atendeu" ? "Atendeu a ligação; conversa em andamento" : "Respondeu; conversa em andamento", why: "O lead respondeu: fica na etapa e você segue a conversa", missing: null };
+  if (r === "atendeu") return { from, to: null, tags: [], note: "Atendeu a ligação", why: "Você marcou: atendeu. Fica na etapa", missing: null };
+  if (r === "naoatendeu" || i.contactedToday) {
+    const to = NEXT_STAGE[from] || null;
+    return { from, to, tags: [], note: r === "naoatendeu" ? "Não atendeu" : "Contato feito, sem resposta", why: to ? `Sem resposta: amanhã vai para ${to}` : "Sem próxima etapa na cadência", missing: null };
+  }
+  return { from, to: null, tags: [], note: "", why: "", missing: "Faça o contato e marque o resultado" };
+}

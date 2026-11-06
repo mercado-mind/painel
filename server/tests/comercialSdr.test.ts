@@ -386,3 +386,17 @@ test("sdr período: funil e perdas só do intervalo escolhido", async () => {
   assert.deepEqual(m.losses, [{ reason: "Sem caixa", n: 1 }]);
   assert.deepEqual(m.period, { from: "2026-11-01", to: "2026-11-05", days: 5 });
 });
+
+test("sdr aprovação: regra da cadência, resposta, reunião, perda e o que falta", async () => {
+  const { proposeApproval } = await import("../src/services/comercialSdr");
+  const base = { respondedSinceStage: false, contactedToday: false, crmStatus: null };
+  assert.equal(proposeApproval({ ...base, stage: "D1", result: { result: "naoatendeu", reason: null } }).to, "D2");
+  assert.equal(proposeApproval({ ...base, stage: "D7", contactedToday: true }).to, "NÃO RESPONDEU");
+  assert.equal(proposeApproval({ ...base, stage: "NOVO LEAD", contactedToday: true }).to, "D1");
+  const resp = proposeApproval({ ...base, stage: "D2", respondedSinceStage: true, contactedToday: true });
+  assert.equal(resp.to, null); assert.deepEqual(resp.tags, ["Respondeu"]);
+  assert.equal(proposeApproval({ ...base, stage: "D3", result: { result: "reuniao", reason: null } }).to, "Reunião agendada");
+  assert.equal(proposeApproval({ ...base, stage: "D3", result: { result: "perdido", reason: "Sem caixa" } }).to, "Perdido");
+  assert.equal(proposeApproval({ ...base, stage: "D3" }).missing, "Faça o contato e marque o resultado");
+  assert.equal(proposeApproval({ ...base, stage: "D3", crmStatus: "venda" }).to, null);
+});
