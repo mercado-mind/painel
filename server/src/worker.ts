@@ -2,7 +2,12 @@ import dotenv from "dotenv";
 import { DelayedError, Worker } from "bullmq";
 import { robotRequeueDelay } from "./services/robotJobRules";
 import { redis, redisConnection } from "./config/redis";
-import { COMERCIAL_SYNC_QUEUE, registerComercialSchedule } from "./queues/comercialQueue";
+import { COMERCIAL_SYNC_QUEUE, SDR_ROUND_QUEUE, registerComercialSchedule, registerSdrMonitorSchedule } from "./queues/comercialQueue";
+import { monitorEnabled, runSdrContextFor, runSdrMessagesFor, runSdrMonitor } from "./services/sdrMonitor";
+import { runSdrWrite } from "./services/sdrCrmWrite";
+import { runSdrNovos } from "./services/sdrNovos";
+import { runWeeklyLearning } from "./services/sdrLearning";
+import { runSdrRound } from "./services/sdrRobot";
 import { runComercialSync } from "./services/comercialSync";
 import { MARKETING_FILL_QUEUE } from "./queues/marketingQueue";
 import { runMarketingFill } from "./services/marketingFillJob";
@@ -320,6 +325,22 @@ async function runWorker() {
                 const result = await runComercialSync(job?.data?.trigger === "refresh" ? "refresh" : "cron");
                 console.log("[COMERCIAL-SYNC]", JSON.stringify({ ok: result.ok, skipped: (result as any).skipped || null, errors: (result as any).errors || [] }));
             }, { connection: redisConnection, concurrency: 1 }));
+            // Operação SDR: rodada pedida pelo botão Atualizar (uma por vez; progresso gravado para a tela).
+            manageWorker(new Worker(SDR_ROUND_QUEUE, async (job: any) => {
+                if (job?.name === "sdr-monitor") {
+                    const r = await runSdrMonitor();
+                    console.log("[SDR-MONITOR]", r.summary);
+                    return;
+                }
+                if (job?.name === "sdr-novos") { if (monitorEnabled()) console.log("[SDR-NOVOS]", (await runSdrNovos()).summary); return; }
+                if (job?.name === "sdr-learning") { console.log("[SDR-LEARNING]", (await runWeeklyLearning()).summary); return; }
+                if (job?.name === "sdr-write") { console.log("[SDR-WRITE]", (await runSdrWrite(job.data)).summary); return; }
+                if (job?.name === "sdr-messages") { console.log("[SDR-MESSAGES]", (await runSdrMessagesFor(String(job?.data?.leadId || ""))).summary); return; }
+                if (job?.name === "sdr-context") { console.log("[SDR-CONTEXT]", (await runSdrContextFor(String(job?.data?.leadId || ""))).summary); return; }
+                await runSdrRound(String(job?.data?.roundId || ""));
+            }, { connection: redisConnection, concurrency: 1 }));
+            registerSdrMonitorSchedule().then(() => console.log("[WORKER] Monitor da Operação SDR agendado (a cada 10 min)."))
+                .catch((error: any) => console.error("[WORKER] Falha ao agendar o monitor da Operação SDR:", error.message));
             // Marketing: só o worker chama Meta (Ads/Instagram) e DataCrazy; a API só enfileira. Uma busca por vez.
             manageWorker(new Worker(MARKETING_FILL_QUEUE, async (job: any) => {
                 await runMarketingFill(job.data);

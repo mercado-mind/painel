@@ -71,8 +71,9 @@ export function leadRow(raw: Row) {
 }
 
 let deadline = Infinity;
-async function dcGet(path: string, params: Record<string, string>, key: string): Promise<Row> {
-    if (Date.now() > deadline) throw new Error("tempo da rodada esgotado; continua na próxima");
+/** Leitura do DataCrazy na fila única de chamadas. `ownDeadline` é para quem não é o sync (ex.: monitor da Operação SDR). */
+export async function dcGet(path: string, params: Record<string, string>, key: string, ownDeadline?: number): Promise<Row> {
+    if (Date.now() > (ownDeadline ?? deadline)) throw new Error("tempo da rodada esgotado; continua na próxima");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 100_000);
     try {
@@ -159,6 +160,18 @@ async function syncLeads(key: string) {
     }
     await upsert("crm_leads", rows, "id");
     return rows.length;
+}
+
+/** Leads criados desde `sinceIso` (Operação SDR, "Acabou de chegar"): leitura curta, grava em crm_leads como o sync. */
+export async function syncRecentLeads(key: string, sinceIso: string, ownDeadline?: number): Promise<Row[]> {
+    const rows: Row[] = [];
+    for (let skip = 0; skip <= 300; skip += 100) {
+        const page = listOf(await dcGet("leads", { "complete[additionalFields]": "true", take: "100", skip: String(skip), "filter[createdAtGreaterOrEqual]": sinceIso }, key, ownDeadline));
+        for (const r of page) { const row = leadRow(r); if (row) rows.push(row); }
+        if (page.length < 100) break;
+    }
+    await upsert("crm_leads", rows, "id");
+    return rows;
 }
 
 /** Todos os negócios; registra mudança de etapa/status e a foto do dia. */
