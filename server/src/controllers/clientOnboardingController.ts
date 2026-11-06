@@ -299,6 +299,8 @@ export class ClientOnboardingController {
     }
 
     async getForm(req: Request, res: Response) {
+        // Nunca do cache: depois do envio o mesmo link precisa abrir nas etapas, não no formulário.
+        res.setHeader("Cache-Control", "no-store");
         try {
             // Formulário já enviado (link novo): o link vira a página das próximas etapas.
             if (isShortLinkCode(req.params.token)) {
