@@ -9,7 +9,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod/v4";
 import { loadComercialData, readCfg, sdrConfig, writeCfg } from "./comercialData";
 import { SDR_KEYS, brDay, responseByStage, sdrMetrics, signalsSummary, type SdrResultsByDay } from "./comercialSdr";
-import { addUsage, emptyUsage, hasApiKey, recordUsage, usageCost } from "./sdrRobot";
+import { addUsage, emptyUsage, hasApiKey, recordUsage, sdrApiKey, usageCost } from "./sdrRobot";
 
 export type Proposal = { id: string; titulo: string; tipo: string; problema: string; acao: string; impacto: string; como_medir: string; evidencia: string; status: "pendente" | "aprovada" | "recusada"; decidedBy?: string; decidedAt?: string };
 export type LearningWeek = { week: string; at: string; resumo: string; proposals: Proposal[] };
@@ -77,7 +77,7 @@ export async function runWeeklyLearning(now = Date.now()): Promise<{ ok: boolean
     `Playbook atual:\n${learning.playbook.map((p) => `- ${p.texto}`).join("\n") || "- vazio"}`,
   ].join("\n");
   const model = process.env.SDR_CLAUDE_MODEL?.trim() || "claude-opus-5-5";
-  const client = new Anthropic({ timeout: 120_000, maxRetries: 1 });
+  const client = new Anthropic({ apiKey: sdrApiKey(), timeout: 120_000, maxRetries: 1 });
   let usage = emptyUsage();
   try {
     const r = await client.messages.parse({
