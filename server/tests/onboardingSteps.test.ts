@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { costSheetFileError, onboardingProgress } from "../src/services/onboardingStepsRules";
+import { costSheetFileError, mlOAuthForwardUrl, onboardingProgress } from "../src/services/onboardingStepsRules";
 import { sanitizeContent } from "../src/services/kbRules";
 
 test("progresso: formulário conta 1 de 4; convite e 'envio depois' contam", () => {
@@ -22,4 +22,14 @@ test("processo da Base de Conhecimento ligado a uma etapa do onboarding", () => 
     assert.equal(sanitizeContent({ onboardingStep: "colaborador" }).content.onboardingStep, "colaborador");
     assert.equal(sanitizeContent({ onboardingStep: "outra" }).content.onboardingStep, null);
     assert.equal(sanitizeContent({}).content.onboardingStep, null);
+});
+
+test("retorno do ML de um onboarding da homologação é repassado só com state válido", () => {
+    const st = "onb_" + "a1".repeat(18);
+    assert.equal(mlOAuthForwardUrl(st, "TG-1", "https://homolog.example.app"), `https://homolog.example.app/api/auth/ml/callback?code=TG-1&state=${st}`);
+    assert.equal(mlOAuthForwardUrl(st, "TG-1", "https://homolog.example.app/api/"), `https://homolog.example.app/api/auth/ml/callback?code=TG-1&state=${st}`);
+    assert.equal(mlOAuthForwardUrl(st, "TG-1", undefined), null);
+    assert.equal(mlOAuthForwardUrl(st, "TG-1", "http://homolog.example.app"), null);
+    assert.equal(mlOAuthForwardUrl("onb_x", "TG-1", "https://h.app"), null);
+    assert.equal(mlOAuthForwardUrl("2cea5b5d-cb19-44ff-a7f0-f4ab05a8fb88", "TG-1", "https://h.app"), null);
 });
