@@ -1561,6 +1561,14 @@ export class AuthController {
 
             console.log(`[DeleteClient] ID de autenticação identificado: ${authUserId || 'Nenhum'}`);
 
+            // Contrato ativo em Jurídico › Contratos: não exclui (o faturamento depende dele).
+            const { data: activeContracts, error: activeError } = await supabase.from('contracts')
+                .select('id, ml_tokens!inner(owner_id)').eq('status', 'ativo').eq('ml_tokens.owner_id', owner_id).limit(1);
+            if (activeError) throw activeError;
+            if (activeContracts && activeContracts.length) {
+                return res.status(409).json({ error: 'Este cliente tem contrato ativo em Jurídico › Contratos. Cancele o contrato (com data e motivo) antes de excluir o cliente.' });
+            }
+
             // 3. Deletar Dados em Cascata (Ordem: Tabelas dependentes primeiro)
 
             // item_pricing
@@ -1589,8 +1597,21 @@ export class AuthController {
                 console.log("✓ subscriptions limpas");
             }
 
-            // ml_tokens
-            await supabase.from('ml_tokens').delete().eq('owner_id', owner_id);
+            // ml_tokens: contratos não podem ser apagados (histórico financeiro). O contrato guarda o nome da loja,
+            // então o vínculo é solto antes de excluir o cliente. Contrato ativo bloqueia: cancele antes.
+            const { data: tokenRows, error: tokenLookupError } = await supabase.from('ml_tokens').select('id').eq('owner_id', owner_id);
+            if (tokenLookupError) throw tokenLookupError;
+            const tokenIds = (tokenRows || []).map((t: any) => t.id);
+            if (tokenIds.length) {
+                const { error: unlinkLinksError } = await supabase.from('client_onboarding_links').update({ ml_token_id: null }).in('ml_token_id', tokenIds);
+                if (unlinkLinksError) throw unlinkLinksError;
+                const { error: unlinkClientLinksError } = await supabase.from('client_links').update({ ml_token_id: null }).in('ml_token_id', tokenIds);
+                if (unlinkClientLinksError) throw unlinkClientLinksError;
+                const { error: unlinkContractsError } = await supabase.from('contracts').update({ ml_token_id: null }).in('ml_token_id', tokenIds).neq('status', 'ativo');
+                if (unlinkContractsError) throw unlinkContractsError;
+            }
+            const { error: tokenDeleteError } = await supabase.from('ml_tokens').delete().eq('owner_id', owner_id);
+            if (tokenDeleteError) throw new Error(`Não foi possível excluir o cliente: ${tokenDeleteError.message}`);
             console.log("✓ ml_tokens excluído");
 
             // user_roles e auth final
