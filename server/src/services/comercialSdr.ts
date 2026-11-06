@@ -263,19 +263,30 @@ export function sdrMetrics(
   for (const m of messages) if (!m.inbound && m.lead_id) { const a = outByLead.get(m.lead_id) || []; a.push(m.created_at); outByLead.set(m.lead_id, a); }
   const resultsFrom = (since: string) => Object.entries(results).filter(([d]) => d >= since && d <= today).flatMap(([, v]) => Object.values(v));
 
-  const funnel: Record<SdrPeriodKey, { label: string; count: number }[]> = {} as any;
+  const funnel: Record<SdrPeriodKey, { label: string; count: number; detail?: string }[]> = {} as any;
+  const periods = {} as Record<SdrPeriodKey, { from: string; to: string; days: number }>;
+  const leadShort = (x: { l: Lead }) => String(x.l.name || "Sem nome").split(" ").slice(0, 2).join(" ");
+  const MES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+  /** De que mês é o lead de cada reunião ou venda (o funil pega leads do período, e o período de 7 dias pode cruzar o mês). */
+  const byMonth = (xs: { l: Lead }[]) => {
+    if (!xs.length) return undefined;
+    const g = new Map<string, string[]>();
+    for (const x of xs) { const k = dayOf(x.l.created_at).slice(0, 7); g.set(k, [...(g.get(k) || []), `${leadShort(x)}, ${dayOf(x.l.created_at).slice(8, 10)}/${dayOf(x.l.created_at).slice(5, 7)}`]); }
+    return [...g.entries()].sort().map(([k, v]) => `${v.length} de lead de ${MES[Number(k.slice(5, 7)) - 1]}${k.slice(0, 7) === today.slice(0, 7) ? " (este mês)" : ""}: ${v.join("; ")}`).join(" · ");
+  };
   for (const key of ["hoje", "7d", "mes"] as SdrPeriodKey[]) {
     const since = periodStart(key, now);
     const inP = (iso: string | null) => !!iso && dayOf(iso) >= since && dayOf(iso) <= today;
     const cohort = facts.filter((x) => inP(x.l.created_at));
+    periods[key] = { from: since, to: today, days: Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${since}T12:00:00Z`)) / 86_400_000) + 1 };
     funnel[key] = [
       { label: "Leads novos (quiz)", count: cohort.length },
       { label: "Receberam mensagem", count: cohort.filter((x) => (outByLead.get(x.l.id) || []).some((t) => t >= x.l.created_at)).length },
       { label: "Responderam", count: cohort.filter((x) => x.f.responded).length },
       { label: "Ligação atendida", count: (() => { const ids = new Set(cohort.map((x) => x.l.id)); return new Set(Object.values(results).flatMap((day) => Object.entries(day)).filter(([id, r]) => ids.has(id) && r.reason !== LIXO && ["atendeu", "reuniao", "perdido"].includes(r.result)).map(([id]) => id)).size; })() },
       // Funil por coorte: só os leads que entraram no período, e até onde chegaram (em qualquer data).
-      { label: "Reunião agendada", count: cohort.filter((x) => x.f.meetingAt).length },
-      { label: "Venda", count: cohort.filter((x) => x.f.wonAt).length },
+      { label: "Reunião agendada", count: cohort.filter((x) => x.f.meetingAt).length, detail: byMonth(cohort.filter((x) => x.f.meetingAt)) },
+      { label: "Venda", count: cohort.filter((x) => x.f.wonAt).length, detail: byMonth(cohort.filter((x) => x.f.wonAt)) },
     ];
   }
 
@@ -356,7 +367,7 @@ export function sdrMetrics(
   for (const r of resultsFrom(monthStart)) if (r.result === "perdido" && r.reason) lossMap.set(r.reason, (lossMap.get(r.reason) || 0) + 1);
   const losses = [...lossMap.entries()].map(([reason, n]) => ({ reason, n })).sort((a, b) => b.n - a.n);
 
-  return { funnel, speed, conversations, score, costs, losses, salesOrigin, salesByKind, activity: sdrActivity(messages, now), hours: bestHours(messages, now) };
+  return { funnel, periods, speed, conversations, score, costs, losses, salesOrigin, salesByKind, activity: sdrActivity(messages, now), hours: bestHours(messages, now) };
 }
 
 /** Lista do dia fixada por uma rodada: guarda os itens na ordem em que foram escolhidos. */

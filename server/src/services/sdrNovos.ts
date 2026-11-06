@@ -14,7 +14,13 @@ const MAX_MSG_READS = 8;
 export type Chegando = {
   leadId: string; name: string; createdAt: string; revenue: string; group: string; campaign: string | null; ad: string | null;
   convId: string | null; firstOutAt: string | null; firstInAt: string | null; checkedAt: string | null;
+  form: { label: string; value: string }[];
 };
+/** Campos do formulário que entram no cartão de 30 s (sem contato nem documento). */
+const CARD_FIELDS = /faturamento|marketplace|modelo|delegar|delegaria|contratou|empresa antes|nicho|categoria|objetivo/i;
+const cardOf = (l: any) => (Array.isArray(l?.commercial) ? l.commercial : [])
+  .filter((f: any) => CARD_FIELDS.test(String(f?.label || "")) && String(f?.value || "").trim())
+  .slice(0, 6).map((f: any) => ({ label: String(f.label).slice(0, 60), value: String(f.value).replace(/_/g, " ").slice(0, 80) }));
 export type ChegandoState = { at: string; items: Chegando[] };
 
 /** Primeira mensagem nossa e primeira do lead depois que ele chegou (as mensagens vêm da mais nova para a mais antiga). */
@@ -44,7 +50,7 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
     return {
       leadId: String(l.id), name: String(l.name || "Sem nome").slice(0, 80), createdAt: l.created_at, revenue: rev ? prettyRevenue(rev) : l.revenue || "Não informado",
       group: groupOf(l), campaign: l.campaign ?? null, ad: l.ad ?? null,
-      convId: p?.convId ?? null, firstOutAt: p?.firstOutAt ?? null, firstInAt: p?.firstInAt ?? null, checkedAt: p?.checkedAt ?? null,
+      convId: p?.convId ?? null, firstOutAt: p?.firstOutAt ?? null, firstInAt: p?.firstInAt ?? null, checkedAt: p?.checkedAt ?? null, form: cardOf(l),
     };
   });
   // Conversas mais recentes do WhatsApp oficial: liga a conversa ao lead novo (pelo ID ou pelo telefone).
