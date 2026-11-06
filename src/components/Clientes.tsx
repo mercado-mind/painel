@@ -83,6 +83,11 @@ interface OnboardingLinkStatus {
   clickup_tasks_created_at?: string | null;
   sheets_synced_at?: string | null;
   sheets_clients_synced_at?: string | null;
+  ml_connected?: boolean;
+  collaborator_invited_at?: string | null;
+  collaborator_confirmed_at?: string | null;
+  cost_sheet_at?: string | null;
+  cost_sheet_later_at?: string | null;
   sheets_access_synced_at?: string | null;
 }
 
@@ -136,6 +141,30 @@ export function Clientes() {
       loadOnboardingLinks();
     }
   }, [role, authLoading]);
+
+  const [onboardingActionId, setOnboardingActionId] = useState<string | null>(null);
+  const confirmCollaborator = async (link: OnboardingLinkStatus, confirmed: boolean) => {
+    setOnboardingActionId(link.id);
+    try {
+      await apiPost(`/api/client-onboarding/forms/${link.id}/colaborador-confirmado`, { confirmed });
+      await loadOnboardingLinks();
+    } catch (error) {
+      toast({ title: "Não foi possível salvar", description: error instanceof Error ? error.message : "Tente de novo.", variant: "destructive" });
+    } finally {
+      setOnboardingActionId(null);
+    }
+  };
+  const openCostSheet = async (link: OnboardingLinkStatus) => {
+    setOnboardingActionId(link.id);
+    try {
+      const result = await apiGet(`/api/client-onboarding/forms/${link.id}/planilha-custo`, undefined);
+      if (result?.url) window.open(result.url, "_blank", "noopener");
+    } catch (error) {
+      toast({ title: "Não foi possível abrir a planilha", description: error instanceof Error ? error.message : "Tente de novo.", variant: "destructive" });
+    } finally {
+      setOnboardingActionId(null);
+    }
+  };
 
   const loadOnboardingLinks = async (page = onboardingPage) => {
     if (!role || !["admin", "funcionario"].includes(role)) return;
@@ -672,6 +701,33 @@ export function Clientes() {
                               </span>
                             ))}
                           </div>
+                          {link.status === "completed" ? (
+                            <div className="mt-2 flex flex-wrap items-center gap-1 border-t pt-2">
+                              <span className="mr-1 text-[11px] font-semibold text-muted-foreground">Cliente:</span>
+                              <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", link.ml_connected ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500")}>
+                                {link.ml_connected ? "✓" : "○"} Mercado Livre
+                              </span>
+                              <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", link.collaborator_confirmed_at ? "bg-emerald-50 text-emerald-700" : link.collaborator_invited_at ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500")}>
+                                {link.collaborator_confirmed_at ? "✓ Colaborador" : link.collaborator_invited_at ? "◐ Colaborador: convite enviado" : "○ Colaborador"}
+                              </span>
+                              <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", link.cost_sheet_at ? "bg-emerald-50 text-emerald-700" : link.cost_sheet_later_at ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500")}>
+                                {link.cost_sheet_at ? "✓ Planilha de custo" : link.cost_sheet_later_at ? "◐ Planilha: envia depois" : "○ Planilha de custo"}
+                              </span>
+                              {link.collaborator_invited_at && !link.collaborator_confirmed_at ? (
+                                <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[11px]" disabled={onboardingActionId === link.id} onClick={() => void confirmCollaborator(link, true)}>
+                                  Confirmar acesso
+                                </Button>
+                              ) : null}
+                              {link.collaborator_confirmed_at ? (
+                                <button type="button" className="text-[11px] text-muted-foreground underline" disabled={onboardingActionId === link.id} onClick={() => void confirmCollaborator(link, false)}>desfazer</button>
+                              ) : null}
+                              {link.cost_sheet_at ? (
+                                <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[11px]" disabled={onboardingActionId === link.id} onClick={() => void openCostSheet(link)}>
+                                  Ver planilha
+                                </Button>
+                              ) : null}
+                            </div>
+                          ) : null}
                           {link.last_error ? <p className="mt-1 max-w-md truncate text-xs text-red-600" title={link.last_error}>{link.last_error}</p> : null}
                         </TableCell>
                         <TableCell>
