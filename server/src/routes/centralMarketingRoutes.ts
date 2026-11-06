@@ -54,7 +54,7 @@ router.post("/planejar/:id/corrigir", acao(async (r) => { await corrigirPlano(r.
 router.post("/planejar/:id/post", acao(async (r) => { await editarPostPlano(r.params.id, r.body); }, "Não foi possível salvar o post."));
 router.post("/planejar/:id/remover", acao(async (r) => { await removerPostPlano(r.params.id, r.body?.post); }, "Não foi possível tirar o post."));
 router.post("/planejar/:id/aprovar", acao(async (r) => { await aprovarPostsPlano(r.params.id, r.body?.ids, r.body?.aprovado !== false); }, "Não foi possível aprovar."));
-router.post("/planejar/:id/produzir", acao((r) => produzirPlano(r.params.id, quemE(r)), "Não foi possível mandar montar."));
+router.post("/planejar/:id/produzir", acao((r) => produzirPlano(r.params.id, quemE(r), undefined, undefined, r.body?.ids ?? null), "Não foi possível mandar gerar."));
 router.get("/videos3d-sugestoes", acao(() => sugestoesV3d(), "Não foi possível ler as sugestões."));
 router.post("/videos3d-sugestoes/:id/tirar", acao(async (r) => { await marcarSugestaoV3d(r.params.id); }, "Não foi possível tirar a sugestão."));
 router.get("/diretrizes", acao(() => diretrizes(), "Não foi possível ler as diretrizes."));
