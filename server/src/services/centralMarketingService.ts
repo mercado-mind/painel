@@ -946,7 +946,7 @@ export async function horariosLivres(id: string, formato: Formato, fetcher = cli
     return { formato, slots: [] as SlotGrade[], stories: porDia, sugestao: melhor ? { dia: melhor.dia, hora: melhor.dia === hoje ? Math.min(21, horaAgora + 1) : 9 } : null };
   }
   const preferida = formato === "reel" ? REGRAS.reels_hora : HORA_POR_FORMATO[formato] ?? 12;
-  const horas = [...new Set([...GRADE_HORAS, preferida])].sort((a, b) => a - b);
+  const horas = [...new Set([...horasFeed(), preferida])].sort((a, b) => a - b);
   const slots: SlotGrade[] = dias.flatMap((dia) => horas.map((hora) => {
     const c = cards.find((x) => x.formato !== "story" && x.day === dia && new Date(x.due! + TZ_OFFSET).getUTCHours() === hora);
     return { dia, hora, passado: dia === hoje && hora <= horaAgora, ocupado: c ? { id: c.id, titulo: c.title, formato: c.formato } : null };
@@ -1412,8 +1412,8 @@ export async function pedirSugestao(cardId: string, pontos: unknown, quem: strin
 
 // ---- Configurações editáveis (Kaue, 01/11): metas e regras no evento "[Config] Central", lidas também pelo Mac (central_db.config_central) ----
 export type Metas = { feed: number; reels: number; stories: number; caixinhas: number };
-export type RegrasSemana = { azul_max: number; formatos_min: number; reels_hora: number; funil: string };
-export const REGRAS_PADRAO: RegrasSemana = { azul_max: 2, formatos_min: 6, reels_hora: 18, funil: "10h = meio, fundo na quarta e no sábado; 12h = topo; 18h = meio, segunda fundo, sábado topo. Mix: cerca de 40% topo, 45% meio, 15% fundo." };
+export type RegrasSemana = { azul_max: number; formatos_min: number; reels_hora: number; funil: string; horas_feed: number[] };
+export const REGRAS_PADRAO: RegrasSemana = { azul_max: 2, formatos_min: 6, reels_hora: 18, funil: "10h = meio, fundo na quarta e no sábado; 12h = topo; 18h = meio, segunda fundo, sábado topo. Mix: cerca de 40% topo, 45% meio, 15% fundo.", horas_feed: [10, 12, 18] };
 export const METAS_PADRAO: Metas = { feed: 3, reels: 1, stories: 10, caixinhas: 10 };
 export const REGRAS = { ...REGRAS_PADRAO };
 const NOME_CONFIG = "[Config] Central";
@@ -1427,6 +1427,7 @@ export function lerConfig(desc: string) {
   if (inteiro(j?.regras?.formatos_min, 1, 21)) regras.formatos_min = j.regras.formatos_min;
   if (inteiro(j?.regras?.reels_hora, 6, 23)) regras.reels_hora = j.regras.reels_hora;
   if (typeof j?.regras?.funil === "string") regras.funil = j.regras.funil.slice(0, 1500);
+  if (Array.isArray(j?.regras?.horas_feed)) regras.horas_feed = horasFeed(metas.feed, j.regras.horas_feed);
   return { metas, regras };
 }
 let configAte = 0;
@@ -1847,6 +1848,14 @@ export async function pedirReorganizacao(instrucao: unknown, incluirAprovados: u
 }
 // Grade do Mac (central_reorganizar.GRADE) mais a hora do Reels configurada.
 export const GRADE_HORAS = [10, 12, 18];
+const HORAS_EXTRA_FEED = [15, 20, 8, 21, 14, 16, 9, 19, 11, 13, 17, 7];
+/** Horários do feed (Ajustes, Kaue 06/11): um por post da meta do dia; faltando horário, completa com os mais usados. Igual ao central_db.horas_feed. */
+export function horasFeed(n: number = METAS.feed, lista: unknown = REGRAS.horas_feed): number[] {
+  const alvo = Math.max(1, Math.min(12, Number(n) || 3));
+  const hs = [...new Set((Array.isArray(lista) ? lista : []).filter((h) => inteiro(h, 6, 23)) as number[])].sort((a, b) => a - b).slice(0, alvo);
+  for (const h of [...GRADE_HORAS, ...HORAS_EXTRA_FEED]) { if (hs.length >= alvo) break; if (!hs.includes(h)) hs.push(h); }
+  return hs.sort((a, b) => a - b);
+}
 const horaDoCard = (c: Card) => (c.due ? new Date(c.due + TZ_OFFSET).getUTCHours() : null);
 const ocupaHorario = (c: Card) => c.formato !== "story" && !c.gravar && c.state !== "standby" && c.state !== "fechado";
 // Mesmas datas de validade de central_reorganizar.validar_semana.
@@ -1888,7 +1897,7 @@ async function executarMudancas(mudancas: MudancaReorg[], confirmaAprovados: boo
       if (vistos.has(m.id)) { puladas.push({ nome: m.nome, motivo: "o card aparece duas vezes na proposta" }); continue; }
       vistos.add(m.id);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(m.dia)) || dayStart(m.dia) + m.hora * 3600_000 <= now) { puladas.push({ nome: m.nome, motivo: "o horário de destino já passou" }); continue; }
-      if (!GRADE_HORAS.includes(m.hora) && m.hora !== REGRAS.reels_hora) { puladas.push({ nome: m.nome, motivo: `${m.hora}h está fora da grade` }); continue; }
+      if (!horasFeed().includes(m.hora) && m.hora !== REGRAS.reels_hora) { puladas.push({ nome: m.nome, motivo: `${m.hora}h está fora da grade` }); continue; }
       const d = await cardDetalhe(m.id, fetcher);
       const hora = d.due ? new Date(d.due + TZ_OFFSET).getUTCHours() : null;
       const validade = validadeNoDia(m.dia, `${d.name} ${d.descricao}`);
@@ -1957,7 +1966,8 @@ function toPauta(t: any, now = Date.now()) {
   let j: any = {};
   try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
   const { estado, parado } = estadoPedidoMac(tags, "gerar-pauta", Number(t.date_created || 0), now);
-  return { id: t.id, semana: String(t.name).split(" ").pop(), estado, parado, prioridade: String(j.prioridade || ""), criados: Number(j.criados) || 0, comArte: Number.isFinite(j.com_arte) ? Number(j.com_arte) : null, vagas: Number(j.vagas) || 0, criado: Number(t.date_created || 0) };
+  return { id: t.id, semana: String(t.name).split(" ").pop(), estado, parado, prioridade: String(j.prioridade || ""), criados: Number(j.criados) || 0, comArte: Number.isFinite(j.com_arte) ? Number(j.com_arte) : null, vagas: Number(j.vagas) || 0, criado: Number(t.date_created || 0),
+    posts: (Array.isArray(j.plano) ? j.plano : []).map((x: any) => ({ dia: String(x?.dia || ""), hora: Number(x?.hora), formato: String(x?.formato || ""), tema: String(x?.tema || "") })) };
 }
 export async function ultimaPauta(fetcher = clickup, now = Date.now()) {
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
@@ -2182,7 +2192,7 @@ export function toPlano(t: any, now = Date.now()): Plano {
   const estado: Plano["estado"] = tags.includes("planejar-produzido") ? "produzido" : emFila ? (tags.includes("planejar-andamento") ? "andamento" : "pedido") : tags.includes("planejar-erro") ? "erro" : "pronto";
   const parado = emFila && now - atualizado > PLANO_PARADO_MS;
   const p = j.plano || {}, aprovados = (j.aprovados || []).map(String), editados = (j.editados || []).map(String);
-  const posts = (Array.isArray(p.posts) ? p.posts : []).filter((x: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(x?.dia)) && GRADE_HORAS.includes(Number(x?.hora))).map((x: any) => postDe(x, aprovados, editados))
+  const posts = (Array.isArray(p.posts) ? p.posts : []).filter((x: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(x?.dia)) && horasFeed().includes(Number(x?.hora))).map((x: any) => postDe(x, aprovados, editados))
     .sort((a: PostPlano, b: PostPlano) => a.dia.localeCompare(b.dia) || a.hora - b.hora);
   return { id: String(t.id), de, ate, estado: parado ? "erro" : estado, parado, atualizado, posts, resumo: String(p.resumo || ""), mudancas: Array.isArray(p.mudancas) ? p.mudancas.map(String) : [], observacoes: String(p.observacoes || ""),
     vagas: Number(p.vagas) || 0, instrucoes: Array.isArray(j.instrucoes) ? j.instrucoes : [], travados: Array.isArray(j.travados) ? j.travados.map(String) : [], riscados: Array.isArray(j.riscados) ? j.riscados.map(String) : [] };
@@ -2202,32 +2212,47 @@ export async function calendarioDoPeriodo(de: string, ate: string, fetcher = cli
   return cards.filter((c) => c.due && c.formato !== "story" && !ehCaixinha(c) && !["standby", "fechado"].includes(c.state))
     .map((c) => ({ id: c.id, dia: c.day!, hora: new Date(c.due! + TZ_OFFSET).getUTCHours(), titulo: c.title, formato: c.formato, state: c.state, thumb: c.thumb }));
 }
-/** Períodos sempre para frente (Kaue, 06/11: "Esta semana" já cheia não servia): próximos 7 dias, próxima semana (seg a dom) ou próximos 14 dias. */
-export function periodoPlano(periodo: unknown, now = Date.now()) {
-  const hoje = localDay(now), seg = segundaDe(hoje), dia = (base: string, n: number) => localDay(dayStart(base) + n * DAY + 12 * 3600_000);
-  if (periodo === "proxima") return { de: dia(seg, 7), ate: dia(seg, 13) };
-  if (periodo === "14dias") return { de: dia(hoje, 1), ate: dia(hoje, 14) };
-  return { de: dia(hoje, 1), ate: dia(hoje, 7) };
+/** Período pedido pela tela (a semana ou o dia que ele está vendo), sempre de hoje para frente e no máximo 31 dias. */
+export function periodoPlano(de: unknown, ate: unknown, now = Date.now()) {
+  const hoje = localDay(now), ok = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  const ini = ok(de) && (de as string) > hoje ? (de as string) : hoje;
+  const fim = ok(ate) ? (ate as string) : localDay(dayStart(ini) + 6 * DAY + 12 * 3600_000);
+  if (fim < ini) throw new Error("Esse período já passou.");
+  if (dayStart(fim) - dayStart(ini) > 31 * DAY) throw new Error("Escolha no máximo um mês.");
+  return { de: ini, ate: fim };
 }
 const textoPlano = (v: unknown, n = 600) => String(v ?? "").replace(/[\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const idsPlano = (v: unknown) => (Array.isArray(v) ? v : []).map(String).filter((x) => /^\d{4}-\d{2}-\d{2}-\d{1,2}$/.test(x)).slice(0, 60);
 async function diretrizesAtivas(fetcher: typeof clickup, now: number) {
   return (await diretrizes(fetcher, now).catch(() => ({ diretrizes: [] as Diretriz[] }))).diretrizes.filter((d) => d.ativa).map((d) => `${d.tipo}: ${d.texto}`);
 }
-export async function planejar(periodo: unknown, instrucao: unknown, quem: string, fetcher = clickup, now = Date.now()) {
-  const { de, ate } = periodoPlano(periodo, now);
-  for (const t of await tarefasPlano(fetcher)) {
+/** "Preencher vagas" (Kaue, 06/11): um rascunho só, que junta as ideias de todas as semanas. Cada pedido preenche só as vagas
+ * do período visível; as ideias que já existem vão travadas (a IA não mexe nelas) e o card é renomeado para o período pedido. */
+export async function planejar(de: unknown, ate: unknown, instrucao: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  const per = periodoPlano(de, ate, now);
+  const ts = (await tarefasPlano(fetcher)).sort((a: any, b: any) => Number(b.date_created || 0) - Number(a.date_created || 0));
+  for (const t of ts) {
     const p = toPlano(t, now);
-    if (p.estado === "pedido" || p.estado === "andamento") throw new Error("Já há um plano sendo montado. Espere ele voltar.");
+    if (p.estado === "pedido" || p.estado === "andamento") throw new Error("Já há ideias sendo geradas. Espere elas voltarem.");
     if (p.parado) await soltarPedidoParado(t, "planejar", fetcher);
   }
-  const txt = textoPlano(instrucao);
-  const desc = { instrucoes: txt ? [{ texto: txt, em: now, quem }] : [], travados: [], riscados: [], aprovados: [], editados: [], diretrizes: await diretrizesAtivas(fetcher, now), quem };
-  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Planejar] ${de} a ${ate}`, description: JSON.stringify(desc), tags: ["planejar", "planejar-pedido"] }) });
-  return { id: String(t?.id || ""), de, ate };
+  const txt = textoPlano(instrucao), instr = txt ? [{ texto: txt, em: now, quem }] : [];
+  const ativo = ts[0] && toPlano(ts[0], now).estado !== "produzido" ? ts[0] : null;
+  if (ativo) {
+    const j = lerJ(ativo), p = toPlano(ativo, now);
+    await fetcher(`/task/${ativo.id}`, { method: "PUT", body: JSON.stringify({ name: `[Planejar] ${per.de} a ${per.ate}`, description: JSON.stringify({ ...j,
+      instrucoes: [...(Array.isArray(j.instrucoes) ? j.instrucoes : []), ...instr].slice(-20), travados: p.posts.map((x) => x.id), riscados: [], diretrizes: await diretrizesAtivas(fetcher, now) }) }) });
+    await fetcher(`/task/${ativo.id}/tag/planejar-pedido`, { method: "POST" });
+    if (p.estado === "erro") await fetcher(`/task/${ativo.id}/tag/planejar-erro`, { method: "DELETE" });
+    return { id: String(ativo.id), ...per };
+  }
+  const desc = { instrucoes: instr, travados: [], riscados: [], aprovados: [], editados: [], diretrizes: await diretrizesAtivas(fetcher, now), quem };
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Planejar] ${per.de} a ${per.ate}`, description: JSON.stringify(desc), tags: ["planejar", "planejar-pedido"] }) });
+  return { id: String(t?.id || ""), ...per };
 }
 async function cardPlano(id: string, fetcher: typeof clickup, now = Date.now()) {
   if (!idCardValido(id)) throw new Error("Plano inválido.");
+  await carregarConfig(fetcher); // horários do feed dos Ajustes: sem isso, ideia num horário novo sumiria ao aprovar
   const t = await fetcher(`/task/${id}`);
   if (String(t?.list?.id) !== SISTEMA_LIST_ID || !NOME_PLANO.test(String(t?.name))) throw new Error("Esse item não é um plano.");
   return { t, j: lerJ(t), p: toPlano(t, now) };
@@ -2247,16 +2272,27 @@ export async function corrigirPlano(id: string, texto: unknown, travados: unknow
   const txt = textoPlano(texto);
   if (!txt && !ri.length) throw new Error("Escreva o que mudar ou marque algum post para trocar.");
   const instr = txt ? [{ texto: soDia ? `Só no dia ${soDia.slice(8, 10)}/${soDia.slice(5, 7)}: ${txt}` : txt, em: now, quem }] : [];
-  await salvarJ(id, { ...j, instrucoes: [...(Array.isArray(j.instrucoes) ? j.instrucoes : []), ...instr].slice(-20), travados: tr, riscados: ri, diretrizes: await diretrizesAtivas(fetcher, now) }, fetcher);
+  const desc = JSON.stringify({ ...j, instrucoes: [...(Array.isArray(j.instrucoes) ? j.instrucoes : []), ...instr].slice(-20), travados: tr, riscados: ri, diretrizes: await diretrizesAtivas(fetcher, now) });
+  // Só um dia: o Mac preenche e troca só nele (o período do card vira aquele dia); o resto das ideias volta travado.
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify(soDia ? { name: `[Planejar] ${soDia} a ${soDia}`, description: desc } : { description: desc }) });
   await fetcher(`/task/${id}/tag/planejar-pedido`, { method: "POST" });
   if (p.estado === "erro") await fetcher(`/task/${id}/tag/planejar-erro`, { method: "DELETE" });
+}
+/** Ideia escrita à mão sem rascunho aberto ("+ escrever ideia" numa vaga): abre um rascunho vazio, já pronto para editar. */
+export async function rascunhoPlano(fetcher = clickup, now = Date.now()) {
+  const p = await ultimoPlano(fetcher, now);
+  if (p && p.estado !== "produzido") return p.id;
+  const hoje = localDay(now);
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Planejar] ${hoje} a ${hoje}`, description: JSON.stringify({ instrucoes: [], travados: [], riscados: [], aprovados: [], editados: [], plano: { posts: [] } }), tags: ["planejar", "planejar-pronto"] }) });
+  return String(t?.id || "");
 }
 /** Edição direta (sem IA): cria ou troca o post de um horário. Editado fica travado para a IA. */
 export async function editarPostPlano(id: string, campos: any, fetcher = clickup, now = Date.now()) {
   const { j, p } = await cardPlano(id, fetcher, now);
   editavelPlano(p);
   const dia = String(campos?.dia || ""), hora = Number(campos?.hora);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || dia < p.de || dia > p.ate || !GRADE_HORAS.includes(hora)) throw new Error("Escolha um dia do período e um horário da grade (10h, 12h ou 18h).");
+  const horas = horasFeed();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || dia < localDay(now) || !horas.includes(hora)) throw new Error(`Escolha um dia de hoje em diante e um horário do feed (${horas.map((h) => `${h}h`).join(", ")}).`);
   const formato = FORMATOS_PLANO.find((f) => f === campos?.formato);
   const tema = textoPlano(campos?.tema, 70), gancho = textoPlano(campos?.gancho, 90);
   if (!formato || tema.length < 3 || gancho.length < 3) throw new Error("Preencha formato, tema e frase da capa.");
