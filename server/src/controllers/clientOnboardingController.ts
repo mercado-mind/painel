@@ -195,7 +195,7 @@ export class ClientOnboardingController {
 
             const { data, error, count } = await supabase
                 .from("client_onboarding_links")
-                .select("id, plan_type, contract_type, status, expires_at, processing_started_at, completed_at, failed_at, attempt_count, last_error, clickup_folder_id, clickup_advertising_list_id, clickup_general_list_id, created_user_id, panel_created_at, clickup_tasks_created_at, sheets_synced_at, sheets_clients_synced_at, sheets_access_synced_at, submitted_client_name, submitted_responsible_name, submitted_responsible_phone, created_at, updated_at, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_at, cost_sheet_later_at", { count: "exact" })
+                .select("id, plan_type, contract_type, status, expires_at, processing_started_at, completed_at, failed_at, attempt_count, last_error, clickup_folder_id, clickup_advertising_list_id, clickup_general_list_id, created_user_id, panel_created_at, clickup_tasks_created_at, sheets_synced_at, sheets_clients_synced_at, sheets_access_synced_at, submitted_client_name, submitted_responsible_name, submitted_responsible_phone, created_at, updated_at, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_at, cost_sheet_later_at, extra_steps_done", { count: "exact" })
                 .order("created_at", { ascending: false })
                 .range(from, to);
             if (error) throw error;

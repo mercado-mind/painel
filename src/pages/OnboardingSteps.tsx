@@ -15,6 +15,7 @@ interface StepsData {
     colaborador: { invitedAt: string | null; confirmedAt: string | null };
     custo: { sentAt: string | null; fileName: string | null; url: string | null; laterAt: string | null };
   };
+  extras?: Array<{ id: string; title: string; summary: string; guide: KbContentView | null; doneAt: string | null }>;
   progress: { done: number; total: number; complete: boolean };
   guides: Partial<Record<StepKey, KbContentView>>;
 }
@@ -42,7 +43,7 @@ async function call(path: string, init?: RequestInit) {
 export default function OnboardingSteps({ token, justSubmitted }: { token: string; justSubmitted: boolean }) {
   const [data, setData] = useState<StepsData | null>(null);
   const [error, setError] = useState("");
-  const [open, setOpen] = useState<StepKey | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [sheetUrl, setSheetUrl] = useState("");
@@ -73,6 +74,7 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
     try { localStorage.setItem(ONB_TOKEN_KEY, token); } catch { /* sem storage: o retorno pede o link de novo */ }
     window.location.href = url;
   });
+  const extraDone = (id: string) => act(() => call(`${t}/etapas/extra/${encodeURIComponent(id)}`, { method: "POST" }), () => setOpen(null));
   const invited = () => act(() => call(`${t}/etapas/colaborador`, { method: "POST" }), () => setOpen(null));
   const sendCost = (body: FormData) => act(() => call(`${t}/etapas/custo`, { method: "POST", body }), () => { setOpen(null); setSheetUrl(""); });
   const onFile = (e: ChangeEvent<HTMLInputElement>) => {
@@ -98,7 +100,7 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
   }
 
   const s = data.steps;
-  const items: Array<{ key: StepKey; n: number; title: string; desc: string; state: "done" | "wait" | "todo"; stateText: string; icon: JSX.Element }> = [
+  const items: Array<{ key: string; n: number; title: string; desc: string; state: "done" | "wait" | "todo"; stateText: string; icon: JSX.Element }> = [
     { key: "ml", n: 2, title: "Conectar o Mercado Livre", desc: "Liga a sua conta ao painel para acompanharmos vendas, anúncios e estoque.", icon: <ShoppingBag className="h-5 w-5" />,
       state: s.ml.done ? "done" : "todo", stateText: s.ml.done ? `Conectado${s.ml.nickname ? ` · ${s.ml.nickname}` : ""}` : "Pendente" },
     { key: "colaborador", n: 3, title: "Liberar acesso de colaborador", desc: "Convide o nosso time como colaborador na sua conta do Mercado Livre.", icon: <UserPlus className="h-5 w-5" />,
@@ -108,23 +110,33 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
       state: s.custo.sentAt ? "done" : s.custo.laterAt ? "wait" : "todo",
       stateText: s.custo.sentAt ? `Enviada${s.custo.fileName ? ` · ${s.custo.fileName}` : ""}` : s.custo.laterAt ? "Você vai enviar depois" : "Pendente" },
   ];
+  (data.extras || []).forEach((e, i) => items.push({
+    key: `extra:${e.id}`, n: 5 + i, title: e.title, desc: e.summary || "Siga o passo a passo e marque quando terminar.", icon: <Check className="h-5 w-5" />,
+    state: e.doneAt ? "done" : "todo", stateText: e.doneAt ? `Feito em ${dateBr(e.doneAt)}` : "Pendente",
+  }));
   const pct = Math.round((data.progress.done / data.progress.total) * 100);
   const Notice = notice ? <div role="status" className={`mb-4 rounded-xl px-4 py-3 text-[15px] ${notice.ok ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-800"}`}>{notice.text}</div> : null;
 
-  if (open) {
-    const item = items.find((i) => i.key === open)!;
-    const guide = data.guides[open];
+  const openItem = open ? items.find((i) => i.key === open) : undefined;
+  if (open && openItem) {
+    const item = openItem;
+    const extra = open.startsWith("extra:") ? (data.extras || []).find((e) => `extra:${e.id}` === open) : undefined;
+    const guide = extra ? extra.guide || undefined : data.guides[open as StepKey];
     return (
       <Page>
         <button type="button" onClick={() => { setOpen(null); setNotice(null); }} className="mb-4 flex min-h-[44px] items-center gap-1.5 text-[15px] font-semibold text-[#0840A5]"><ArrowLeft className="h-4 w-4" /> Voltar para as etapas</button>
         {Notice}
         <div className="rounded-2xl border-[1.5px] border-[#DCE4F3] bg-white p-5 sm:p-7">
-          <p className="text-sm font-bold text-[#0840A5]">Etapa {item.n} de 4</p>
+          <p className="text-sm font-bold text-[#0840A5]">Etapa {item.n} de {data.progress.total}</p>
           <h1 className="mt-1 text-2xl font-extrabold">{item.title}</h1>
           <p className="mt-2 text-[15px] leading-relaxed text-[#4A5873]">{guide?.summary || item.desc}</p>
-          <Guide guide={guide} fallback={FALLBACK[open]} />
+          <Guide guide={guide} fallback={extra ? "" : FALLBACK[open as StepKey]} />
 
           <div className="mt-6 border-t border-[#DCE4F3] pt-5">
+            {extra && (extra.doneAt
+              ? <Done text={item.stateText} />
+              : <Primary busy={busy} onClick={() => extraDone(extra.id)}>Já fiz esta etapa</Primary>)}
+
             {open === "ml" && (s.ml.done
               ? <Done text={item.stateText} />
               : <Primary busy={busy} onClick={connectMl}>Conectar minha conta do Mercado Livre</Primary>)}
@@ -217,7 +229,7 @@ const FALLBACK: Record<StepKey, string> = {
 };
 
 function Guide({ guide, fallback }: { guide?: KbContentView; fallback: string }) {
-  if (!guide?.steps?.length) return <RichText text={fallback} className="mt-5 text-[16px] leading-relaxed" />;
+  if (!guide?.steps?.length) return fallback ? <RichText text={fallback} className="mt-5 text-[16px] leading-relaxed" /> : null;
   return (
     <div className="mt-5 space-y-5">
       {guide.warning && <div className="rounded-xl bg-amber-50 px-4 py-3 text-[15px] text-amber-900">{guide.warning}</div>}
