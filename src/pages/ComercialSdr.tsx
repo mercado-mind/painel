@@ -10,7 +10,6 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { cn } from "@/lib/utils";
 import { FichaProvider, LeadFicha, useFicha } from "@/components/sdr/LeadFicha";
 import { AgendaTab } from "@/components/sdr/AgendaTab";
-import { MetasTab } from "@/components/sdr/MetasTab";
 
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
 type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, boolean> };
@@ -57,7 +56,7 @@ type SdrData = {
   rounds: Round[]; updatedAt?: string | null; isAdmin?: boolean; crmWrites?: CrmWrite[]; chegando?: Chegou[]; chegandoAt?: string | null;
 };
 
-const TABS: [string, string][] = [["fila", "Fila do dia"], ["agenda", "Agenda de ligações"], ["metas", "Metas"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["aprendizado", "Aprendizado semanal"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
+const TABS: [string, string][] = [["fila", "Fila do dia"], ["agenda", "Agenda de ligações"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
 const ST: Record<string, [string, string]> = {
   aligar: ["A ligar", "bg-slate-100 text-slate-600 border border-slate-200"], naoatendeu: ["Não atendeu", "bg-amber-50 text-amber-800"],
   atendeu: ["Atendeu", "bg-indigo-50 text-indigo-700"], reuniao: ["Reunião agendada", "bg-emerald-100 text-emerald-800"], venda: ["Venda", "bg-emerald-600 text-white"], perdido: ["Perdido", "bg-red-50 text-red-700"],
@@ -268,11 +267,9 @@ export default function ComercialSdr() {
         : d && <>
           {tab === "fila" && <FilaTab rows={rows} d={d} pedir={pedir} />}
           {tab === "agenda" && <AgendaTab />}
-          {tab === "metas" && <MetasTab d={d as any} />}
           {tab === "automacoes" && <AutomacoesTab d={d} />}
           {tab === "custos" && <CustosTab d={d} />}
           {tab === "conversas" && <ConversasTab d={d} />}
-          {tab === "aprendizado" && <AprendizadoTab d={d} />}
           {tab === "rodadas" && <RodadasTab rounds={d.rounds} />}
           {tab === "config" && <ConfigTab cfg={d.config} history={d.history} isAdmin={!!d.isAdmin} />}
         </>}
@@ -816,9 +813,6 @@ function AutomacoesTab({ d }: { d: SdrData }) {
         <div className="grid grid-cols-[62px_minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-4 py-3">
           <span className="font-mono text-sm">10 min</span><div className="min-w-0"><b className="block text-sm">Monitor do servidor (lista, ligações, conversas e visão da IA)</b><span className="text-xs text-slate-500">7h às 19h, segunda a sábado</span></div>
           {d.activities ? <Pill className={Date.now() - Date.parse(d.activities.at) < 30 * 60_000 ? "bg-emerald-100 text-emerald-800" : "bg-amber-50 text-amber-800"}>última leitura {hhmm(d.activities.at)}</Pill> : <Pill className="border border-slate-200 bg-slate-100 text-slate-500">ainda não leu hoje</Pill>}</div>
-        <div className="grid grid-cols-[62px_minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-4 py-3">
-          <span className="font-mono text-sm">sex 17h</span><div className="min-w-0"><b className="block text-sm">Aprendizado semanal</b><span className="text-xs text-slate-500">Propostas para você aprovar</span></div>
-          {d.learning.weeks[0] ? <Pill className="bg-emerald-100 text-emerald-800">{d.learning.weeks[0].week}</Pill> : <Pill className="border border-slate-200 bg-slate-100 text-slate-500">ainda não rodou</Pill>}</div>
         {d.flows.map((f) => <div key={f.id} className="grid grid-cols-[62px_minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0">
           <span className="font-mono text-xs text-slate-500">{ddmmhh(f.at).slice(0, 5)}</span>
           <div className="min-w-0"><b className="block text-sm">{f.nome}</b><span className="text-xs text-slate-500">{f.gatilho} {f.etapa} · {f.condicao} · espera {f.espera} d → {f.mensagem} → {f.depois}</span></div>
@@ -1259,7 +1253,7 @@ const FIELDS: { card: string; items: [string, string, "number" | "text" | "selec
   { card: "Horários", items: [["ini", "Expediente do Henrique começa", "text"], ["agora", 'Botão "Pode ser agora" a partir de', "text"], ["fim", "Expediente termina", "text"], ["dias", "Dias de trabalho", "select", ["Segunda a sexta", "Segunda a sábado"]], ["aula", "Aula da comunidade (toque D5)", "text"], ["rot", "Rodadas automáticas", "text"]] },
   { card: "Tempos e alertas", items: [["speed", "Meta de 1º contato (min)", "number"], ["alerta", "Avisar o Kaue se lead novo ficar sem ligação (min)", "number"], ["avisos", "Avisos antes da ligação (min)", "text"], ["parado", "Lead parado na etapa (dias)", "number"], ["cad", "Dias da cadência", "text"], ["sumiu", "Sai da lista após o último toque (dias)", "number"]] },
   { card: "Custos e limites", items: [["teto", "Teto de gasto com templates (R$/mês)", "number"], ["tetoal", "Alertar quando passar de (%)", "number"], ["tok", "Limite de tokens por rodada (mil)", "number"], ["manual", "Rodadas manuais por dia", "number"]] },
-  { card: "Quem aprova", items: [["apfluxo", "Ativar fluxo ou template novo", "select", ["Kaue", "Pedro", "Kaue e Pedro"]], ["apaprend", "Mudanças do aprendizado semanal", "select", ["Kaue", "Pedro", "Kaue e Pedro"]], ["apsinal", "Sinal de conversa que move etapa", "select", ["Automático, Henrique revisa", "Henrique confirma antes"]]] },
+  { card: "Quem aprova", items: [["apfluxo", "Ativar fluxo ou template novo", "select", ["Kaue", "Pedro", "Kaue e Pedro"]], ["apsinal", "Sinal de conversa que move etapa", "select", ["Automático, Henrique revisa", "Henrique confirma antes"]]] },
 ];
 function ConfigTab({ cfg, history, isAdmin }: { cfg: Config; history: SdrData["history"]; isAdmin: boolean }) {
   const qc = useQueryClient();
