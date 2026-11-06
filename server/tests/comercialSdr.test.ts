@@ -375,6 +375,17 @@ test("sdr: lead interno fica fora (nome com interno/briefing ou tag Interno)", a
   assert.equal(isInternalLead({ name: "BRIEFING HENRIQUE (interno)" } as any), true);
   assert.equal(isInternalLead({ name: "Maria", tags: [{ name: "Interno" }] } as any), true);
   assert.equal(isInternalLead({ name: "Brienne Souza" } as any), false);
+  assert.equal(isInternalLead({ name: "Teste Quiz Abaixo 50k" } as any), true);
+  assert.equal(isInternalLead({ name: "thiago teste" } as any), true);
+  assert.equal(isInternalLead({ name: "Ana", phone_key: "11111111111" } as any), true);
+  assert.equal(isInternalLead({ name: "Celeste Testoni", phone_key: "11987654321" } as any), false);
+});
+
+test("sdr: lead com dois negócios abertos aparece uma vez na lista (o que andou por último)", () => {
+  const leads = [lead("dup", "2026-10-20T12:00:00Z", "30–50k"), { ...lead("tst", "2026-10-20T12:00:00Z", "30–50k"), name: "Teste Quiz" }];
+  const businesses = [biz("1", "dup", "D1", "2026-11-01T12:00:00Z"), biz("2", "dup", "D2", "2026-11-03T12:00:00Z"), biz("3", "tst", "D1", "2026-11-01T12:00:00Z")];
+  const fila = buildFila(leads as any, businesses, [], DEFAULT_SDR_CONFIG, NOW);
+  assert.deepEqual(fila.map((f) => [f.leadId, f.businessId]), [["dup", "2"]]);
 });
 
 test("sdr período: funil e perdas só do intervalo escolhido", async () => {
