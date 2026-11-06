@@ -12,7 +12,7 @@ import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
 import { SDR_CRM_WRITES_KEY, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
-import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
+import { periodMetrics, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin). Lê o CRM; a única gravação no DataCrazy é a da Operação SDR (sdrCrmWrite, após clique humano). */
@@ -303,7 +303,7 @@ router.post("/sdr/resultado", async (req, res) => {
         const all = await readCfg<Record<string, Record<string, any>>>(SDR_KEYS.results, {});
         const today = brDay();
         const day = { ...(all[today] || {}), [leadId]: { result, reason, at: new Date().toISOString(), by: who(req) } };
-        const keep = Object.keys(all).sort().slice(-13); // guarda só os últimos 14 dias
+        const keep = Object.keys(all).sort().slice(-179); // guarda 180 dias (filtros de período da aba Automações)
         await writeCfg(SDR_KEYS.results, { ...Object.fromEntries(keep.map((k) => [k, all[k]])), [today]: day });
         // O clique do Henrique é a aprovação: o worker anota o resultado no lead e na atividade "Ligar" do dia.
         let crm: string = "pedido";
@@ -419,6 +419,19 @@ router.post("/sdr/transcrever", async (_req, res) => {
     } catch { return res.status(503).json({ error: "Não foi possível transcrever agora." }); }
 });
 /** Mensagens de um lead para revisar na tela: devolve o que está guardado e, se pedido, busca de novo no worker. */
+/** Números da aba Automações para qualquer intervalo (Hoje, 7 dias, mês até hoje ou datas escolhidas). */
+router.get("/sdr/periodo", async (req, res) => {
+    const DAY = /^\d{4}-\d{2}-\d{2}$/;
+    const from = String(req.query.from || ""), to = String(req.query.to || "");
+    if (!DAY.test(from) || !DAY.test(to) || from > to) return res.status(400).json({ error: "Período inválido." });
+    if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > 366) return res.status(400).json({ error: "Escolha até 1 ano." });
+    try {
+        assertMarketingDevelopment();
+        const [d, results, cfg] = await Promise.all([loadAll(), readCfg<SdrResultsByDay>(SDR_KEYS.results, {}), sdrConfig()]);
+        const t = brDay();
+        return res.json(periodMetrics(d.leads as any, d.businesses as any, d.events as any, d.messages as any, results, cfg, from, to > t ? t : to));
+    } catch { return res.status(503).json({ error: "Não foi possível calcular o período." }); }
+});
 router.get("/sdr/mensagens/:leadId", async (req, res) => {
     const leadId = String(req.params.leadId);
     if (!LEAD_ID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });

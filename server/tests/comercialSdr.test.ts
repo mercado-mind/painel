@@ -369,3 +369,20 @@ test("sdr novos: primeiro contato nosso e do lead depois da chegada, sem a mensa
   assert.deepEqual(firstTouches(msgs, created), { firstOutAt: "2026-11-05T12:04:00.000Z", firstInAt: "2026-11-05T12:09:00.000Z" });
   assert.deepEqual(firstTouches([], created), { firstOutAt: null, firstInAt: null });
 });
+
+test("sdr: lead interno fica fora (nome com interno/briefing ou tag Interno)", async () => {
+  const { isInternalLead } = await import("../src/services/comercialSdr");
+  assert.equal(isInternalLead({ name: "BRIEFING HENRIQUE (interno)" } as any), true);
+  assert.equal(isInternalLead({ name: "Maria", tags: [{ name: "Interno" }] } as any), true);
+  assert.equal(isInternalLead({ name: "Brienne Souza" } as any), false);
+});
+
+test("sdr período: funil e perdas só do intervalo escolhido", async () => {
+  const { periodMetrics, DEFAULT_SDR_CONFIG: cfg } = await import("../src/services/comercialSdr");
+  const leads = [lead("a", "2026-10-31T15:00:00Z", "30–50k"), lead("b", "2026-11-02T15:00:00Z", "30–50k")];
+  const res = { "2026-11-02": { b: { result: "perdido", reason: "Sem caixa", at: "2026-11-02T16:00:00Z" } }, "2026-10-31": { a: { result: "perdido", reason: "Sumiu", at: "2026-10-31T16:00:00Z" } } };
+  const m = periodMetrics(leads, [], [], [], res as any, cfg, "2026-11-01", "2026-11-05", NOW);
+  assert.equal(m.funnel[0].count, 1);
+  assert.deepEqual(m.losses, [{ reason: "Sem caixa", n: 1 }]);
+  assert.deepEqual(m.period, { from: "2026-11-01", to: "2026-11-05", days: 5 });
+});
