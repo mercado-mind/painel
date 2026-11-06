@@ -8,11 +8,12 @@ import { supabase } from "../config/supabase";
 import { hashClientOnboardingToken } from "../utils/onboardingToken";
 import { isShortLinkCode } from "./onboardingContractRules";
 import { KbService } from "./kbService";
+import { ClientOnboardingClickUpService } from "./clientOnboardingClickupService";
 import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError } from "./onboardingStepsRules";
 
 export const COST_BUCKET = "onboarding-custos";
 
-const LINK_FIELDS = "id, status, completed_at, panel_created_at, created_user_id, submitted_client_name, submitted_responsible_name, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_path, cost_sheet_name, cost_sheet_url, cost_sheet_at, cost_sheet_later_at";
+const LINK_FIELDS = "id, status, completed_at, panel_created_at, created_user_id, submitted_client_name, submitted_responsible_name, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_path, cost_sheet_name, cost_sheet_url, cost_sheet_at, cost_sheet_later_at, clickup_task_id";
 
 export class OnboardingStepsError extends Error {
     constructor(message: string, public status = 400) { super(message); }
@@ -39,6 +40,13 @@ async function mlStatus(ownerId: string) {
         nickname: row?.ml_user_data?.nickname ? String(row.ml_user_data.nickname) : null,
         storeName: row?.client_name || null,
     };
+}
+
+/** Leva a planilha para a tarefa "Dados do cliente" (1 requisição). Se o ClickUp falhar, a planilha já está salva no painel. */
+async function toClickUp(link: any, send: (taskId: string) => Promise<unknown>) {
+    if (!link.clickup_task_id) return;
+    try { await send(String(link.clickup_task_id)); }
+    catch (error: any) { console.error(`[Onboarding etapas] Planilha de custo no ClickUp (link ${link.id}):`, error?.response?.status || "", error?.message || error); }
 }
 
 export class OnboardingStepsService {
@@ -107,6 +115,7 @@ export class OnboardingStepsService {
                 cost_sheet_path: path, cost_sheet_name: input.file.originalname.slice(0, 200), cost_sheet_url: null, cost_sheet_at: now, cost_sheet_later_at: null, updated_at: now,
             }).eq("id", link.id);
             if (error) throw error;
+            await toClickUp(link, (taskId) => ClientOnboardingClickUpService.attachFile(taskId, input.file!));
             return { ok: true };
         }
         const url = String(input.url || "").trim();
@@ -115,6 +124,7 @@ export class OnboardingStepsService {
             cost_sheet_url: url.slice(0, 500), cost_sheet_path: null, cost_sheet_name: null, cost_sheet_at: now, cost_sheet_later_at: null, updated_at: now,
         }).eq("id", link.id);
         if (error) throw error;
+        await toClickUp(link, (taskId) => ClientOnboardingClickUpService.comment(taskId, `Planilha de custo enviada pelo cliente: ${url.slice(0, 500)}`));
         return { ok: true };
     }
 

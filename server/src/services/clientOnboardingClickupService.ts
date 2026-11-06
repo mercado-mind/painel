@@ -79,6 +79,10 @@ export class ClientOnboardingClickUpService {
                     return response.data as OnboardingClickUpTask;
                 }, { label: `ClickUp create task ${taskPayload.name}` });
             } catch (error) {
+                if (axios.isAxiosError(error) && error.response?.data) {
+                    const d: any = error.response.data;
+                    error.message = `${error.message} (${[d.ECODE, d.err].filter(Boolean).join(": ") || JSON.stringify(d).slice(0, 200)})`;
+                }
                 if (attempt >= 3 || !axios.isAxiosError(error) || error.response?.status !== 404) throw error;
                 console.warn(`[ClientOnboarding] ClickUp 404 ao criar "${taskPayload.name}" (${attempt}/3); tentando de novo.`);
                 await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
@@ -118,6 +122,19 @@ export class ClientOnboardingClickUpService {
         });
         knownTasks?.push(created);
         return created;
+    }
+
+    /** Anexa um arquivo do cliente (ex.: planilha de custo) na tarefa "Dados do cliente". */
+    static async attachFile(taskId: string, file: UploadedLogo) {
+        return this.attachLogo(taskId, file);
+    }
+
+    /** Comentário na tarefa (ex.: link do Google Planilhas enviado pelo cliente). */
+    static async comment(taskId: string, text: string) {
+        return withRetry(async () => {
+            await this.waitForMutationSlot();
+            await axios.post(`https://api.clickup.com/api/v2/task/${taskId}/comment`, { comment_text: text, notify_all: false }, { headers: this.jsonHeaders() });
+        }, { label: "ClickUp onboarding comment" });
     }
 
     static async attachLogo(taskId: string, logo: UploadedLogo) {
