@@ -88,6 +88,7 @@ interface OnboardingLinkStatus {
   collaborator_confirmed_at?: string | null;
   cost_sheet_at?: string | null;
   cost_sheet_later_at?: string | null;
+  extra_steps?: Array<{ title: string; done: boolean }>;
   sheets_access_synced_at?: string | null;
 }
 
@@ -713,6 +714,11 @@ export function Clientes() {
                               <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", link.cost_sheet_at ? "bg-emerald-50 text-emerald-700" : link.cost_sheet_later_at ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500")}>
                                 {link.cost_sheet_at ? "✓ Planilha de custo" : link.cost_sheet_later_at ? "◐ Planilha: envia depois" : "○ Planilha de custo"}
                               </span>
+                              {(link.extra_steps || []).map((step) => (
+                                <span key={step.title} className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", step.done ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500")}>
+                                  {step.done ? "✓" : "○"} {step.title}
+                                </span>
+                              ))}
                               {link.collaborator_invited_at && !link.collaborator_confirmed_at ? (
                                 <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[11px]" disabled={onboardingActionId === link.id} onClick={() => void confirmCollaborator(link, true)}>
                                   Confirmar acesso
