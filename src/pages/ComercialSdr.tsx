@@ -15,6 +15,8 @@ type FilaItem = { crm: { status: "venda" | "reuniao" | "perdido"; stage: string;
 type Act = { id: string; leadId: string | null; leadName: string; title: string; description: string; startDate: string | null; done: boolean; completedAt: string | null };
 type Ctx = { checkedAt: string; lastAt: string | null; lastFrom: "lead" | "nos" | null; waitingSince: string | null; messages: number; audios: number; ctxAt?: string; ctxError?: string;
   ctx?: { cenario: string; situacao: string; sinais: { sinal: string; evidencia: string }[]; abordagem: string; temperatura: "fria" | "morna" | "quente" } };
+type Conv = { leadId: string; name: string; stage: string; group: string; createdAt: string; lastAt: string; lastFrom: "lead" | "nos"; waitingSince: string | null; inToday: number; outToday: number; total: number; responded: boolean; url: string; hasContext: boolean };
+type LProp = { id: string; titulo: string; tipo: string; problema: string; acao: string; impacto: string; como_medir: string; evidencia: string; status: "pendente" | "aprovada" | "recusada"; decidedBy?: string; decidedAt?: string };
 type Usage = { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; usd: number };
 type Proposal = { cenario: string; etapa: string; tags: string[]; proxima_acao: string; proxima_data: string | null; lixo: boolean; confianca: string };
 type Round = { id: string; at: string; by: string; scope: string; label: string; status: "pedido" | "andamento" | "pronta" | "erro" | "cancelada"; summary?: string; progress?: { step: string; pct: number; at: string }; pickedAt?: string; doneAt?: string; usage?: Usage; details?: { moves?: { leadId: string; name: string; from: string; to: string }[] } };
@@ -32,6 +34,9 @@ type Metrics = {
 type SdrData = {
   config: Config; history: { at: string; by: string; change: string }[]; fila: FilaItem[]; filaFixedAt: string | null; filaFromRoutine: number | null; metrics: Metrics; flows: Flow[];
   activities: { day: string; at: string; ligar: Act[]; responder: Act[]; retirados?: Act[] } | null; metaUntil: string | null; context: Record<string, Ctx>;
+  touch: { stage: string; entered: number; responded: number; toMeeting: number; responseRate: number | null }[];
+  conversations: Conv[]; signals: { sinal: string; n: number; leads: string[] }[];
+  learning: { weeks: { week: string; at: string; resumo: string; proposals: LProp[] }[]; playbook: { at: string; texto: string; origem: string }[] };
   closer: { leadId: string; name: string; from: string | null; to: string; at: string; won: boolean; value: number | null; campaign: string | null; ad: string | null; createdAt: string | null; group: string }[];
   corrections: Record<string, { text: string; at: string; by: string; status: string; proposal?: Proposal; error?: string }>;
   aiUsage: { months: Record<string, Usage>; days: Record<string, Usage>; aiReady?: boolean; checkedAt?: string };
@@ -183,7 +188,7 @@ export default function ComercialSdr() {
           {tab === "automacoes" && <AutomacoesTab d={d} />}
           {tab === "custos" && <CustosTab d={d} />}
           {tab === "conversas" && <ConversasTab d={d} />}
-          {tab === "aprendizado" && <AprendizadoTab />}
+          {tab === "aprendizado" && <AprendizadoTab d={d} />}
           {tab === "rodadas" && <RodadasTab rounds={d.rounds} />}
           {tab === "config" && <ConfigTab cfg={d.config} history={d.history} isAdmin={!!d.isAdmin} />}
         </>}
@@ -434,6 +439,18 @@ function AutomacoesTab({ d }: { d: SdrData }) {
       </Box>
     </div>
 
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <Box title="Resposta por toque" sub="Leads que entraram em cada etapa neste mês, quantos responderam enquanto estavam nela e quantos foram para reunião">
+        {d.touch.length ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Etapa / toque</th><th className={cn(th, "text-right")}>Entraram</th><th className={cn(th, "text-right")}>Responderam</th><th className={th}>Taxa</th><th className={cn(th, "text-right")}>Foram p/ reunião</th></tr></thead>
+          <tbody>{d.touch.map((t) => <tr key={t.stage}><td className={td}><b>{t.stage}</b><div className="text-xs text-slate-500">{TOQUE[t.stage] || ""}</div></td>
+            <td className={cn(td, "text-right tabular-nums")}>{t.entered}</td><td className={cn(td, "text-right tabular-nums")}>{t.responded}</td>
+            <td className={td}><div className="flex items-center gap-2"><div className="h-2 w-20 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-700" style={{ width: `${t.responseRate || 0}%` }} /></div><span className="tabular-nums text-xs">{t.responseRate ?? 0}%</span></div></td>
+            <td className={cn(td, "text-right tabular-nums")}>{t.toMeeting}</td></tr>)}</tbody></table></div>
+          : <p className="p-4 text-sm text-slate-500">Nenhum lead entrou na cadência neste mês ainda.</p>}
+      </Box>
+      <AlertasSquad d={d} />
+    </div>
+
     <Box title="Templates na Meta" sub="Conta 1499981701530153 · enviados para aprovação em 05/11">
       <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className={th}>Template</th><th className={th}>Status, envios e custo</th></tr></thead>
         <tbody>{TEMPLATES.map(([id, nome]) => <tr key={id}><td className={td}><b>{nome}</b><div className="font-mono text-[11px] text-slate-500">{id}</div></td><td className={cn(td, "text-slate-500")}>ainda não lidos pelo painel</td></tr>)}</tbody></table></div>
@@ -444,7 +461,13 @@ function AutomacoesTab({ d }: { d: SdrData }) {
       <Box title="Fluxos e rotinas" right={<Button size="sm" onClick={() => setFluxo(true)}>+ Novo fluxo</Button>}>
         {horarios.map((h) => <div key={h} className="grid grid-cols-[62px_minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-4 py-3">
           <span className="font-mono text-sm">{h}</span><div className="min-w-0"><b className="block text-sm">Rodada automática do Claude</b><span className="text-xs text-slate-500">Horário das Configurações</span></div>
-          <Pill className="border border-slate-200 bg-slate-100 text-slate-500">Execução não registrada no painel</Pill></div>)}
+          <Pill className="border border-slate-200 bg-slate-100 text-slate-500">Rotina do Mac</Pill></div>)}
+        <div className="grid grid-cols-[62px_minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-4 py-3">
+          <span className="font-mono text-sm">10 min</span><div className="min-w-0"><b className="block text-sm">Monitor do servidor (lista, ligações, conversas e visão da IA)</b><span className="text-xs text-slate-500">7h às 19h, segunda a sábado</span></div>
+          {d.activities ? <Pill className={Date.now() - Date.parse(d.activities.at) < 30 * 60_000 ? "bg-emerald-100 text-emerald-800" : "bg-amber-50 text-amber-800"}>última leitura {hhmm(d.activities.at)}</Pill> : <Pill className="border border-slate-200 bg-slate-100 text-slate-500">ainda não leu hoje</Pill>}</div>
+        <div className="grid grid-cols-[62px_minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-4 py-3">
+          <span className="font-mono text-sm">sex 17h</span><div className="min-w-0"><b className="block text-sm">Aprendizado semanal</b><span className="text-xs text-slate-500">Propostas para você aprovar</span></div>
+          {d.learning.weeks[0] ? <Pill className="bg-emerald-100 text-emerald-800">{d.learning.weeks[0].week}</Pill> : <Pill className="border border-slate-200 bg-slate-100 text-slate-500">ainda não rodou</Pill>}</div>
         {d.flows.map((f) => <div key={f.id} className="grid grid-cols-[62px_minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0">
           <span className="font-mono text-xs text-slate-500">{ddmmhh(f.at).slice(0, 5)}</span>
           <div className="min-w-0"><b className="block text-sm">{f.nome}</b><span className="text-xs text-slate-500">{f.gatilho} {f.etapa} · {f.condicao} · espera {f.espera} d → {f.mensagem} → {f.depois}</span></div>
@@ -499,11 +522,39 @@ function NovoFluxo({ open, onClose, onSaved }: { open: boolean; onClose: () => v
   </Sheet>;
 }
 
+/** Sugestões do Squad de CRM com os números de hoje (cada uma mostra o problema medido). */
+function AlertasSquad({ d }: { d: SdrData }) {
+  const conv = d.conversations || [];
+  const tarde = conv.filter((c) => c.lastFrom === "lead" && c.waitingSince && Number(new Date(Date.parse(c.waitingSince) - 3 * 3600_000).toISOString().slice(11, 13)) >= 16).length;
+  const porAnuncio = new Map<string, number>();
+  for (const v of d.metrics.salesOrigin) if (v.kind !== "organico") porAnuncio.set(v.ad || v.campaign || "sem anúncio", (porAnuncio.get(v.ad || v.campaign || "sem anúncio") || 0) + 1);
+  const top = [...porAnuncio.entries()].sort((a, b) => b[1] - a[1])[0];
+  const perdas = d.metrics.losses.reduce((s, l) => s + l.n, 0);
+  const erros = d.rounds.filter((r) => r.status === "erro").length;
+  const monitorOk = d.activities && Date.now() - Date.parse(d.activities.at) < 30 * 60_000;
+  const items: [string, string, string, string][] = [
+    ["Atribuição da venda", top ? `${top[1]} venda(s) do mês vieram de "${top[0]}". Concentre verba no que fecha, não no que só gera lead.` : "Nenhuma venda paga no mês ainda.", top ? "bg-emerald-100 text-emerald-800" : "border border-slate-200 bg-slate-100 text-slate-500", "custo por venda por anúncio"],
+    ["Fila do fim do dia", tarde ? `${tarde} lead(s) escreveram depois das 16h e ainda esperam retorno.` : "Ninguém que escreveu depois das 16h está sem retorno.", tarde ? "bg-red-50 text-red-700" : "bg-emerald-100 text-emerald-800", "% respondidas no mesmo dia"],
+    ["Motivo de perda", perdas ? `${perdas} perda(s) com motivo registrado no mês. Os motivos alimentam copy e tráfego.` : "Nenhuma perda com motivo no mês: peça ao Henrique para marcar o motivo ao perder.", perdas ? "bg-emerald-100 text-emerald-800" : "bg-amber-50 text-amber-800", "% de perdidos com motivo"],
+    ["Saúde das rotinas", `${monitorOk ? "Monitor lendo normalmente" : "Monitor sem leitura recente"} · ${erros ? `${erros} rodada(s) com erro hoje` : "nenhuma rodada com erro hoje"} · IA ${d.aiUsage?.aiReady ? "ativa" : "sem chave"}.`, monitorOk && !erros ? "bg-emerald-100 text-emerald-800" : "bg-amber-50 text-amber-800", "rodadas ok ÷ previstas"],
+  ];
+  return <Box title="Sugestões do Squad de CRM" sub="Cada uma com o número de hoje">
+    <div className="grid gap-3 p-4">{items.map(([t, x, tone, m]) => <div key={t} className="flex flex-col gap-1 rounded-lg border border-slate-200 p-3 text-sm"><div className="flex items-center justify-between gap-2"><b>{t}</b><Pill className={tone}>{tone.includes("emerald") ? "ok" : "atenção"}</Pill></div><span className="text-slate-600">{x}</span><span className="text-xs text-slate-400">Mede: {m}</span></div>)}</div>
+  </Box>;
+}
+function AtualizarAnuncios({ metaUntil }: { metaUntil: string | null }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const velho = !metaUntil || metaUntil < new Date(Date.now() - 27 * 3600_000).toISOString().slice(0, 10);
+  return <div className="flex items-center gap-2">{velho && <Pill className="bg-amber-50 text-amber-800">anúncios até {metaUntil ? metaUntil.split("-").reverse().slice(0, 2).join("/") : "—"}</Pill>}
+    <Button size="sm" variant="outline" disabled={busy} onClick={async () => { setBusy(true); try { const r = await apiPost("/api/comercial/sdr/anuncios") as any; toast.success(r?.message || "Buscando."); setTimeout(() => qc.invalidateQueries({ queryKey: ["comercial-sdr"] }), 90_000); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); } }}>Atualizar anúncios</Button></div>;
+}
+
 /* ---------- Custos ---------- */
 function CustosTab({ d }: { d: SdrData }) {
   const c = d.metrics.costs, cfg = d.config;
   return <div className="space-y-4">
-    <Box title="Tráfego deste mês" sub="Só leads de tráfego pago que entraram neste mês. Quiz não concluído não entra em nenhuma conta.">
+    <Box title="Tráfego deste mês" sub="Só leads de tráfego pago que entraram neste mês. Quiz não concluído não entra em nenhuma conta." right={<AtualizarAnuncios metaUntil={d.metaUntil} />}>
       <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
         <Kpi title="Gasto Meta Ads" value={c.spendMonth == null ? "—" : brl(c.spendMonth)} sub={d.metaUntil ? `campanhas, até ${d.metaUntil.split("-").reverse().slice(0, 2).join("/")}` : "campanhas, no mês"} />
         <Kpi title="Leads de tráfego" value={String(c.leadsMonth)} sub={c.perLead == null ? "entraram no mês" : `custo por lead ${c.perLead.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`} />
@@ -567,23 +618,45 @@ function ConsumoIA({ d }: { d: SdrData }) {
 }
 
 /* ---------- Conversas ---------- */
+const CONV_FILTROS: [string, string][] = [["todas", "Todas"], ["nos", "Esperando a gente"], ["lead", "Esperando o lead"], ["hoje", "Com mensagem hoje"], ["parado", "Sem resposta 3+ dias"], ["nunca", "Nunca respondeu"], ["fila", "Na lista de hoje"]];
 function ConversasTab({ d }: { d: SdrData }) {
   const cv = d.metrics.conversations;
+  const [f, setF] = useState("nos");
+  const [busca, setBusca] = useState("");
+  const [aberto, setAberto] = useState<string | null>(null);
+  const filaIds = useMemo(() => new Set(d.fila.map((x) => x.leadId)), [d.fila]);
+  const all = d.conversations || [];
+  const hoje = all.filter((c) => c.inToday + c.outToday > 0);
+  const match = (k: string, c: Conv) => k === "todas" ? true : k === "nos" ? c.lastFrom === "lead" : k === "lead" ? c.lastFrom === "nos" : k === "hoje" ? c.inToday + c.outToday > 0
+    : k === "parado" ? c.lastFrom === "nos" && Date.now() - Date.parse(c.lastAt) > 3 * 86_400_000 : k === "nunca" ? !c.responded : filaIds.has(c.leadId);
+  const passa = (c: Conv) => match(f, c);
+  const termo = busca.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const lista = all.filter(passa).filter((c) => !termo || c.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(termo))
+    .sort((a, b) => f === "nos" ? String(a.waitingSince).localeCompare(String(b.waitingSince)) : b.lastAt.localeCompare(a.lastAt));
   const maxH = Math.max(1, ...cv.byHour.map((h) => Math.max(h.inbound, h.outbound)));
   return <div className="space-y-4">
-    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
-      <Kpi title="Com conversa · 7 dias" value={String(cv.withConversation)} sub="leads novos com WhatsApp ligado" />
-      <Kpi title="Responderam" value={String(cv.responded)} sub={cv.withConversation ? `${Math.round((cv.responded / cv.withConversation) * 100)}% dos com conversa` : "—"} />
-      <Kpi title="Esperando nosso retorno" value={String(cv.awaitingUsTotal)} sub="a última mensagem foi do lead" tone={cv.awaitingUsTotal ? "text-red-600" : "text-emerald-700"} />
-      <Kpi title="Sem resposta há 3+ dias" value={String(cv.awaitingLead3d)} sub="a última mensagem foi nossa" />
+    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
+      <Kpi title="Conversas com mensagem hoje" value={String(hoje.length)} sub={`${hoje.reduce((s, c) => s + c.inToday, 0)} recebidas · ${hoje.reduce((s, c) => s + c.outToday, 0)} enviadas`} />
+      <Kpi title="Esperando a gente" value={String(all.filter((c) => c.lastFrom === "lead").length)} sub="a última mensagem foi do lead" tone={all.some((c) => c.lastFrom === "lead") ? "text-red-600" : "text-emerald-700"} />
+      <Kpi title="Responderam · 7 dias" value={`${cv.responded} / ${cv.withConversation}`} sub="leads novos com conversa" />
+      <Kpi title="Sem resposta 3+ dias" value={String(cv.awaitingLead3d)} sub="a última mensagem foi nossa" />
+      <Kpi title="Lidas pela IA" value={String(all.filter((c) => c.hasContext).length)} sub={`de ${all.length} conversas dos últimos 30 dias`} />
     </div>
+
+    <Box title="Conversas" sub="Últimos 30 dias, atualizadas de hora em hora pelo CRM (os leads da lista de hoje, a cada 10 min)"
+      right={<input aria-label="Buscar lead" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar lead pelo nome" className="w-56 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm" />}>
+      <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-4 py-2.5">{CONV_FILTROS.map(([k, t]) => <Chip key={k} on={f === k} onClick={() => setF(k)}>{t} <span className="opacity-60">{all.filter((c) => match(k, c)).length}</span></Chip>)}</div>
+      {lista.length ? <div>{lista.slice(0, 150).map((c) => <ConvRow key={c.leadId} c={c} ctx={d.context?.[c.leadId]} cor={d.corrections[c.leadId]} inFila={filaIds.has(c.leadId)} open={aberto === c.leadId} toggle={() => setAberto(aberto === c.leadId ? null : c.leadId)} />)}
+        {lista.length > 150 && <p className="px-4 py-2 text-xs text-slate-500">Mostrando 150 de {lista.length}. Use a busca para achar um lead.</p>}</div>
+        : <p className="p-4 text-sm text-slate-500">Nenhuma conversa neste filtro.</p>}
+    </Box>
+
     <div className="grid gap-4 lg:grid-cols-2">
-      <Box title="Esperando nosso retorno" sub="Mais antigos primeiro · abra o lead, escreva o que houve ou descarte o que é lixo">
-        {cv.awaitingUs.length ? <div>{cv.awaitingUs.map((x) => <AguardandoRow key={x.leadId} a={x} cor={d.corrections[x.leadId]} />)}
-          {cv.awaitingUsTotal > cv.awaitingUs.length && <p className="px-4 py-2 text-xs text-slate-500">Mostrando os {cv.awaitingUs.length} mais antigos de {cv.awaitingUsTotal}.</p>}</div>
-          : <p className="p-4 text-sm text-slate-500">Ninguém esperando retorno. Todas as conversas estão em dia.</p>}
+      <Box title="Sinais e objeções" sub="O que a IA leu nas conversas dos leads analisados (lista do dia, retirados e quem você pediu)">
+        {d.signals.length ? <div className="space-y-2 p-4">{d.signals.map((g) => <div key={g.sinal} className="text-sm"><div className="flex items-center justify-between gap-2"><b>{g.sinal}</b><Pill className="bg-violet-50 text-violet-700">{g.n}</Pill></div><p className="text-xs text-slate-500">{g.leads.join(", ")}</p></div>)}</div>
+          : <SemFonte>A IA ainda não leu conversas suficientes. Os sinais aparecem conforme o monitor lê os leads.</SemFonte>}
       </Box>
-      <Box title="Mensagens por horário · 7 dias" sub="Mostra quando o lead escreve e quando a gente responde">
+      <Box title="Mensagens por horário · 7 dias" sub="Quando o lead escreve e quando a gente responde">
         {cv.byHour.length ? <div className="space-y-1.5 p-4">
           <div className="flex gap-3 text-xs text-slate-500"><span className="inline-flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-sm bg-cyan-600" />Lead</span><span className="inline-flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-sm bg-amber-500" />Nós</span></div>
           {cv.byHour.map((h) => <div key={h.hour} className="grid grid-cols-[2.5rem_1fr] items-center gap-2 text-xs">
@@ -593,55 +666,101 @@ function ConversasTab({ d }: { d: SdrData }) {
           : <p className="p-4 text-sm text-slate-500">Nenhuma mensagem nos últimos 7 dias.</p>}
       </Box>
     </div>
-    <Box title="Sinais, objeções e conversas que travaram" sub="Link do Meet enviado, pediu preço, falar com o sócio, sem caixa…">
-      <SemFonte>Para ler os sinais e as objeções, o painel precisa guardar o texto das mensagens. Hoje ele guarda só a data e quem falou. Isso exige uma mudança no banco, que precisa da sua aprovação antes de ser feita.</SemFonte>
-    </Box>
   </div>;
 }
 
-/** Lead que respondeu e espera retorno: abrir no DataCrazy, contexto para a IA ou descartar como lixo. */
-function AguardandoRow({ a, cor }: { a: Metrics["conversations"]["awaitingUs"][number]; cor?: { text: string; status: string; proposal?: Proposal; error?: string } }) {
+/** Uma conversa: situação, visão da IA (ou botão para ler agora), DataCrazy, campo para a IA e descarte de lixo. */
+function ConvRow({ c, ctx, cor, inFila, open, toggle }: { c: Conv; ctx?: Ctx; cor?: { text: string; status: string; proposal?: Proposal; error?: string }; inFila: boolean; open: boolean; toggle: () => void }) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
   const [text, setText] = useState(cor?.text || "");
   const [busy, setBusy] = useState(false);
-  async function run(fn: () => Promise<unknown>, ok: string) {
+  async function run(fn: () => Promise<any>, ok?: string) {
     setBusy(true);
-    try { await fn(); toast.success(ok); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+    try { const r = await fn(); toast.success(ok || r?.message || "Feito."); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
   return <div className="border-b border-slate-100 last:border-0">
-    <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm hover:bg-slate-50">
-      <span className="min-w-0 truncate">{a.name}</span>
-      <span className="flex items-center gap-2">{cor?.status === "fila" && <Pill className="bg-blue-50 text-blue-700">Na fila da IA</Pill>}{cor?.status === "simulada" && <Pill className="bg-violet-50 text-violet-700">Proposta da IA pronta</Pill>}<span className="tabular-nums text-slate-600">{since(a.since)}</span><ChevronDown className={cn("h-4 w-4 text-slate-400 transition", open && "rotate-180")} /></span>
+    <button type="button" onClick={toggle} aria-expanded={open} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-slate-50 md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.6fr)_minmax(0,1fr)_auto]">
+      <span className="min-w-0"><b className="block truncate">{c.name}</b><span className="text-xs text-slate-500">{c.group} · entrou {ddmmhh(c.createdAt).slice(0, 5)}</span></span>
+      <span className="hidden text-xs font-semibold md:block">{c.stage}</span>
+      <span className="col-span-2 flex flex-wrap gap-1 md:col-span-1">
+        {c.lastFrom === "lead" && c.waitingSince ? <Pill className="bg-red-50 text-red-700">esperando a gente há {since(c.waitingSince)}</Pill> : <Pill className="border border-slate-200 bg-slate-100 text-slate-600">última msg nossa há {since(c.lastAt)}</Pill>}
+        {c.inToday + c.outToday > 0 && <Pill className="bg-blue-50 text-blue-700">hoje: {c.inToday} rec · {c.outToday} env</Pill>}
+        {!c.responded && <Pill className="bg-amber-50 text-amber-800">nunca respondeu</Pill>}
+        {inFila && <Pill className="bg-indigo-50 text-indigo-700">na lista</Pill>}
+        {ctx?.ctx && <Pill className={ctx.ctx.temperatura === "quente" ? "bg-orange-100 text-orange-800" : ctx.ctx.temperatura === "morna" ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-700"}>{ctx.ctx.temperatura}</Pill>}
+      </span>
+      <ChevronDown className={cn("h-4 w-4 justify-self-end text-slate-400 transition", open && "rotate-180")} />
     </button>
-    {open && <div className="flex flex-col gap-2 px-4 pb-3">
-      <a href={a.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 self-start text-xs font-bold text-blue-700">Abrir no DataCrazy <ExternalLink className="h-3 w-3" /></a>
-      <label htmlFor={`ag-${a.leadId}`} className="flex flex-col gap-1 text-xs font-semibold text-slate-600">O que aconteceu (a IA atualiza o card na próxima rodada)
-        <textarea id={`ag-${a.leadId}`} value={text} onChange={(e) => setText(e.target.value)} maxLength={1000} placeholder="Ex.: já respondi pelo celular, quer ligação amanhã às 10h."
-          className="min-h-[64px] resize-y rounded-md border border-slate-200 bg-white p-2 text-sm font-normal text-slate-900" /></label>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" className="h-8" disabled={busy || !text.trim()} onClick={() => run(() => apiPost("/api/comercial/sdr/correcao", { leadId: a.leadId, text }), "Salvo. A IA atualiza na próxima rodada.")}>Salvar para a IA</Button>
-        <Button size="sm" variant="outline" className="h-8" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/resultado", { leadId: a.leadId, result: "perdido", reason: "Lixo / não é lead" }), `${a.name} descartado como lixo.`)}>Descartar: é lixo</Button>
+    {open && <div className="grid gap-3 px-4 pb-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+      <div className="flex flex-col gap-2">
+        {ctx?.ctx ? <VisaoIA c={ctx} /> : <div className="rounded-md border border-dashed border-slate-300 bg-slate-50 p-2.5 text-[13px] text-slate-600">A IA ainda não leu esta conversa.
+          <Button size="sm" variant="outline" className="ml-2 h-7" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/contexto", { leadId: c.leadId }))}>Ler com a IA agora</Button></div>}
+        {ctx?.ctx && <Button size="sm" variant="outline" className="h-7 self-start" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/contexto", { leadId: c.leadId }))}>Ler de novo</Button>}
+        <a href={c.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 self-start text-xs font-bold text-blue-700">Abrir no DataCrazy <ExternalLink className="h-3 w-3" /></a>
       </div>
-      {cor?.error && <p className="text-xs text-red-700">{cor.error}</p>}
-      {cor?.proposal && <PropostaBox p={cor.proposal} />}
+      <div className="flex flex-col gap-2">
+        <label htmlFor={`cv-${c.leadId}`} className="flex flex-col gap-1 text-xs font-semibold text-slate-600">O que aconteceu (a IA atualiza o card na próxima rodada)
+          <textarea id={`cv-${c.leadId}`} value={text} onChange={(e) => setText(e.target.value)} maxLength={1000} placeholder="Ex.: já respondi pelo celular, quer ligação amanhã às 10h."
+            className="min-h-[64px] resize-y rounded-md border border-slate-200 bg-white p-2 text-sm font-normal text-slate-900" /></label>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" className="h-8" disabled={busy || !text.trim()} onClick={() => run(() => apiPost("/api/comercial/sdr/correcao", { leadId: c.leadId, text }), "Salvo. A IA atualiza na próxima rodada.")}>Salvar para a IA</Button>
+          <Button size="sm" variant="outline" className="h-8" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/resultado", { leadId: c.leadId, result: "perdido", reason: "Lixo / não é lead" }), `${c.name} descartado como lixo.`)}>Descartar: é lixo</Button>
+          {!inFila && <Button size="sm" variant="outline" className="h-8" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/devolver", { leadId: c.leadId }), `${c.name} entrou na lista de hoje.`)}>Pôr na lista de hoje</Button>}
+        </div>
+        {cor?.proposal && <PropostaBox p={cor.proposal} />}
+      </div>
     </div>}
   </div>;
 }
 
 /* ---------- Aprendizado semanal ---------- */
-function AprendizadoTab() {
+function AprendizadoTab({ d }: { d: SdrData }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const l = d.learning || { weeks: [], playbook: [] };
+  const w = l.weeks[0];
+  const pend = w ? w.proposals.filter((p) => p.status === "pendente").length : 0;
+  const days = Object.entries(d.aiUsage?.days || {}).sort(([a], [b]) => a.localeCompare(b)).slice(-14);
+  const maxUsd = Math.max(0.0001, ...days.map(([, u]) => u.usd));
+  async function run(fn: () => Promise<any>, ok?: string) {
+    setBusy(true);
+    try { const r = await fn(); toast.success(ok || r?.message || "Feito."); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  }
   return <div className="space-y-4">
-    <Box title="Ciclo da semana" sub="Toda sexta o Claude estuda a semana e propõe melhorias. Você aprova; o que for aprovado entra no playbook do SDR">
+    <Box title="Ciclo da semana" sub="Toda sexta às 17h o servidor estuda a semana e propõe melhorias na régua de ROI do Squad de CRM. Você aprova; o aprovado entra no playbook e a IA passa a seguir."
+      right={d.isAdmin ? <Button size="sm" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/aprendizado"))}>Gerar agora</Button> : undefined}>
       <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
-        {[["Lê tudo", "conversas, resultados das ligações, correções do Henrique"], ["Encontra padrões", "o que gerou reunião, o que esfriou, objeções novas"], ["Propõe", "mudança de copy, toque, regra de sinal ou de fila"], ["Você aprova", "nada muda sem o seu OK"], ["Atualiza o playbook", "a próxima rodada já sabe o caminho e gasta menos"]].map(([t, s], i) =>
-          <div key={t} className="flex flex-col gap-1"><Pill className="self-start border border-slate-200 bg-slate-100 text-slate-600">{i + 1}</Pill><b className="text-sm">{t}</b><span className="text-xs text-slate-500">{s}</span></div>)}
+        {[["Lê tudo", "ligações, perdas, resposta por toque, sinais das conversas, vendas"], ["Encontra padrões", "o que gerou reunião, o que esfriou, objeções novas"], ["Propõe", "problema, ação, impacto em R$ e como medir"], ["Você aprova", "nada muda sem o seu OK"], ["Vira playbook", "a IA segue nas próximas leituras"]].map(([t, x], i) =>
+          <div key={t} className="flex flex-col gap-1"><Pill className={cn("self-start", w && i < 3 ? "bg-emerald-100 text-emerald-800" : "border border-slate-200 bg-slate-100 text-slate-600")}>{i + 1}</Pill><b className="text-sm">{t}</b><span className="text-xs text-slate-500">{x}</span></div>)}
       </div>
     </Box>
-    <Box title="Propostas da semana"><SemFonte>A rotina semanal de aprendizado ainda não foi ligada. Quando rodar a primeira vez, as propostas aparecem aqui, cada uma com a evidência e os botões Aprovar e Recusar.</SemFonte></Box>
+    <Box title={w ? `Semana ${w.week}` : "Propostas da semana"} sub={w ? `Gerado em ${ddmmhh(w.at)}` : undefined}
+      right={w ? <Pill className={pend ? "bg-amber-50 text-amber-800" : "bg-emerald-100 text-emerald-800"}>{pend ? `${pend} aguardando você` : "Tudo decidido"}</Pill> : undefined}>
+      {w ? <>
+        <p className="border-b border-slate-100 px-4 py-3 text-sm text-slate-700">{w.resumo}</p>
+        {w.proposals.map((p) => <div key={p.id} className="grid items-start gap-3 border-b border-slate-100 px-4 py-3 last:border-0 md:grid-cols-[minmax(0,1fr)_auto]">
+          <div className="min-w-0"><b className="text-sm">{p.titulo}</b> <Pill className="border border-slate-200 bg-slate-100 text-slate-500">{p.tipo}</Pill>
+            <dl className="mt-1.5 grid grid-cols-[100px_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-[13px]">
+              <dt className="text-slate-500">Problema</dt><dd>{p.problema}</dd><dt className="text-slate-500">Ação</dt><dd>{p.acao}</dd>
+              <dt className="text-slate-500">Impacto</dt><dd>{p.impacto}</dd><dt className="text-slate-500">Como medir</dt><dd>{p.como_medir}</dd>
+              <dt className="text-slate-500">Evidência</dt><dd className="text-slate-600">{p.evidencia}</dd></dl></div>
+          <div className="flex flex-wrap justify-end gap-1.5">{p.status === "pendente" ? (d.isAdmin ? <>
+            <Button size="sm" variant="outline" className="h-8" disabled={busy} onClick={() => run(() => apiPut("/api/comercial/sdr/proposta", { id: p.id, status: "recusada" }), "Recusada.")}>Recusar</Button>
+            <Button size="sm" className="h-8" disabled={busy} onClick={() => run(() => apiPut("/api/comercial/sdr/proposta", { id: p.id, status: "aprovada" }), "Aprovada. Entrou no playbook.")}>Aprovar</Button></> : <Pill className="bg-amber-50 text-amber-800">Aguardando quem aprova</Pill>)
+            : <Pill className={p.status === "aprovada" ? "bg-emerald-100 text-emerald-800" : "border border-slate-200 bg-slate-100 text-slate-500"}>{p.status === "aprovada" ? "Aprovada · no playbook" : "Recusada"}{p.decidedBy ? ` · ${p.decidedBy}` : ""}</Pill>}</div>
+        </div>)}
+      </> : <SemFonte>A primeira semana roda na sexta às 17h. Para ver agora, clique em "Gerar agora".</SemFonte>}
+    </Box>
     <div className="grid gap-4 lg:grid-cols-2">
-      <Box title="Custo por rodada"><SemFonte>Aparece quando as rotinas gravarem o consumo de cada rodada no painel.</SemFonte></Box>
-      <Box title="Playbook do SDR"><SemFonte>Começa com a primeira proposta aprovada.</SemFonte></Box>
+      <Box title="Gasto da IA por dia" sub="Rodadas, monitor e aprendizado · cai à medida que o playbook evita leituras repetidas">
+        {days.length ? <div className="p-4"><div className="flex h-36 items-end gap-2 border-b border-slate-200 pt-4">{days.map(([day, u], i) => <div key={day} className="flex h-full flex-1 flex-col items-center justify-end gap-1 text-[10px] text-slate-500">
+          <b className="text-[11px] text-slate-900">{usd(u.usd)}</b><i className={cn("block w-full max-w-[34px] rounded-t-md", i === days.length - 1 ? "bg-green-600" : "bg-blue-700/85")} style={{ height: `${(u.usd / maxUsd) * 100}%` }} /><span>{day.slice(8)}/{day.slice(5, 7)}</span></div>)}</div></div>
+          : <p className="p-4 text-sm text-slate-500">Nenhum gasto registrado ainda.</p>}
+      </Box>
+      <Box title={`Playbook do SDR · ${l.playbook.length} regra(s)`} sub="O que a IA já sabe e segue sem redescobrir">
+        {l.playbook.length ? <ul className="list-disc space-y-1.5 p-4 pl-8 text-sm">{l.playbook.map((p) => <li key={p.at}><b className="tabular-nums">{ddmmhh(p.at).slice(0, 5)}</b> · {p.texto}</li>)}</ul>
+          : <SemFonte>Começa com a primeira proposta aprovada.</SemFonte>}
+      </Box>
     </div>
   </div>;
 }

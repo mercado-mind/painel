@@ -6,7 +6,7 @@ import { indexByLead, leadFacts, median, type Business, type Lead, type Message,
 
 /** Consumo da API do Claude gravado pelo robô (lido pela API do painel, que não carrega o SDK). */
 export const SDR_USAGE_KEY = "sdr_usage";
-export const SDR_KEYS = { returned: "sdr_returned", activities: "sdr_activities", context: "sdr_context", fila: "sdr_fila", config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
+export const SDR_KEYS = { learning: "sdr_learning", returned: "sdr_returned", activities: "sdr_activities", context: "sdr_context", fila: "sdr_fila", config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
 
 export type SdrConfig = {
   fila: number; lig: number; reun: number; vendas: number; meta: number; super: number;
@@ -414,4 +414,71 @@ export function closerToday(leads: Lead[], businesses: Business[], events: Stage
       campaign: l?.campaign ?? null, ad: l?.ad ?? null, createdAt: l?.created_at ?? null, group: l ? groupOf(l) : "Sem dado",
     };
   }).sort((a, b) => b.at.localeCompare(a.at));
+}
+
+const CADENCE_STAGES = ["NOVO LEAD", "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"];
+/**
+ * Resposta por toque: para cada etapa da cadência, quantos leads entraram nela no período, quantos responderam
+ * enquanto estavam nela (mensagem do lead entre a entrada e a saída) e quantos saíram dela direto para reunião.
+ */
+export function responseByStage(businesses: Business[], events: StageEvent[], messages: Message[], since: string, now = Date.now()) {
+  const inbound = new Map<string, string[]>();
+  for (const m of messages) if (m.inbound && !m.auto_site && m.lead_id) { const a = inbound.get(m.lead_id) || []; a.push(m.created_at); inbound.set(m.lead_id, a); }
+  const byBiz = new Map<string, StageEvent[]>();
+  for (const e of events) { const a = byBiz.get(e.business_id) || []; a.push(e); byBiz.set(e.business_id, a); }
+  const rows = new Map<string, { stage: string; entered: number; responded: number; toMeeting: number }>();
+  for (const [, evs] of byBiz) {
+    evs.sort((a, b) => a.observed_at.localeCompare(b.observed_at));
+    evs.forEach((e, i) => {
+      if (!e.to_stage || !CADENCE_STAGES.includes(e.to_stage) || e.observed_at.slice(0, 10) < since || !e.lead_id) return;
+      const out = evs[i + 1];
+      const until = out?.observed_at || new Date(now).toISOString();
+      const r = rows.get(e.to_stage) || { stage: e.to_stage, entered: 0, responded: 0, toMeeting: 0 };
+      r.entered++;
+      if ((inbound.get(e.lead_id) || []).some((t) => t >= e.observed_at && t <= until)) r.responded++;
+      if (out?.to_stage && ["Reunião agendada", "Proposta enviada", "Fechado"].includes(out.to_stage)) r.toMeeting++;
+      rows.set(e.to_stage, r);
+    });
+  }
+  return CADENCE_STAGES.map((s) => rows.get(s)).filter((r): r is NonNullable<typeof r> => !!r)
+    .map((r) => ({ ...r, responseRate: r.entered ? Math.round((r.responded / r.entered) * 1000) / 10 : null }));
+}
+
+/** Conversas para a aba Conversas: uma linha por lead com conversa nos últimos 30 dias. */
+export function conversationList(leads: Lead[], businesses: Business[], messages: Message[], now = Date.now()) {
+  const since = new Date(now - 30 * 86_400_000).toISOString();
+  const today = brDay(now);
+  const byLead = new Map<string, Message[]>();
+  for (const m of messages) if (m.lead_id && m.created_at >= since && !m.auto_site) { const a = byLead.get(m.lead_id) || []; a.push(m); byLead.set(m.lead_id, a); }
+  const leadById = new Map(leads.map((l) => [String(l.id), l]));
+  const stageOf = new Map<string, string>();
+  for (const b of [...businesses].sort((a, c) => String(a.last_moved_at).localeCompare(String(c.last_moved_at)))) if (b.lead_id) stageOf.set(b.lead_id, b.stage_name || "—");
+  const out = [];
+  for (const [id, ms] of byLead) {
+    const l = leadById.get(id); if (!l) continue;
+    ms.sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const last = ms[ms.length - 1];
+    let waitingSince: string | null = null;
+    if (last.inbound) for (let i = ms.length - 1; i >= 0 && ms[i].inbound; i--) waitingSince = ms[i].created_at;
+    const todayMs = ms.filter((m) => brDay(Date.parse(m.created_at)) === today);
+    out.push({
+      leadId: id, name: l.name || "Sem nome", stage: stageOf.get(id) || "—", group: groupOf(l as any), createdAt: l.created_at,
+      lastAt: last.created_at, lastFrom: last.inbound ? "lead" as const : "nos" as const, waitingSince,
+      inToday: todayMs.filter((m) => m.inbound).length, outToday: todayMs.filter((m) => !m.inbound).length, total: ms.length,
+      responded: ms.some((m) => m.inbound),
+    });
+  }
+  return out.sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, 400);
+}
+
+/** Sinais e objeções lidos pela IA em todos os leads (visões guardadas), agrupados. */
+export function signalsSummary(context: Record<string, { ctx?: { sinais: { sinal: string; evidencia: string }[] } }>, names: Map<string, string>) {
+  const groups = new Map<string, { sinal: string; n: number; leads: string[] }>();
+  for (const [id, c] of Object.entries(context)) for (const s of c.ctx?.sinais || []) {
+    const k = s.sinal.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\(.*?\)/g, "").trim().slice(0, 40);
+    const g = groups.get(k) || { sinal: s.sinal.replace(/\(.*?\)/g, "").trim(), n: 0, leads: [] };
+    g.n++; if (g.leads.length < 5) g.leads.push(names.get(id) || "lead");
+    groups.set(k, g);
+  }
+  return [...groups.values()].sort((a, b) => b.n - a.n).slice(0, 12);
 }

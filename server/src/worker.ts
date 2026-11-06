@@ -3,7 +3,8 @@ import { DelayedError, Worker } from "bullmq";
 import { robotRequeueDelay } from "./services/robotJobRules";
 import { redis, redisConnection } from "./config/redis";
 import { COMERCIAL_SYNC_QUEUE, SDR_ROUND_QUEUE, registerComercialSchedule, registerSdrMonitorSchedule } from "./queues/comercialQueue";
-import { runSdrMonitor } from "./services/sdrMonitor";
+import { runSdrContextFor, runSdrMonitor } from "./services/sdrMonitor";
+import { runWeeklyLearning } from "./services/sdrLearning";
 import { runSdrRound } from "./services/sdrRobot";
 import { runComercialSync } from "./services/comercialSync";
 import { MARKETING_FILL_QUEUE } from "./queues/marketingQueue";
@@ -329,6 +330,8 @@ async function runWorker() {
                     console.log("[SDR-MONITOR]", r.summary);
                     return;
                 }
+                if (job?.name === "sdr-learning") { console.log("[SDR-LEARNING]", (await runWeeklyLearning()).summary); return; }
+                if (job?.name === "sdr-context") { console.log("[SDR-CONTEXT]", (await runSdrContextFor(String(job?.data?.leadId || ""))).summary); return; }
                 await runSdrRound(String(job?.data?.roundId || ""));
             }, { connection: redisConnection, concurrency: 1 }));
             registerSdrMonitorSchedule().then(() => console.log("[WORKER] Monitor da Operação SDR agendado (a cada 10 min)."))

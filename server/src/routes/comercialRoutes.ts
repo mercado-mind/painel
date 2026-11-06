@@ -7,7 +7,8 @@ import { assertMarketingDevelopment } from "../services/marketingStore";
 import { lastComercialSync } from "../services/comercialSync";
 import { loadComercialData as loadAll, readAll, readCfg, sdrConfig, writeCfg } from "../services/comercialData";
 import { getComercialSyncQueue, getSdrRoundQueue } from "../queues/comercialQueue";
-import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
+import { enqueueMarketingFill } from "../queues/marketingQueue";
+import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin, somente leitura do CRM). */
@@ -141,6 +142,10 @@ router.get("/sdr", async (req, res) => {
         ]);
         const filaToday = filaForToday(snap, d.leads as any, d.businesses as any, d.events as any, cfg);
         const crm = crmStatusByLead(d.businesses as any);
+        const convList = conversationList(d.leads as any, d.businesses as any, d.messages as any);
+        // Anúncios velhos (mais de 1 dia): pede a busca na Meta em segundo plano (o worker busca; mesma busca não duplica).
+        const metaDay = metaUntilRows[0]?.day as string | undefined;
+        if (!metaDay || metaDay < brDay(Date.now() - 86_400_000)) enqueueMarketingFill({ kind: "meta", since: monthStart, until: brDay(), force: true }).catch(() => undefined);
         const fila = filaToday.items.map((f) => ({ ...f, url: leadUrl(f.leadId), crm: crm.get(f.leadId) || null }));
         const spendMonth = spendRows ? Math.round(spendRows.reduce((s: number, r: any) => s + Number(r.spend || 0), 0) * 100) / 100 : null;
         const metrics = sdrMetrics(d.leads as any, d.businesses as any, d.events as any, d.messages as any, results, cfg, spendMonth, Date.now(), metaNames);
@@ -151,7 +156,11 @@ router.get("/sdr", async (req, res) => {
             config: cfg, history: history.slice(0, 50), fila, filaFixedAt: filaToday.fixedAt, filaFromRoutine: snap?.day === today ? snap.fromRoutine ?? null : null, metrics, flows,
             activities: activities?.day === today ? activities : null, metaUntil: metaUntilRows[0]?.day ?? null,
             closer: closerToday(d.leads as any, d.businesses as any, d.events as any),
-            context: Object.fromEntries([...fila.map((f) => f.leadId), ...((activities?.day === today ? activities.retirados : []) || []).map((a: any) => a.leadId)]
+            touch: responseByStage(d.businesses as any, d.events as any, d.messages as any, monthStart),
+            conversations: convList.map((c) => ({ ...c, url: leadUrl(c.leadId), hasContext: !!contextAll[c.leadId]?.ctx })),
+            signals: signalsSummary(contextAll, new Map(d.leads.map((l: any) => [String(l.id), l.name || "lead"]))),
+            learning: await readCfg<any>(SDR_KEYS.learning, { weeks: [], playbook: [] }),
+            context: Object.fromEntries([...fila.map((f) => f.leadId), ...((activities?.day === today ? activities.retirados : []) || []).map((a: any) => a.leadId), ...convList.slice(0, 400).map((c) => c.leadId)]
                 .filter(Boolean).map((id: string) => [id, contextAll[id]]).filter(([, v]) => v)),
             aiUsage: await readCfg<any>(SDR_USAGE_KEY, { months: {}, days: {} }),
             corrections: Object.fromEntries(Object.entries(corrections).filter(([id]) => inFila.has(id))),
@@ -263,6 +272,50 @@ router.post("/sdr/devolver", async (req, res) => {
         }
         return res.json({ ok: true });
     } catch { return res.status(503).json({ error: "Não foi possível devolver o lead à lista." }); }
+});
+/** Ler um lead com a IA agora (aba Conversas): só enfileira; quem lê é o worker. */
+router.post("/sdr/contexto", async (req, res) => {
+    const leadId = String(req.body?.leadId || "");
+    if (!LEAD_ID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    try {
+        assertMarketingDevelopment();
+        if (!(await leadExists(leadId))) return res.status(404).json({ error: "Lead não encontrado no painel." });
+        await getSdrRoundQueue().add("sdr-context", { leadId }, { jobId: `ctx-${leadId}-${Math.floor(Date.now() / 300_000)}`, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });
+        return res.status(202).json({ ok: true, message: "A IA está lendo a conversa. A visão aparece em até 1 minuto." });
+    } catch { return res.status(503).json({ error: "Não foi possível pedir a leitura agora." }); }
+});
+/** Aprendizado semanal: gerar agora (admin) e decidir propostas (admin). O aprovado entra no playbook. */
+router.post("/sdr/aprendizado", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador gera o aprendizado." });
+    try {
+        assertMarketingDevelopment();
+        await getSdrRoundQueue().add("sdr-learning", {}, { jobId: `learn-${Math.floor(Date.now() / 600_000)}`, attempts: 1, removeOnComplete: 20, removeOnFail: 20 });
+        return res.status(202).json({ ok: true, message: "Gerando o aprendizado da semana. Leva cerca de 1 minuto." });
+    } catch { return res.status(503).json({ error: "Não foi possível pedir o aprendizado agora." }); }
+});
+router.put("/sdr/proposta", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só quem aprova pode decidir as propostas." });
+    const id = String(req.body?.id || ""), status = String(req.body?.status || "");
+    if (!/^\d{4}-S\d{2}-\d$/.test(id) || !["aprovada", "recusada"].includes(status)) return res.status(400).json({ error: "Decisão inválida." });
+    try {
+        assertMarketingDevelopment();
+        const l = await readCfg<any>(SDR_KEYS.learning, { weeks: [], playbook: [] });
+        const p = l.weeks.flatMap((w: any) => w.proposals).find((x: any) => x.id === id);
+        if (!p) return res.status(404).json({ error: "Proposta não encontrada." });
+        if (p.status !== "pendente") return res.status(409).json({ error: "Essa proposta já foi decidida." });
+        p.status = status; p.decidedBy = who(req); p.decidedAt = new Date().toISOString();
+        if (status === "aprovada") l.playbook = [...l.playbook, { at: p.decidedAt, texto: `${p.titulo}: ${p.acao}`.slice(0, 300), origem: id }].slice(-30);
+        await writeCfg(SDR_KEYS.learning, l);
+        return res.json({ ok: true });
+    } catch { return res.status(503).json({ error: "Não foi possível salvar a decisão." }); }
+});
+/** Atualizar anúncios agora (custo): pede a busca do mês na Meta ao worker. */
+router.post("/sdr/anuncios", async (_req, res) => {
+    try {
+        const since = periodStart("mes");
+        await enqueueMarketingFill({ kind: "meta", since, until: brDay(), force: true });
+        return res.status(202).json({ ok: true, message: "Buscando os anúncios na Meta. Os números atualizam em 1 a 2 minutos." });
+    } catch { return res.status(503).json({ error: "Não foi possível pedir a atualização dos anúncios." }); }
 });
 /** Rascunho de fluxo novo: só fica guardado (nasce inativo). Quem executa fluxo é o motor da fase 2, nunca esta tela. */
 const FLOW_FIELDS: Record<string, string[]> = {
