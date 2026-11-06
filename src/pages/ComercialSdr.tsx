@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { FichaProvider, LeadFicha, useFicha } from "@/components/sdr/LeadFicha";
 
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
 type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, boolean> };
@@ -169,8 +170,27 @@ export default function ComercialSdr() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const tab = TABS.some(([k]) => k === params.get("aba")) ? params.get("aba")! : "fila";
-  const q = useQuery<SdrData>({ queryKey: ["comercial-sdr"], queryFn: () => apiRequest("/api/comercial/sdr", { noCache: true }) as Promise<SdrData>, refetchInterval: 30_000, retry: false, refetchOnWindowFocus: false });
+  const q = useQuery<SdrData>({ queryKey: ["comercial-sdr"], queryFn: () => apiRequest("/api/comercial/sdr", { noCache: true }) as Promise<SdrData>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: true });
   const d = q.data;
+  const [ficha, setFicha] = useState<{ id: string; name: string } | null>(null);
+  // Atualização automática: confere o "pulso" do servidor a cada 4 s e só recarrega a tela quando algo mudou.
+  const pulse = useRef<string | null>(null);
+  const [live, setLive] = useState<"ok" | "erro">("ok");
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => {
+      try {
+        const r = await apiRequest("/api/comercial/sdr/pulso", { noCache: true }) as { v: string };
+        if (!alive) return;
+        setLive("ok");
+        if (pulse.current !== null && pulse.current !== r.v) qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
+        pulse.current = r.v;
+      } catch { if (alive) setLive("erro"); }
+    };
+    tick();
+    const t = setInterval(() => { if (!document.hidden) tick(); }, 4000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => { const f = (e: MouseEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false); }; document.addEventListener("mousedown", f); return () => document.removeEventListener("mousedown", f); }, []);
@@ -212,10 +232,13 @@ export default function ComercialSdr() {
   const [alvo, setAlvo] = useState("fila");
 
   return (
+    <FichaProvider value={setFicha}>
     <div className="space-y-5 p-4 md:p-6">
+      <LeadFicha lead={ficha} onClose={() => setFicha(null)} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-lg font-bold text-slate-900">Comercial · Operação SDR</h1>
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <span title="A tela confere mudanças a cada 4 segundos" className={cn("inline-flex items-center gap-1 font-semibold", live === "ok" ? "text-emerald-700" : "text-red-600")}><span className={cn("h-2 w-2 rounded-full", live === "ok" ? "animate-pulse bg-emerald-500" : "bg-red-500")} />{live === "ok" ? "Ao vivo" : "Sem conexão"}</span>
           {d?.updatedAt && <span>CRM atualizado {ddmmhh(d.updatedAt)}</span>}
           {audioPending > 0 && <Pill className={audioReady ? "bg-sky-50 text-sky-800" : "bg-amber-50 text-amber-800"}>{audioReady ? <><Loader2 className="h-3 w-3 animate-spin" />transcrevendo {audioPending} áudio(s)</> : `${audioPending} áudio(s) sem chave de transcrição`}</Pill>}
           {lastRound ? <button type="button" onClick={() => setParams({ aba: "rodadas" }, { replace: true })} title="Ver o progresso da rodada"><Pill className={RST[lastRound.status][1]}>{running && <Loader2 className="h-3 w-3 animate-spin" />}Rodada {hhmm(lastRound.at)} · {RST[lastRound.status][0]}{running && <Elapsed from={lastRound.at} />}</Pill></button> : <span>Nenhuma rodada manual hoje</span>}
@@ -250,6 +273,7 @@ export default function ComercialSdr() {
           {tab === "config" && <ConfigTab cfg={d.config} history={d.history} isAdmin={!!d.isAdmin} />}
         </>}
     </div>
+    </FichaProvider>
   );
 }
 
@@ -415,7 +439,7 @@ const dur = (s: number) => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}:
 function AcabouDeChegar({ d }: { d: SdrData }) {
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
-  const [lead, setLead] = useState<{ id: string; name: string } | null>(null);
+  const abrirFicha = useFicha();
   const cfg = d.config, now = Date.now(), metaS = cfg.speed * 60;
   const itens = (d.chegando || []).map((c) => {
     const r = relogioDesde(c.createdAt, cfg.ini, cfg.fim, cfg.dias);
@@ -445,12 +469,10 @@ function AcabouDeChegar({ d }: { d: SdrData }) {
               : c.naoComecou ? <Pill className="bg-slate-100 text-slate-600">chegou fora do horário · retorno a partir das {cfg.ini}</Pill>
               : <span title="Conta só o horário comercial" className={cn("rounded-md px-2.5 py-1 text-sm font-bold tabular-nums", late ? "animate-pulse bg-red-600 text-white" : "bg-amber-100 text-amber-900")}>Aguardando retorno · {dur(c.espera)}</span>}
             {!ok && c.group !== "100k+" && <Button size="sm" className="h-8" onClick={() => navigator.clipboard.writeText(msgT(c.name, c.fora || c.naoComecou)).then(() => toast.success("Mensagem copiada. Cole no WhatsApp do lead."), () => toast.error("Não consegui copiar."))}>Copiar 1ª mensagem</Button>}
-            <Button size="sm" variant="outline" className="h-8" onClick={() => setLead({ id: c.leadId, name: c.name })}>Ver conversa</Button>
-            {c.url && <a href={c.url} target="_blank" rel="noreferrer" className="text-xs font-medium text-blue-700 underline">Abrir no DataCrazy</a>}
+            <Button size="sm" variant="outline" className="h-8" onClick={() => abrirFicha({ id: c.leadId, name: c.name })}>Abrir ficha</Button>
           </div>
         </div>;
       })}
-    <MensagensLead lead={lead} onClose={() => setLead(null)} />
   </Box>;
 }
 
@@ -458,7 +480,7 @@ function AcabouDeChegar({ d }: { d: SdrData }) {
 function AtividadeHenrique({ d }: { d: SdrData }) {
   const a = d.metrics.activity || [];
   const [dia, setDia] = useState<string | null>(null);
-  const [lead, setLead] = useState<{ id: string; name: string } | null>(null);
+  const abrirFicha = useFicha();
   const hoje = a[a.length - 1];
   const media = a.length > 1 ? Math.round(a.slice(0, -1).reduce((s, x) => s + x.leadsMessaged, 0) / (a.length - 1)) : 0;
   const diaSem = (day: string) => ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(`${day}T12:00:00Z`).getUTCDay()];
@@ -482,44 +504,13 @@ function AtividadeHenrique({ d }: { d: SdrData }) {
           <td className={cn(td, "text-right")}><ChevronDown className={cn("inline h-4 w-4 text-slate-400 transition", dia === x.day && "rotate-180")} /></td></tr>)}</tbody></table></div>
       {sel && <div className="border-t border-slate-100 p-4">
         <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Leads chamados em {diaSem(sel.day)} {sel.day.slice(8)}/{sel.day.slice(5, 7)} ({sel.leadIds.length})</p>
-        <div className="grid gap-1.5 [grid-template-columns:repeat(auto-fill,minmax(230px,1fr))]">{sel.leadIds.map((id) => { const c = conv.get(id); return <button key={id} type="button" onClick={() => setLead({ id, name: c?.name || "Lead" })} className="flex items-center justify-between gap-2 rounded-md border border-slate-200 px-2.5 py-1.5 text-left text-sm hover:border-blue-300 hover:bg-blue-50/40">
+        <div className="grid gap-1.5 [grid-template-columns:repeat(auto-fill,minmax(230px,1fr))]">{sel.leadIds.map((id) => { const c = conv.get(id); return <button key={id} type="button" onClick={() => abrirFicha({ id, name: c?.name || "Lead" })} className="flex items-center justify-between gap-2 rounded-md border border-slate-200 px-2.5 py-1.5 text-left text-sm hover:border-blue-300 hover:bg-blue-50/40">
           <span className="min-w-0"><b className="block truncate">{c?.name || "Lead"}</b><span className="text-xs text-slate-500">{c ? `${c.stage} · ${c.lastFrom === "lead" ? "esperando a gente" : "última msg nossa"}` : ""}</span></span><span className="text-xs font-semibold text-blue-700">mensagens</span></button>; })}</div>
         {unl.length > 0 && <><p className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-amber-800">Conversas sem lead no CRM ({unl.length})</p>
           <div className="grid gap-1.5 [grid-template-columns:repeat(auto-fill,minmax(230px,1fr))]">{unl.map((u) => <div key={u.convId} className="rounded-md border border-amber-200 bg-amber-50/50 px-2.5 py-1.5 text-sm"><b className="block truncate">{u.name}</b><span className="text-xs text-slate-500">{u.phone} · {hhmm(u.lastAt)}</span></div>)}</div></>}
       </div>}
     </> : <p className="p-4 text-sm text-slate-500">Sem mensagens registradas.</p>}
-    <MensagensLead lead={lead} onClose={() => setLead(null)} />
   </Box>;
-}
-
-/** Conversa do lead no WhatsApp (as últimas 40 mensagens, com áudios transcritos quando houver). */
-function MensagensLead({ lead, onClose }: { lead: { id: string; name: string } | null; onClose: () => void }) {
-  const [entry, setEntry] = useState<{ at: string; items: { at: string; from: "lead" | "nos"; text: string }[] } | null>(null);
-  const [loading, setLoading] = useState(false);
-  useEffect(() => {
-    if (!lead) return;
-    let alive = true, tries = 0;
-    setEntry(null); setLoading(true);
-    const load = async () => {
-      try {
-        const r = await apiRequest(`/api/comercial/sdr/mensagens/${lead.id}`, { noCache: true }) as any;
-        const fresh = r?.entry && Date.now() - Date.parse(r.entry.at) < 10 * 60_000;
-        if (alive && r?.entry) setEntry(r.entry);
-        if (!fresh && tries === 0) await apiPost("/api/comercial/sdr/mensagens", { leadId: lead.id }).catch(() => undefined);
-        if (alive && !fresh && tries++ < 12) setTimeout(load, 5000); else if (alive) setLoading(false);
-      } catch { if (alive) setLoading(false); }
-    };
-    load();
-    return () => { alive = false; };
-  }, [lead?.id]);
-  return <Sheet open={!!lead} onOpenChange={(o) => !o && onClose()}>
-    <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
-      <SheetHeader><SheetTitle>{lead?.name}</SheetTitle><SheetDescription>{entry ? `Mensagens lidas do DataCrazy às ${hhmm(entry.at)}` : "Buscando as mensagens no DataCrazy…"}{loading && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}</SheetDescription></SheetHeader>
-      <div className="mt-4 flex flex-col gap-2">{entry?.items.length ? entry.items.map((m, i) => <div key={i} className={cn("max-w-[85%] rounded-lg px-3 py-2 text-sm", m.from === "nos" ? "self-end bg-emerald-50 text-slate-800" : "self-start border border-slate-200 bg-white")}>
-        <p className="whitespace-pre-wrap">{m.text}</p><p className="mt-0.5 text-right text-[10px] text-slate-400">{m.from === "nos" ? "Henrique" : "Lead"} · {m.at ? ddmmhh(m.at) : ""}</p></div>)
-        : !loading && <p className="text-sm text-slate-500">Sem mensagens.</p>}</div>
-    </SheetContent>
-  </Sheet>;
 }
 
 /** Reuniões, propostas e fechamentos de hoje: o caminho do closer, que não passa pela lista do SDR. */
@@ -579,6 +570,7 @@ function corPill(r: Row) {
   return null;
 }
 function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: number; open: boolean; toggle: () => void; onResult: (r: Row, st: string, reason?: string) => void; onCorrect: (r: Row, t: string, agora: boolean) => void }) {
+  const abrirFicha = useFicha();
   const [text, setText] = useState(r.cor);
   const [perda, setPerda] = useState(false);
   const [motivo, setMotivo] = useState(LOSS[0]);
@@ -595,7 +587,7 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
         {r.c2?.lastFrom === "lead" && r.c2.waitingSince && <Pill className="bg-red-50 text-red-700">Esperando há {since(r.c2.waitingSince)}</Pill>}
         {r.c2?.ctx && <Pill className={r.c2.ctx.temperatura === "quente" ? "bg-orange-100 text-orange-800" : r.c2.ctx.temperatura === "morna" ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-700"}>{r.c2.ctx.temperatura}</Pill>}
         {r.ap?.done ? <Pill className="bg-emerald-100 text-emerald-800">Aprovado</Pill> : r.ap && !r.ap.missing ? <Pill className="bg-violet-100 text-violet-800">Revisar e aprovar</Pill> : null}{r.g === "100k+" && <Pill className="bg-blue-50 text-blue-800">100k+</Pill>}{r.move && !r.moved && <Pill className="mr-1 bg-violet-50 text-violet-700" >Prévia: {r.move.to}</Pill>}{corPill(r)}</span>
-      <span className="col-start-3 row-start-1 justify-self-end md:col-start-auto md:row-start-auto" title={r.fromCrm ? "Situação lida do CRM" : "Marcado pelo Henrique no painel"}><Pill className={ST[r.st]?.[1]}>{ST[r.st]?.[0] || r.st}{r.fromCrm && " · CRM"}</Pill></span>
+      <span className="col-start-3 row-start-1 flex items-center gap-1.5 justify-self-end md:col-start-auto md:row-start-auto" title={r.fromCrm ? "Situação lida do CRM" : "Marcado pelo Henrique no painel"}><Pill className={ST[r.st]?.[1]}>{ST[r.st]?.[0] || r.st}{r.fromCrm && " · CRM"}</Pill></span>
     </button>
     {open && <div className="grid gap-4 px-4 pb-4 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:pl-14">
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -615,7 +607,10 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
         <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Cenário [AUTO]</p>
         <div className="rounded-md border border-slate-200 border-l-[3px] border-l-blue-700 bg-white px-2.5 py-2 text-[13px]">{r.prop?.cenario || <span className="text-slate-500">Sem cenário novo hoje. Escreva uma correção ao lado e a IA monta o cenário na próxima rodada.</span>}</div>
         <p className="text-xs text-slate-500">O texto do Henrique no card nunca é sobrescrito.</p>
-        <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-blue-700">Abrir no DataCrazy <ExternalLink className="h-3 w-3" /></a>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="sm" className="h-8" onClick={() => abrirFicha({ id: r.id, name: r.n })}>Abrir ficha (telefone, conversa, qualificação)</Button>
+          <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-blue-700">DataCrazy <ExternalLink className="h-3 w-3" /></a>
+        </div>
       </div>
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
         {r.pergunta && <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[13px]"><b className="text-amber-800">Pergunta do Claude:</b> {r.pergunta.title.replace(/^\s*responder\s*:\s*/i, "").replace(/\s*\([^)]*\)\s*$/, "")}<div className="text-xs text-slate-600">{r.pergunta.description}</div><div className="mt-1 text-[11px] text-slate-500">Responda no campo abaixo: a IA aplica no card.</div></div>}
@@ -1100,13 +1095,12 @@ function ConvRow({ c, ctx, cor, inFila, open, toggle }: { c: Conv; ctx?: Ctx; co
   const qc = useQueryClient();
   const [text, setText] = useState(cor?.text || "");
   const [busy, setBusy] = useState(false);
-  const [ver, setVer] = useState(false);
+  const abrirFicha = useFicha();
   async function run(fn: () => Promise<any>, ok?: string) {
     setBusy(true);
     try { const r = await fn(); toast.success(ok || r?.message || "Feito."); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
   return <div className="border-b border-slate-100 last:border-0">
-    <MensagensLead lead={ver ? { id: c.leadId, name: c.name } : null} onClose={() => setVer(false)} />
     <button type="button" onClick={toggle} aria-expanded={open} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-slate-50 md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.6fr)_minmax(0,1fr)_auto]">
       <span className="min-w-0"><b className="block truncate">{c.name}</b><span className="text-xs text-slate-500">{c.group} · entrou {ddmmhh(c.createdAt).slice(0, 5)}</span></span>
       <span className="hidden text-xs font-semibold md:block">{c.stage}</span>
@@ -1125,7 +1119,7 @@ function ConvRow({ c, ctx, cor, inFila, open, toggle }: { c: Conv; ctx?: Ctx; co
           <Button size="sm" variant="outline" className="ml-2 h-7" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/contexto", { leadId: c.leadId }))}>Ler com a IA agora</Button></div>}
         {ctx?.ctx && <Button size="sm" variant="outline" className="h-7 self-start" disabled={busy} onClick={() => run(() => apiPost("/api/comercial/sdr/contexto", { leadId: c.leadId }))}>Ler de novo</Button>}
         <div className="flex flex-wrap items-center gap-3">
-          <Button size="sm" variant="outline" className="h-7" onClick={() => setVer(true)}>Ver conversa</Button>
+          <Button size="sm" variant="outline" className="h-7" onClick={() => abrirFicha({ id: c.leadId, name: c.name })}>Abrir ficha</Button>
           <a href={c.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-blue-700">Abrir no DataCrazy <ExternalLink className="h-3 w-3" /></a>
         </div>
       </div>

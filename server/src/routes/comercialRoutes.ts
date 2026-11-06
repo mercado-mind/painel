@@ -10,6 +10,7 @@ import { loadComercialData as loadAll, readAll, readCfg, sdrConfig, writeCfg } f
 import { getComercialSyncQueue, getSdrRoundQueue } from "../queues/comercialQueue";
 import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
+import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPulse, cleanAnswers, qualificationNote, noteSafe, type Ficha } from "../services/sdrLead";
 import { SDR_CRM_WRITES_KEY, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
@@ -266,10 +267,10 @@ async function requestCrmWrite(req: any, job: NewCrmJob, jobKey?: string): Promi
     const id = `w${Date.now()}${Math.floor(Math.random() * 1000)}`;
     const log = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
     const leadId = (job as any).leadId || "", since10 = new Date(Date.now() - 600_000).toISOString(), today = brDay();
-    const sig = job.kind === "resultado" ? `${job.result}|${job.reason || ""}` : job.kind;
+    const sig = job.kind === "resultado" ? `${job.result}|${job.reason || ""}` : job.kind === "nota" ? `nota|${job.text.length}|${job.text.slice(0, 120)}` : job.kind;
     if (job.kind !== "desfazer" && log.some((w) => w.leadId === leadId && w.kind === job.kind && (w as any).sig === sig && w.at >= since10 && w.status !== "erro")) return null;
     const ofToday = log.filter((w) => brDay(Date.parse(w.at)) === today && w.kind !== "desfazer");
-    if (job.kind !== "desfazer" && (ofToday.filter((w) => w.leadId === leadId).length >= CRM_LIMIT_LEAD_DAY || ofToday.filter((w) => w.by === who(req)).length >= CRM_LIMIT_USER_DAY)) throw Object.assign(new Error("limite"), { limit: true });
+    if (job.kind !== "desfazer" && (ofToday.filter((w) => w.leadId === leadId).length >= (job.kind === "nota" ? 30 : CRM_LIMIT_LEAD_DAY) || ofToday.filter((w) => w.by === who(req)).length >= CRM_LIMIT_USER_DAY)) throw Object.assign(new Error("limite"), { limit: true });
     const entry: CrmWrite = { id, at: new Date().toISOString(), by: who(req), leadId: (job as any).leadId || "", kind: job.kind, status: "pedido", mode: "simulado", sig, ...(job.kind === "desfazer" ? { undoOf: job.undoOf } : {}) } as CrmWrite;
     await writeCfg(SDR_CRM_WRITES_KEY, [...log, entry].slice(-500));
     try { await getSdrRoundQueue().add("sdr-write", { ...job, writeId: id }, { jobId: jobKey || id, attempts: 1, removeOnComplete: 100, removeOnFail: 100 }); }
@@ -516,7 +517,7 @@ router.post("/sdr/mensagens", async (req, res) => {
     try {
         assertMarketingDevelopment();
         if (!(await leadExists(leadId))) return res.status(404).json({ error: "Lead não encontrado no painel." });
-        await getSdrRoundQueue().add("sdr-messages", { leadId }, { jobId: `msg-${leadId}-${Math.floor(Date.now() / 120_000)}`, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });
+        await getSdrRoundQueue().add("sdr-messages", { leadId }, { jobId: `msg-${leadId}-${Math.floor(Date.now() / 20_000)}`, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });
         return res.status(202).json({ ok: true });
     } catch { return res.status(503).json({ error: "Não foi possível buscar as mensagens agora." }); }
 });
@@ -560,5 +561,90 @@ router.post("/sdr/fluxo", async (req, res) => {
         return res.status(201).json({ flow });
     } catch { return res.status(503).json({ error: "Não foi possível salvar o rascunho." }); }
 });
+
+/* ---------- Ficha do lead (telefone, notas, qualificação, anotações de ligação) e tempo real ---------- */
+/** Versão do que a tela mostra: muda quando qualquer rotina do SDR grava algo. A tela confere isso a cada poucos segundos. */
+router.get("/sdr/pulso", async (_req, res) => {
+    try {
+        assertMarketingDevelopment();
+        const keys = ["sdr_chegando", "sdr_fila", "sdr_results", "sdr_activities", "sdr_crm_writes", "sdr_corrections", "sdr_context", "sdr_msgs", SDR_PULSE_KEY, "sdr_rounds"];
+        const [cfg, biz, notas, qual] = await Promise.all([
+            supabase.from("crm_config").select("key, updated_at").in("key", keys),
+            supabase.from("crm_businesses").select("synced_at").order("synced_at", { ascending: false }).limit(1),
+            supabase.from("sdr_lead_notas").select("created_at").order("created_at", { ascending: false }).limit(1),
+            supabase.from("sdr_lead_qualificacao").select("updated_at").order("updated_at", { ascending: false }).limit(1),
+        ]);
+        const v = [...(cfg.data || []).map((r: any) => `${r.key}:${r.updated_at}`), biz.data?.[0]?.synced_at, notas.data?.[0]?.created_at, qual.data?.[0]?.updated_at].join("|");
+        return res.json({ v, at: new Date().toISOString() });
+    } catch { return res.status(503).json({ error: "pulso indisponível" }); }
+});
+/** Tudo que a ficha mostra: o que já está guardado (qualificação, anotações) e a última leitura ao vivo do DataCrazy. */
+router.get("/sdr/lead/:leadId", async (req, res) => {
+    const leadId = String(req.params.leadId);
+    if (!LEAD_ID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    try {
+        assertMarketingDevelopment();
+        const [fichas, q, n, lead] = await Promise.all([
+            readCfg<Record<string, Ficha>>(SDR_FICHAS_KEY, {}),
+            supabase.from("sdr_lead_qualificacao").select("answers, updated_by, updated_at").eq("lead_id", leadId).maybeSingle(),
+            supabase.from("sdr_lead_notas").select("id, body, author, created_at").eq("lead_id", leadId).order("created_at", { ascending: false }).limit(100),
+            supabase.from("crm_leads").select("id, name, created_at, campaign, ad, revenue, marketplace, commercial").eq("id", leadId).maybeSingle(),
+        ]);
+        const ficha = fichas[leadId] || null;
+        const fresh = !!ficha && Date.now() - Date.parse(ficha.at) < FICHA_FRESH_MS;
+        return res.json({
+            ficha, fresh, questions: QUALIF_QUESTIONS,
+            qualificacao: q.data ? { answers: q.data.answers || {}, by: q.data.updated_by, at: q.data.updated_at } : { answers: {}, by: null, at: null },
+            notas: (n.data || []).map((r: any) => ({ id: r.id, text: r.body, by: r.author, at: r.created_at })),
+            lead: lead.data ? { id: lead.data.id, name: lead.data.name, createdAt: lead.data.created_at, campaign: lead.data.campaign, ad: lead.data.ad, revenue: lead.data.revenue, marketplace: lead.data.marketplace } : null,
+        });
+    } catch { return res.status(503).json({ error: "Não foi possível abrir a ficha agora." }); }
+});
+/** Pede ao worker uma leitura ao vivo do lead no DataCrazy (telefone, notas e etapa). */
+router.post("/sdr/lead/:leadId/ficha", async (req, res) => {
+    const leadId = String(req.params.leadId);
+    if (!CRM_UUID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    try {
+        assertMarketingDevelopment();
+        await getSdrRoundQueue().add("sdr-ficha", { leadId }, { jobId: `ficha-${leadId}-${Math.floor(Date.now() / 20_000)}`, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });
+        return res.status(202).json({ ok: true });
+    } catch { return res.status(503).json({ error: "Não foi possível atualizar a ficha agora." }); }
+});
+/** Qualificação: salva as respostas (as 10 perguntas) e manda um resumo como nota ao lead no DataCrazy. */
+router.put("/sdr/lead/:leadId/qualificacao", async (req, res) => {
+    const leadId = String(req.params.leadId);
+    if (!CRM_UUID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    const answers = cleanAnswers(req.body?.answers);
+    try {
+        assertMarketingDevelopment();
+        const at = new Date().toISOString();
+        const { error } = await supabase.from("sdr_lead_qualificacao").upsert({ lead_id: leadId, answers, updated_by: who(req), updated_at: at }, { onConflict: "lead_id" });
+        if (error) throw error;
+        let crm: string | null = null;
+        if (req.body?.sendToCrm !== false && Object.keys(answers).length) {
+            try { const w = await requestCrmWrite(req, { kind: "nota", leadId, text: qualificationNote(answers, who(req), brDay()), by: who(req) } as any, `qual-${leadId}-${Math.floor(Date.now() / 60_000)}`); crm = w ? w.status : "repetido"; }
+            catch { crm = "limite"; }
+        }
+        await bumpPulse("qualificacao");
+        return res.json({ ok: true, answers, at, crm });
+    } catch { return res.status(503).json({ error: "Não foi possível salvar a qualificação." }); }
+});
+/** Anotação do Henrique durante ou depois da ligação: fica na ficha e vai como nota ao lead no DataCrazy. */
+router.post("/sdr/lead/:leadId/nota", async (req, res) => {
+    const leadId = String(req.params.leadId), text = String(req.body?.text || "").trim();
+    if (!CRM_UUID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    if (!text || text.length > 2000) return res.status(400).json({ error: "Escreva a anotação (até 2.000 caracteres)." });
+    try {
+        assertMarketingDevelopment();
+        const { data, error } = await supabase.from("sdr_lead_notas").insert({ lead_id: leadId, body: text, author: who(req) }).select("id, body, author, created_at").single();
+        if (error) throw error;
+        let crm: string | null = null;
+        try { const w = await requestCrmWrite(req, { kind: "nota", leadId, text: `[Painel SDR] ${brDay()} · Anotação da ligação · ${noteSafe(who(req).split("@")[0], 40)}\n${noteSafe(text, 2000)}`, by: who(req) } as any, `nota-${data.id}`); crm = w ? w.status : "repetido"; }
+        catch { crm = "limite"; }
+        await bumpPulse("nota");
+        return res.status(201).json({ nota: { id: data.id, text: data.body, by: data.author, at: data.created_at }, crm });
+    } catch { return res.status(503).json({ error: "Não foi possível salvar a anotação." }); }
+});
+
 
 export default router;
