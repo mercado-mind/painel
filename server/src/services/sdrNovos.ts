@@ -62,6 +62,7 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
   const rows = await syncRecentLeads(key, since, deadline);
   const limit = new Date(now - NEW_WINDOW_H * 3600_000).toISOString();
   // Quem já era lead e preencheu o quiz de novo ganha um negócio novo em NOVO LEAD: conta como chegada (hora = a do negócio).
+  let repeatInfo = "";
   try {
     const have = new Set(rows.map((r: any) => String(r.id)));
     const newest = new Map<string, string>();
@@ -69,12 +70,14 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
       if (b.stage_id !== STAGE_NOVO_LEAD || b.status !== "in_process" || !b.lead_id || !b.last_moved_at || b.last_moved_at < limit || have.has(b.lead_id)) continue;
       if (!newest.get(b.lead_id) || b.last_moved_at > newest.get(b.lead_id)!) newest.set(b.lead_id, b.last_moved_at);
     }
+    repeatInfo = `negócios novos: ${newest.size}`;
     for (const [leadId, at] of [...newest].slice(0, 4)) {
       const raw = await dcGet(`leads/${leadId}`, {}, key, deadline);
       const row = leadRow(raw?.data ?? raw);
       if (row) rows.push({ ...row, created_at: at }); // só em memória: o espelho de leads não muda
+      else repeatInfo += ` · lead ${leadId.slice(0, 8)} sem leitura`;
     }
-  } catch { /* segue só com os leads novos */ }
+  } catch (e: any) { repeatInfo = `erro: ${String(e?.message || e).slice(0, 160)}`; /* segue só com os leads novos */ }
   // Fora: quiz abandonado, telefone interno e lead interno (ex.: "BRIEFING HENRIQUE (interno)", tag Interno).
   const leads = rows.filter((l: any) => l.created_at >= limit && !isAbandoned(l) && !isInternalLead(l) && (!l.phone_key || !internal.has(l.phone_key)));
   // Diagnóstico: por que cada chegada recente ficou de fora (aparece em crm_config › sdr_chegando › dropped).
@@ -111,7 +114,7 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
       await cacheMessages(it.leadId, msgs).catch(() => undefined);
     } catch { /* tenta na próxima rodada */ }
   }
-  await writeCfg(SDR_KEYS.chegando, { at: new Date(now).toISOString(), items, dropped, rowsSeen: rows.length });
+  await writeCfg(SDR_KEYS.chegando, { at: new Date(now).toISOString(), items, dropped, rowsSeen: rows.length, repeatInfo });
   await bumpPulse("novos").catch(() => undefined); // a tela confere o pulso a cada 4 s e recarrega na hora
   return { ok: true, summary: `${items.length} chegaram em 24 h · ${items.filter((i) => !i.firstOutAt).length} sem contato · ${reads} conversas lidas` };
 }
