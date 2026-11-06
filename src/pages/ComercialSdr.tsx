@@ -14,7 +14,7 @@ type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, bo
 type FilaItem = { crm: { status: "venda" | "reuniao" | "perdido"; stage: string; at: string | null } | null; leadId: string; businessId: string; name: string; revenue: string; group: string; ad: string | null; campaign: string | null; stage: string; fromStage: string | null; movedToday: boolean; createdAt: string; tags: string[]; reason: string; url: string };
 type Act = { id: string; leadId: string | null; leadName: string; title: string; description: string; startDate: string | null; done: boolean; completedAt: string | null };
 type Ctx = { checkedAt: string; lastAt: string | null; lastFrom: "lead" | "nos" | null; waitingSince: string | null; messages: number; audios: number; ctxAt?: string; ctxError?: string;
-  ctx?: { cenario: string; situacao: string; sinais: { sinal: string; evidencia: string }[]; abordagem: string; temperatura: "fria" | "morna" | "quente" } };
+  ctx?: { cenario: string; situacao: string; sinais: { sinal: string; evidencia: string }[]; abordagem: string; temperatura: "fria" | "morna" | "quente"; trava?: { tipo: string; onde: string; trecho: string; fazer: string } } };
 type Conv = { leadId: string; name: string; stage: string; group: string; createdAt: string; lastAt: string; lastFrom: "lead" | "nos"; waitingSince: string | null; inToday: number; outToday: number; total: number; responded: boolean; url: string; hasContext: boolean };
 type LProp = { id: string; titulo: string; tipo: string; problema: string; acao: string; impacto: string; como_medir: string; evidencia: string; status: "pendente" | "aprovada" | "recusada"; decidedBy?: string; decidedAt?: string };
 type Usage = { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; usd: number };
@@ -28,6 +28,8 @@ type Metrics = {
   score: { calls: number; answered: number; meetings: number; yesterday: { calls: number; answered: number; meetings: number; lost: number }; wonMonth: number; wonMonthValue: number; meetingsMonth: number };
   costs: { spendMonth: number | null; leadsMonth: number; meetingsMonth: number; wonMonth: number; wonMonthValue: number; perLead: number | null; perMeeting: number | null; perSale: number | null; leadToMeeting: number | null; meetingToSale: number | null; olderWon: number; olderWonValue: number };
   losses: { reason: string; n: number }[];
+  activity: { day: string; sent: number; leadsMessaged: number; newLeads: number; received: number; leadsReplied: number }[];
+  hours: { rows: { hour: number; sent: number; replied: number; leadMsgs: number; rate: number | null }[]; best: { hour: number; sent: number; replied: number; rate: number | null }[] };
   salesOrigin: { leadId: string; name: string; value: number; wonAt: string; leadAt: string; kind: "pago-mes" | "pago-anterior" | "organico"; campaign: string | null; ad: string | null; source: string | null; tags: string[]; days: number }[];
   salesByKind: Record<"pago-mes" | "pago-anterior" | "organico", { n: number; value: number }>;
 };
@@ -36,6 +38,7 @@ type SdrData = {
   activities: { day: string; at: string; ligar: Act[]; responder: Act[]; retirados?: Act[] } | null; metaUntil: string | null; context: Record<string, Ctx>;
   touch: { stage: string; entered: number; responded: number; toMeeting: number; responseRate: number | null }[];
   conversations: Conv[]; signals: { sinal: string; n: number; leads: string[] }[];
+  stalls: { leadId: string; name: string; lastAt: string | null; tipo: string; onde: string; trecho: string; fazer: string; url: string }[];
   learning: { weeks: { week: string; at: string; resumo: string; proposals: LProp[] }[]; playbook: { at: string; texto: string; origem: string }[] };
   closer: { leadId: string; name: string; from: string | null; to: string; at: string; won: boolean; value: number | null; campaign: string | null; ad: string | null; createdAt: string | null; group: string }[];
   corrections: Record<string, { text: string; at: string; by: string; status: string; proposal?: Proposal; error?: string }>;
@@ -235,6 +238,8 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
       <Kpi title="A ligar agora" value={String(pend)} sub={`de ${rows.length} na fila`} />
     </div>
 
+    <AtividadeHenrique d={d} />
+
     <Box title="Resumo do dia" sub="Calculado do CRM e do que o Henrique registra aqui">
       <div className="grid gap-4 p-4 text-sm [grid-template-columns:repeat(auto-fit,minmax(220px,1fr))]">
         <div><p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Ontem</p><ul className="list-disc space-y-1 pl-4">
@@ -263,6 +268,28 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
     <CloserHoje d={d} inFila={new Set(rows.map((r) => r.id))} />
     <Retirados d={d} inFila={new Set(rows.map((r) => r.id))} />
   </div>;
+}
+
+/** Quantos leads o Henrique chamou e quantas mensagens mandou, só com leads (cliente, time e número sem cadastro ficam fora). */
+function AtividadeHenrique({ d }: { d: SdrData }) {
+  const a = d.metrics.activity || [];
+  const hoje = a[a.length - 1];
+  const media = a.length ? Math.round(a.slice(0, -1).reduce((s, x) => s + x.leadsMessaged, 0) / Math.max(1, a.length - 1)) : 0;
+  const diaSem = (day: string) => ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(`${day}T12:00:00Z`).getUTCDay()];
+  return <Box title="Henrique no WhatsApp" sub="Só conversas com leads · conta pelas mensagens do CRM (atualiza de hora em hora)">
+    {hoje ? <>
+      <div className="grid gap-3 p-4 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))]">
+        <Kpi title="Leads chamados hoje" value={String(hoje.leadsMessaged)} sub={`média dos 6 dias antes: ${media}`} tone={hoje.leadsMessaged >= media ? "text-emerald-700" : "text-amber-700"} />
+        <Kpi title="Primeiro contato hoje" value={String(hoje.newLeads)} sub="leads chamados pela 1ª vez" />
+        <Kpi title="Mensagens enviadas" value={String(hoje.sent)} sub={hoje.leadsMessaged ? `${Math.round(hoje.sent / hoje.leadsMessaged)} por lead` : "—"} />
+        <Kpi title="Leads que responderam" value={String(hoje.leadsReplied)} sub={`${hoje.received} mensagens recebidas`} />
+      </div>
+      <div className="overflow-x-auto border-t border-slate-100"><table className="w-full text-sm"><thead><tr><th className={th}>Dia</th><th className={cn(th, "text-right")}>Leads chamados</th><th className={cn(th, "text-right")}>1º contato</th><th className={cn(th, "text-right")}>Mensagens</th><th className={cn(th, "text-right")}>Responderam</th></tr></thead>
+        <tbody>{[...a].reverse().map((x, i) => <tr key={x.day} className={i === 0 ? "bg-blue-50/40" : undefined}><td className={td}>{diaSem(x.day)} {x.day.slice(8)}/{x.day.slice(5, 7)}</td>
+          <td className={cn(td, "text-right font-semibold tabular-nums")}>{x.leadsMessaged}</td><td className={cn(td, "text-right tabular-nums")}>{x.newLeads}</td>
+          <td className={cn(td, "text-right tabular-nums")}>{x.sent}</td><td className={cn(td, "text-right tabular-nums")}>{x.leadsReplied}</td></tr>)}</tbody></table></div>
+    </> : <p className="p-4 text-sm text-slate-500">Sem mensagens registradas.</p>}
+  </Box>;
 }
 
 /** Reuniões, propostas e fechamentos de hoje: o caminho do closer, que não passa pela lista do SDR. */
@@ -395,6 +422,7 @@ function VisaoIA({ c }: { c?: Ctx }) {
       <p className="mt-1 text-slate-600"><b>Agora:</b> {x.situacao}</p>
       {x.sinais.length > 0 && <div className="mt-1.5 space-y-1">{x.sinais.map((g, i) => <div key={i} className="rounded border border-sky-100 bg-white px-2 py-1 text-xs"><b>{g.sinal}</b><span className="text-slate-500"> · "{g.evidencia}"</span></div>)}</div>}
       <p className="mt-1.5"><b>Como abrir a ligação:</b> {x.abordagem}</p>
+      {x.trava && x.trava.tipo !== "Nenhuma" && <div className="mt-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs"><b className="text-amber-800">Travou: {x.trava.tipo}.</b> {x.trava.onde} <span className="text-slate-600">O que fazer: {x.trava.fazer}</span></div>}
     </> : <p className="text-slate-500">{c.ctxError || "Ainda sem visão: aparece na próxima leitura."}</p>}
     {c.audios > 0 && <p className="mt-1 text-xs text-amber-800">{c.audios} áudio(s) na conversa ainda sem transcrição.</p>}
   </div>;
@@ -652,20 +680,50 @@ function ConversasTab({ d }: { d: SdrData }) {
     </Box>
 
     <div className="grid gap-4 lg:grid-cols-2">
-      <Box title="Sinais e objeções" sub="O que a IA leu nas conversas dos leads analisados (lista do dia, retirados e quem você pediu)">
+      <MelhoresHorarios d={d} />
+      <Box title="Objeções e sinais frequentes" sub="O que a IA leu nas conversas analisadas (lista do dia, retirados e quem você pediu)">
         {d.signals.length ? <div className="space-y-2 p-4">{d.signals.map((g) => <div key={g.sinal} className="text-sm"><div className="flex items-center justify-between gap-2"><b>{g.sinal}</b><Pill className="bg-violet-50 text-violet-700">{g.n}</Pill></div><p className="text-xs text-slate-500">{g.leads.join(", ")}</p></div>)}</div>
           : <SemFonte>A IA ainda não leu conversas suficientes. Os sinais aparecem conforme o monitor lê os leads.</SemFonte>}
       </Box>
-      <Box title="Mensagens por horário · 7 dias" sub="Quando o lead escreve e quando a gente responde">
-        {cv.byHour.length ? <div className="space-y-1.5 p-4">
-          <div className="flex gap-3 text-xs text-slate-500"><span className="inline-flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-sm bg-cyan-600" />Lead</span><span className="inline-flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-sm bg-amber-500" />Nós</span></div>
-          {cv.byHour.map((h) => <div key={h.hour} className="grid grid-cols-[2.5rem_1fr] items-center gap-2 text-xs">
-            <span className="tabular-nums text-slate-500">{String(h.hour).padStart(2, "0")}h</span>
-            <div className="space-y-0.5"><div className="h-2 rounded-sm bg-cyan-600" style={{ width: `${(h.inbound / maxH) * 100}%` }} title={`${h.inbound} do lead`} /><div className="h-2 rounded-sm bg-amber-500" style={{ width: `${(h.outbound / maxH) * 100}%` }} title={`${h.outbound} nossas`} /></div>
-          </div>)}</div>
-          : <p className="p-4 text-sm text-slate-500">Nenhuma mensagem nos últimos 7 dias.</p>}
-      </Box>
     </div>
+    <Travas d={d} />
+  </div>;
+}
+
+/** Melhores horários: quando mandamos e o lead responde em até 2 h (14 dias). */
+function MelhoresHorarios({ d }: { d: SdrData }) {
+  const h = d.metrics.hours || { rows: [], best: [] };
+  const max = Math.max(1, ...h.rows.map((r) => r.rate || 0));
+  return <Box title="Melhores horários" sub="Mensagens nossas por hora e quantos leads responderam em até 2 h · últimos 14 dias">
+    {h.rows.length ? <div className="space-y-3 p-4">
+      {h.best.length > 0 && <div className="flex flex-wrap gap-2">{h.best.map((b, i) => <div key={b.hour} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm"><b className="text-emerald-800">{i + 1}º · {String(b.hour).padStart(2, "0")}h</b><div className="text-xs text-emerald-800">{b.rate}% respondem ({b.replied} de {b.sent})</div></div>)}</div>}
+      <div className="space-y-1">{h.rows.map((r) => <div key={r.hour} className="grid grid-cols-[2.5rem_1fr_6.5rem] items-center gap-2 text-xs">
+        <span className="tabular-nums text-slate-500">{String(r.hour).padStart(2, "0")}h</span>
+        <div className="h-3 overflow-hidden rounded bg-slate-100"><div className="h-full rounded bg-emerald-600" style={{ width: `${((r.rate || 0) / max) * 100}%` }} /></div>
+        <span className="text-right tabular-nums text-slate-600">{r.sent ? `${r.rate}% de ${r.sent}` : `${r.leadMsgs} do lead`}</span></div>)}</div>
+      <p className="text-xs text-slate-500">Os 3 melhores só consideram horários com 5 envios ou mais.</p>
+    </div> : <p className="p-4 text-sm text-slate-500">Sem mensagens suficientes.</p>}
+  </Box>;
+}
+
+/** Onde as conversas travam e a lista das que não avançaram (lido pela IA, com o que fazer diferente). */
+function Travas({ d }: { d: SdrData }) {
+  const v = d.stalls || [];
+  const [f, setF] = useState("Todas");
+  const tipos = [...new Set(v.map((x) => x.tipo))];
+  const porTipo = tipos.map((t) => ({ label: t, count: v.filter((x) => x.tipo === t).length, note: `${Math.round((v.filter((x) => x.tipo === t).length / Math.max(1, v.length)) * 100)}%` })).sort((a, b) => b.count - a.count);
+  return <div className="grid gap-4 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+    <Box title="Onde as conversas travam" sub={`Das ${v.length} conversas que a IA viu paradas`}>
+      {porTipo.length ? <div className="p-4"><Bars rows={porTipo} color={() => "#f59e0b"} /></div> : <SemFonte>Nenhuma conversa parada entre as que a IA leu.</SemFonte>}
+    </Box>
+    <Box title="Conversas que não avançaram" right={tipos.length ? <div className="flex flex-wrap gap-1.5">{["Todas", ...tipos].map((t) => <Chip key={t} on={f === t} onClick={() => setF(t)}>{t}</Chip>)}</div> : undefined}>
+      {v.length ? v.filter((x) => f === "Todas" || x.tipo === f).map((x) => <div key={x.leadId} className="grid gap-3 border-b border-slate-100 px-4 py-3 last:border-0 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+        <div><b>{x.name}</b> {x.lastAt && <span className="text-xs text-slate-500">· última msg {ddmmhh(x.lastAt)}</span>}<div className="mt-0.5"><Pill className="bg-amber-50 text-amber-800">{x.tipo}</Pill></div>
+          {x.trecho && <div className="mt-1 border-l-2 border-slate-200 pl-2 text-xs text-slate-500">"{x.trecho}"</div>}
+          <a href={x.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-blue-700">Abrir no DataCrazy <ExternalLink className="h-3 w-3" /></a></div>
+        <div className="space-y-1.5 text-[13px]"><div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Onde travou</p>{x.onde}</div><div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">O que fazer diferente</p>{x.fazer}</div></div>
+      </div>) : <p className="p-4 text-sm text-slate-500">Aparece conforme a IA lê as conversas (a visão é refeita quando chega mensagem nova ou a cada 24 h).</p>}
+    </Box>
   </div>;
 }
 

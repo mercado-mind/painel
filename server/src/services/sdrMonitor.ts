@@ -10,6 +10,7 @@ import { DEVELOPMENT_SUPABASE_REF } from "../config/supabaseProject";
 import { dcGet, listOf } from "./comercialSync";
 import { loadComercialData, readCfg, sdrConfig, writeCfg } from "./comercialData";
 import { SDR_KEYS, brDay, buildFila, groupOf, itemsForLeads, type FilaSnapshot } from "./comercialSdr";
+import { transcribeAudios } from "./sdrTranscribe";
 import { addUsage, emptyUsage, hasApiKey, recordUsage, summarizeLead, type LeadContext, type Usage } from "./sdrRobot";
 
 type Act = { id: string; leadId: string | null; leadName: string; title: string; description: string; startDate: string | null; done: boolean; completedAt: string | null };
@@ -72,7 +73,8 @@ export function leadDataText(lead: any, stage: string, notes: any[], messages: a
   const msgs = [...messages].reverse().map((m: any) => {
     const who = m?.received ? "Lead" : "Nós";
     const when = m?.createdAt ? new Date(Date.parse(m.createdAt) - 3 * 3600_000).toISOString().slice(5, 16).replace("T", " ") : "";
-    const audio = (m?.attachments || []).some((a: any) => /audio/i.test(String(a?.type || a?.mimeType || ""))) ? " [áudio sem transcrição]" : "";
+    const isAudio = (m?.attachments || []).some((a: any) => /audio/i.test(String(a?.type || a?.mimeType || "")));
+    const audio = isAudio ? (m.__transcript ? ` [áudio] ${String(m.__transcript).slice(0, 800)}` : " [áudio sem transcrição]") : "";
     return `[${when}] ${who}: ${String(m?.body || "").slice(0, 500)}${audio}`;
   }).join("\n");
   return hideName(`Etapa atual: ${stage}\nGrupo: ${groupOf(lead)}\n\nFormulário:\n${fields || "- sem campos"}\n\nNotas do CRM:\n${ns || "- sem notas"}\n\nConversa no WhatsApp:\n${msgs || "- sem mensagens"}`, lead?.name);
@@ -89,6 +91,10 @@ export function conversationState(messages: any[]) {
   }
   const audios = real.filter((m) => (m?.attachments || []).some((a: any) => /audio/i.test(String(a?.type || a?.mimeType || "")))).length;
   return { lastMessageId: last?.id ? String(last.id) : null, lastAt: last?.createdAt || null, lastFrom, waitingSince, audios };
+}
+/** Áudios que ficaram sem transcrição (para avisar na tela). */
+export function pendingAudios(messages: any[]) {
+  return messages.filter((m) => (m?.attachments || []).some((a: any) => /audio/i.test(String(a?.type || a?.mimeType || ""))) && !m.__transcript).length;
 }
 
 export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; summary: string; usage: Usage }> {
@@ -151,8 +157,10 @@ export async function runSdrMonitor(now = Date.now()): Promise<{ ok: boolean; su
     if (stale && !coolingDown && hasApiKey() && usage.input + usage.output + usage.cacheWrite < budget && spentToday + usage.usd < DAILY_USD()) {
       let notes: any[] = [];
       try { notes = listOf(await dcGet(`leads/${it.leadId}/notes`, {}, key, deadline)); } catch { /* sem notas */ }
+      await transcribeAudios(messages).catch(() => undefined);
       const r = await summarizeLead(leadDataText(byLead.get(it.leadId), it.stage, notes, messages));
       usage = addUsage(usage, r.usage);
+      entry.audios = pendingAudios(messages);
       if (r.context) { entry.ctx = r.context; entry.ctxAt = new Date().toISOString(); entry.ctxError = undefined; updated++; }
       else entry.ctxError = r.error;
     }
@@ -181,6 +189,7 @@ export async function runSdrContextFor(leadId: string): Promise<{ ok: boolean; s
   let notes: any[] = [];
   try { notes = listOf(await dcGet(`leads/${leadId}/notes`, {}, key, deadline)); } catch { /* sem notas */ }
   const stage = (d.businesses as any[]).filter((b) => b.lead_id === leadId).sort((a, b) => String(b.last_moved_at).localeCompare(String(a.last_moved_at)))[0]?.stage_name || "—";
+  await transcribeAudios(messages, 10).catch(() => undefined);
   const r = await summarizeLead(leadDataText(lead, stage, notes, messages));
   await recordUsage(r.usage);
   const context = await readCfg<Record<string, ContextEntry>>(SDR_KEYS.context, {});

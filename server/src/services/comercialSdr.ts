@@ -251,9 +251,9 @@ export function sdrMetrics(
     const cohort = facts.filter((x) => inP(x.l.created_at));
     const res = resultsFrom(since);
     funnel[key] = [
-      { label: "Preencheu o quiz", count: cohort.length },
-      { label: "Mensagem enviada", count: cohort.filter((x) => (outByLead.get(x.l.id) || []).some((t) => t >= x.l.created_at)).length },
-      { label: "Respondeu", count: cohort.filter((x) => x.f.responded).length },
+      { label: "Leads novos (quiz)", count: cohort.length },
+      { label: "Receberam mensagem", count: cohort.filter((x) => (outByLead.get(x.l.id) || []).some((t) => t >= x.l.created_at)).length },
+      { label: "Responderam", count: cohort.filter((x) => x.f.responded).length },
       { label: "Ligação atendida", count: res.filter((r) => r.reason !== LIXO && ["atendeu", "reuniao", "perdido"].includes(r.result)).length },
       { label: "Reunião agendada", count: facts.filter((x) => inP(x.f.meetingAt)).length },
       { label: "Venda", count: facts.filter((x) => inP(x.f.wonAt)).length },
@@ -337,7 +337,7 @@ export function sdrMetrics(
   for (const r of resultsFrom(monthStart)) if (r.result === "perdido" && r.reason) lossMap.set(r.reason, (lossMap.get(r.reason) || 0) + 1);
   const losses = [...lossMap.entries()].map(([reason, n]) => ({ reason, n })).sort((a, b) => b.n - a.n);
 
-  return { funnel, speed, conversations, score, costs, losses, salesOrigin, salesByKind };
+  return { funnel, speed, conversations, score, costs, losses, salesOrigin, salesByKind, activity: sdrActivity(messages, now), hours: bestHours(messages, now) };
 }
 
 /** Lista do dia fixada por uma rodada: guarda os itens na ordem em que foram escolhidos. */
@@ -481,4 +481,50 @@ export function signalsSummary(context: Record<string, { ctx?: { sinais: { sinal
     groups.set(k, g);
   }
   return [...groups.values()].sort((a, b) => b.n - a.n).slice(0, 12);
+}
+
+/**
+ * Atividade do Henrique no WhatsApp, só com leads (conversas de cliente, time e número sem cadastro ficam fora):
+ * por dia, mensagens enviadas, leads chamados, leads chamados pela 1ª vez, mensagens recebidas e leads que responderam.
+ */
+export function sdrActivity(messages: Message[], now = Date.now(), days = 7) {
+  const firstOut = new Map<string, string>();
+  for (const m of messages) if (!m.inbound && m.lead_id && (!firstOut.get(m.lead_id) || m.created_at < firstOut.get(m.lead_id)!)) firstOut.set(m.lead_id, m.created_at);
+  const out: { day: string; sent: number; leadsMessaged: number; newLeads: number; received: number; leadsReplied: number }[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const day = brDay(now - i * 86_400_000);
+    const ms = messages.filter((m) => m.lead_id && !m.auto_site && brDay(Date.parse(m.created_at)) === day);
+    const sentTo = new Set(ms.filter((m) => !m.inbound).map((m) => m.lead_id!));
+    out.push({
+      day, sent: ms.filter((m) => !m.inbound).length, leadsMessaged: sentTo.size,
+      newLeads: [...sentTo].filter((id) => brDay(Date.parse(firstOut.get(id)!)) === day).length,
+      received: ms.filter((m) => m.inbound).length, leadsReplied: new Set(ms.filter((m) => m.inbound).map((m) => m.lead_id!)).size,
+    });
+  }
+  return out;
+}
+
+/**
+ * Melhores horários (14 dias): para cada hora em que mandamos mensagem, quantos leads responderam em até 2 h.
+ * Conta por lead e hora (várias mensagens seguidas para o mesmo lead na mesma hora valem uma).
+ */
+export function bestHours(messages: Message[], now = Date.now()) {
+  const since = new Date(now - 14 * 86_400_000).toISOString();
+  const inbound = new Map<string, string[]>();
+  for (const m of messages) if (m.inbound && !m.auto_site && m.lead_id && m.created_at >= since) { const a = inbound.get(m.lead_id) || []; a.push(m.created_at); inbound.set(m.lead_id, a); }
+  const seen = new Set<string>();
+  const hours = Array.from({ length: 24 }, (_, h) => ({ hour: h, sent: 0, replied: 0, leadMsgs: 0 }));
+  for (const m of messages) {
+    if (!m.lead_id || m.created_at < since || m.auto_site) continue;
+    const h = Number(new Date(Date.parse(m.created_at) - 3 * 3600_000).toISOString().slice(11, 13));
+    if (m.inbound) { hours[h].leadMsgs++; continue; }
+    const key = `${m.lead_id}|${m.created_at.slice(0, 13)}`;
+    if (seen.has(key)) continue; seen.add(key);
+    hours[h].sent++;
+    const limit = new Date(Date.parse(m.created_at) + 2 * 3600_000).toISOString();
+    if ((inbound.get(m.lead_id) || []).some((t) => t > m.created_at && t <= limit)) hours[h].replied++;
+  }
+  const rows = hours.filter((r) => r.sent || r.leadMsgs).map((r) => ({ ...r, rate: r.sent ? Math.round((r.replied / r.sent) * 1000) / 10 : null }));
+  const best = rows.filter((r) => r.sent >= 5).sort((a, b) => (b.rate || 0) - (a.rate || 0)).slice(0, 3);
+  return { rows, best };
 }
