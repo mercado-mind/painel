@@ -16,6 +16,7 @@ async function extraAccessOf(userId: string): Promise<string[]> {
 }
 import { MLApiClient } from "../services/mlApiClient";
 import { dispatchCommerceInitialBackfill } from "../commerceDailyDispatcher";
+import { mlOAuthForwardUrl } from "../services/onboardingStepsRules";
 
 const AUTH_PROVIDER_TIMEOUT_MS = 30_000;
 const REFRESH_RESULT_TTL_MS = 2 * 60_000;
@@ -153,7 +154,7 @@ export class AuthController {
         }
     }
 
-    // GET /api/auth/ml/callback
+    // GET /api/auth/ml/callback (as duas telas de retorno: painel → /obrigado; link de onboarding → volta ao link)
     async handleMLCallback(req: Request, res: Response) {
         try {
             const { code, state, error } = req.query;
@@ -178,7 +179,13 @@ export class AuthController {
             let ownerId = String(state);
             if (fromOnboarding) {
                 const { data: link } = await supabase.from("client_onboarding_links").select("created_user_id").eq("ml_oauth_state", ownerId).maybeSingle();
-                if (!link?.created_user_id) return back("failed");
+                if (!link?.created_user_id) {
+                    // O app do ML só volta para a URL de produção. Um onboarding iniciado na homologação
+                    // não existe neste banco: repassa o retorno para a API da homologação (ML_OAUTH_FORWARD_URL).
+                    const forward = mlOAuthForwardUrl(ownerId, String(code));
+                    if (forward) return res.redirect(forward);
+                    return back("failed");
+                }
                 ownerId = String(link.created_user_id);
             }
 
@@ -250,8 +257,9 @@ export class AuthController {
                 .eq("owner_id", ownerId)
                 .maybeSingle();
 
+            let saveError: any = null;
             if (existingToken) {
-                await supabase.from("ml_tokens").update({
+                ({ error: saveError } = await supabase.from("ml_tokens").update({
                     owner_id: ownerId,
                     ml_user_id: mlUserId,
                     access_token: encryptedAccess,
@@ -260,9 +268,9 @@ export class AuthController {
                     ml_user_data: userData,
                     refresh_fail_count: 0, // Reset manual
                     updated_at: new Date().toISOString()
-                }).eq("id", existingToken.id);
+                }).eq("id", existingToken.id));
             } else {
-                await supabase.from("ml_tokens").insert({
+                ({ error: saveError } = await supabase.from("ml_tokens").insert({
                     owner_id: ownerId,
                     ml_user_id: mlUserId,
                     access_token: encryptedAccess,
@@ -271,7 +279,11 @@ export class AuthController {
                     ml_user_data: userData,
                     refresh_fail_count: 0, // Novo registro começa em 0
                     updated_at: new Date().toISOString()
-                });
+                }));
+            }
+            if (saveError) {
+                console.error(`[ML OAuth] Não foi possível salvar o token de ${ownerId}:`, saveError.message || saveError);
+                return back("failed");
             }
 
             // 4. Vínculo Automático para Clientes (SaaS ou Manual) apenas se não houver gestor vinculado

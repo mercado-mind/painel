@@ -17,3 +17,16 @@ export function costSheetFileError(file: { originalname: string; size: number })
     if (file.size === 0) return "O arquivo está vazio.";
     return null;
 }
+
+/**
+ * Retorno do Mercado Livre de um onboarding que não está neste banco (iniciado na homologação):
+ * repassa code e state para a API configurada em ML_OAUTH_FORWARD_URL. Só states "onb_" do formato gerado aqui.
+ */
+export function mlOAuthForwardUrl(state: string, code: string, base = process.env.ML_OAUTH_FORWARD_URL): string | null {
+    if (!base || !/^onb_[0-9a-f]{36}$/.test(state) || !code || code.length > 200) return null;
+    let u: URL;
+    try { u = new URL(base); } catch { return null; }
+    if (u.protocol !== "https:") return null;
+    const api = u.origin + (u.pathname.replace(/\/+$/, "").endsWith("/api") ? u.pathname.replace(/\/+$/, "") : `${u.pathname.replace(/\/+$/, "")}/api`);
+    return `${api}/auth/ml/callback?code=${encodeURIComponent(code)}&state=${state}`;
+}
