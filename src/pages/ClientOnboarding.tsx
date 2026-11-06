@@ -96,7 +96,7 @@ export default function ClientOnboarding() {
           <form onSubmit={submitForm} className="grid gap-5 sm:grid-cols-2">
             <div className="space-y-2 sm:col-span-2"><Label htmlFor="store_name">Nome da loja *</Label><Input id="store_name" name="store_name" required disabled={submitting} /></div>
             <div className="space-y-2"><Label htmlFor="responsible_name">Nome do responsável *</Label><Input id="responsible_name" name="responsible_name" required disabled={submitting} /></div>
-            <div className="space-y-2"><Label htmlFor="responsible_phone">Telefone do responsável *</Label><Input id="responsible_phone" name="responsible_phone" type="tel" required disabled={submitting} /></div>
+            <div className="space-y-2"><Label htmlFor="responsible_phone">Telefone do responsável *</Label><Input id="responsible_phone" name="responsible_phone" type="tel" inputMode="numeric" pattern="[0-9]{10,13}" maxLength={13} placeholder="DDD + número, só números" title="Só números, com DDD" required disabled={submitting} onChange={(e) => { e.currentTarget.value = e.currentTarget.value.replace(/\D/g, ""); }} /></div>
             <div className="space-y-2 sm:col-span-2"><Label htmlFor="store_niche">Nicho da loja *</Label><Input id="store_niche" name="store_niche" required disabled={submitting} /></div>
             <div className="space-y-2"><Label htmlFor="tax_rate">Alíquota de imposto (%) *</Label><Input id="tax_rate" name="tax_rate" type="number" min="0" max="100" step="0.01" required disabled={submitting} /></div>
             <div className="space-y-2"><Label htmlFor="logo">Logo da empresa *</Label><Input id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" required disabled={submitting} /></div>
