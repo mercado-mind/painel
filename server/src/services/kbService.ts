@@ -244,6 +244,24 @@ export class KbService {
         return { path, src: data?.signedUrl || null };
     }
 
+    /**
+     * Passo a passo de cada etapa do onboarding do cliente: o processo publicado mais recente ligado à etapa
+     * e visível para clientes. Sem processo ligado, a etapa usa o texto padrão do link.
+     */
+    static async onboardingGuides() {
+        const { data, error } = await supabase.from("kb_processes").select("published, published_at")
+            .eq("archived", false).not("published", "is", null).not("published->>onboardingStep", "is", null)
+            .order("published_at", { ascending: false });
+        if (error) { if (isMissingTableError(error)) return {}; throw error; }
+        const guides: Record<string, any> = {};
+        for (const row of (data || []) as any[]) {
+            const c = row.published as KbContent;
+            if (!c?.onboardingStep || guides[c.onboardingStep] || !visibleTo(c.audience, "cliente")) continue;
+            guides[c.onboardingStep] = await withMedia(c);
+        }
+        return guides;
+    }
+
     static importMarkdown(md: string) {
         return { content: parseMarkdownSop(md) };
     }

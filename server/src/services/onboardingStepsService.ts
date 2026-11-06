@@ -1,0 +1,160 @@
+/**
+ * Onboarding do cliente, depois do formulário, no mesmo link:
+ * 2) conectar o Mercado Livre, 3) liberar acesso de colaborador, 4) enviar a planilha de custo.
+ * O passo a passo de cada etapa vem da Base de Conhecimento (processo ligado à etapa).
+ */
+import crypto from "crypto";
+import { supabase } from "../config/supabase";
+import { hashClientOnboardingToken } from "../utils/onboardingToken";
+import { isShortLinkCode } from "./onboardingContractRules";
+import { KbService } from "./kbService";
+import { ClientOnboardingClickUpService } from "./clientOnboardingClickupService";
+import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError } from "./onboardingStepsRules";
+
+export const COST_BUCKET = "onboarding-custos";
+
+const LINK_FIELDS = "id, status, completed_at, panel_created_at, created_user_id, submitted_client_name, submitted_responsible_name, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_path, cost_sheet_name, cost_sheet_url, cost_sheet_at, cost_sheet_later_at, clickup_task_id";
+
+export class OnboardingStepsError extends Error {
+    constructor(message: string, public status = 400) { super(message); }
+}
+
+/** Link concluído (formulário enviado) e ainda dentro da janela das etapas. Só links curtos (os novos). */
+async function linkForSteps(token: string) {
+    if (!isShortLinkCode(token)) throw new OnboardingStepsError("Este link é antigo. Peça um novo link à Mercado Mind.", 404);
+    const { data, error } = await supabase.from("client_onboarding_links").select(LINK_FIELDS).eq("token_hash", hashClientOnboardingToken(token)).maybeSingle();
+    if (error) throw error;
+    const link: any = data;
+    if (!link) throw new OnboardingStepsError("Link inválido", 404);
+    if (!clientStepsOpen(link)) throw new OnboardingStepsError("Recebemos os seus dados e estamos finalizando o seu acesso. Abra este link de novo em alguns minutos.", 409);
+    const age = Date.now() - new Date(link.completed_at || link.panel_created_at || 0).getTime();
+    if (age > ONBOARDING_STEPS_WINDOW_DAYS * 86_400_000) throw new OnboardingStepsError("Este link já foi encerrado. Fale com o nosso time no WhatsApp.", 410);
+    return link;
+}
+
+async function mlStatus(ownerId: string) {
+    const { data } = await supabase.from("ml_tokens").select("ml_user_id, ml_user_data, client_name").eq("owner_id", ownerId).maybeSingle();
+    const row: any = data;
+    return {
+        connected: Boolean(row?.ml_user_id),
+        nickname: row?.ml_user_data?.nickname ? String(row.ml_user_data.nickname) : null,
+        storeName: row?.client_name || null,
+    };
+}
+
+/** Leva a planilha para a tarefa "Dados do cliente" (1 requisição). Se o ClickUp falhar, a planilha já está salva no painel. */
+async function toClickUp(link: any, send: (taskId: string) => Promise<unknown>) {
+    if (!link.clickup_task_id) return;
+    try { await send(String(link.clickup_task_id)); }
+    catch (error: any) { console.error(`[Onboarding etapas] Planilha de custo no ClickUp (link ${link.id}):`, error?.response?.status || "", error?.message || error); }
+}
+
+export class OnboardingStepsService {
+    static async status(token: string) {
+        const link = await linkForSteps(token);
+        const [ml, guides, auth] = await Promise.all([
+            mlStatus(link.created_user_id),
+            KbService.onboardingGuides().catch(() => ({})),
+            supabase.auth.admin.getUserById(link.created_user_id),
+        ]);
+        const steps = {
+            ml: { done: ml.connected, nickname: ml.nickname },
+            colaborador: { invitedAt: link.collaborator_invited_at, confirmedAt: link.collaborator_confirmed_at },
+            custo: { sentAt: link.cost_sheet_at, fileName: link.cost_sheet_name, url: link.cost_sheet_url, laterAt: link.cost_sheet_later_at },
+        };
+        return {
+            storeName: ml.storeName || link.submitted_client_name,
+            responsibleName: link.submitted_responsible_name,
+            panelEmail: auth.data?.user?.email || null,
+            steps,
+            progress: onboardingProgress({ ml: ml.connected, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at) }),
+            guides,
+        };
+    }
+
+    /** Começa o login no Mercado Livre: state aleatório guardado no link; o retorno volta para o link. */
+    static async mlConnectUrl(token: string) {
+        const link = await linkForSteps(token);
+        const clientId = process.env.ML_CLIENT_ID;
+        if (!clientId) throw new OnboardingStepsError("Conexão com o Mercado Livre indisponível no momento.", 503);
+        const state = `onb_${crypto.randomBytes(18).toString("hex")}`;
+        const { error } = await supabase.from("client_onboarding_links").update({ ml_oauth_state: state, updated_at: new Date().toISOString() }).eq("id", link.id);
+        if (error) throw error;
+        const apiUrl = process.env.API_URL || "https://painel.mercadomind.com.br";
+        const apiBase = apiUrl.endsWith("/api") ? apiUrl : `${apiUrl}/api`;
+        const redirect = `${apiBase}/auth/ml/callback`;
+        return { url: `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(redirect)}&state=${state}&scope=offline_access%20read%20write` };
+    }
+
+    static async collaboratorInvited(token: string) {
+        const link = await linkForSteps(token);
+        if (!link.collaborator_invited_at) {
+            const { error } = await supabase.from("client_onboarding_links").update({ collaborator_invited_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", link.id);
+            if (error) throw error;
+        }
+        return { ok: true };
+    }
+
+    /** Planilha de custo: arquivo, link do Google Planilhas ou "envio depois". */
+    static async costSheet(token: string, input: { file?: { buffer: Buffer; originalname: string; mimetype: string; size: number }; url?: string; later?: boolean }) {
+        const link = await linkForSteps(token);
+        const now = new Date().toISOString();
+        if (input.later) {
+            const { error } = await supabase.from("client_onboarding_links").update({ cost_sheet_later_at: now, updated_at: now }).eq("id", link.id);
+            if (error) throw error;
+            return { ok: true };
+        }
+        if (input.file) {
+            const problem = costSheetFileError(input.file);
+            if (problem) throw new OnboardingStepsError(problem);
+            const ext = (input.file.originalname.match(/\.([a-z0-9]{2,5})$/i)?.[1] || "bin").toLowerCase();
+            const path = `${link.id}/${Date.now()}.${ext}`;
+            const { error: upError } = await supabase.storage.from(COST_BUCKET).upload(path, input.file.buffer, { contentType: input.file.mimetype || "application/octet-stream", upsert: false });
+            if (upError) throw upError;
+            const { error } = await supabase.from("client_onboarding_links").update({
+                cost_sheet_path: path, cost_sheet_name: input.file.originalname.slice(0, 200), cost_sheet_url: null, cost_sheet_at: now, cost_sheet_later_at: null, updated_at: now,
+            }).eq("id", link.id);
+            if (error) throw error;
+            await toClickUp(link, (taskId) => ClientOnboardingClickUpService.attachFile(taskId, input.file!));
+            return { ok: true };
+        }
+        const url = String(input.url || "").trim();
+        if (!/^https:\/\/(docs|drive)\.google\.com\//.test(url)) throw new OnboardingStepsError("Envie o arquivo ou cole um link do Google Planilhas (docs.google.com).");
+        const { error } = await supabase.from("client_onboarding_links").update({
+            cost_sheet_url: url.slice(0, 500), cost_sheet_path: null, cost_sheet_name: null, cost_sheet_at: now, cost_sheet_later_at: null, updated_at: now,
+        }).eq("id", link.id);
+        if (error) throw error;
+        await toClickUp(link, (taskId) => ClientOnboardingClickUpService.comment(taskId, `Planilha de custo enviada pelo cliente: ${url.slice(0, 500)}`));
+        return { ok: true };
+    }
+
+    // ---------- Time (aba Clientes) ----------
+
+    static async confirmCollaborator(linkId: string, confirmedBy: string, confirmed: boolean) {
+        const now = new Date().toISOString();
+        const { error } = await supabase.from("client_onboarding_links").update(confirmed
+            ? { collaborator_confirmed_at: now, collaborator_confirmed_by: confirmedBy, updated_at: now }
+            : { collaborator_confirmed_at: null, collaborator_confirmed_by: null, updated_at: now }).eq("id", linkId);
+        if (error) throw error;
+        return { ok: true };
+    }
+
+    static async costSheetLink(linkId: string) {
+        const { data, error } = await supabase.from("client_onboarding_links").select("cost_sheet_path, cost_sheet_url").eq("id", linkId).maybeSingle();
+        if (error) throw error;
+        const row: any = data;
+        if (row?.cost_sheet_url) return { url: row.cost_sheet_url };
+        if (!row?.cost_sheet_path) throw new OnboardingStepsError("O cliente ainda não enviou a planilha.", 404);
+        const { data: signed, error: signError } = await supabase.storage.from(COST_BUCKET).createSignedUrl(row.cost_sheet_path, 600, { download: true });
+        if (signError) throw signError;
+        return { url: signed.signedUrl };
+    }
+
+    /** Situação das etapas para a lista de formulários (aba Clientes). */
+    static async statusForLinks(rows: Array<{ id: string; created_user_id?: string | null }>) {
+        const owners = rows.map((r) => r.created_user_id).filter(Boolean) as string[];
+        const { data } = owners.length ? await supabase.from("ml_tokens").select("owner_id, ml_user_id").in("owner_id", owners) : { data: [] as any[] };
+        const connected = new Set((data || []).filter((r: any) => r.ml_user_id).map((r: any) => String(r.owner_id)));
+        return new Map(rows.map((r) => [r.id, { ml_connected: !!r.created_user_id && connected.has(String(r.created_user_id)) }]));
+    }
+}
