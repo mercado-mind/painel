@@ -6,7 +6,7 @@ import { indexByLead, leadFacts, median, type Business, type Lead, type Message,
 
 /** Consumo da API do Claude gravado pelo robô (lido pela API do painel, que não carrega o SDK). */
 export const SDR_USAGE_KEY = "sdr_usage";
-export const SDR_KEYS = { learning: "sdr_learning", returned: "sdr_returned", activities: "sdr_activities", context: "sdr_context", fila: "sdr_fila", config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
+export const SDR_KEYS = { msgs: "sdr_msgs", unlinked: "sdr_unlinked", learning: "sdr_learning", returned: "sdr_returned", activities: "sdr_activities", context: "sdr_context", fila: "sdr_fila", config: "sdr_config", history: "sdr_config_history", corrections: "sdr_corrections", results: "sdr_results", rounds: "sdr_rounds", flows: "sdr_flows" } as const;
 
 export type SdrConfig = {
   fila: number; lig: number; reun: number; vendas: number; meta: number; super: number;
@@ -23,7 +23,7 @@ export const DEFAULT_SDR_CONFIG: SdrConfig = {
   speed: 3, alerta: 10, avisos: "30 e 5", parado: 3, cad: "1, 2, 3, 5, 7", sumiu: 1,
   teto: 500, tetoal: 80, tok: 30, manual: 12,
   apfluxo: "Kaue", apaprend: "Kaue", apsinal: "Automático, Henrique revisa",
-  ordem: ["Horário combinado para hoje", "Lead novo do quiz (menos de 24 h)", "Respondeu e está sem retorno", "100k+", "Cadência D1 a D7, do mais antigo"],
+  ordem: ["Horário combinado para hoje", "Respondeu e está sem retorno", "Lead novo do quiz (menos de 24 h)", "100k+", "Cadência D1 a D7, do mais antigo"],
   grupos: { "Grupo A": true, "100k+": true, "Grupo B": false, "Sem dado": false },
 };
 
@@ -108,6 +108,18 @@ export const isAbandoned = (l: LeadExtra) => tagNames(l).some((t) => /quiz n[aã
 /** Lead de tráfego pago: tem campanha ou anúncio da Meta, ou a etiqueta de tráfego. */
 export const isPaidLead = (l: LeadExtra & { campaign?: string | null; ad?: string | null }) => !!(l.campaign || l.ad) || tagNames(l).some((t) => /tr[aá]fego/i.test(t));
 
+/** Peso do faturamento para a prioridade (maior = fatura mais). */
+export function revenueTier(l: LeadExtra & { revenue?: string | null }): number {
+  const f = (formRevenue(l) || l.revenue || "").toLowerCase().replace(/[_.\s]/g, "");
+  if (/(acima)?(de)?r\$(300|500)/.test(f) || /^(acima)?(de)?r\$(300|500)/.test(f)) return 6;
+  if (/^(acima)?(de)?r\$100/.test(f) || f.startsWith("100k")) return 5;
+  if (/r\$(60|50)/.test(f) || f.startsWith("50")) return 4;
+  if (/r\$30/.test(f) || f.startsWith("30")) return 3;
+  if (/r\$10/.test(f) || f.startsWith("10")) return 2;
+  if (/at[eé]r\$10|at[eé]10/.test(f)) return 1;
+  return 0;
+}
+
 /** "de_r$_10_mil_a_r$_30_mil" → "R$ 10 mil a R$ 30 mil". */
 export const prettyRevenue = (v: string) => v.replace(/_/g, " ").replace(/r\$/gi, "R$").replace(/^./, (c) => c.toUpperCase());
 /**
@@ -139,14 +151,14 @@ export type FilaItem = {
  * Fila do dia: negócios abertos no funil Leads Tráfego (NOVO LEAD, D0–D7), só dos grupos ligados na configuração,
  * ordenados pela prioridade da configuração. Limite = cfg.fila.
  */
-export function buildFila(leads: (Lead & { tags?: unknown })[], businesses: Business[], events: StageEvent[], cfg: SdrConfig, now = Date.now()): FilaItem[] {
+export function buildFila(leads: (Lead & { tags?: unknown })[], businesses: Business[], events: StageEvent[], cfg: SdrConfig, now = Date.now(), waiting?: Map<string, string>): FilaItem[] {
   const byLead = new Map(leads.map((l) => [String(l.id), l]));
   const dayStart = new Date(now - 3 * 3600_000); dayStart.setUTCHours(3, 0, 0, 0); // 00h de Brasília
   const todayIso = dayStart.toISOString();
   const lastEvent = new Map<string, StageEvent>();
   for (const e of events) if (e.observed_at >= todayIso && (!lastEvent.get(e.business_id) || e.observed_at > lastEvent.get(e.business_id)!.observed_at)) lastEvent.set(e.business_id, e);
   const rank = (key: string) => { const i = cfg.ordem.indexOf(key); return i < 0 ? 99 : i; };
-  const items: (FilaItem & { _p: number; _t: number })[] = [];
+  const items: (FilaItem & { _p: number; _t: number; _r: number })[] = [];
   for (const b of businesses) {
     if (b.pipeline_name !== "Leads Tráfego" || b.status !== "in_process" || !QUEUE_STAGES.includes(b.stage_name ?? "")) continue;
     const l = byLead.get(String(b.lead_id)); if (!l) continue;
@@ -154,19 +166,25 @@ export function buildFila(leads: (Lead & { tags?: unknown })[], businesses: Busi
     if (!cfg.grupos[group]) continue;
     const ageH = (now - Date.parse(l.created_at)) / 3600_000;
     const ev = lastEvent.get(b.id);
+    // Motivo (a ordem entre motivos vem das Configurações). Respondeu e espera há 2 h+ vem antes de tudo que é só cadência.
     let reason = "Cadência D1 a D7, do mais antigo";
     if (group === "100k+") reason = "100k+";
     if (ageH < 24 || b.stage_name === "NOVO LEAD") reason = "Lead novo do quiz (menos de 24 h)";
+    const w = waiting?.get(String(l.id));
+    if (w && now - Date.parse(w) > 2 * 3600_000) reason = "Respondeu e está sem retorno";
     const tags = tagNames(l as any).map((t) => t.slice(0, 40)).filter(Boolean).slice(0, 6);
     items.push({
       leadId: String(l.id), businessId: b.id, name: l.name || b.lead_name || "Sem nome", revenue: formRevenue(l as any) ? prettyRevenue(formRevenue(l as any)!) : l.revenue || "Não informado", group,
       ad: l.ad ?? null, campaign: l.campaign ?? null, stage: b.stage_name ?? "", fromStage: ev?.from_stage ?? null, movedToday: !!ev,
       createdAt: l.created_at, lastMovedAt: b.last_moved_at, tags, reason,
-      _p: rank(reason), _t: Date.parse(reason === "Lead novo do quiz (menos de 24 h)" ? l.created_at : b.last_moved_at || l.created_at),
+      _p: rank(reason), _t: Date.parse(l.created_at), _r: revenueTier(l as any),
     });
   }
-  items.sort((a, b) => a._p - b._p || (a.reason.startsWith("Lead novo") ? b._t - a._t : a._t - b._t));
-  return items.slice(0, cfg.fila).map(({ _p, _t, ...it }) => it);
+  // Dentro de cada grupo de prioridade: quem fatura mais primeiro e, empatado, quem chegou por último (mais quente).
+  // Dentro de cada motivo: quem fatura mais primeiro. Empatado: lead novo = o que chegou por último (mais quente);
+  // cadência = o mais antigo (toque mais atrasado).
+  items.sort((a, b) => a._p - b._p || b._r - a._r || (a.reason.startsWith("Lead novo") ? b._t - a._t : a._t - b._t));
+  return items.slice(0, cfg.fila).map(({ _p, _t, _r, ...it }) => it);
 }
 
 export type SdrResult = "naoatendeu" | "atendeu" | "reuniao" | "perdido";
@@ -249,14 +267,14 @@ export function sdrMetrics(
     const since = periodStart(key, now);
     const inP = (iso: string | null) => !!iso && dayOf(iso) >= since && dayOf(iso) <= today;
     const cohort = facts.filter((x) => inP(x.l.created_at));
-    const res = resultsFrom(since);
     funnel[key] = [
       { label: "Leads novos (quiz)", count: cohort.length },
       { label: "Receberam mensagem", count: cohort.filter((x) => (outByLead.get(x.l.id) || []).some((t) => t >= x.l.created_at)).length },
       { label: "Responderam", count: cohort.filter((x) => x.f.responded).length },
-      { label: "Ligação atendida", count: res.filter((r) => r.reason !== LIXO && ["atendeu", "reuniao", "perdido"].includes(r.result)).length },
-      { label: "Reunião agendada", count: facts.filter((x) => inP(x.f.meetingAt)).length },
-      { label: "Venda", count: facts.filter((x) => inP(x.f.wonAt)).length },
+      { label: "Ligação atendida", count: (() => { const ids = new Set(cohort.map((x) => x.l.id)); return new Set(Object.values(results).flatMap((day) => Object.entries(day)).filter(([id, r]) => ids.has(id) && r.reason !== LIXO && ["atendeu", "reuniao", "perdido"].includes(r.result)).map(([id]) => id)).size; })() },
+      // Funil por coorte: só os leads que entraram no período, e até onde chegaram (em qualquer data).
+      { label: "Reunião agendada", count: cohort.filter((x) => x.f.meetingAt).length },
+      { label: "Venda", count: cohort.filter((x) => x.f.wonAt).length },
     ];
   }
 
@@ -347,8 +365,8 @@ export type FilaSnapshot = { day: string; at: string; roundId: string; size: num
  * Fila mostrada na tela: se houver lista fixada hoje, ela manda (mesma ordem e tamanho até a próxima rodada),
  * com etapa e "mudou hoje" atualizados do CRM. Sem lista fixada, a fila é calculada na hora.
  */
-export function filaForToday(snapshot: FilaSnapshot | null, leads: Lead[], businesses: Business[], events: StageEvent[], cfg: SdrConfig, now = Date.now()): { items: FilaItem[]; fixedAt: string | null } {
-  if (!snapshot || snapshot.day !== brDay(now)) return { items: buildFila(leads, businesses, events, cfg, now), fixedAt: null };
+export function filaForToday(snapshot: FilaSnapshot | null, leads: Lead[], businesses: Business[], events: StageEvent[], cfg: SdrConfig, now = Date.now(), waiting?: Map<string, string>): { items: FilaItem[]; fixedAt: string | null } {
+  if (!snapshot || snapshot.day !== brDay(now)) return { items: buildFila(leads, businesses, events, cfg, now, waiting), fixedAt: null };
   const live = new Map(buildFila(leads, businesses, events, { ...cfg, fila: 10_000, grupos: { "Grupo A": true, "100k+": true, "Grupo B": true, "Sem dado": true } }, now).map((f) => [f.leadId, f]));
   const lastBiz = new Map<string, Business>();
   for (const b of businesses) if (b.lead_id && (!lastBiz.get(b.lead_id) || String(b.last_moved_at) > String(lastBiz.get(b.lead_id)!.last_moved_at))) lastBiz.set(b.lead_id, b);
@@ -490,7 +508,7 @@ export function signalsSummary(context: Record<string, { ctx?: { sinais: { sinal
 export function sdrActivity(messages: Message[], now = Date.now(), days = 7) {
   const firstOut = new Map<string, string>();
   for (const m of messages) if (!m.inbound && m.lead_id && (!firstOut.get(m.lead_id) || m.created_at < firstOut.get(m.lead_id)!)) firstOut.set(m.lead_id, m.created_at);
-  const out: { day: string; sent: number; leadsMessaged: number; newLeads: number; received: number; leadsReplied: number }[] = [];
+  const out: { day: string; sent: number; leadsMessaged: number; newLeads: number; received: number; leadsReplied: number; leadIds: string[] }[] = [];
   for (let i = days - 1; i >= 0; i--) {
     const day = brDay(now - i * 86_400_000);
     const ms = messages.filter((m) => m.lead_id && !m.auto_site && brDay(Date.parse(m.created_at)) === day);
@@ -499,6 +517,7 @@ export function sdrActivity(messages: Message[], now = Date.now(), days = 7) {
       day, sent: ms.filter((m) => !m.inbound).length, leadsMessaged: sentTo.size,
       newLeads: [...sentTo].filter((id) => brDay(Date.parse(firstOut.get(id)!)) === day).length,
       received: ms.filter((m) => m.inbound).length, leadsReplied: new Set(ms.filter((m) => m.inbound).map((m) => m.lead_id!)).size,
+      leadIds: [...sentTo],
     });
   }
   return out;
@@ -527,4 +546,32 @@ export function bestHours(messages: Message[], now = Date.now()) {
   const rows = hours.filter((r) => r.sent || r.leadMsgs).map((r) => ({ ...r, rate: r.sent ? Math.round((r.replied / r.sent) * 1000) / 10 : null }));
   const best = rows.filter((r) => r.sent >= 5).sort((a, b) => (b.rate || 0) - (a.rate || 0)).slice(0, 3);
   return { rows, best };
+}
+
+/** Lead → desde quando ele espera nosso retorno (a última mensagem foi dele). */
+export function waitingMap(messages: Message[]): Map<string, string> {
+  const last = new Map<string, Message>();
+  for (const m of messages) if (m.lead_id && !m.auto_site && (!last.get(m.lead_id) || m.created_at > last.get(m.lead_id)!.created_at)) last.set(m.lead_id, m);
+  const out = new Map<string, string>();
+  for (const [id, m] of last) if (m.inbound) out.set(id, m.created_at);
+  return out;
+}
+
+/** Taxas dos últimos 14 dias para a conta de ritmo: contato→atendeu, atendeu→reunião (cliques do Henrique) e reunião→venda (CRM). */
+export function rates14(results: SdrResultsByDay, leads: Lead[], businesses: Business[], events: StageEvent[], messages: Message[], now = Date.now()) {
+  const since = brDay(now - 13 * 86_400_000);
+  const res = Object.entries(results).filter(([d]) => d >= since).flatMap(([, v]) => Object.values(v)).filter((r) => r.reason !== LIXO);
+  const called = res.length, answered = res.filter((r) => ["atendeu", "reuniao", "perdido"].includes(r.result)).length, meet = res.filter((r) => r.result === "reuniao").length;
+  const ix = indexByLead(businesses, events, []);
+  const facts = leads.map((l) => leadFacts(l, ix));
+  const sinceIso = new Date(now - 60 * 86_400_000).toISOString();
+  const meetings60 = facts.filter((f) => f.meetingAt && f.meetingAt >= sinceIso).length;
+  const won60 = facts.filter((f) => f.wonAt && f.wonAt >= sinceIso && f.meetingAt).length;
+  const contacted14 = new Set(messages.filter((m) => !m.inbound && m.lead_id && m.created_at >= new Date(now - 14 * 86_400_000).toISOString()).map((m) => m.lead_id)).size;
+  return {
+    contactToAnswer: called >= 10 ? Math.round((answered / called) * 1000) / 10 : null,
+    answerToMeeting: answered >= 5 ? Math.round((meet / answered) * 1000) / 10 : null,
+    meetingToSale: meetings60 >= 3 ? Math.round((won60 / meetings60) * 1000) / 10 : null,
+    base: { called, answered, meet, meetings60, won60, contacted14 },
+  };
 }

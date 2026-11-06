@@ -5,11 +5,12 @@ import { supabase } from "../config/supabase";
 import { parseMarketingPeriod, type Period } from "../services/marketingLeadsService";
 import { assertMarketingDevelopment } from "../services/marketingStore";
 import { lastComercialSync } from "../services/comercialSync";
+import { GoalsService } from "../services/goalsService";
 import { loadComercialData as loadAll, readAll, readCfg, sdrConfig, writeCfg } from "../services/comercialData";
 import { getComercialSyncQueue, getSdrRoundQueue } from "../queues/comercialQueue";
 import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
-import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
+import { DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin, somente leitura do CRM). */
@@ -141,7 +142,8 @@ router.get("/sdr", async (req, res) => {
             readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null), readCfg<any>(SDR_KEYS.activities, null), readCfg<Record<string, any>>(SDR_KEYS.context, {}),
             supabase.from("marketing_meta_daily").select("day").eq("level", "campaign").order("day", { ascending: false }).limit(1).then((r: any) => r.data || [], () => []),
         ]);
-        const filaToday = filaForToday(snap, d.leads as any, d.businesses as any, d.events as any, cfg);
+        const waiting = waitingMap(d.messages as any);
+        const filaToday = filaForToday(snap, d.leads as any, d.businesses as any, d.events as any, cfg, Date.now(), waiting);
         const crm = crmStatusByLead(d.businesses as any);
         const convList = conversationList(d.leads as any, d.businesses as any, d.messages as any);
         // Anúncios velhos (mais de 1 dia): pede a busca na Meta em segundo plano (o worker busca; mesma busca não duplica).
@@ -164,6 +166,10 @@ router.get("/sdr", async (req, res) => {
                 .map(([id, c]: any) => ({ leadId: id, name: (d.leads.find((l: any) => String(l.id) === id) as any)?.name || "lead", lastAt: c.lastAt, ...c.ctx.trava, url: leadUrl(id) }))
                 .sort((a: any, b: any) => String(b.lastAt).localeCompare(String(a.lastAt))).slice(0, 40),
             learning: await readCfg<any>(SDR_KEYS.learning, { weeks: [], playbook: [] }),
+            unlinked: (await readCfg<any>(SDR_KEYS.unlinked, { day: "", items: [] })),
+            rates: rates14(results, d.leads as any, d.businesses as any, d.events as any, d.messages as any),
+            goal: await GoalsService.overview(today.slice(0, 7), { isAdmin: false, email: null, finance: true, operational: false, marketing: true, comercial: true } as any)
+                .then((g: any) => ({ revenue: g.revenue, meetings: g.meetings ?? null, leads: g.leads ?? null, elapsed: g.elapsed, day: g.day })).catch(() => null),
             audio: { pending: (await readCfg<any[]>(SDR_AUDIO_QUEUE_KEY, [])).length, ready: hasTranscriber() },
             context: Object.fromEntries([...fila.map((f) => f.leadId), ...((activities?.day === today ? activities.retirados : []) || []).map((a: any) => a.leadId), ...convList.slice(0, 400).map((c) => c.leadId)]
                 .filter(Boolean).map((id: string) => [id, contextAll[id]]).filter(([, v]) => v)),
@@ -329,6 +335,43 @@ router.post("/sdr/transcrever", async (_req, res) => {
         if (!hasTranscriber()) return res.status(503).json({ error: "A chave da OpenAI do painel não está disponível aqui." });
         return res.json(await processAudioQueue(2));
     } catch { return res.status(503).json({ error: "Não foi possível transcrever agora." }); }
+});
+/** Mensagens de um lead para revisar na tela: devolve o que está guardado e, se pedido, busca de novo no worker. */
+router.get("/sdr/mensagens/:leadId", async (req, res) => {
+    const leadId = String(req.params.leadId);
+    if (!LEAD_ID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    try {
+        assertMarketingDevelopment();
+        const all = await readCfg<Record<string, any>>(SDR_KEYS.msgs, {});
+        return res.json({ entry: all[leadId] || null });
+    } catch { return res.status(503).json({ error: "Não foi possível ler as mensagens." }); }
+});
+router.post("/sdr/mensagens", async (req, res) => {
+    const leadId = String(req.body?.leadId || "");
+    if (!LEAD_ID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    try {
+        assertMarketingDevelopment();
+        if (!(await leadExists(leadId))) return res.status(404).json({ error: "Lead não encontrado no painel." });
+        await getSdrRoundQueue().add("sdr-messages", { leadId }, { jobId: `msg-${leadId}-${Math.floor(Date.now() / 120_000)}`, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });
+        return res.status(202).json({ ok: true });
+    } catch { return res.status(503).json({ error: "Não foi possível buscar as mensagens agora." }); }
+});
+/** Lista zerada: puxa mais N leads pela mesma ordem e põe no fim da lista de hoje. */
+router.post("/sdr/mais", async (req, res) => {
+    const n = Math.min(10, Math.max(1, Number(req.body?.n) || 5));
+    try {
+        assertMarketingDevelopment();
+        const today = brDay();
+        const snap = await readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null);
+        if (!snap || snap.day !== today) return res.status(409).json({ error: "Ainda não há lista fixada hoje. Use Atualizar → Só a fila do dia." });
+        const cfg = await sdrConfig();
+        const d = await loadAll();
+        const have = new Set(snap.items.map((i) => i.leadId));
+        const more = buildFila(d.leads as any, d.businesses as any, d.events as any, { ...cfg, fila: 10_000 }, Date.now(), waitingMap(d.messages as any)).filter((f) => !have.has(f.leadId)).slice(0, n);
+        snap.items.push(...more);
+        await writeCfg(SDR_KEYS.fila, snap);
+        return res.json({ added: more.length });
+    } catch { return res.status(503).json({ error: "Não foi possível puxar mais leads." }); }
 });
 /** Rascunho de fluxo novo: só fica guardado (nasce inativo). Quem executa fluxo é o motor da fase 2, nunca esta tela. */
 const FLOW_FIELDS: Record<string, string[]> = {

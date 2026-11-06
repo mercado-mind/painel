@@ -302,7 +302,7 @@ test("sdr: atividade do Henrique por dia, melhores horários e trava segura para
   const msgs = [M("a", "2026-11-04T13:00:00Z", false), M("a", "2026-11-05T13:00:00Z", false), M("a", "2026-11-05T13:05:00Z", false), M("b", "2026-11-05T14:00:00Z", false),
     M("a", "2026-11-05T13:30:00Z", true), M("c", "2026-11-05T15:00:00Z", true)];
   const act = sdrActivity(msgs, NOW5, 2);
-  assert.deepEqual(act[1], { day: "2026-11-05", sent: 3, leadsMessaged: 2, newLeads: 1, received: 2, leadsReplied: 2 }); // b é 1º contato; a já tinha sido chamado ontem
+  assert.deepEqual({ ...act[1], leadIds: [...act[1].leadIds].sort() }, { day: "2026-11-05", sent: 3, leadsMessaged: 2, newLeads: 1, received: 2, leadsReplied: 2, leadIds: ["a", "b"] }); // b é 1º contato; a já tinha sido chamado ontem
   const h = bestHours(msgs, NOW5);
   const dez = h.rows.find((r) => r.hour === 10)!; // 13h UTC = 10h Brasília: a (respondeu em 30 min) conta uma vez
   assert.equal(dez.sent, 2); assert.equal(dez.replied, 1); // 04/11 sem resposta; 05/11 (duas msgs na mesma hora) respondeu

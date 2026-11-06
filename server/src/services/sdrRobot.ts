@@ -122,6 +122,7 @@ export const LeadContextSchema = z.object({
   situacao: z.string().describe("Onde a conversa está agora (ex.: respondeu e espera retorno; não responde há 3 dias)."),
   sinais: z.array(z.object({ sinal: z.string(), evidencia: z.string() })).describe("Até 4 sinais lidos na conversa ou nas notas (reunião combinada, pediu preço, vai falar com o sócio, sem caixa, já tem agência...), cada um com o trecho curto que mostra o sinal."),
   abordagem: z.string().describe("Como o Henrique deve abrir a próxima ligação, em 1 a 2 frases, usando o que o lead já disse."),
+  mensagem: z.string().describe("Mensagem curta de WhatsApp que o Henrique pode mandar agora para destravar a conversa e pedir a ligação (até 3 frases, tom próximo, sem preço, assinada como Henrique da Mercado Mind só se for o primeiro contato). Use [nome] no lugar do nome."),
   temperatura: z.enum(["fria", "morna", "quente"]),
   trava: z.object({
     tipo: z.enum(["Nenhuma", "Demora nossa para responder", "Preço falado por mensagem", "Sem opções de horário", "Lead fora do perfil", "Lead sumiu", "Objeção não tratada", "Decisor ausente"]),
@@ -144,7 +145,7 @@ Regras:
 export function cleanContext(c: LeadContext): LeadContext {
   const t = (v: string, n: number) => v.replace(/https?:\/\/\S+/g, "").trim().slice(0, n);
   return {
-    cenario: t(c.cenario, 500), situacao: t(c.situacao, 300), abordagem: t(c.abordagem, 300), temperatura: c.temperatura,
+    cenario: t(c.cenario, 500), situacao: t(c.situacao, 300), abordagem: t(c.abordagem, 300), mensagem: t(c.mensagem, 400), temperatura: c.temperatura,
     sinais: c.sinais.slice(0, 4).map((x) => ({ sinal: t(x.sinal, 60), evidencia: t(x.evidencia, 160) })),
     trava: { tipo: c.trava.tipo, onde: t(c.trava.onde, 200), trecho: t(c.trava.trecho, 200), fazer: t(c.trava.fazer, 200) },
   };
