@@ -1654,10 +1654,10 @@ function DiretrizesPauta() {
   </div>;
 }
 
-// Tempo estimado (Kaue, 07/11), medido no Mac: ideias em partes de até 9 vagas, 3 ao mesmo tempo, ~75 s por rodada de partes;
+// Tempo estimado (Kaue, 07/11), medido no teste de ponta a ponta: ideias ~60 s por parte de até 9 vagas (4 vagas: 67 s; 21 vagas em 3 partes: 193 s);
 // roteiro ~60 s o primeiro e ~20 s cada um a mais na mesma chamada; arte ~ARTE_S por post (sem IA). Fila: até 10 s.
 const ARTE_S = 45;
-const est = { ideias: (v: number) => 15 + Math.ceil(Math.ceil(Math.max(1, v) / 9) / 3) * 75, roteiro: (n: number) => 70 + Math.max(0, n - 1) * 20, arte: (n: number) => 15 + Math.max(1, n) * ARTE_S };
+const est = { ideias: (v: number) => 20 + Math.ceil(Math.max(1, v) / 9) * 60, roteiro: (n: number) => 70 + Math.max(0, n - 1) * 20, arte: (n: number) => 15 + Math.max(1, n) * ARTE_S };
 const tempo = (seg: number) => (seg < 90 ? "cerca de 1 min" : `cerca de ${Math.round(seg / 60)} min`);
 const NAVEGAR = "Pode navegar livremente por outras abas ou fechar este painel: a geração continua no Mac e aparece aqui quando terminar.";
 // Como fica a arte: espelha o central_arte.montar do Mac, que decide pelo horário e pelo número de slides (a IA não escolhe layout).
@@ -1782,8 +1782,8 @@ function PlanejarView() {
   const stAberto = aberto && !rtAberto ? statusDe(aberto.dia, aberto.hora) : null;
   const nVagasPedido = p?.vagas || nVagas;
   const pg = p?.progresso, pgSeg = pg ? Math.max(0, (Date.now() - pg.inicio) / 1000) : 0;
-  // As partes rodam juntas (cerca de 70 s no total): a barra anda pelo tempo e pula quando uma parte volta.
-  const pgPct = pg ? Math.min(99, Math.max(pg.feitos / pg.total, Math.min(0.92, pgSeg / 80)) * 100) : 0;
+  // A barra anda pelo tempo estimado e pula quando uma parte volta.
+  const pgPct = pg ? Math.min(99, Math.max(pg.feitos / pg.total, Math.min(0.92, pgSeg / est.ideias(pg.total))) * 100) : 0;
 
   return <div className="flex flex-col gap-3">
     {cardAberto && ID_CARD_FRONT.test(cardAberto) && <CardModal id={cardAberto} onClose={() => { setParams((x) => { const n = new URLSearchParams(x); n.delete("card"); return n; }); recarregar(); }} />}
@@ -1820,7 +1820,7 @@ function PlanejarView() {
         <div className="h-2.5 overflow-hidden rounded-full bg-blue-100"><div className={`h-full rounded-full bg-blue-600 transition-all duration-1000 ${pg ? "" : "w-1/12 animate-pulse"}`} style={pg ? { width: `${Math.max(4, pgPct)}%` } : undefined} /></div>
         <span className="text-xs font-semibold text-blue-900">Tempo estimado: {tempo(est.ideias(pg?.total || nVagasPedido))}. {NAVEGAR}</span>
         <span className="text-xs text-slate-600">{!pg ? (p?.estado === "pedido" || preencher.isPending ? "Na fila: o Mac pega o pedido em até 10 segundos." : "Lendo as regras e o calendário…")
-          : `${pg.feitos} de ${pg.total} vaga${pg.total === 1 ? "" : "s"} prontas · ${pg.lote} de ${pg.lotes} parte${pg.lotes === 1 ? "" : "s"} · ${Math.floor(pgSeg / 60)}:${String(Math.floor(pgSeg % 60)).padStart(2, "0")} (as partes rodam juntas, cerca de 1 min no total). As ideias já aparecem no calendário.`}</span>
+          : `${pg.feitos} de ${pg.total} vaga${pg.total === 1 ? "" : "s"} prontas · ${pg.lote} de ${pg.lotes} parte${pg.lotes === 1 ? "" : "s"} · ${Math.floor(pgSeg / 60)}:${String(Math.floor(pgSeg % 60)).padStart(2, "0")} (cerca de 1 min por parte de até 9 vagas). As ideias já aparecem no calendário.`}</span>
       </div>}
     </div>
     {p?.estado === "erro" && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{p.parado ? "O Mac não respondeu ao pedido de ideias. Confira se ele está ligado e clique em Preencher de novo." : "Deu erro ao gerar as ideias. Clique em Preencher de novo."}</p>}
