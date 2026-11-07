@@ -1761,8 +1761,8 @@ function PlanejarView() {
   const rtAberto = aberto ? roteiroEm(aberto.dia, aberto.hora) : null;
   const stAberto = aberto && !rtAberto ? statusDe(aberto.dia, aberto.hora) : null;
   const pg = p?.progresso, pgSeg = pg ? Math.max(0, (Date.now() - pg.inicio) / 1000) : 0;
-  // Dentro do lote, a barra anda pelo tempo (cerca de 70 s por lote de 12) e nunca passa do fim do lote.
-  const pgPct = pg ? Math.min(99, ((pg.feitos + Math.min(0.9, (pgSeg - (pg.lote * 75)) / 75) * Math.max(0, Math.min(12, pg.total - pg.feitos))) / pg.total) * 100) : 0;
+  // As partes rodam juntas (cerca de 70 s no total): a barra anda pelo tempo e pula quando uma parte volta.
+  const pgPct = pg ? Math.min(99, Math.max(pg.feitos / pg.total, Math.min(0.92, pgSeg / 80)) * 100) : 0;
 
   return <div className="flex flex-col gap-3">
     {cardAberto && ID_CARD_FRONT.test(cardAberto) && <CardModal id={cardAberto} onClose={() => { setParams((x) => { const n = new URLSearchParams(x); n.delete("card"); return n; }); recarregar(); }} />}
@@ -1796,8 +1796,8 @@ function PlanejarView() {
       </div>
       {gerando && <div className="flex w-full flex-col gap-1">
         <div className="h-2.5 overflow-hidden rounded-full bg-blue-100"><div className={`h-full rounded-full bg-blue-600 transition-all duration-1000 ${pg ? "" : "w-1/12 animate-pulse"}`} style={pg ? { width: `${Math.max(4, pgPct)}%` } : undefined} /></div>
-        <span className="text-xs text-slate-600">{!pg ? (p?.estado === "pedido" || preencher.isPending ? "Na fila: o Mac pega o pedido em até 2 min." : "Lendo as regras e o calendário…")
-          : `${pg.feitos} de ${pg.total} vaga${pg.total === 1 ? "" : "s"} prontas · parte ${Math.min(pg.lote + 1, pg.lotes)} de ${pg.lotes} · ${Math.floor(pgSeg / 60)}:${String(Math.floor(pgSeg % 60)).padStart(2, "0")} (cerca de 1 min por parte de até 12 vagas). As ideias já aparecem no calendário.`}</span>
+        <span className="text-xs text-slate-600">{!pg ? (p?.estado === "pedido" || preencher.isPending ? "Na fila: o Mac pega o pedido em até 10 segundos." : "Lendo as regras e o calendário…")
+          : `${pg.feitos} de ${pg.total} vaga${pg.total === 1 ? "" : "s"} prontas · ${pg.lote} de ${pg.lotes} parte${pg.lotes === 1 ? "" : "s"} · ${Math.floor(pgSeg / 60)}:${String(Math.floor(pgSeg % 60)).padStart(2, "0")} (as partes rodam juntas, cerca de 1 min no total). As ideias já aparecem no calendário.`}</span>
       </div>}
     </div>
     {p?.estado === "erro" && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{p.parado ? "O Mac não respondeu ao pedido de ideias. Confira se ele está ligado e clique em Preencher de novo." : "Deu erro ao gerar as ideias. Clique em Preencher de novo."}</p>}
