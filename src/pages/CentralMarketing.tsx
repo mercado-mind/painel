@@ -1044,8 +1044,8 @@ function CalendarioView() {
           const ativos = doDia.filter((c) => c.state !== "standby" && c.state !== "fechado");
           const faltam = !fora && d >= hoje ? GRADE.filter((h) => !ativos.some((c) => horaDe(c) === h)).length : 0;
           return <button key={d} disabled={fora} onClick={() => { setModo("dia"); setOffset(Math.round((Date.parse(d) - Date.parse(hoje)) / 86400000)); }}
-            className={`flex min-h-[96px] flex-col gap-1 rounded-md border p-1.5 text-left ${fora ? "border-transparent bg-slate-50 opacity-40" : d === hoje ? "border-blue-600 bg-white" : "border-slate-200 bg-white hover:border-blue-300"}`}>
-            <span className="text-xs font-bold text-slate-700">{Number(d.slice(8))}</span>
+            className={`flex min-h-[96px] flex-col gap-1 rounded-md border p-1.5 text-left ${fora ? "border-transparent bg-slate-50 opacity-40" : d === hoje ? COL_HOJE : d < hoje ? "border-slate-200 bg-slate-50 opacity-70" : "border-slate-200 bg-white hover:border-blue-300"}`}>
+            <span className={`text-xs font-bold ${d === hoje ? "text-blue-800" : "text-slate-700"}`}>{Number(d.slice(8))}{d === hoje && <SeloHoje />}</span>
             {!fora && doDia.map((c) => <span key={c.id} title={`${c.hour || ""} ${c.title} · ${c.situacao?.texto || ""}`} className={`truncate rounded border-l-4 px-1 text-[10px] ${corCard(c)}`}>{c.hour} {FORMATO[c.formato]}{temProblema(c) ? ` · ${c.situacao!.texto}` : ""}</span>)}
             {faltam > 0 && <span className="rounded border-l-4 border-red-600 bg-red-50 px-1 text-[10px] font-semibold text-red-700">{faltam} falta(m)</span>}
           </button>;
@@ -1053,8 +1053,8 @@ function CalendarioView() {
       </div></div> : modo === "dia" ?
       <div className="rounded-lg border border-slate-200 bg-white p-3"><b className="text-sm">{label(de)}</b><span className="ml-2 text-xs font-semibold text-blue-700">{SEMANA[(new Date(de + "T12:00:00Z").getUTCDay() + 6) % 7][1]}</span><div className="mt-2"><Dia d={de} cards={cards} hoje={hoje} /></div></div> :
       <div className="overflow-x-auto"><div className="grid min-w-[980px] grid-cols-7 gap-2">{days.map((d) =>
-        <div key={d} className={`flex flex-col gap-2 rounded-lg border bg-white p-2 ${d === hoje ? "border-blue-600" : "border-slate-200"}`}>
-          <div><b className="text-sm">{label(d)}</b><span className="block text-[11px] font-semibold text-blue-700">{SEMANA[(new Date(d + "T12:00:00Z").getUTCDay() + 6) % 7][1]}</span></div>
+        <div key={d} className={`flex flex-col gap-2 rounded-lg border p-2 ${d === hoje ? COL_HOJE : d < hoje ? "border-slate-200 bg-slate-50 opacity-70" : "border-slate-200 bg-white"}`}>
+          <div><b className={`text-sm ${d === hoje ? "text-blue-800" : ""}`}>{label(d).replace(" · hoje", "")}{d === hoje && <SeloHoje />}</b><span className="block text-[11px] font-semibold text-blue-700">{SEMANA[(new Date(d + "T12:00:00Z").getUTCDay() + 6) % 7][1]}</span></div>
           <Dia d={d} cards={cards.filter((c) => c.day === d)} hoje={hoje} />
         </div>)}</div></div>}
   </div>;
@@ -1654,16 +1654,22 @@ function DiretrizesPauta() {
   </div>;
 }
 
+// Hoje à vista (Kaue, 07/11): coluna azul-clara com selo HOJE; dia que já passou fica apagado.
+const COL_HOJE = "border-2 border-blue-600 bg-blue-50/70 shadow-md ring-2 ring-blue-200";
+const SeloHoje = () => <span className="ml-1 rounded-full bg-blue-700 px-2 py-0.5 align-middle text-[10px] font-bold uppercase tracking-wide text-white">Hoje</span>;
+
 // Planejar (Kaue, 06/11): o Calendário em modo edição. Mesma semana em colunas; mostra o que já está criado (cinza, abre o card)
 // e as vagas da meta do dia (Ajustes). "Preencher vagas" pede ideias à IA; ele arrasta para outro dia, clica para trocar,
 // aprova, e "Aplicar" manda escrever texto, legenda e arte: aí viram cards do Calendário. É uma esteira: ideia → aprovada → criada.
 type PostPlano = { id: string; dia: string; hora: number; formato: string; tema: string; gancho: string; porque: string; funil: string; pedido?: string; aprovado: boolean; editado: boolean };
 type PlanoMkt = { id: string; de: string; ate: string; estado: "pedido" | "andamento" | "pronto" | "erro" | "produzido"; parado: boolean; atualizado: number; posts: PostPlano[]; resumo: string; mudancas: string[]; observacoes: string; vagas: number;
-  instrucoes: Array<{ texto: string; em: number; quem: string }>; travados: string[]; riscados: string[] };
-type Producao = { id?: string; criado?: number; atualizado?: number; estado: string; parado?: boolean; criados: number; comArte?: number | null; vagas: number; posts?: Array<{ dia: string; hora: number; formato: string; tema: string }> } | null;
+  instrucoes: Array<{ texto: string; em: number; quem: string }>; travados: string[]; riscados: string[]; progresso?: { feitos: number; total: number; lote: number; lotes: number; inicio: number } | null };
+// Roteiro (Kaue, 07/11): primeiro sai o texto e a legenda; ele revisa e aprova; só aí a arte é feita (sem IA).
+type Roteiro = { dia: string; hora: number; formato: string; tema: string; funil: string; pilar: string; intencao: string; slides: string[]; pagina: string; legenda: string; confirmar: string; fontes: string };
+type Producao = { id?: string; criado?: number; atualizado?: number; estado: string; etapa?: string; parado?: boolean; criados: number; comArte?: number | null; vagas: number; posts?: Array<{ dia: string; hora: number; formato: string; tema: string }>; roteiros?: Roteiro[] } | null;
 type Ocupado = { id: string; dia: string; hora: number; titulo: string; formato: CardMkt["formato"]; state: State; thumb: string | null };
 type RespPlanejar = { plano: PlanoMkt | null; producao: Producao; producoes?: NonNullable<Producao>[]; calendario: Ocupado[]; formatos: string[]; horas: number[]; feed: number };
-type ItemPlan = { tipo: "criado"; hora: number; o: Ocupado } | { tipo: "criando"; hora: number; tema: string; formato: string } | { tipo: "ideia"; hora: number; p: PostPlano } | { tipo: "vaga"; hora: number };
+type ItemPlan = { tipo: "criado"; hora: number; o: Ocupado } | { tipo: "criando"; hora: number; tema: string; formato: string; etapa: string } | { tipo: "roteiro"; hora: number; r: Roteiro; de: string } | { tipo: "ideia"; hora: number; p: PostPlano } | { tipo: "vaga"; hora: number };
 const STATE_ROT: Partial<Record<State, string>> = { revisao: "em revisão", aprovado: "aprovado", programado: "programado", postado: "no ar" };
 const rotDia = (d: string) => `${WEEKDAY[new Date(d + "T12:00:00Z").getUTCDay()]} ${ddmm(d)}`;
 const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
@@ -1705,7 +1711,13 @@ function PlanejarView() {
   const gerar = useMutation({ mutationFn: (b: Record<string, unknown>) => apiRequest("/api/central-marketing/planejar/gerar-agora", { method: "POST", body: JSON.stringify(b) }),
     onMutate: (b) => setGerados((g) => [...new Set([...g, `${b.dia}-${b.hora}`])]), onSuccess: recarregar,
     onError: (e: Error, b) => { setGerados((g) => g.filter((x) => x !== `${b.dia}-${b.hora}`)); erro(e); } });
-  const aplicar = useMutation({ mutationFn: (ids: string[]) => api("produzir", { ids }) as Promise<{ montados: number; restam: number }>, onSuccess: (r) => { toast.success(`${r.montados} post(s) em criação: texto, legenda e arte. Eles entram no Calendário em revisão.`); recarregar(); }, onError: erro });
+  const aplicar = useMutation({ mutationFn: (ids: string[]) => api("produzir", { ids }) as Promise<{ montados: number; restam: number }>, onSuccess: (r) => { toast.success(`${r.montados} roteiro(s) sendo escritos. Quando chegarem, revise e aprove: só então a arte é feita.`); recarregar(); }, onError: erro });
+  const rot = (caminho: string, id: string, body: unknown) => apiRequest(`/api/central-marketing/planejar/roteiro/${id}/${caminho}`, { method: "POST", body: JSON.stringify(body) });
+  const aprovarRot = useMutation({ mutationFn: (b: { de: string; itens: Array<Record<string, unknown>> }) => rot("aprovar", b.de, { itens: b.itens }) as Promise<{ enviados: number }>,
+    onMutate: (b) => setGerados((g) => [...new Set([...g, ...b.itens.map((x) => `${x.dia}-${x.hora}`)])]),
+    onSuccess: (r) => { toast.success(`${r.enviados} post(s) indo para a arte. Eles entram no Calendário em revisão.`); recarregar(); }, onError: erro });
+  const refazerRot = useMutation({ mutationFn: (b: { de: string; dia: string; hora: number; pedido: string }) => rot("refazer", b.de, b), onMutate: (b) => setGerados((g) => [...new Set([...g, `${b.dia}-${b.hora}`])]), onSuccess: recarregar, onError: erro });
+  const descartarRot = useMutation({ mutationFn: (b: { de: string; dia: string; hora: number }) => rot("descartar", b.de, b), onSuccess: () => { setAberto(null); recarregar(); }, onError: erro });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const { horas, calendario: ocup, formatos } = q.data;
@@ -1714,21 +1726,25 @@ function PlanejarView() {
   const prods = q.data.producoes || (q.data.producao ? [q.data.producao] : []), ativas = prods.filter(prodViva);
   const prodEm = (d: string, h: number) => ativas.find((g) => g.posts?.some((x) => x.dia === d && x.hora === h)), produzindo = ativas.length > 0;
   const nCriando = ativas.reduce((n, g) => n + (g.posts?.length || 0), 0);
+  const roteiros = prods.filter((g) => g.estado === "roteiro").flatMap((g) => (g.roteiros || []).map((r) => ({ r, de: String(g.id) })));
+  const roteiroEm = (d: string, h: number) => roteiros.find((x) => x.r.dia === d && x.r.hora === h) || null;
+  const rotVisiveis = roteiros.filter((x) => dias.includes(x.r.dia));
   const futuro = (d: string, h: number) => d > hoje || (d === hoje && h > horaAgora + 1);
   const ideias = (p?.posts || []).filter((x) => dias.includes(x.dia));
   const itensDo = (d: string): ItemPlan[] => {
     const out: ItemPlan[] = ocup.filter((o) => o.dia === d).map((o) => ({ tipo: "criado" as const, hora: o.hora, o }));
     for (const h of horas) {
       if (out.some((i) => i.hora === h)) continue;
-      const c = prodEm(d, h)?.posts?.find((x) => x.dia === d && x.hora === h), s = ideias.find((x) => x.dia === d && x.hora === h);
-      if (c) out.push({ tipo: "criando", hora: h, tema: c.tema, formato: c.formato });
+      const g = prodEm(d, h), c = g?.posts?.find((x) => x.dia === d && x.hora === h), s = ideias.find((x) => x.dia === d && x.hora === h), rt = roteiroEm(d, h);
+      if (c) out.push({ tipo: "criando", hora: h, tema: c.tema, formato: c.formato, etapa: g?.etapa || "" });
+      else if (rt) out.push({ tipo: "roteiro", hora: h, r: rt.r, de: rt.de });
       else if (s) out.push({ tipo: "ideia", hora: h, p: s });
       else if (futuro(d, h)) out.push({ tipo: "vaga", hora: h });
     }
     return out.filter((i) => filtro === "todos" || (filtro === "criados" ? i.tipo === "criado" : i.tipo !== "criado")).sort((a, b) => a.hora - b.hora);
   };
   const nCriados = dias.reduce((s, d) => s + ocup.filter((o) => o.dia === d).length, 0);
-  const nVagas = dias.reduce((s, d) => s + horas.filter((h) => futuro(d, h) && !ocup.some((o) => o.dia === d && o.hora === h) && !ideias.some((x) => x.dia === d && x.hora === h) && !prodEm(d, h)).length, 0);
+  const nVagas = dias.reduce((s, d) => s + horas.filter((h) => futuro(d, h) && !ocup.some((o) => o.dia === d && o.hora === h) && !ideias.some((x) => x.dia === d && x.hora === h) && !prodEm(d, h) && !roteiroEm(d, h)).length, 0);
   const aprovadas = ideias.filter((x) => x.aprovado), aAprovar = ideias.filter((x) => !x.aprovado);
   const sel = aberto ? (p?.posts.find((x) => x.dia === aberto.dia && x.hora === aberto.hora) || null) : null;
   const soltar = (d: string, h: number) => { const s = p?.posts.find((x) => x.id === arrastando); setArrastando(null); setAlvo(null); if (s && (s.dia !== d || s.hora !== h)) salvar.mutate({ ...s, dia: d, hora: h, trocar: true }); };
@@ -1738,11 +1754,15 @@ function PlanejarView() {
     const o = ocup.find((x) => x.dia === d && x.hora === h);
     if (o) return { tipo: "pronto", o };
     const g = prodEm(d, h);
-    if (g) return { tipo: g.estado === "pedido" ? "fila" : "criando", desde: g.criado, fim: g.estado === "pronta" };
+    if (g) return { tipo: g.estado === "pedido" ? "fila" : "criando", desde: g.criado, fim: g.estado === "pronta", etapa: g.etapa || "" };
     if (prods.some((x) => x.estado === "erro" && x.posts?.some((y) => y.dia === d && y.hora === h))) return { tipo: "erro" };
     return { tipo: "fila" };
   };
-  const stAberto = aberto ? statusDe(aberto.dia, aberto.hora) : null;
+  const rtAberto = aberto ? roteiroEm(aberto.dia, aberto.hora) : null;
+  const stAberto = aberto && !rtAberto ? statusDe(aberto.dia, aberto.hora) : null;
+  const pg = p?.progresso, pgSeg = pg ? Math.max(0, (Date.now() - pg.inicio) / 1000) : 0;
+  // Dentro do lote, a barra anda pelo tempo (cerca de 70 s por lote de 12) e nunca passa do fim do lote.
+  const pgPct = pg ? Math.min(99, ((pg.feitos + Math.min(0.9, (pgSeg - (pg.lote * 75)) / 75) * Math.max(0, Math.min(12, pg.total - pg.feitos))) / pg.total) * 100) : 0;
 
   return <div className="flex flex-col gap-3">
     {cardAberto && ID_CARD_FRONT.test(cardAberto) && <CardModal id={cardAberto} onClose={() => { setParams((x) => { const n = new URLSearchParams(x); n.delete("card"); return n; }); recarregar(); }} />}
@@ -1763,24 +1783,33 @@ function PlanejarView() {
         <span><b className={nVagas ? "text-slate-900" : "text-emerald-700"}>{nVagas}</b> vaga{nVagas === 1 ? "" : "s"}</span>
         <span><b className="text-blue-700">{aAprovar.length}</b> ideia{aAprovar.length === 1 ? "" : "s"} para aprovar</span>
         <span><b className="text-blue-700">{aprovadas.length}</b> aprovada{aprovadas.length === 1 ? "" : "s"}</span>
+        {rotVisiveis.length > 0 && <span><b className="text-violet-700">{rotVisiveis.length}</b> roteiro{rotVisiveis.length === 1 ? "" : "s"} para revisar</span>}
       </span>
       <div className="ml-auto flex flex-wrap items-center gap-2">
-        {gerando ? <span className="flex items-center gap-2 text-sm font-semibold text-blue-700"><Loader2 className="h-4 w-4 animate-spin" />Gerando ideias para {rotDia(geraDe)}{geraDe !== geraAte ? ` a ${rotDia(geraAte)}` : ""}… 1 a 3 min</span>
+        {gerando ? <span className="flex items-center gap-2 text-sm font-semibold text-blue-700"><Loader2 className="h-4 w-4 animate-spin" />Gerando ideias para {rotDia(geraDe)}{geraDe !== geraAte ? ` a ${rotDia(geraAte)}` : ""}</span>
           : nVagas > 0 && <>
             <input value={pedidoTxt} maxLength={600} onChange={(e) => setPedidoTxt(e.target.value)} placeholder="Opcional: mais bastidor, nada de Black…" className="w-56 rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
             <Button variant="outline" className="border-blue-300 text-blue-800" disabled={preencher.isPending} onClick={() => preencher.mutate(pedidoTxt)}>Preencher {nVagas} vaga{nVagas === 1 ? "" : "s"} com ideias</Button></>}
         {!gerando && aAprovar.length > 0 && <Button variant="outline" disabled={aprovar.isPending} onClick={() => aprovar.mutate({ ids: aAprovar.map((x) => x.id), aprovado: true })}>Aprovar as {aAprovar.length}</Button>}
-        <Button className="bg-emerald-700 hover:bg-emerald-800" disabled={!aprovadas.length || travado || produzindo} onClick={() => { if (confirm(`Aplicar ${aprovadas.length} ideia(s) aprovada(s)? Texto, legenda e arte começam agora e os posts entram no Calendário em revisão.`)) aplicar.mutate(aprovadas.map((x) => x.id)); }}>Aplicar {aprovadas.length} aprovada{aprovadas.length === 1 ? "" : "s"}</Button>
+        <Button className="bg-emerald-700 hover:bg-emerald-800" disabled={!aprovadas.length || travado || produzindo} onClick={() => { if (confirm(`Escrever o roteiro de ${aprovadas.length} ideia(s) aprovada(s)? Sai o texto e a legenda de cada uma; a arte só depois que você aprovar o roteiro.`)) aplicar.mutate(aprovadas.map((x) => x.id)); }}>Escrever {aprovadas.length} roteiro{aprovadas.length === 1 ? "" : "s"}</Button>
+        {rotVisiveis.length > 0 && <Button className="bg-violet-700 hover:bg-violet-800" disabled={aprovarRot.isPending} onClick={() => { if (confirm(`Aprovar ${rotVisiveis.length} roteiro(s) como estão e fazer a arte?`)) for (const de of [...new Set(rotVisiveis.map((x) => x.de))]) aprovarRot.mutate({ de, itens: rotVisiveis.filter((x) => x.de === de).map((x) => ({ dia: x.r.dia, hora: x.r.hora })) }); }}>Aprovar {rotVisiveis.length} roteiro{rotVisiveis.length === 1 ? "" : "s"} e fazer a arte</Button>}
       </div>
+      {gerando && <div className="flex w-full flex-col gap-1">
+        <div className="h-2.5 overflow-hidden rounded-full bg-blue-100"><div className={`h-full rounded-full bg-blue-600 transition-all duration-1000 ${pg ? "" : "w-1/12 animate-pulse"}`} style={pg ? { width: `${Math.max(4, pgPct)}%` } : undefined} /></div>
+        <span className="text-xs text-slate-600">{!pg ? (p?.estado === "pedido" || preencher.isPending ? "Na fila: o Mac pega o pedido em até 2 min." : "Lendo as regras e o calendário…")
+          : `${pg.feitos} de ${pg.total} vaga${pg.total === 1 ? "" : "s"} prontas · parte ${Math.min(pg.lote + 1, pg.lotes)} de ${pg.lotes} · ${Math.floor(pgSeg / 60)}:${String(Math.floor(pgSeg % 60)).padStart(2, "0")} (cerca de 1 min por parte de até 12 vagas). As ideias já aparecem no calendário.`}</span>
+      </div>}
     </div>
     {p?.estado === "erro" && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{p.parado ? "O Mac não respondeu ao pedido de ideias. Confira se ele está ligado e clique em Preencher de novo." : "Deu erro ao gerar as ideias. Clique em Preencher de novo."}</p>}
-    {produzindo && <p className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><Loader2 className="h-4 w-4 animate-spin" />Criando {nCriando} post(s): texto, legenda e arte. Quando terminar, aparecem aqui como "já criado" e no Calendário.</p>}
+    {p?.estado === "pronto" && p.observacoes && /Preencher de novo/.test(p.observacoes) && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{p.observacoes.match(/\d+ vaga\(s\) ficaram sem ideia[^.]*\./)?.[0] || "Algumas vagas ficaram sem ideia."} Clique em Preencher de novo para completar.</p>}
+    {produzindo && <p className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><Loader2 className="h-4 w-4 animate-spin" />{ativas.every((g) => g.etapa === "arte") ? `Fazendo a arte de ${nCriando} post(s). Quando terminar, aparecem aqui como "já criado" e no Calendário.` : ativas.every((g) => g.etapa === "roteiro") ? `Escrevendo ${nCriando} roteiro(s): texto e legenda. Quando chegarem, ficam roxos aqui para você revisar.` : `Criando ${nCriando} post(s).`}</p>}
 
     {/* Legenda: 4 estados, só */}
     <div className="flex flex-wrap gap-4 text-xs text-slate-600">
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded bg-slate-200" />Já criado (clique para abrir)</span>
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-dashed border-blue-500 bg-white" />Ideia (arraste para mudar de dia ou trocar com outra; clique para editar)</span>
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-blue-700 bg-blue-100" />Ideia aprovada</span>
+      <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-violet-600 bg-violet-100" />Roteiro para revisar</span>
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-dashed border-slate-300" />Vaga livre</span>
       {produzindo && <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded bg-amber-200" />Criando</span>}
     </div>
@@ -1788,9 +1817,9 @@ function PlanejarView() {
     <div className="overflow-x-auto"><div className={`grid gap-2 ${modo === "dia" ? "grid-cols-1" : "min-w-[1050px] grid-cols-7"}`}>
       {dias.map((d) => {
         const itens = itensDo(d), doDia = ideias.filter((x) => x.dia === d), pendentes = doDia.filter((x) => !x.aprovado), cheio = ocup.filter((o) => o.dia === d && horas.includes(o.hora)).length;
-        return <div key={d} className={`flex flex-col gap-2 rounded-lg border bg-white p-2 ${d === hoje ? "border-blue-600" : "border-slate-200"} ${d < hoje ? "opacity-60" : ""}`}>
+        return <div key={d} className={`flex flex-col gap-2 rounded-lg border p-2 ${d === hoje ? COL_HOJE : d < hoje ? "border-slate-200 bg-slate-50 opacity-60" : "border-slate-200 bg-white"}`}>
           <div className="flex items-start justify-between gap-1">
-            <div><b className="text-sm">{rotDia(d)}</b><span className="block text-[11px] text-slate-500">{cheio}/{horas.length} criados{d === hoje ? " · hoje" : ""}</span></div>
+            <div><b className={`text-sm ${d === hoje ? "text-blue-800" : ""}`}>{rotDia(d)}{d === hoje && <SeloHoje />}</b><span className="block text-[11px] text-slate-500">{cheio}/{horas.length} criados</span></div>
             {!travado && p && doDia.length > 0 && <div className="flex flex-col items-end gap-0.5 text-[11px] font-semibold">
               {pendentes.length > 0 && <button type="button" className="text-blue-700 hover:underline" onClick={() => aprovar.mutate({ ids: pendentes.map((x) => x.id), aprovado: true })}>Aprovar dia</button>}
               <button type="button" className="text-slate-500 hover:text-blue-700" onClick={() => { setCorrDia(corrDia === d ? null : d); setCorrDiaTxt(""); }}>Refazer ideias</button></div>}
@@ -1804,7 +1833,10 @@ function PlanejarView() {
               {i.o.thumb && <img src={i.o.thumb} alt="" className="h-12 w-9 shrink-0 rounded object-cover" />}
               <span className="flex min-w-0 flex-col gap-0.5"><b className="text-slate-800">{hh(i.hora)} <span className="font-semibold text-slate-500">· {i.o.formato === "reel" ? "Reels" : "já criado"}</span></b>
                 <span className="line-clamp-2 text-slate-700">{tituloCard(i.o.titulo)}</span><span className="text-[10px] font-semibold uppercase text-slate-500">{STATE_ROT[i.o.state] || i.o.state}</span></span></button>;
-            if (i.tipo === "criando") return <div key={`p${k}`} className="flex flex-col gap-0.5 rounded-lg bg-amber-100 p-2 text-xs text-amber-900"><b className="flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" />{hh(i.hora)} · criando</b><span className="line-clamp-2">{i.formato} · {i.tema}</span></div>;
+            if (i.tipo === "criando") return <button key={`p${k}`} type="button" onClick={() => setAberto({ dia: d, hora: i.hora })} className="flex flex-col gap-0.5 rounded-lg bg-amber-100 p-2 text-left text-xs text-amber-900"><b className="flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" />{hh(i.hora)} · {i.etapa === "roteiro" ? "escrevendo o roteiro" : i.etapa === "arte" ? "fazendo a arte" : "criando"}</b><span className="line-clamp-2">{i.formato} · {i.tema}</span></button>;
+            if (i.tipo === "roteiro") return <button key={`r${k}`} type="button" onClick={() => setAberto({ dia: d, hora: i.hora })} className="flex flex-col gap-0.5 rounded-lg border-2 border-violet-600 bg-violet-50 p-2 text-left text-xs text-violet-950 hover:bg-violet-100">
+              <b className="flex items-center justify-between gap-1">{hh(i.hora)}<span className="rounded-full bg-violet-700 px-2 py-0.5 text-[10px] font-semibold text-white">revisar roteiro</span></b>
+              <span className="text-[11px] font-semibold text-violet-700">{i.r.formato}{i.r.funil ? ` · ${i.r.funil}` : ""}</span><span className="line-clamp-2 font-semibold">{(i.r.slides[0] || i.r.tema).split("\n")[0]}</span></button>;
             if (i.tipo === "vaga") return <button key={`v${k}`} type="button" disabled={travado}
               onDragOver={(e) => { if (arrastando) { e.preventDefault(); setAlvo(k); } }} onDragLeave={() => setAlvo(null)} onDrop={(e) => { e.preventDefault(); soltar(d, i.hora); }}
               onClick={() => setAberto({ dia: d, hora: i.hora })}
@@ -1830,7 +1862,11 @@ function PlanejarView() {
       })}
     </div></div>
 
-    {aberto && <EditorPostPlano key={`${aberto.dia}-${aberto.hora}-${stAberto ? "gerando" : sel?.tema || ""}`} dia={aberto.dia} hora={aberto.hora} post={sel} hoje={hoje} horaAgora={horaAgora} horas={horas} formatos={formatos} ocupados={ocup} posts={p?.posts || []} bloqueado={travado}
+    {aberto && rtAberto && <RoteiroPainel key={`${rtAberto.de}-${aberto.dia}-${aberto.hora}`} r={rtAberto.r} pendente={aprovarRot.isPending || refazerRot.isPending || descartarRot.isPending} onFechar={() => setAberto(null)}
+      onAprovar={(ed) => { aprovarRot.mutate({ de: rtAberto.de, itens: [{ dia: rtAberto.r.dia, hora: rtAberto.r.hora, ...ed }] }); }}
+      onRefazer={(pedido) => refazerRot.mutate({ de: rtAberto.de, dia: rtAberto.r.dia, hora: rtAberto.r.hora, pedido })}
+      onDescartar={() => { if (confirm("Descartar este roteiro? O horário volta a ficar livre.")) descartarRot.mutate({ de: rtAberto.de, dia: rtAberto.r.dia, hora: rtAberto.r.hora }); }} />}
+    {aberto && !rtAberto && <EditorPostPlano key={`${aberto.dia}-${aberto.hora}-${stAberto ? "gerando" : sel?.tema || ""}`} dia={aberto.dia} hora={aberto.hora} post={sel} hoje={hoje} horaAgora={horaAgora} horas={horas} formatos={formatos} ocupados={ocup} posts={p?.posts || []} bloqueado={travado}
       pendente={salvar.isPending || remover.isPending || corrigir.isPending || aprovar.isPending || gerar.isPending} status={stAberto}
       onFechar={() => setAberto(null)} onSalvar={(b) => salvar.mutate(b)} onRemover={(id) => remover.mutate(id)} onAprovar={(id, a) => { aprovar.mutate({ ids: [id], aprovado: a }); setAberto(null); }}
       onOutra={(id, texto) => corrigir.mutate({ texto, riscados: [id], dia: aberto.dia })}
@@ -1844,9 +1880,10 @@ function PlanejarView() {
 
 // Painel lateral de um horário (Kaue, 06/11): formato e tema à vista, ele escreve o que quer e clica em Gerar.
 // Post de feed não tem frase de capa para preencher: a capa, o texto, a legenda e a arte saem prontos do gerador.
-type StatusGerar = { tipo: "fila" | "criando"; desde?: number; fim?: boolean } | { tipo: "pronto"; o: Ocupado } | { tipo: "erro" };
+type StatusGerar = { tipo: "fila" | "criando"; desde?: number; fim?: boolean; etapa?: string } | { tipo: "pronto"; o: Ocupado } | { tipo: "erro" };
 const TEMAS_PILAR = ["Publicidade no Mercado Livre", "Operação que dá lucro", "Por dentro das contas", "Trajetória", "Bastidores"];
 const ETAPAS_GERAR = ["Lendo o seu pedido", "Escrevendo o texto", "Escrevendo a legenda", "Fazendo a arte", "Conferindo tudo"];
+const ETAPAS_ROTEIRO = ["Lendo o seu pedido", "Escrevendo a capa e o texto", "Escrevendo a legenda"], ETAPAS_ARTE = ["Montando os slides", "Fazendo a arte", "Conferindo tudo"];
 const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-sm font-semibold transition ${on ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:text-blue-800"}`;
 function EditorPostPlano({ dia, hora, post, hoje, horaAgora, horas, formatos, ocupados, posts, bloqueado, pendente, status, onFechar, onSalvar, onRemover, onAprovar, onOutra, onGerar, onAbrirCard }: {
   dia: string; hora: number; post: PostPlano | null; hoje: string; horaAgora: number; horas: number[]; formatos: string[]; ocupados: Ocupado[]; posts: PostPlano[]; bloqueado: boolean; pendente: boolean; status: StatusGerar | null; onFechar: () => void;
@@ -1879,8 +1916,8 @@ function EditorPostPlano({ dia, hora, post, hoje, horaAgora, horas, formatos, oc
         <textarea rows={4} maxLength={600} value={f.pedido} onChange={(e) => setF({ ...f, pedido: e.target.value })} className="rounded-md border border-slate-300 p-2 text-sm font-normal" placeholder="Ex.: conta o caso de um cliente que destravou as vendas arrumando o Ads. Tom direto, com um passo a passo no fim." /></label>
       {!lugarOk && <p className="text-xs text-red-700">{livre(f.dia, f.hora) ? "Esse horário já passou ou está em cima da hora." : "Esse horário já tem post."} Escolha outro.</p>}
       <div className="flex flex-col gap-1.5">
-        <Button className="h-11 w-full bg-blue-700 text-base hover:bg-blue-800" disabled={pendente || !completo || !lugarOk} onClick={() => onGerar(corpo())}><Sparkles className="mr-2 h-4 w-4" />Gerar post</Button>
-        <span className="text-center text-xs text-slate-500">Capa, texto, legenda e arte saem prontos. Você revisa no Calendário.</span></div>
+        <Button className="h-11 w-full bg-blue-700 text-base hover:bg-blue-800" disabled={pendente || !completo || !lugarOk} onClick={() => onGerar(corpo())}><Sparkles className="mr-2 h-4 w-4" />Gerar roteiro</Button>
+        <span className="text-center text-xs text-slate-500">1º sai o roteiro (capa, texto e legenda). Você lê, ajusta e aprova; só aí a arte é feita.</span></div>
       <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
         {!post && <Button variant="outline" disabled={pendente || bloqueado || !completo || !lugarOk} onClick={() => onSalvar(corpo())}>Guardar como ideia</Button>}
         {mudou && <Button variant="outline" disabled={pendente || bloqueado || !completo || !lugarOk} onClick={() => onSalvar(corpo())}>Salvar mudanças</Button>}
@@ -1889,6 +1926,33 @@ function EditorPostPlano({ dia, hora, post, hoje, horaAgora, horas, formatos, oc
         {post && <Button variant="outline" className="text-red-700" disabled={pendente || bloqueado} onClick={() => onRemover(post.id)}>Tirar</Button>}
       </div>
     </>}
+  </aside></>;
+}
+
+// Roteiro chegou (Kaue, 07/11): ele lê slide a slide, ajusta o texto se quiser e aprova; só aí a arte é feita, sem IA.
+function RoteiroPainel({ r, pendente, onFechar, onAprovar, onRefazer, onDescartar }: { r: Roteiro; pendente: boolean; onFechar: () => void;
+  onAprovar: (ed: { slides?: string[]; legenda?: string; pagina?: string }) => void; onRefazer: (pedido: string) => void; onDescartar: () => void }) {
+  const [slides, setSlides] = useState(r.slides), [legenda, setLegenda] = useState(r.legenda), [pagina, setPagina] = useState(r.pagina), [pedido, setPedido] = useState(""), [refazer, setRefazer] = useState(false);
+  const mudou = legenda !== r.legenda || pagina !== r.pagina || slides.join("\u0000") !== r.slides.join("\u0000");
+  const tags = (legenda.match(/#[\p{L}\p{N}_]+/gu) || []).length;
+  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onFechar(); }; window.addEventListener("keydown", esc); return () => window.removeEventListener("keydown", esc); }, [onFechar]);
+  return <><div className="fixed inset-0 z-40 bg-slate-900/20" onClick={onFechar} />
+  <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col gap-3 overflow-y-auto border-l border-slate-200 bg-white p-5 shadow-2xl">
+    <div className="flex items-center justify-between"><b className="text-lg">Roteiro · {rotDia(r.dia)} às {hh(r.hora)}</b><Button size="sm" variant="ghost" onClick={onFechar}>Fechar</Button></div>
+    <p className="flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{r.formato}</span>{r.funil && <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">{r.funil}</span>}<span className="text-slate-500">{r.tema}</span></p>
+    {r.intencao && <p className="rounded-md bg-slate-50 p-2 text-sm text-slate-700"><b>Intenção:</b> {r.intencao}</p>}
+    {r.confirmar && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900"><b>Confirmar antes:</b> {r.confirmar}</p>}
+    <div className="flex flex-col gap-2">{slides.map((x, i) => <label key={i} className="flex flex-col gap-1 text-xs font-semibold text-slate-600">{i === 0 ? "Capa" : i === slides.length - 1 && slides.length > 2 ? `Slide ${i + 1} · chamada` : `Slide ${i + 1}`}
+      <textarea rows={Math.min(6, Math.max(2, Math.ceil(x.length / 55) + x.split("\n").length - 1))} maxLength={500} value={x} onChange={(e) => setSlides(slides.map((y, j) => (j === i ? e.target.value : y)))} className={`rounded-md border p-2 text-sm font-normal text-slate-900 ${i === 0 ? "border-violet-400 bg-violet-50/40 font-semibold" : "border-slate-300"}`} /></label>)}</div>
+    {r.pagina && <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">Texto da página do livro<textarea rows={5} maxLength={800} value={pagina} onChange={(e) => setPagina(e.target.value)} className="rounded-md border border-slate-300 p-2 text-sm font-normal" /></label>}
+    <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">Legenda <span className={`font-normal ${tags === 5 ? "text-slate-400" : "text-red-700"}`}>{tags} de 5 hashtags</span>
+      <textarea rows={7} maxLength={2200} value={legenda} onChange={(e) => setLegenda(e.target.value)} className="rounded-md border border-slate-300 p-2 text-sm font-normal" /></label>
+    <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-3">
+      <Button className="h-11 w-full bg-violet-700 text-base hover:bg-violet-800" disabled={pendente || slides.some((x) => !x.trim())} onClick={() => onAprovar(mudou ? { slides, legenda, pagina } : {})}><Check className="mr-2 h-4 w-4" />{mudou ? "Salvar, aprovar e fazer a arte" : "Aprovar e fazer a arte"}</Button>
+      <span className="text-center text-xs text-slate-500">A arte sai deste texto, sem nova chamada à IA. O post entra no Calendário em revisão.</span></div>
+    {refazer ? <div className="flex flex-col gap-1.5 rounded-md bg-slate-50 p-2"><textarea autoFocus rows={3} maxLength={600} value={pedido} onChange={(e) => setPedido(e.target.value)} placeholder="O que mudar? Ex.: capa mais forte, menos slides, termina com uma pergunta" className="rounded border border-slate-300 p-2 text-sm" />
+      <div className="flex gap-2"><Button size="sm" disabled={pendente || pedido.trim().length < 5} onClick={() => onRefazer(pedido)}>Refazer roteiro</Button><Button size="sm" variant="ghost" onClick={() => setRefazer(false)}>Cancelar</Button></div></div>
+      : <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={pendente} onClick={() => setRefazer(true)}>Pedir outro roteiro</Button><Button variant="outline" className="text-red-700" disabled={pendente} onClick={onDescartar}>Descartar</Button></div>}
   </aside></>;
 }
 
@@ -1908,8 +1972,9 @@ function GerandoPost({ status, onFechar, onAbrirCard, onDeNovo }: { status: Stat
     <b>Não deu para criar este post.</b><span>O Mac devolveu erro. Tente de novo; se repetir, mude o pedido.</span>
     <Button className="w-fit" onClick={onDeNovo}>Tentar de novo</Button></div>;
   const seg = Math.max(0, (agora - inicio) / 1000), fila = status.tipo === "fila";
-  const etapa = fila ? -1 : status.tipo === "criando" && status.fim ? ETAPAS_GERAR.length - 1 : Math.min(ETAPAS_GERAR.length - 1, Math.floor(seg / 50));
-  const pct = Math.min(95, 4 + (seg / 330) * 100);
+  const et = status.etapa === "roteiro" ? ETAPAS_ROTEIRO : status.etapa === "arte" ? ETAPAS_ARTE : ETAPAS_GERAR, dur = status.etapa === "roteiro" ? 150 : status.etapa === "arte" ? 120 : 330;
+  const etapa = fila ? -1 : status.tipo === "criando" && status.fim ? et.length - 1 : Math.min(et.length - 1, Math.floor(seg / (dur / et.length)));
+  const pct = Math.min(95, 4 + (seg / dur) * 100);
   return <div className="flex flex-col gap-4">
     <div className="relative mx-auto aspect-[4/5] w-56 overflow-hidden rounded-xl bg-gradient-to-br from-blue-700 via-blue-900 to-slate-900 shadow-lg">
       <div className="absolute inset-0 animate-pulse bg-gradient-to-t from-transparent via-white/10 to-transparent" />
@@ -1920,10 +1985,10 @@ function GerandoPost({ status, onFechar, onAbrirCard, onDeNovo }: { status: Stat
     <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-600 transition-all duration-1000" style={{ width: `${pct}%` }} /></div>
     <ul className="flex flex-col gap-1.5 text-sm">
       {fila && <li className="flex items-center gap-2 font-semibold text-blue-800"><Loader2 className="h-4 w-4 animate-spin" />Na fila do Mac, começa já já</li>}
-      {ETAPAS_GERAR.map((e, i) => <li key={e} className={`flex items-center gap-2 ${i < etapa ? "text-emerald-700" : i === etapa ? "font-semibold text-blue-800" : "text-slate-400"}`}>
+      {et.map((e, i) => <li key={e} className={`flex items-center gap-2 ${i < etapa ? "text-emerald-700" : i === etapa ? "font-semibold text-blue-800" : "text-slate-400"}`}>
         {i < etapa ? <Check className="h-4 w-4" /> : i === etapa ? <Loader2 className="h-4 w-4 animate-spin" /> : <i className="inline-block h-4 w-4 rounded-full border border-slate-300" />}{e}</li>)}
     </ul>
-    <p className="text-xs text-slate-500">{Math.floor(seg / 60)}:{String(Math.floor(seg % 60)).padStart(2, "0")} · costuma levar de 3 a 6 minutos. Pode fechar: o horário fica como "criando" e o post aparece pronto aqui e no Calendário.</p>
+    <p className="text-xs text-slate-500">{Math.floor(seg / 60)}:{String(Math.floor(seg % 60)).padStart(2, "0")} · {status.etapa === "roteiro" ? "costuma levar de 1 a 3 minutos. Pode fechar: o roteiro chega roxo no calendário para você revisar." : status.etapa === "arte" ? "costuma levar de 1 a 2 minutos por post. Pode fechar: o post aparece pronto aqui e no Calendário." : "costuma levar de 3 a 6 minutos. Pode fechar: o post aparece pronto aqui e no Calendário."}</p>
   </div>;
 }
 

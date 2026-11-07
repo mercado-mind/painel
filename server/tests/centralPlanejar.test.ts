@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aprovarPostsPlano, gerarPostAgora, corrigirPlano, editarPostPlano, horasFeed, lerConfig, periodoPlano, planejar, produzirPlano, removerPostPlano, SISTEMA_LIST_ID, toPlano, ultimoPlano } from "../src/services/centralMarketingService";
+import { aprovarPostsPlano, aprovarRoteiros, descartarRoteiro, pautasRecentes, refazerRoteiro, gerarPostAgora, corrigirPlano, editarPostPlano, horasFeed, lerConfig, periodoPlano, planejar, produzirPlano, removerPostPlano, SISTEMA_LIST_ID, toPlano, ultimoPlano } from "../src/services/centralMarketingService";
 
 const AGORA = Date.parse("2026-11-06T15:00:00Z"); // sexta, 12h em São Paulo
 const tags = (...n: string[]) => n.map((name) => ({ name }));
@@ -136,4 +136,54 @@ test("planejar: ideia sem frase de capa vale; pedido fica guardado", async () =>
   await editarPostPlano("evpl0001", { dia: "2026-11-09", hora: 10, formato: "Frase", tema: "", pedido: "frase sobre margem real do vendedor" }, b.f, AGORA);
   const p = toPlano(b.tarefas.evpl0001, AGORA).posts[0];
   assert.deepEqual([p.tema, p.gancho, p.pedido], ["frase sobre margem real do vendedor", "", "frase sobre margem real do vendedor"]);
+});
+
+const LEG = "Legenda que vai ao ar com texto suficiente. #mercadolivre #ecommerce #marketplace #vendasonline #vendas";
+const R1 = { dia: "2026-11-07", hora: 10, formato: "Carrossel", tema: "Margem", funil: "meio", pilar: "", intencao: "ensinar", slides: ["Capa\ncorpo", "Fim"], pagina: "", legenda: LEG, confirmar: "", fontes: "SOP" };
+const R2 = { ...R1, hora: 12, formato: "Frase", tema: "Placar" };
+const comRoteiro = (rs: any[] = [R1, R2]) => ({ evgp0001: { id: "evgp0001", name: "[GerarPauta] 2026-11-02", list: { id: SISTEMA_LIST_ID }, tags: tags("gerar-pauta", "gerar-pauta-roteiro"), date_created: String(AGORA - 3 * 3600_000),
+  description: JSON.stringify({ plano: rs.map(({ dia, hora, formato, tema }) => ({ dia, hora, formato, tema })), etapa: "roteiro", roteiros: rs, planejar: "evpl0001" }) } });
+
+test("roteiro primeiro: gerar agora e aplicar pedem só o roteiro", async () => {
+  const b = banco({ evpl0001: plano(["planejar-pronto"], [P1, P2], { aprovados: ["2026-11-08-12"] }) });
+  await gerarPostAgora({ dia: "2026-11-07", hora: 10, formato: "Carrossel", tema: "Margem" }, "kaue", b.f, AGORA);
+  await produzirPlano("evpl0001", "kaue", b.f, AGORA);
+  const etapas = Object.values(b.tarefas).filter((t: any) => String(t.name).startsWith("[GerarPauta]")).map((t: any) => JSON.parse(t.description).etapa);
+  assert.deepEqual(etapas, ["roteiro", "roteiro"]);
+});
+
+test("roteiro primeiro: esperando o Kaue não vira erro com o tempo e segura o horário", async () => {
+  const b = banco(comRoteiro());
+  const [g] = await pautasRecentes(b.f, AGORA + 3 * 86_400_000);
+  assert.deepEqual([g.estado, g.parado, g.roteiros.length], ["roteiro", false, 2]);
+  await assert.rejects(gerarPostAgora({ dia: "2026-11-07", hora: 10, formato: "Frase", tema: "Outro" }, "kaue", b.f, AGORA), /roteiro esperando você/);
+});
+
+test("roteiro primeiro: aprovar com edição vira pedido de arte; legenda quebrada é recusada", async () => {
+  const b = banco(comRoteiro());
+  await assert.rejects(aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, legenda: "sem hashtag nenhuma, mas com texto bem comprido aqui" }], "kaue", b.f, AGORA), /5 hashtags/);
+  assert.deepEqual(await aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, slides: ["Capa nova", " ", "Fim"] }], "kaue", b.f, AGORA), { enviados: 1 });
+  const arte = Object.values(b.tarefas).find((t: any) => t.id !== "evgp0001" && String(t.name).startsWith("[GerarPauta]")) as any;
+  const j = JSON.parse(arte.description);
+  assert.deepEqual([j.etapa, j.roteiros[0].slides, arte.tags.map((g: any) => g.name)], ["arte", ["Capa nova", "Fim"], ["gerar-pauta", "gerar-pauta-pedido"]]);
+  assert.deepEqual(JSON.parse(b.tarefas.evgp0001.description).roteiros.map((r: any) => r.hora), [12]); // o outro continua esperando
+  await descartarRoteiro("evgp0001", "2026-11-07", 12, b.f, AGORA);
+  assert.ok(b.tarefas.evgp0001.tags.some((g: any) => g.name === "gerar-pauta-pronta")); // nada mais a decidir: fecha
+  await assert.rejects(aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 12 }], "kaue", b.f, AGORA), /não está esperando/);
+});
+
+test("roteiro primeiro: refazer volta para a IA com o pedido e a versão anterior", async () => {
+  const b = banco(comRoteiro([R1]));
+  await assert.rejects(refazerRoteiro("evgp0001", "2026-11-07", 10, "", "kaue", b.f, AGORA), /o que mudar/);
+  await refazerRoteiro("evgp0001", "2026-11-07", 10, "capa mais forte, com número", "kaue", b.f, AGORA);
+  const novo = Object.values(b.tarefas).find((t: any) => t.id !== "evgp0001") as any;
+  const p = JSON.parse(novo.description).plano[0];
+  assert.deepEqual([JSON.parse(novo.description).etapa, p.pedido, p.hora], ["roteiro", "capa mais forte, com número", 10]);
+  assert.match(p.roteiro_anterior, /1\. Capa/);
+});
+
+test("preencher: barra de progresso só enquanto o Mac trabalha", () => {
+  const prog = { feitos: 12, total: 22, lote: 1, lotes: 2, inicio: AGORA - 70_000 };
+  assert.deepEqual(toPlano(plano(["planejar-andamento"], [P1], { progresso: prog }), AGORA).progresso, prog);
+  assert.equal(toPlano(plano(["planejar-pronto"], [P1], { progresso: prog }), AGORA).progresso, null);
 });
