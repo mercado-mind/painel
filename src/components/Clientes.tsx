@@ -84,6 +84,7 @@ interface OnboardingLinkStatus {
   sheets_synced_at?: string | null;
   sheets_clients_synced_at?: string | null;
   ml_connected?: boolean;
+  ml_synced?: boolean;
   collaborator_invited_at?: string | null;
   collaborator_confirmed_at?: string | null;
   cost_sheet_at?: string | null;
@@ -705,8 +706,8 @@ export function Clientes() {
                           {link.status !== "cancelled" && link.status !== "expired" ? (
                             <div className="mt-2 flex flex-wrap items-center gap-1 border-t pt-2">
                               <span className="mr-1 text-[11px] font-semibold text-muted-foreground">Cliente:</span>
-                              <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", link.ml_connected ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500")}>
-                                {link.ml_connected ? "✓" : "○"} Mercado Livre
+                              <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", link.ml_connected && link.ml_synced ? "bg-emerald-50 text-emerald-700" : link.ml_connected ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500")}>
+                                {link.ml_connected && link.ml_synced ? "✓ Mercado Livre" : link.ml_connected ? "◐ Mercado Livre: falta sincronizar" : "○ Mercado Livre"}
                               </span>
                               <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", link.collaborator_confirmed_at ? "bg-emerald-50 text-emerald-700" : link.collaborator_invited_at ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500")}>
                                 {link.collaborator_confirmed_at ? "✓ Colaborador" : link.collaborator_invited_at ? "◐ Colaborador: convite enviado" : "○ Colaborador"}
