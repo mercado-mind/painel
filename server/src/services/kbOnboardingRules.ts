@@ -24,7 +24,7 @@ export function sanitizeOnboardingStep(raw: any): { value: OnboardingStepInput; 
 
 /** Texto padrão das etapas fixas, se a aba Etapas ainda não tiver a etapa (mesmo texto da migração). */
 export const DEFAULT_FIXED_STEPS: Record<Exclude<OnboardingStepKind, "extra">, { title: string; description: string; steps: string[] }> = {
-    ml: { title: "Conectar o Mercado Livre", description: "Liga a sua conta ao painel para acompanharmos vendas, anúncios e estoque.", steps: ["Toque no botão abaixo.", "Entre na conta do Mercado Livre da sua loja (a conta principal, não a de um colaborador).", "Autorize a Mercado Mind. Você volta para cá sozinho."] },
+    ml: { title: "Conectar o Mercado Livre", description: "Liga a sua conta ao painel para acompanharmos vendas, anúncios e estoque.", steps: ["Toque no botão abaixo.", "Entre na conta do Mercado Livre da sua loja (a conta principal, não a de um colaborador).", "Autorize a Mercado Mind. Você volta para cá sozinho.", "Toque em Sincronizar meus anúncios. A sincronização roda sozinha e você já segue para a próxima etapa."] },
     colaborador: { title: "Liberar acesso de colaborador", description: "Convide o nosso time como colaborador na sua conta do Mercado Livre.", steps: ["No Mercado Livre, abra Minha conta › Configurações › Colaboradores.", "Toque em Convidar colaborador e use o e-mail que o nosso time passou no WhatsApp.", "Marque todas as permissões e envie.", "Volte aqui e toque em Já enviei o convite."] },
     custo: { title: "Enviar a planilha de custo", description: "O custo de cada produto, para calcularmos a margem real.", steps: ["Baixe o modelo abaixo (ou use a sua planilha).", "Preencha uma linha por produto, com SKU e custo.", "Envie o arquivo aqui ou cole o link do Google Planilhas."] },
 };

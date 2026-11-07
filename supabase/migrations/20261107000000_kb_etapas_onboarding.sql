@@ -18,7 +18,7 @@ revoke all on table public.kb_onboarding_steps from anon, authenticated;
 
 insert into public.kb_onboarding_steps (kind, title, description, steps, position) values
 ('ml', 'Conectar o Mercado Livre', 'Liga a sua conta ao painel para acompanharmos vendas, anúncios e estoque.',
- '["Toque no botão abaixo.", "Entre na conta do Mercado Livre da sua loja (a conta principal, não a de um colaborador).", "Autorize a Mercado Mind. Você volta para cá sozinho."]'::jsonb, 1),
+ '["Toque no botão abaixo.", "Entre na conta do Mercado Livre da sua loja (a conta principal, não a de um colaborador).", "Autorize a Mercado Mind. Você volta para cá sozinho.", "Toque em Sincronizar meus anúncios. A sincronização roda sozinha e você já segue para a próxima etapa."]'::jsonb, 1),
 ('colaborador', 'Liberar acesso de colaborador', 'Convide o nosso time como colaborador na sua conta do Mercado Livre.',
  '["No Mercado Livre, abra Minha conta › Configurações › Colaboradores.", "Toque em Convidar colaborador e use o e-mail que o nosso time passou no WhatsApp.", "Marque todas as permissões e envie.", "Volte aqui e toque em Já enviei o convite."]'::jsonb, 2),
 ('custo', 'Enviar a planilha de custo', 'O custo de cada produto, para calcularmos a margem real.',

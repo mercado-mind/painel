@@ -8,13 +8,17 @@ import { supabase } from "../config/supabase";
 import { hashClientOnboardingToken } from "../utils/onboardingToken";
 import { isShortLinkCode } from "./onboardingContractRules";
 import { KbService } from "./kbService";
+import { ListingSyncJobService } from "./listingSyncJobService";
+
+/** Pedir de novo em menos de 10 min reaproveita a sincronização já pedida. */
+const SYNC_COOLDOWN_MS = 10 * 60_000;
 import { DEFAULT_FIXED_STEPS, withFixedSteps } from "./kbOnboardingRules";
 import { ClientOnboardingClickUpService } from "./clientOnboardingClickupService";
 import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError } from "./onboardingStepsRules";
 
 export const COST_BUCKET = "onboarding-custos";
 
-const LINK_FIELDS = "id, status, completed_at, panel_created_at, created_user_id, submitted_client_name, submitted_responsible_name, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_path, cost_sheet_name, cost_sheet_url, cost_sheet_at, cost_sheet_later_at, clickup_task_id, extra_steps_done";
+const LINK_FIELDS = "id, status, completed_at, panel_created_at, created_user_id, submitted_client_name, submitted_responsible_name, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_path, cost_sheet_name, cost_sheet_url, cost_sheet_at, cost_sheet_later_at, clickup_task_id, extra_steps_done, ml_sync_requested_at";
 
 export class OnboardingStepsError extends Error {
     constructor(message: string, public status = 400) { super(message); }
@@ -34,10 +38,12 @@ async function linkForSteps(token: string) {
 }
 
 async function mlStatus(ownerId: string) {
-    const { data } = await supabase.from("ml_tokens").select("ml_user_id, ml_user_data, client_name").eq("owner_id", ownerId).maybeSingle();
+    const { data } = await supabase.from("ml_tokens").select("ml_user_id, ml_user_data, client_name, sync_status, sync_progress").eq("owner_id", ownerId).maybeSingle();
     const row: any = data;
     return {
         connected: Boolean(row?.ml_user_id),
+        syncStatus: row?.sync_status ? String(row.sync_status) : null,
+        syncProgress: Number.isFinite(Number(row?.sync_progress)) ? Number(row.sync_progress) : null,
         nickname: row?.ml_user_data?.nickname ? String(row.ml_user_data.nickname) : null,
         storeName: row?.client_name || null,
     };
@@ -69,7 +75,7 @@ export class OnboardingStepsService {
         const flow = flowRows.map((f) => ({ ...f, doneAt: f.kind === "extra" ? doneMap[f.id] || null : null }));
         const extras = flow.filter((f) => f.kind === "extra");
         const steps = {
-            ml: { done: ml.connected, nickname: ml.nickname },
+            ml: { done: ml.connected && !!link.ml_sync_requested_at, connected: ml.connected, nickname: ml.nickname, syncRequestedAt: link.ml_sync_requested_at, syncStatus: ml.syncStatus, syncProgress: ml.syncProgress },
             colaborador: { invitedAt: link.collaborator_invited_at, confirmedAt: link.collaborator_confirmed_at },
             custo: { sentAt: link.cost_sheet_at, fileName: link.cost_sheet_name, url: link.cost_sheet_url, laterAt: link.cost_sheet_later_at },
         };
@@ -80,7 +86,7 @@ export class OnboardingStepsService {
             steps,
             flow,
             progress: onboardingProgress({
-                ml: ml.connected, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at),
+                ml: ml.connected && !!link.ml_sync_requested_at, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at),
                 extrasDone: extras.filter((e) => e.doneAt).length, extrasTotal: extras.length,
             }),
         };
@@ -98,6 +104,24 @@ export class OnboardingStepsService {
         const apiBase = apiUrl.endsWith("/api") ? apiUrl : `${apiUrl}/api`;
         const redirect = `${apiBase}/auth/ml/callback`;
         return { url: `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(redirect)}&state=${state}&scope=offline_access%20read%20write` };
+    }
+
+    /**
+     * Depois de conectar: sincroniza os anúncios em segundo plano (mesma fila do botão "Sincronizar" do painel)
+     * e o cliente já segue para a próxima etapa.
+     */
+    static async startSync(token: string) {
+        const link = await linkForSteps(token);
+        const ml = await mlStatus(link.created_user_id);
+        if (!ml.connected) throw new OnboardingStepsError("Conecte primeiro a sua conta do Mercado Livre.", 409);
+        const recent = link.ml_sync_requested_at && Date.now() - new Date(link.ml_sync_requested_at).getTime() < SYNC_COOLDOWN_MS;
+        if (!recent) {
+            await ListingSyncJobService.enqueue(String(link.created_user_id), String(link.created_user_id));
+            const now = new Date().toISOString();
+            const { error } = await supabase.from("client_onboarding_links").update({ ml_sync_requested_at: now, updated_at: now }).eq("id", link.id);
+            if (error) throw error;
+        }
+        return { ok: true };
     }
 
     static async collaboratorInvited(token: string) {
@@ -179,7 +203,7 @@ export class OnboardingStepsService {
     }
 
     /** Situação das etapas para a lista de formulários (aba Clientes). */
-    static async statusForLinks(rows: Array<{ id: string; created_user_id?: string | null; extra_steps_done?: Record<string, string> | null }>) {
+    static async statusForLinks(rows: Array<{ id: string; created_user_id?: string | null; extra_steps_done?: Record<string, string> | null; ml_sync_requested_at?: string | null }>) {
         const owners = rows.map((r) => r.created_user_id).filter(Boolean) as string[];
         const [{ data }, extras] = await Promise.all([
             owners.length ? supabase.from("ml_tokens").select("owner_id, ml_user_id").in("owner_id", owners) : Promise.resolve({ data: [] as any[] }),
@@ -188,6 +212,7 @@ export class OnboardingStepsService {
         const connected = new Set((data || []).filter((r: any) => r.ml_user_id).map((r: any) => String(r.owner_id)));
         return new Map(rows.map((r) => [r.id, {
             ml_connected: !!r.created_user_id && connected.has(String(r.created_user_id)),
+            ml_synced: !!r.ml_sync_requested_at,
             extra_steps: extras.map((e) => ({ title: e.title, done: !!r.extra_steps_done?.[e.id] })),
         }]));
     }

@@ -11,7 +11,7 @@ interface StepsData {
   responsibleName: string | null;
   panelEmail: string | null;
   steps: {
-    ml: { done: boolean; nickname: string | null };
+    ml: { done: boolean; connected?: boolean; nickname: string | null; syncRequestedAt?: string | null; syncStatus?: string | null; syncProgress?: number | null };
     colaborador: { invitedAt: string | null; confirmedAt: string | null };
     custo: { sentAt: string | null; fileName: string | null; url: string | null; laterAt: string | null };
   };
@@ -21,7 +21,7 @@ interface StepsData {
 }
 
 const ML_RETURN: Record<string, { ok: boolean; text: string }> = {
-  success: { ok: true, text: "Mercado Livre conectado! Pode seguir para a próxima etapa." },
+  success: { ok: true, text: "Mercado Livre conectado! Agora toque em Sincronizar meus anúncios." },
   duplicate: { ok: false, text: "Essa conta do Mercado Livre já está ligada a outro cadastro. Fale com o nosso time no WhatsApp." },
   failed: { ok: false, text: "Não deu certo conectar o Mercado Livre. Tente de novo." },
   failed_missing_params: { ok: false, text: "O Mercado Livre não confirmou a conexão. Tente de novo." },
@@ -58,7 +58,7 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
     const ml = params.get("ml");
     if (ml) {
       setNotice(ML_RETURN[ml] || ML_RETURN.error);
-      if (ml !== "success") setOpen("ml");
+      setOpen("ml");
       window.history.replaceState(null, "", window.location.pathname);
     }
     void load();
@@ -73,6 +73,16 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
     const { url } = await call(`${t}/etapas/mercado-livre`, { method: "POST" });
     try { localStorage.setItem(ONB_TOKEN_KEY, token); } catch { /* sem storage: o retorno pede o link de novo */ }
     window.location.href = url;
+  });
+  const goNext = (fromKey: string) => {
+    const keys = (data?.flow || []).map((f) => (f.kind === "extra" ? `extra:${f.id}` : f.kind));
+    const next = keys[keys.indexOf(fromKey) + 1];
+    setOpen(next || null);
+    window.scrollTo(0, 0);
+  };
+  const startSync = () => act(() => call(`${t}/etapas/sincronizar`, { method: "POST" }), () => {
+    goNext("ml");
+    setNotice({ ok: true, text: "Sincronização iniciada! Ela roda em segundo plano, pode seguir para a próxima etapa." });
   });
   const extraDone = (id: string) => act(() => call(`${t}/etapas/extra/${encodeURIComponent(id)}`, { method: "POST" }), () => setOpen(null));
   const invited = () => act(() => call(`${t}/etapas/colaborador`, { method: "POST" }), () => setOpen(null));
@@ -104,7 +114,8 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
     ml: <ShoppingBag className="h-5 w-5" />, colaborador: <UserPlus className="h-5 w-5" />, custo: <FileSpreadsheet className="h-5 w-5" />, extra: <Check className="h-5 w-5" />,
   };
   const status = (f: StepsData["flow"][number]): { state: "done" | "wait" | "todo"; stateText: string } => {
-    if (f.kind === "ml") return s.ml.done ? { state: "done", stateText: `Conectado${s.ml.nickname ? ` · ${s.ml.nickname}` : ""}` } : { state: "todo", stateText: "Pendente" };
+    if (f.kind === "ml") return s.ml.done ? { state: "done", stateText: `Conectado e sincronizado${s.ml.nickname ? ` · ${s.ml.nickname}` : ""}` }
+      : (s.ml.connected ?? s.ml.done) ? { state: "wait", stateText: "Conectado · falta sincronizar" } : { state: "todo", stateText: "Pendente" };
     if (f.kind === "colaborador") return s.colaborador.confirmedAt ? { state: "done", stateText: "Acesso confirmado" } : s.colaborador.invitedAt ? { state: "wait", stateText: "Convite enviado · o time vai confirmar" } : { state: "todo", stateText: "Pendente" };
     if (f.kind === "custo") return s.custo.sentAt ? { state: "done", stateText: `Enviada${s.custo.fileName ? ` · ${s.custo.fileName}` : ""}` } : s.custo.laterAt ? { state: "wait", stateText: "Você vai enviar depois" } : { state: "todo", stateText: "Pendente" };
     return f.doneAt ? { state: "done", stateText: `Feito em ${dateBr(f.doneAt)}` } : { state: "todo", stateText: "Pendente" };
@@ -134,9 +145,25 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
               ? <Done text={item.stateText} />
               : <Primary busy={busy} onClick={() => extraDone(extra.id)}>Já fiz esta etapa</Primary>)}
 
-            {open === "ml" && (s.ml.done
-              ? <Done text={item.stateText} />
-              : <Primary busy={busy} onClick={connectMl}>Conectar minha conta do Mercado Livre</Primary>)}
+            {open === "ml" && (!(s.ml.connected ?? s.ml.done)
+              ? <Primary busy={busy} onClick={connectMl}>Conectar minha conta do Mercado Livre</Primary>
+              : !s.ml.syncRequestedAt
+                ? (
+                  <div className="space-y-3">
+                    <Done text={`Conectado${s.ml.nickname ? ` · ${s.ml.nickname}` : ""}`} />
+                    <Primary busy={busy} onClick={startSync}>Sincronizar meus anúncios</Primary>
+                    <p className="text-center text-xs text-[#4A5873]">Roda em segundo plano: você já segue para a próxima etapa.</p>
+                  </div>
+                )
+                : (
+                  <div className="space-y-2">
+                    <Done text={`Conectado${s.ml.nickname ? ` · ${s.ml.nickname}` : ""}`} />
+                    <Done
+                      wait={s.ml.syncStatus === "syncing" || s.ml.syncStatus === "error"}
+                      text={s.ml.syncStatus === "syncing" ? `Sincronizando seus anúncios${s.ml.syncProgress ? ` (${Math.min(99, s.ml.syncProgress)}%)` : ""}…`
+                        : s.ml.syncStatus === "error" ? "A sincronização não terminou. Nosso time vai verificar." : "Anúncios sincronizados"} />
+                  </div>
+                ))}
 
             {open === "colaborador" && (s.colaborador.invitedAt
               ? <Done text={item.stateText} wait={!s.colaborador.confirmedAt} />
