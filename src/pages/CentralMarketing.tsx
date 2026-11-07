@@ -1718,11 +1718,16 @@ function PlanejarView() {
     onSuccess: (r) => { toast.success(`${r.enviados} post(s) indo para a arte. Eles entram no Calendário em revisão.`); recarregar(); }, onError: erro });
   const refazerRot = useMutation({ mutationFn: (b: { de: string; dia: string; hora: number; pedido: string }) => rot("refazer", b.de, b), onMutate: (b) => setGerados((g) => [...new Set([...g, `${b.dia}-${b.hora}`])]), onSuccess: recarregar, onError: erro });
   const descartarRot = useMutation({ mutationFn: (b: { de: string; dia: string; hora: number }) => rot("descartar", b.de, b), onSuccess: () => { setAberto(null); recarregar(); }, onError: erro });
+  const qr = useQuery<{ reorganizacao: Reorg | null }>({ queryKey: ["central-marketing", "reorganizar"], queryFn: () => apiRequest("/api/central-marketing/reorganizar", { noCache: true }) as Promise<{ reorganizacao: Reorg | null }>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
+    refetchInterval: (qq) => { const e = (qq.state.data as any)?.reorganizacao?.estado; return e === "pedido" || e === "andamento" ? 20_000 : false; } });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const { horas, calendario: ocup, formatos } = q.data;
   const gerando = p?.estado === "pedido" || p?.estado === "andamento" || preencher.isPending, travado = gerando || aplicar.isPending;
   const geraDe = p && p.estado !== "pronto" && p.estado !== "erro" ? p.de : de, geraAte = p && p.estado !== "pronto" && p.estado !== "erro" ? p.ate : ate;
+  // Revisão da semana à vista (Kaue, 07/11): a proposta aparece no próprio calendário, em laranja: de onde sai e para onde vai.
+  const reorg = qr.data?.reorganizacao, mudas = reorg?.estado === "pronta" ? reorg.proposta?.mudancas || [] : [];
+  const sai = (id: string) => mudas.find((m) => m.id === id) || null, chegam = (d: string) => mudas.filter((m) => m.dia === d);
   const prods = q.data.producoes || (q.data.producao ? [q.data.producao] : []), ativas = prods.filter(prodViva);
   const prodEm = (d: string, h: number) => ativas.find((g) => g.posts?.some((x) => x.dia === d && x.hora === h)), produzindo = ativas.length > 0;
   const nCriando = ativas.reduce((n, g) => n + (g.posts?.length || 0), 0);
@@ -1812,6 +1817,7 @@ function PlanejarView() {
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-violet-600 bg-violet-100" />Roteiro para revisar</span>
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-dashed border-slate-300" />Vaga livre</span>
       {produzindo && <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded bg-amber-200" />Criando</span>}
+      {mudas.length > 0 && <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-dashed border-orange-500 bg-orange-50" />Revisão proposta (ainda não aplicada)</span>}
     </div>
 
     <div className="overflow-x-auto"><div className={`grid gap-2 ${modo === "dia" ? "grid-cols-1" : "min-w-[1050px] grid-cols-7"}`}>
@@ -1832,7 +1838,8 @@ function PlanejarView() {
               className="flex gap-2 rounded-lg bg-slate-100 p-2 text-left text-xs text-slate-600 hover:bg-slate-200">
               {i.o.thumb && <img src={i.o.thumb} alt="" className="h-12 w-9 shrink-0 rounded object-cover" />}
               <span className="flex min-w-0 flex-col gap-0.5"><b className="text-slate-800">{hh(i.hora)} <span className="font-semibold text-slate-500">· {i.o.formato === "reel" ? "Reels" : "já criado"}</span></b>
-                <span className="line-clamp-2 text-slate-700">{tituloCard(i.o.titulo)}</span><span className="text-[10px] font-semibold uppercase text-slate-500">{STATE_ROT[i.o.state] || i.o.state}</span></span></button>;
+                <span className="line-clamp-2 text-slate-700">{tituloCard(i.o.titulo)}</span><span className="text-[10px] font-semibold uppercase text-slate-500">{STATE_ROT[i.o.state] || i.o.state}</span>
+                {sai(i.o.id) && <span className="w-fit rounded bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold text-white">→ vai para {rotDia(sai(i.o.id)!.dia)} {hh(sai(i.o.id)!.hora)}</span>}</span></button>;
             if (i.tipo === "criando") return <button key={`p${k}`} type="button" onClick={() => setAberto({ dia: d, hora: i.hora })} className="flex flex-col gap-0.5 rounded-lg bg-amber-100 p-2 text-left text-xs text-amber-900"><b className="flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" />{hh(i.hora)} · {i.etapa === "roteiro" ? "escrevendo o roteiro" : i.etapa === "arte" ? "fazendo a arte" : "criando"}</b><span className="line-clamp-2">{i.formato} · {i.tema}</span></button>;
             if (i.tipo === "roteiro") return <button key={`r${k}`} type="button" onClick={() => setAberto({ dia: d, hora: i.hora })} className="flex flex-col gap-0.5 rounded-lg border-2 border-violet-600 bg-violet-50 p-2 text-left text-xs text-violet-950 hover:bg-violet-100">
               <b className="flex items-center justify-between gap-1">{hh(i.hora)}<span className="rounded-full bg-violet-700 px-2 py-0.5 text-[10px] font-semibold text-white">revisar roteiro</span></b>
@@ -1857,6 +1864,8 @@ function PlanejarView() {
                 {s.gancho ? <span className="line-clamp-2 italic text-slate-600">“{s.gancho}”</span> : s.pedido && <span className="line-clamp-2 text-slate-600">{s.pedido}</span>}</button>
             </div>;
           })}
+          {chegam(d).map((m) => <div key={`m${m.id}`} title={m.motivo} className="flex flex-col gap-0.5 rounded-lg border-2 border-dashed border-orange-500 bg-orange-50 p-2 text-xs text-orange-900">
+            <b>{hh(m.hora)} · chega pela revisão</b><span className="line-clamp-2">{tituloCard(m.nome)}</span><span className="text-[10px] font-semibold">vem de {m.de_dia ? `${rotDia(m.de_dia)} ${m.de_hora ?? "—"}h` : "sem data"}</span></div>)}
           {!itens.length && <span className="p-2 text-xs text-slate-400">{filtro === "criados" ? "Nada criado" : filtro === "preencher" ? "Nada a preencher" : "Sem horários"}</span>}
         </div>;
       })}
@@ -1873,8 +1882,10 @@ function PlanejarView() {
       onGerar={(b) => { setAberto({ dia: String(b.dia), hora: Number(b.hora) }); gerar.mutate(b); }}
       onAbrirCard={(id) => { setAberto(null); setParams((x) => { const n = new URLSearchParams(x); n.set("card", id); return n; }); }} />}
 
+    {mudas.length > 0 && <p className="flex flex-wrap items-center gap-2 rounded-lg bg-orange-50 p-3 text-sm text-orange-900"><b>Proposta de revisão pronta: {mudas.length} mudança{mudas.length === 1 ? "" : "s"}</b> marcada{mudas.length === 1 ? "" : "s"} em laranja no calendário (→ vai para · chega).
+      <Button size="sm" variant="outline" className="border-orange-300" onClick={() => setRevisao(true)}>Ver e aplicar</Button></p>}
     <button type="button" className="w-fit text-sm font-semibold text-slate-500 hover:text-blue-700" onClick={() => setRevisao(!revisao)}>{revisao ? "▾" : "▸"} Pedir revisão dos posts já criados</button>
-    {revisao && <ReorganizarSemana />}
+    {revisao && <ReorganizarSemana abrirJa />}
   </div>;
 }
 
@@ -1995,9 +2006,9 @@ function GerandoPost({ status, onFechar, onAbrirCard, onDeNovo }: { status: Stat
 // Reorganizar a semana: o Mac propõe, o Kaue vê antes x depois e só então aplica (Kaue, 01/11).
 type MudReorg = { id: string; nome: string; de_dia: string; de_hora: number | null; dia: string; hora: number; status: string; motivo: string };
 type Reorg = { id: string; estado: string; instrucao: string; incluirAprovados: boolean; resultado: { aplicadas: number; puladas: Array<{ nome: string; motivo: string }> } | null; proposta: { mudancas: MudReorg[]; resumo: string; observacoes: string; buracos: string[]; bloqueios: string[]; avisos: string[] } | null };
-function ReorganizarSemana() {
+function ReorganizarSemana({ abrirJa = false }: { abrirJa?: boolean } = {}) {
   const qc = useQueryClient();
-  const [abrir, setAbrir] = useState(false), [txt, setTxt] = useState(""), [aprov, setAprov] = useState(false);
+  const [abrir, setAbrir] = useState(abrirJa), [txt, setTxt] = useState(""), [aprov, setAprov] = useState(false);
   const q = useQuery<{ reorganizacao: Reorg | null }>({ queryKey: ["central-marketing", "reorganizar"], queryFn: () => apiRequest("/api/central-marketing/reorganizar", { noCache: true }) as Promise<{ reorganizacao: Reorg | null }>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
     refetchInterval: (qq) => { const e = (qq.state.data as any)?.reorganizacao?.estado; return e === "pedido" || e === "andamento" ? 20_000 : false; } });
   const pedir = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/reorganizar", { method: "POST", body: JSON.stringify({ instrucao: txt, incluirAprovados: aprov }) }), onSuccess: () => { toast.success("Pedido enviado ao Mac."); qc.invalidateQueries({ queryKey: ["central-marketing", "reorganizar"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });

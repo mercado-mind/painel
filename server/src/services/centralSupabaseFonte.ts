@@ -272,6 +272,8 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
         if (metodo === "PUT") {
           const patch: any = {};
           if (body.status) patch.status = String(body.status);
+          // O nome do pedido carrega o período ("[Planejar] de a até"): sem isto, Preencher repetia o período antigo (Kaue, 07/11).
+          if (body.name) patch.nome = String(body.name).slice(0, 300);
           descricaoDoCorpo(body, patch);
           return eventoParaTarefa(await atualizar("central_eventos", e, patch), listas.sistema);
         }
