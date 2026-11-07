@@ -174,6 +174,17 @@ test("roteiro primeiro: aprovar com edição vira pedido de arte; legenda quebra
   await assert.rejects(aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 12 }], "kaue", b.f, AGORA), /não está esperando/);
 });
 
+test("diretor visual: o visual do roteiro chega limpo à tela e vai junto no pedido de arte", async () => {
+  const visual = { resumo: "capa com a tela da queda", slides: [{ formato: "impacto", imagem: "tela:ADS-CAINDO" }, { formato: "foto", imagem: "tela:X" }, { formato: "cinema", imagem: "../../etc" }, { formato: "tweet_escuro", imagem: "equipe" }] };
+  const b = banco(comRoteiro([{ ...R1, visual }, { ...R2, visual: "lixo" }]));
+  const [g] = await pautasRecentes(b.f, AGORA);
+  assert.deepEqual(g.roteiros[0].visual, { estilo: "formatos", resumo: "capa com a tela da queda", slides: [{ formato: "impacto", imagem: "tela:ADS-CAINDO" }, { formato: "tweet_escuro", imagem: "equipe" }] });
+  assert.equal(g.roteiros[1].visual, undefined);
+  await aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10 }], "kaue", b.f, AGORA);
+  const arte = Object.values(b.tarefas).find((t: any) => t.id !== "evgp0001" && String(t.name).startsWith("[GerarPauta]")) as any;
+  assert.equal(JSON.parse(arte.description).roteiros[0].visual.slides[0].imagem, "tela:ADS-CAINDO");
+});
+
 test("roteiro primeiro: refazer volta para a IA com o pedido e a versão anterior", async () => {
   const b = banco(comRoteiro([R1]));
   await assert.rejects(refazerRoteiro("evgp0001", "2026-11-07", 10, "", "kaue", b.f, AGORA), /o que mudar/);
