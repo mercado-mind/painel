@@ -1966,7 +1966,7 @@ function toPauta(t: any, now = Date.now()) {
   let j: any = {};
   try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
   const { estado, parado } = estadoPedidoMac(tags, "gerar-pauta", Number(t.date_created || 0), now);
-  return { id: t.id, semana: String(t.name).split(" ").pop(), estado, parado, prioridade: String(j.prioridade || ""), criados: Number(j.criados) || 0, comArte: Number.isFinite(j.com_arte) ? Number(j.com_arte) : null, vagas: Number(j.vagas) || 0, criado: Number(t.date_created || 0),
+  return { id: t.id, semana: String(t.name).split(" ").pop(), estado, parado, prioridade: String(j.prioridade || ""), criados: Number(j.criados) || 0, comArte: Number.isFinite(j.com_arte) ? Number(j.com_arte) : null, vagas: Number(j.vagas) || 0, criado: Number(t.date_created || 0), atualizado: Number(t.date_updated || t.date_created || 0),
     posts: (Array.isArray(j.plano) ? j.plano : []).map((x: any) => ({ dia: String(x?.dia || ""), hora: Number(x?.hora), formato: String(x?.formato || ""), tema: String(x?.tema || "") })) };
 }
 export async function ultimaPauta(fetcher = clickup, now = Date.now()) {
@@ -2172,18 +2172,16 @@ export async function marcarSugestaoV3d(id: unknown, fetcher = clickup) {
 // ---- Aba Planejar (Kaue, 06/11): plano primeiro, correção por conversa, produção só do plano aprovado ----
 // O painel cria "[Planejar] AAAA-MM-DD a AAAA-MM-DD"; o Mac (central_planejar.py) devolve o plano no mesmo card.
 // "Aprovar e produzir" cria o [GerarPauta] com o plano: o central_pauta.py escreve exatamente esses posts e faz as artes.
-export type PostPlano = { id: string; dia: string; hora: number; formato: string; tema: string; gancho: string; porque: string; funil: string; aprovado: boolean; editado: boolean };
+export type PostPlano = { id: string; dia: string; hora: number; formato: string; tema: string; gancho: string; porque: string; funil: string; pedido: string; aprovado: boolean; editado: boolean };
 export type Plano = { id: string; de: string; ate: string; estado: "pedido" | "andamento" | "pronto" | "erro" | "produzido"; parado: boolean; atualizado: number;
   posts: PostPlano[]; resumo: string; mudancas: string[]; observacoes: string; vagas: number; instrucoes: Array<{ texto: string; em: number; quem: string }>; travados: string[]; riscados: string[] };
 const NOME_PLANO = /^\[Planejar\] (\d{4}-\d{2}-\d{2}) a (\d{4}-\d{2}-\d{2})$/;
 const PLANO_PARADO_MS = 15 * 60_000;
-/** Formatos que têm capa com frase de gancho (os de imagem única do feed não têm). */
-export const FORMATOS_COM_CAPA = ["Carrossel", "Carrossel curto", "Cinema em cenas"];
 export const FORMATOS_PLANO = ["Carrossel", "Carrossel curto", "Frase", "Frase com foto", "Opinião tweet", "Texto do Insta", "Página grifada", "Cinema em cenas", "História"];
 const lerJ = (t: any) => { try { return JSON.parse(String(t?.description || "{}")); } catch { return {}; } };
 const postDe = (x: any, aprovados: string[], editados: string[]): PostPlano => {
   const id = String(x.id || `${x.dia}-${x.hora}`);
-  return { id, dia: String(x.dia), hora: Number(x.hora), formato: String(x.formato || ""), tema: String(x.tema || ""), gancho: String(x.gancho || ""), porque: String(x.porque || ""), funil: String(x.funil || ""), aprovado: aprovados.includes(id), editado: editados.includes(id) };
+  return { id, dia: String(x.dia), hora: Number(x.hora), formato: String(x.formato || ""), tema: String(x.tema || ""), gancho: String(x.gancho || ""), porque: String(x.porque || ""), funil: String(x.funil || ""), pedido: String(x.pedido || ""), aprovado: aprovados.includes(id), editado: editados.includes(id) };
 };
 export function toPlano(t: any, now = Date.now()): Plano {
   const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
@@ -2297,10 +2295,9 @@ export async function editarPostPlano(id: string, campos: any, fetcher = clickup
   const horas = horasFeed();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || dia < localDay(now) || !horas.includes(hora)) throw new Error(`Escolha um dia de hoje em diante e um horário do feed (${horas.map((h) => `${h}h`).join(", ")}).`);
   const formato = FORMATOS_PLANO.find((f) => f === campos?.formato);
-  const tema = textoPlano(campos?.tema, 70), comCapa = !!formato && FORMATOS_COM_CAPA.includes(formato);
-  // Post de feed sem capa (frase, texto do Insta…): não pede frase da capa; o tema serve de gancho para a produção.
-  const gancho = textoPlano(campos?.gancho, 90) || (comCapa ? "" : tema.slice(0, 90));
-  if (!formato || tema.length < 3 || gancho.length < 3) throw new Error(comCapa ? "Preencha formato, tema e frase da capa." : "Preencha formato e tema.");
+  // Post de feed não pede frase de capa (Kaue, 06/11): formato + tema + o pedido dele; a capa sai do gerador.
+  const tema = textoPlano(campos?.tema, 70), gancho = textoPlano(campos?.gancho, 90), pedido = textoPlano(campos?.pedido, 600);
+  if (!formato || (tema.length < 3 && pedido.length < 10)) throw new Error("Escolha o formato e um tema (ou escreva o que quer no post).");
   const novoId = `${dia}-${hora}`, antigo = String(campos?.id || novoId);
   const outro = antigo !== novoId ? (plano0(j).posts || []).find((x: any) => String(x.id || `${x.dia}-${x.hora}`) === novoId) : null;
   if (outro && campos?.trocar !== true) throw new Error("Esse horário já tem outra ideia. Arraste uma sobre a outra para trocar de lugar.");
@@ -2309,7 +2306,7 @@ export async function editarPostPlano(id: string, campos: any, fetcher = clickup
   const trocada = outro && ant ? { ...outro, id: antigo, dia: ant.dia, hora: ant.hora } : null;
   const plano = j.plano || { posts: [] };
   const resto = (plano.posts || []).filter((x: any) => ![antigo, novoId].includes(String(x.id || `${x.dia}-${x.hora}`))).concat(trocada ? [trocada] : []);
-  const post = { id: novoId, dia, hora, formato, tema, gancho, porque: textoPlano(campos?.porque, 240) || "Escolha sua.", funil: ["topo", "meio", "fundo"].includes(campos?.funil) ? campos.funil : "" };
+  const post = { id: novoId, dia, hora, formato, tema: tema || pedido.slice(0, 70), gancho, pedido, porque: textoPlano(campos?.porque, 240) || "Escolha sua.", funil: ["topo", "meio", "fundo"].includes(campos?.funil) ? campos.funil : "" };
   // Marcas (aprovado, editado) acompanham a ideia quando ela muda de lugar; na troca, as da outra vão junto com ela.
   const troca = (l: unknown) => { const a = Array.isArray(l) ? l.map(String) : []; const out = a.filter((x) => x !== antigo && x !== novoId);
     if (a.includes(antigo)) out.push(novoId); if (trocada && a.includes(novoId)) out.push(antigo); return [...new Set(out)]; };
@@ -2331,6 +2328,39 @@ export async function aprovarPostsPlano(id: string, ids: unknown, aprovado: bool
   const atuais = (Array.isArray(j.aprovados) ? j.aprovados.map(String) : []) as string[];
   await salvarJ(id, { ...j, aprovados: aprovado ? [...new Set([...atuais, ...alvo])] : atuais.filter((x) => !alvo.includes(x)) }, fetcher);
 }
+// Produções entram em fila (o Mac faz uma por vez); só não pode haver duas para o mesmo horário.
+async function filaLivre(tasks: any[], posts: Array<{ dia: string; hora: number }>, fetcher: typeof clickup, now: number) {
+  for (const x of tasks.filter((y: any) => NOME_PAUTA.test(y.name))) {
+    const g = toPauta(x, now);
+    if (g.parado) { await soltarPedidoParado(x, "gerar-pauta", fetcher); continue; }
+    const choque = (g.estado === "pedido" || g.estado === "andamento") && g.posts.find((a) => posts.some((b) => a.dia === b.dia && a.hora === b.hora));
+    if (choque) throw new Error(`O post de ${choque.dia.slice(8)}/${choque.dia.slice(5, 7)} às ${choque.hora}h já está sendo criado.`);
+  }
+}
+/** Gerar um post agora (Kaue, 06/11): formato + tema + pedido dele; texto, legenda e arte saem prontos e o card entra no Calendário em revisão. */
+export async function gerarPostAgora(campos: any, quem: string, fetcher = clickup, now = Date.now()) {
+  const dia = String(campos?.dia || ""), hora = Number(campos?.hora), horas = horasFeed(), hoje = localDay(now), horaAgora = new Date(now + TZ_OFFSET).getUTCHours();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || dia < hoje || !horas.includes(hora)) throw new Error(`Escolha um dia de hoje em diante e um horário do feed (${horas.map((h) => `${h}h`).join(", ")}).`);
+  if (dia === hoje && hora <= horaAgora + 1) throw new Error("Esse horário está em cima da hora. Escolha um mais tarde.");
+  const formato = FORMATOS_PLANO.find((f) => f === campos?.formato);
+  const tema = textoPlano(campos?.tema, 70), pedido = textoPlano(campos?.pedido, 600), gancho = textoPlano(campos?.gancho, 90);
+  if (!formato || (tema.length < 3 && pedido.length < 10)) throw new Error("Escolha o formato e um tema (ou escreva o que quer no post).");
+  if ((await calendarioDoPeriodo(dia, dia, fetcher)).some((c) => c.hora === hora)) throw new Error("Esse horário já tem post no Calendário.");
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
+  await filaLivre(r?.tasks || [], [{ dia, hora }], fetcher, now);
+  const funil = ["topo", "meio", "fundo"].includes(campos?.funil) ? campos.funil : "";
+  const plano = [{ dia, hora, formato, tema: tema || pedido.slice(0, 70), gancho, porque: textoPlano(campos?.porque, 240), funil, pedido }];
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarPauta] ${segundaDe(dia)}`, description: JSON.stringify({ prioridade: "", quem, plano, diretrizes: await diretrizesAtivas(fetcher, now), planejar: "" }), tags: ["gerar-pauta", "gerar-pauta-pedido"] }) });
+  // A ideia que estava nesse horário sai do plano: agora ela é o post.
+  const id = String(campos?.id || "");
+  if (id) { const p = await ultimoPlano(fetcher, now); if (p && ["pronto", "erro"].includes(p.estado) && p.posts.some((x) => x.id === id)) await removerPostPlano(p.id, id, fetcher, now).catch(() => undefined); }
+  return { ok: true };
+}
+/** Produções das últimas 24 h, para a tela mostrar cada horário criando, pronto ou com erro. */
+export async function pautasRecentes(fetcher = clickup, now = Date.now()) {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
+  return (r?.tasks || []).filter((t: any) => NOME_PAUTA.test(t.name)).map((t: any) => toPauta(t, now)).filter((g: any) => g.criado > now - DAY).sort((a: any, b: any) => b.criado - a.criado);
+}
 /** Montar: só os aprovados vão para o gerador de texto, legenda e arte. O resto do plano continua para ajustar depois. */
 export async function produzirPlano(id: string, quem: string, fetcher = clickup, now = Date.now(), ids: unknown = null) {
   const { j, p } = await cardPlano(id, fetcher, now);
@@ -2339,13 +2369,9 @@ export async function produzirPlano(id: string, quem: string, fetcher = clickup,
   const aprovados = p.posts.filter((x) => x.aprovado && (!so || so.includes(x.id)));
   if (!aprovados.length) throw new Error(so ? "Aprove esse post (ou o dia) antes de gerar." : "Aprove pelo menos um post (ou um dia) antes de gerar.");
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
-  for (const x of (r?.tasks || []).filter((y: any) => NOME_PAUTA.test(y.name))) {
-    const g = toPauta(x, now);
-    if (g.estado === "pedido" || g.estado === "andamento") throw new Error("Já há uma produção em andamento. Espere terminar.");
-    if (g.parado) await soltarPedidoParado(x, "gerar-pauta", fetcher);
-  }
+  await filaLivre(r?.tasks || [], aprovados, fetcher, now);
   const seg = segundaDe(aprovados[0].dia);
-  const plano = aprovados.map(({ dia, hora, formato, tema, gancho, porque, funil }) => ({ dia, hora, formato, tema, gancho, porque, funil }));
+  const plano = aprovados.map(({ dia, hora, formato, tema, gancho, porque, funil, pedido }) => ({ dia, hora, formato, tema, gancho, porque, funil, pedido }));
   await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarPauta] ${seg}`, description: JSON.stringify({ prioridade: "", quem, plano, diretrizes: Array.isArray(j.diretrizes) ? j.diretrizes : [], planejar: id }), tags: ["gerar-pauta", "gerar-pauta-pedido"] }) });
   const montados = new Set(aprovados.map((x) => x.id));
   const restam = p.posts.filter((x) => !montados.has(x.id));
