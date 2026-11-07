@@ -8,6 +8,7 @@ import { supabase } from "../config/supabase";
 import { hashClientOnboardingToken } from "../utils/onboardingToken";
 import { isShortLinkCode } from "./onboardingContractRules";
 import { KbService } from "./kbService";
+import { DEFAULT_FIXED_STEPS, withFixedSteps } from "./kbOnboardingRules";
 import { ClientOnboardingClickUpService } from "./clientOnboardingClickupService";
 import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError } from "./onboardingStepsRules";
 
@@ -49,17 +50,24 @@ async function toClickUp(link: any, send: (taskId: string) => Promise<unknown>) 
     catch (error: any) { console.error(`[Onboarding etapas] Planilha de custo no ClickUp (link ${link.id}):`, error?.response?.status || "", error?.message || error); }
 }
 
+/** Etapas da aba Etapas (Base de Conhecimento), na ordem, sempre com as 3 fixas. */
+async function clientFlow() {
+    const rows = await KbService.onboardingFlow().catch(() => [] as Awaited<ReturnType<typeof KbService.onboardingFlow>>);
+    return withFixedSteps(rows.map(({ id, kind, title, description, steps, videoEmbed }) => ({ id, kind, title, description, steps, videoEmbed })),
+        (kind) => ({ id: kind, kind, ...DEFAULT_FIXED_STEPS[kind], videoEmbed: null }));
+}
+
 export class OnboardingStepsService {
     static async status(token: string) {
         const link = await linkForSteps(token);
-        const [ml, guides, auth, extrasList] = await Promise.all([
+        const [ml, auth, flowRows] = await Promise.all([
             mlStatus(link.created_user_id),
-            KbService.onboardingGuides().catch(() => ({})),
             supabase.auth.admin.getUserById(link.created_user_id),
-            KbService.onboardingExtras().catch(() => []),
+            clientFlow(),
         ]);
         const doneMap = (link.extra_steps_done || {}) as Record<string, string>;
-        const extras = extrasList.map((e) => ({ ...e, doneAt: doneMap[e.id] || null }));
+        const flow = flowRows.map((f) => ({ ...f, doneAt: f.kind === "extra" ? doneMap[f.id] || null : null }));
+        const extras = flow.filter((f) => f.kind === "extra");
         const steps = {
             ml: { done: ml.connected, nickname: ml.nickname },
             colaborador: { invitedAt: link.collaborator_invited_at, confirmedAt: link.collaborator_confirmed_at },
@@ -70,12 +78,11 @@ export class OnboardingStepsService {
             responsibleName: link.submitted_responsible_name,
             panelEmail: auth.data?.user?.email || null,
             steps,
-            extras,
+            flow,
             progress: onboardingProgress({
                 ml: ml.connected, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at),
                 extrasDone: extras.filter((e) => e.doneAt).length, extrasTotal: extras.length,
             }),
-            guides,
         };
     }
 
@@ -102,10 +109,10 @@ export class OnboardingStepsService {
         return { ok: true };
     }
 
-    /** Etapa extra (processo da Base de Conhecimento): o cliente marca que já fez. */
+    /** Etapa criada na aba Etapas da Base de Conhecimento: o cliente marca que já fez. */
     static async extraDone(token: string, processId: string) {
         const link = await linkForSteps(token);
-        const extras = await KbService.onboardingExtras(false);
+        const extras = (await clientFlow()).filter((f) => f.kind === "extra");
         if (!extras.some((e) => e.id === processId)) throw new OnboardingStepsError("Etapa não encontrada.", 404);
         const done = { ...(link.extra_steps_done || {}) } as Record<string, string>;
         if (!done[processId]) {
@@ -176,7 +183,7 @@ export class OnboardingStepsService {
         const owners = rows.map((r) => r.created_user_id).filter(Boolean) as string[];
         const [{ data }, extras] = await Promise.all([
             owners.length ? supabase.from("ml_tokens").select("owner_id, ml_user_id").in("owner_id", owners) : Promise.resolve({ data: [] as any[] }),
-            KbService.onboardingExtras(false).catch(() => [] as Array<{ id: string; title: string }>),
+            clientFlow().then((f) => f.filter((e) => e.kind === "extra")).catch(() => [] as Array<{ id: string; title: string }>),
         ]);
         const connected = new Set((data || []).filter((r: any) => r.ml_user_id).map((r: any) => String(r.owner_id)));
         return new Map(rows.map((r) => [r.id, {
