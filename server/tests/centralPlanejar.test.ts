@@ -162,7 +162,9 @@ test("roteiro primeiro: esperando o Kaue não vira erro com o tempo e segura o h
 test("roteiro primeiro: aprovar com edição vira pedido de arte; legenda quebrada é recusada", async () => {
   const b = banco(comRoteiro());
   await assert.rejects(aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, legenda: "sem hashtag nenhuma, mas com texto bem comprido aqui" }], "kaue", b.f, AGORA), /5 hashtags/);
-  assert.deepEqual(await aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, slides: ["Capa nova", " ", "Fim"] }], "kaue", b.f, AGORA), { enviados: 1 });
+  await assert.rejects(aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, slides: ["Capa", "Fontes: SOP de Ads"] }], "kaue", b.f, AGORA), /slide 2 tem nota interna/);
+  await assert.rejects(aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, legenda: `**Atenção** ${LEG}` }], "kaue", b.f, AGORA), /legenda tem nota interna/);
+  assert.deepEqual(await aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, slides: ["Capa nova", " ", "Fim"] }, { dia: "2026-11-07", hora: 10 }], "kaue", b.f, AGORA), { enviados: 1 });
   const arte = Object.values(b.tarefas).find((t: any) => t.id !== "evgp0001" && String(t.name).startsWith("[GerarPauta]")) as any;
   const j = JSON.parse(arte.description);
   assert.deepEqual([j.etapa, j.roteiros[0].slides, arte.tags.map((g: any) => g.name)], ["arte", ["Capa nova", "Fim"], ["gerar-pauta", "gerar-pauta-pedido"]]);

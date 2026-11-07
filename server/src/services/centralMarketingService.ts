@@ -2401,6 +2401,11 @@ export function conferirRoteiro(r: Roteiro) {
   const leg = r.legenda.trim(), hs = (leg.match(/#[\p{L}\p{N}_]+/gu) || []).map((h) => h.toLowerCase());
   if (leg.length < 40) throw new Error("A legenda está curta demais.");
   if (hs.length !== 5 || !HASH_BASE.every((h) => hs.includes(h))) throw new Error(`A legenda precisa de exatamente 5 hashtags: ${HASH_BASE.join(" ")} + 1 ampla.`);
+  // Mesmas regras do Mac e do publicador: nota interna (**, "Fontes:", "confirmar com"…) ou chave no texto derrubariam o post sem aviso.
+  if ([leg, r.pagina, ...r.slides].some((x) => SEGREDO.test(x))) throw new Error("O texto parece ter uma chave ou senha. Tire antes de aprovar.");
+  if (INTERNO.test(leg)) throw new Error("A legenda tem nota interna (**, \"Fontes:\", \"confirmar com\"…). Tire antes de aprovar.");
+  const i = r.slides.findIndex((x) => INTERNO.test(x));
+  if (i >= 0) throw new Error(`O slide ${i + 1} tem nota interna (**, \"Fontes:\", \"confirmar com\"…). Tire antes de aprovar.`);
 }
 async function tarefaRoteiro(id: string, fetcher: typeof clickup, now: number) {
   if (!idCardValido(id)) throw new Error("Roteiro inválido.");
@@ -2420,7 +2425,8 @@ async function tirarRoteiros(id: string, j: any, g: ReturnType<typeof toPauta>, 
 /** Aprovar (um ou vários): com as edições dele, vira um pedido de arte. O Mac cria o card e faz a arte sem chamar a IA. */
 export async function aprovarRoteiros(id: string, itens: unknown, quem: string, fetcher = clickup, now = Date.now()) {
   const { j, g } = await tarefaRoteiro(id, fetcher, now);
-  const lista = (Array.isArray(itens) ? itens : []).slice(0, 30);
+  const vistos = new Set<string>(); // o mesmo horário duas vezes na lista conta uma só
+  const lista = (Array.isArray(itens) ? itens : []).slice(0, 30).filter((it: any) => { const k = `${it?.dia}-${Number(it?.hora)}`; if (vistos.has(k)) return false; vistos.add(k); return true; });
   const escolhidos = lista.map((it: any) => {
     const r = g.roteiros.find((x) => x.dia === String(it?.dia) && x.hora === Number(it?.hora));
     if (!r) throw new Error("Esse roteiro não está mais aqui. Atualize a tela.");
@@ -2431,6 +2437,9 @@ export async function aprovarRoteiros(id: string, itens: unknown, quem: string, 
   });
   if (!escolhidos.length) throw new Error("Escolha pelo menos um roteiro.");
   if ((await calendarioDoPeriodo(escolhidos[0].dia, escolhidos[escolhidos.length - 1].dia, fetcher)).some((c) => escolhidos.some((r) => r.dia === c.dia && r.hora === c.hora))) throw new Error("Um desses horários já tem post no Calendário.");
+  // Dois cliques seguidos: o segundo encontra o pedido de arte do primeiro na fila e para aqui.
+  const fila = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
+  await filaLivre((fila?.tasks || []).filter((x: any) => String(x.id) !== id), escolhidos, fetcher, now);
   const plano = escolhidos.map(({ dia, hora, formato, tema, funil }) => ({ dia, hora, formato, tema, gancho: "", porque: "", funil, pedido: "" }));
   await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarPauta] ${segundaDe(escolhidos[0].dia)}`, description: JSON.stringify({ prioridade: "", quem, plano, etapa: "arte", roteiros: escolhidos, diretrizes: [], planejar: String(j.planejar || ""), roteiro_de: id }), tags: ["gerar-pauta", "gerar-pauta-pedido"] }) });
   await tirarRoteiros(id, j, g, new Set(escolhidos.map(chaveR)), fetcher);
