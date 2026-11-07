@@ -13,7 +13,7 @@ test("planilha de custo: formatos, tamanho e arquivo vazio", () => {
     assert.equal(costSheetFileError({ originalname: "CUSTOS.CSV", size: 10 }), null);
     assert.equal(costSheetFileError({ originalname: "custos.pdf", size: 10 }), null);
     assert.match(String(costSheetFileError({ originalname: "foto.png", size: 10 })), /Excel/);
-    assert.match(String(costSheetFileError({ originalname: "a.xlsx", size: 21 * 1024 * 1024 })), /20 MB/);
+    assert.match(String(costSheetFileError({ originalname: "a.xlsx", size: 5 * 1024 * 1024 })), /4 MB/);
     assert.match(String(costSheetFileError({ originalname: "a.xlsx", size: 0 })), /vazio/);
 });
 

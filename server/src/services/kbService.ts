@@ -7,6 +7,7 @@ import { supabase } from "../config/supabase";
 import { isMissingTableError } from "./capacityRules";
 import { OnboardingStepKind, orderIsValid, sanitizeOnboardingStep } from "./kbOnboardingRules";
 import { KB_IMAGE_PATH, KbContent, KbViewerKind, parseMarkdownSop, sameContent, sanitizeContent, uniqueSlug, videoEmbedUrl, visibleTo } from "./kbRules";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const KB_BUCKET = "base-conhecimento";
 export class KbTablesMissingError extends Error {
@@ -268,6 +269,7 @@ export class KbService {
         const now = new Date().toISOString();
         const row = { title: value.title, description: value.description, steps: value.steps, video_url: value.videoUrl, updated_at: now, updated_by_name: await userName(viewer.id) };
         if (id) {
+            if (!UUID_RE.test(id)) return null;
             const saved: any = chk(await supabase.from("kb_onboarding_steps").update(row).eq("id", id).select("id").maybeSingle());
             return saved ? { id: saved.id } : null;
         }
@@ -278,6 +280,7 @@ export class KbService {
 
     /** Excluir a etapa apaga o passo a passo dela. As 3 fixas não saem (têm botão próprio no link do cliente). */
     static async deleteOnboardingStep(id: string) {
+        if (!UUID_RE.test(id)) return null;
         const row: any = chk(await supabase.from("kb_onboarding_steps").select("kind").eq("id", id).maybeSingle());
         if (!row) return null;
         if (row.kind !== "extra") return { errors: ["Esta é uma etapa fixa do onboarding (tem botão próprio para o cliente). Dá para editar e mudar a ordem, mas não excluir."] };

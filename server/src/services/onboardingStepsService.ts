@@ -11,7 +11,7 @@ import { KbService } from "./kbService";
 import { ListingSyncJobService } from "./listingSyncJobService";
 import { DEFAULT_FIXED_STEPS, withFixedSteps } from "./kbOnboardingRules";
 import { ClientOnboardingClickUpService } from "./clientOnboardingClickupService";
-import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError } from "./onboardingStepsRules";
+import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError, COST_UPLOAD_COOLDOWN_MS } from "./onboardingStepsRules";
 
 export const COST_BUCKET = "onboarding-custos";
 
@@ -90,6 +90,9 @@ export class OnboardingStepsService {
             panelEmail: auth.data?.user?.email || null,
             steps,
             flow,
+            // Compatibilidade com a página antiga ainda aberta no navegador do cliente (remover na próxima versão).
+            guides: {},
+            extras: [],
             progress: onboardingProgress({
                 ml: ml.connected && synced, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at),
                 extrasDone: extras.filter((e) => e.doneAt).length, extrasTotal: extras.length,
@@ -161,6 +164,9 @@ export class OnboardingStepsService {
             if (error) throw error;
             return { ok: true };
         }
+        if (link.cost_sheet_at && Date.now() - new Date(link.cost_sheet_at).getTime() < COST_UPLOAD_COOLDOWN_MS) {
+            throw new OnboardingStepsError("Recebemos a sua planilha agora há pouco. Aguarde alguns segundos para enviar outra.", 429);
+        }
         if (input.file) {
             const problem = costSheetFileError(input.file);
             if (problem) throw new OnboardingStepsError(problem);
@@ -172,6 +178,8 @@ export class OnboardingStepsService {
                 cost_sheet_path: path, cost_sheet_name: input.file.originalname.slice(0, 200), cost_sheet_url: null, cost_sheet_at: now, cost_sheet_later_at: null, updated_at: now,
             }).eq("id", link.id);
             if (error) throw error;
+            // A planilha nova substitui a anterior: o arquivo antigo sai do armazenamento.
+            if (link.cost_sheet_path && link.cost_sheet_path !== path) await supabase.storage.from(COST_BUCKET).remove([link.cost_sheet_path]).catch(() => undefined);
             await toClickUp(link, (taskId) => ClientOnboardingClickUpService.attachFile(taskId, input.file!));
             return { ok: true };
         }
