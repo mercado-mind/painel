@@ -5,6 +5,7 @@
 import crypto from "crypto";
 import { supabase } from "../config/supabase";
 import { isMissingTableError } from "./capacityRules";
+import { OnboardingStepKind, orderIsValid, sanitizeOnboardingStep } from "./kbOnboardingRules";
 import { KB_IMAGE_PATH, KbContent, KbViewerKind, parseMarkdownSop, sameContent, sanitizeContent, uniqueSlug, videoEmbedUrl, visibleTo } from "./kbRules";
 
 export const KB_BUCKET = "base-conhecimento";
@@ -248,34 +249,48 @@ export class KbService {
      * Passo a passo de cada etapa do onboarding do cliente: o processo publicado mais recente ligado à etapa
      * e visível para clientes. Sem processo ligado, a etapa usa o texto padrão do link.
      */
-    static async onboardingGuides() {
-        const { data, error } = await supabase.from("kb_processes").select("published, published_at")
-            .eq("archived", false).not("published", "is", null).not("published->>onboardingStep", "is", null)
-            .order("published_at", { ascending: false });
-        if (error) { if (isMissingTableError(error)) return {}; throw error; }
-        const guides: Record<string, any> = {};
-        for (const row of (data || []) as any[]) {
-            const c = row.published as KbContent;
-            if (!c?.onboardingStep || c.onboardingStep === "extra" || guides[c.onboardingStep] || !visibleTo(c.audience, "cliente")) continue;
-            guides[c.onboardingStep] = await withMedia(c);
-        }
-        return guides;
+    // ---------- Etapas do onboarding do cliente (aba Etapas) ----------
+
+    /** Etapas na ordem do link do cliente, com o vídeo já como player. */
+    static async onboardingFlow() {
+        const { data, error } = await supabase.from("kb_onboarding_steps").select("id, kind, title, description, steps, video_url, position, updated_at, updated_by_name").order("position").order("created_at");
+        if (error) { if (isMissingTableError(error)) return []; throw error; }
+        return ((data || []) as any[]).map((r) => ({
+            id: String(r.id), kind: r.kind as OnboardingStepKind, title: String(r.title), description: String(r.description || ""),
+            steps: (Array.isArray(r.steps) ? r.steps : []).map(String), videoUrl: r.video_url || null, videoEmbed: r.video_url ? videoEmbedUrl(r.video_url) : null,
+            position: Number(r.position), updatedAt: r.updated_at, updatedBy: r.updated_by_name || null,
+        }));
     }
 
-    /** Etapas extras do onboarding: processos publicados marcados como "extra", na ordem definida. */
-    static async onboardingExtras(withGuides = true) {
-        const { data, error } = await supabase.from("kb_processes").select("id, published, published_at")
-            .eq("archived", false).not("published", "is", null).eq("published->>onboardingStep", "extra");
-        if (error) { if (isMissingTableError(error)) return []; throw error; }
-        const rows = ((data || []) as any[])
-            .filter((r) => visibleTo((r.published as KbContent).audience, "cliente"))
-            .sort((a, b) => ((a.published.onboardingOrder ?? 99) - (b.published.onboardingOrder ?? 99)) || String(a.published.title).localeCompare(String(b.published.title)));
-        const out: Array<{ id: string; title: string; summary: string; guide: any }> = [];
-        for (const r of rows) {
-            const c = r.published as KbContent;
-            out.push({ id: String(r.id), title: c.title, summary: c.summary, guide: withGuides ? await withMedia(c) : null });
+    static async saveOnboardingStep(viewer: Viewer, raw: any, id?: string) {
+        const { value, errors } = sanitizeOnboardingStep(raw);
+        if (errors.length) return { errors };
+        const now = new Date().toISOString();
+        const row = { title: value.title, description: value.description, steps: value.steps, video_url: value.videoUrl, updated_at: now, updated_by_name: await userName(viewer.id) };
+        if (id) {
+            const saved: any = chk(await supabase.from("kb_onboarding_steps").update(row).eq("id", id).select("id").maybeSingle());
+            return saved ? { id: saved.id } : null;
         }
-        return out;
+        const last: any[] = chk(await supabase.from("kb_onboarding_steps").select("position").order("position", { ascending: false }).limit(1));
+        const created: any = chk(await supabase.from("kb_onboarding_steps").insert({ ...row, kind: "extra", position: (last[0]?.position ?? 0) + 1 }).select("id").single());
+        return { id: created.id };
+    }
+
+    /** Excluir a etapa apaga o passo a passo dela. As 3 fixas não saem (têm botão próprio no link do cliente). */
+    static async deleteOnboardingStep(id: string) {
+        const row: any = chk(await supabase.from("kb_onboarding_steps").select("kind").eq("id", id).maybeSingle());
+        if (!row) return null;
+        if (row.kind !== "extra") return { errors: ["Esta é uma etapa fixa do onboarding (tem botão próprio para o cliente). Dá para editar e mudar a ordem, mas não excluir."] };
+        chk(await supabase.from("kb_onboarding_steps").delete().eq("id", id));
+        return { ok: true };
+    }
+
+    static async reorderOnboardingSteps(ids: unknown) {
+        const current: any[] = chk(await supabase.from("kb_onboarding_steps").select("id"));
+        if (!orderIsValid(current.map((r) => String(r.id)), ids)) return { errors: ["A lista de etapas mudou. Recarregue a página e tente de novo."] };
+        const now = new Date().toISOString();
+        for (const [index, id] of (ids as string[]).entries()) chk(await supabase.from("kb_onboarding_steps").update({ position: index + 1, updated_at: now }).eq("id", id));
+        return { ok: true };
     }
 
     static importMarkdown(md: string) {

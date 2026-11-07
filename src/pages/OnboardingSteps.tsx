@@ -1,6 +1,6 @@
 import { ChangeEvent, useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Check, ChevronRight, Download, FileSpreadsheet, Link2, Loader2, ShoppingBag, Upload, UserPlus } from "lucide-react";
-import { BRAND, KbContentView, MediaView, MindMark, RichText } from "./kb/kbShared";
+import { BRAND, MindMark, OnboardingGuideView, OnboardingStepView } from "./kb/kbShared";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL_HOMOLOGACAO_2 || import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "" : "http://localhost:3000");
 export const ONB_TOKEN_KEY = "mm_onb_token";
@@ -15,9 +15,9 @@ interface StepsData {
     colaborador: { invitedAt: string | null; confirmedAt: string | null };
     custo: { sentAt: string | null; fileName: string | null; url: string | null; laterAt: string | null };
   };
-  extras?: Array<{ id: string; title: string; summary: string; guide: KbContentView | null; doneAt: string | null }>;
+  /** Etapas na ordem da aba Etapas (Base de Conhecimento), com passo a passo e vídeo. */
+  flow: Array<OnboardingStepView & { doneAt: string | null }>;
   progress: { done: number; total: number; complete: boolean };
-  guides: Partial<Record<StepKey, KbContentView>>;
 }
 
 const ML_RETURN: Record<string, { ok: boolean; text: string }> = {
@@ -100,19 +100,17 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
   }
 
   const s = data.steps;
-  const items: Array<{ key: string; n: number; title: string; desc: string; state: "done" | "wait" | "todo"; stateText: string; icon: JSX.Element }> = [
-    { key: "ml", n: 2, title: "Conectar o Mercado Livre", desc: "Liga a sua conta ao painel para acompanharmos vendas, anúncios e estoque.", icon: <ShoppingBag className="h-5 w-5" />,
-      state: s.ml.done ? "done" : "todo", stateText: s.ml.done ? `Conectado${s.ml.nickname ? ` · ${s.ml.nickname}` : ""}` : "Pendente" },
-    { key: "colaborador", n: 3, title: "Liberar acesso de colaborador", desc: "Convide o nosso time como colaborador na sua conta do Mercado Livre.", icon: <UserPlus className="h-5 w-5" />,
-      state: s.colaborador.confirmedAt ? "done" : s.colaborador.invitedAt ? "wait" : "todo",
-      stateText: s.colaborador.confirmedAt ? "Acesso confirmado" : s.colaborador.invitedAt ? "Convite enviado · o time vai confirmar" : "Pendente" },
-    { key: "custo", n: 4, title: "Enviar a planilha de custo", desc: "O custo de cada produto, para calcularmos a margem real.", icon: <FileSpreadsheet className="h-5 w-5" />,
-      state: s.custo.sentAt ? "done" : s.custo.laterAt ? "wait" : "todo",
-      stateText: s.custo.sentAt ? `Enviada${s.custo.fileName ? ` · ${s.custo.fileName}` : ""}` : s.custo.laterAt ? "Você vai enviar depois" : "Pendente" },
-  ];
-  (data.extras || []).forEach((e, i) => items.push({
-    key: `extra:${e.id}`, n: 5 + i, title: e.title, desc: e.summary || "Siga o passo a passo e marque quando terminar.", icon: <Check className="h-5 w-5" />,
-    state: e.doneAt ? "done" : "todo", stateText: e.doneAt ? `Feito em ${dateBr(e.doneAt)}` : "Pendente",
+  const ICONS: Record<OnboardingStepView["kind"], JSX.Element> = {
+    ml: <ShoppingBag className="h-5 w-5" />, colaborador: <UserPlus className="h-5 w-5" />, custo: <FileSpreadsheet className="h-5 w-5" />, extra: <Check className="h-5 w-5" />,
+  };
+  const status = (f: StepsData["flow"][number]): { state: "done" | "wait" | "todo"; stateText: string } => {
+    if (f.kind === "ml") return s.ml.done ? { state: "done", stateText: `Conectado${s.ml.nickname ? ` · ${s.ml.nickname}` : ""}` } : { state: "todo", stateText: "Pendente" };
+    if (f.kind === "colaborador") return s.colaborador.confirmedAt ? { state: "done", stateText: "Acesso confirmado" } : s.colaborador.invitedAt ? { state: "wait", stateText: "Convite enviado · o time vai confirmar" } : { state: "todo", stateText: "Pendente" };
+    if (f.kind === "custo") return s.custo.sentAt ? { state: "done", stateText: `Enviada${s.custo.fileName ? ` · ${s.custo.fileName}` : ""}` } : s.custo.laterAt ? { state: "wait", stateText: "Você vai enviar depois" } : { state: "todo", stateText: "Pendente" };
+    return f.doneAt ? { state: "done", stateText: `Feito em ${dateBr(f.doneAt)}` } : { state: "todo", stateText: "Pendente" };
+  };
+  const items = (data.flow || []).map((f, i) => ({
+    key: f.kind === "extra" ? `extra:${f.id}` : f.kind, n: i + 2, title: f.title, desc: f.description || "Siga o passo a passo.", icon: ICONS[f.kind], step: f, ...status(f),
   }));
   const pct = Math.round((data.progress.done / data.progress.total) * 100);
   const Notice = notice ? <div role="status" className={`mb-4 rounded-xl px-4 py-3 text-[15px] ${notice.ok ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-800"}`}>{notice.text}</div> : null;
@@ -120,8 +118,7 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
   const openItem = open ? items.find((i) => i.key === open) : undefined;
   if (open && openItem) {
     const item = openItem;
-    const extra = open.startsWith("extra:") ? (data.extras || []).find((e) => `extra:${e.id}` === open) : undefined;
-    const guide = extra ? extra.guide || undefined : data.guides[open as StepKey];
+    const extra = item.step.kind === "extra" ? item.step : undefined;
     return (
       <Page>
         <button type="button" onClick={() => { setOpen(null); setNotice(null); }} className="mb-4 flex min-h-[44px] items-center gap-1.5 text-[15px] font-semibold text-[#0840A5]"><ArrowLeft className="h-4 w-4" /> Voltar para as etapas</button>
@@ -129,8 +126,8 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
         <div className="rounded-2xl border-[1.5px] border-[#DCE4F3] bg-white p-5 sm:p-7">
           <p className="text-sm font-bold text-[#0840A5]">Etapa {item.n} de {data.progress.total}</p>
           <h1 className="mt-1 text-2xl font-extrabold">{item.title}</h1>
-          <p className="mt-2 text-[15px] leading-relaxed text-[#4A5873]">{guide?.summary || item.desc}</p>
-          <Guide guide={guide} fallback={extra ? "" : FALLBACK[open as StepKey]} />
+          {item.step.description && <p className="mt-2 text-[15px] leading-relaxed text-[#4A5873]">{item.step.description}</p>}
+          <OnboardingGuideView step={item.step} />
 
           <div className="mt-6 border-t border-[#DCE4F3] pt-5">
             {extra && (extra.doneAt
@@ -219,29 +216,6 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
       )}
       <p className="mt-6 text-center text-xs text-[#4A5873]">Pode fechar e voltar a este link quando quiser: o que você já fez fica salvo. Dúvidas? Fale com o nosso time no WhatsApp.</p>
     </Page>
-  );
-}
-
-const FALLBACK: Record<StepKey, string> = {
-  ml: "1. Toque no botão abaixo.\n2. Entre na conta do Mercado Livre da sua loja (a conta principal, não a de um colaborador).\n3. Autorize a Mercado Mind. Você volta para cá sozinho.",
-  colaborador: "1. No Mercado Livre, abra **Minha conta › Configurações › Colaboradores**.\n2. Toque em **Convidar colaborador** e use o e-mail que o nosso time passou no WhatsApp.\n3. Marque todas as permissões e envie.\n4. Volte aqui e toque em **Já enviei o convite**.",
-  custo: "1. Baixe o modelo abaixo (ou use a sua planilha).\n2. Preencha uma linha por produto, com SKU e custo.\n3. Envie o arquivo aqui ou cole o link do Google Planilhas.",
-};
-
-function Guide({ guide, fallback }: { guide?: KbContentView; fallback: string }) {
-  if (!guide?.steps?.length) return fallback ? <RichText text={fallback} className="mt-5 text-[16px] leading-relaxed" /> : null;
-  return (
-    <div className="mt-5 space-y-5">
-      {guide.warning && <div className="rounded-xl bg-amber-50 px-4 py-3 text-[15px] text-amber-900">{guide.warning}</div>}
-      {guide.steps.map((st, i) => (
-        <section key={st.id}>
-          <p className="text-[16px] font-extrabold"><span className="mr-2 text-[#0840A5]">{i + 1}.</span>{st.title}</p>
-          {st.body && <RichText text={st.body} className="mt-1.5 text-[15px] leading-relaxed text-[#24324D]" />}
-          {st.media?.length > 0 && <div className="mt-3 grid gap-3">{st.media.map((m, mi) => <MediaView key={mi} m={m} />)}</div>}
-          {st.tip && <p className="mt-2 rounded-xl bg-[#E6EEFF] px-4 py-2.5 text-[14px] text-[#0B2A66]"><strong>Dica:</strong> {st.tip}</p>}
-        </section>
-      ))}
-    </div>
   );
 }
 

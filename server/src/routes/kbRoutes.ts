@@ -44,6 +44,11 @@ router.post("/manage/questions/:id/answer", editorOnly, wrap("responder", (req) 
 router.post("/manage/categories", editorOnly, wrap("salvar a categoria", (req) => KbService.saveCategory(req.body)));
 router.put("/manage/categories/:id", editorOnly, wrap("salvar a categoria", (req) => KbService.saveCategory(req.body, String(req.params.id))));
 router.delete("/manage/categories/:id", editorOnly, wrap("excluir a categoria", (req) => KbService.deleteCategory(String(req.params.id))));
+router.get("/manage/etapas", editorOnly, wrap("carregar as etapas", () => KbService.onboardingFlow()));
+router.post("/manage/etapas", editorOnly, wrap("criar a etapa", (req) => KbService.saveOnboardingStep(viewer(req), req.body)));
+router.put("/manage/etapas/ordem", editorOnly, wrap("salvar a ordem", (req) => KbService.reorderOnboardingSteps(req.body?.ids)));
+router.put("/manage/etapas/:id", editorOnly, wrap("salvar a etapa", (req) => KbService.saveOnboardingStep(viewer(req), req.body, String(req.params.id))));
+router.delete("/manage/etapas/:id", editorOnly, wrap("excluir a etapa", (req) => KbService.deleteOnboardingStep(String(req.params.id))));
 router.post("/manage/import", editorOnly, wrap("importar o texto", (req) => KbService.importMarkdown(String(req.body?.markdown || ""))));
 router.post("/manage/images", editorOnly, upload.single("file"), wrap("enviar a imagem", (req) => (req.file ? KbService.uploadImage(req.file) : { errors: ["Escolha uma imagem."] })));
 

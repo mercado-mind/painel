@@ -12,8 +12,6 @@ export type KbAudience = "operacional" | "clientes" | "todos";
 export const AUDIENCE_LABEL: Record<KbAudience, string> = { operacional: "Só o time", clientes: "Clientes", todos: "Time e clientes" };
 export interface KbContentView {
   audience: KbAudience;
-  onboardingStep?: "ml" | "colaborador" | "custo" | "extra" | null;
-  onboardingOrder?: number | null;
   title: string; summary: string; categoryId: string | null; executor: string; minutes: number | null; trailPosition: number | null;
   prerequisites: string[]; warning: string; steps: KbStepView[];
 }
@@ -151,5 +149,41 @@ export function MediaView({ m }: { m: KbContentView["steps"][number]["media"][nu
       )}
       {m.caption && <figcaption className="mt-1.5 text-[13px] text-[#4A5873]">{m.caption}</figcaption>}
     </figure>
+  );
+}
+
+/** Etapa do onboarding (aba Etapas): o que o cliente vê no link. */
+export interface OnboardingStepView {
+  id: string; kind: "ml" | "colaborador" | "custo" | "extra"; title: string; description: string; steps: string[];
+  videoUrl?: string | null; videoEmbed: string | null; position?: number; updatedAt?: string; updatedBy?: string | null;
+}
+
+/** Vídeo sempre na largura do conteúdo (16:9), nunca maior que o layout. */
+export function StepVideo({ src, title }: { src: string; title: string }) {
+  return (
+    <div className="w-full max-w-full overflow-hidden rounded-xl border border-[#DCE4F3] bg-black">
+      <div className="relative aspect-video w-full">
+        <iframe src={src} title={title} className="absolute inset-0 h-full w-full" allow="autoplay; fullscreen; picture-in-picture" allowFullScreen loading="lazy" />
+      </div>
+    </div>
+  );
+}
+
+/** Passo a passo numerado + vídeo, igual no link do cliente e na prévia do editor. */
+export function OnboardingGuideView({ step }: { step: Pick<OnboardingStepView, "title" | "steps" | "videoEmbed"> }) {
+  return (
+    <div className="mt-5 space-y-4">
+      {step.videoEmbed && <StepVideo src={step.videoEmbed} title={`Vídeo: ${step.title}`} />}
+      {step.steps.length > 0 && (
+        <ol className="space-y-2.5">
+          {step.steps.map((text, i) => (
+            <li key={i} className="flex gap-3 text-[16px] leading-relaxed">
+              <span className="w-5 shrink-0 font-extrabold text-[#0840A5]">{i + 1}.</span>
+              <span className="min-w-0">{text}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
   );
 }

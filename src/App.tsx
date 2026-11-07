@@ -73,6 +73,7 @@ const KbHome = lazy(() => import("./pages/kb/KbHome"));
 const KbProcess = lazy(() => import("./pages/kb/KbProcess"));
 const KbManage = lazy(() => import("./pages/kb/KbManage"));
 const KbEditor = lazy(() => import("./pages/kb/KbEditor"));
+const KbEtapaEditor = lazy(() => import("./pages/kb/KbEtapaEditor"));
 
 const queryClient = new QueryClient();
 
@@ -105,6 +106,7 @@ const App = () => (
                 <Route path="/base-de-conhecimento" element={<KbHome />} />
                 <Route path="/base-de-conhecimento/p/:slug" element={<KbProcess />} />
                 <Route path="/base-de-conhecimento/gerenciar" element={<KbManage />} />
+                <Route path="/base-de-conhecimento/gerenciar/etapas/:id" element={<KbEtapaEditor />} />
                 <Route path="/base-de-conhecimento/gerenciar/:id" element={<KbEditor />} />
                 
                 {/* Rotas de Admin - Protegidas */}
