@@ -1660,11 +1660,13 @@ const ARTE_S = 45;
 const est = { ideias: (v: number) => 20 + Math.ceil(Math.max(1, v) / 9) * 60, roteiro: (n: number) => 70 + Math.max(0, n - 1) * 20, arte: (n: number) => 15 + Math.max(1, n) * ARTE_S };
 const tempo = (seg: number) => (seg < 90 ? "cerca de 1 min" : `cerca de ${Math.round(seg / 60)} min`);
 const NAVEGAR = "Pode navegar livremente por outras abas ou fechar este painel: a geração continua no Mac e aparece aqui quando terminar.";
-// Como fica a arte: espelha o central_arte.montar do Mac, que decide pelo horário e pelo número de slides (a IA não escolhe layout).
+// Como fica a arte: espelha o central_arte.montar do Mac (07/11): o formato decide; o horário só quando o formato não diz. A IA não escolhe layout.
+const FORMATOS_FRASE = ["frase", "página grifada", "opinião tweet"];
 function comoFicaArte(dia: string, hora: number, slides: number, formato = "") {
-  const umSlide = slides ? slides <= 1 : /^Frase|tweet/i.test(formato);
-  if (hora === 10) return "Carrossel azul Mercado Mind: capa com foto real do Kaue ou da equipe, slides de texto com a cor do pilar e foto real no último slide.";
-  if (hora === 12 && umSlide) return [2, 4, 6].includes(new Date(dia + "T12:00:00Z").getUTCDay()) ? "Frase impressa em página de livro empresarial (o modelo muda a cada dia de livro)." : "Frase escrita à mão em página de caderno.";
+  const fmt = formato.trim().toLowerCase(), umSlide = slides ? slides <= 1 : FORMATOS_FRASE.includes(fmt);
+  const frase = umSlide && (hora === 12 || FORMATOS_FRASE.includes(fmt)), ensina = fmt.startsWith("carrossel") || (hora === 10 && !frase);
+  if (frase) return [2, 4, 6].includes(new Date(dia + "T12:00:00Z").getUTCDay()) ? "Frase impressa em página de livro empresarial (o modelo muda a cada dia de livro)." : "Frase escrita à mão em página de caderno.";
+  if (ensina) return "Carrossel azul Mercado Mind: capa com foto real do Kaue ou da equipe, slides de texto com a cor do pilar e foto real no último slide.";
   if (hora === 12) return "Sequência de fotos reais, com o texto numa tarja sobre cada foto.";
   return "Fotos reais em tela cheia, uma por slide, com o texto embaixo no estilo stories.";
 }
@@ -1730,7 +1732,7 @@ function PlanejarView() {
   const rot = (caminho: string, id: string, body: unknown) => apiRequest(`/api/central-marketing/planejar/roteiro/${id}/${caminho}`, { method: "POST", body: JSON.stringify(body) });
   const aprovarRot = useMutation({ mutationFn: (b: { de: string; itens: Array<Record<string, unknown>> }) => rot("aprovar", b.de, { itens: b.itens }) as Promise<{ enviados: number }>,
     onMutate: (b) => setGerados((g) => [...new Set([...g, ...b.itens.map((x) => `${x.dia}-${x.hora}`)])]),
-    onSuccess: (r) => { toast.success(`${r.enviados} post(s) indo para a arte. Eles entram no Calendário em revisão.`); recarregar(); }, onError: erro });
+    onSuccess: (r) => { setAberto(null); toast.success(`${r.enviados} post(s) indo para a arte (${tempo(est.arte(r.enviados))}). Ficam amarelos no calendário enquanto a arte é feita.`); recarregar(); }, onError: erro });
   const refazerRot = useMutation({ mutationFn: (b: { de: string; dia: string; hora: number; pedido: string }) => rot("refazer", b.de, b), onMutate: (b) => setGerados((g) => [...new Set([...g, `${b.dia}-${b.hora}`])]), onSuccess: recarregar, onError: erro });
   const descartarRot = useMutation({ mutationFn: (b: { de: string; dia: string; hora: number }) => rot("descartar", b.de, b), onSuccess: () => { setAberto(null); recarregar(); }, onError: erro });
   const qr = useQuery<{ reorganizacao: Reorg | null }>({ queryKey: ["central-marketing", "reorganizar"], queryFn: () => apiRequest("/api/central-marketing/reorganizar", { noCache: true }) as Promise<{ reorganizacao: Reorg | null }>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
@@ -1776,7 +1778,7 @@ function PlanejarView() {
     const g = prodEm(d, h);
     if (g) return { tipo: g.estado === "pedido" ? "fila" : "criando", desde: g.criado, fim: g.estado === "pronta", etapa: g.etapa || "" };
     if (prods.some((x) => x.estado === "erro" && x.posts?.some((y) => y.dia === d && y.hora === h))) return { tipo: "erro" };
-    return { tipo: "fila" };
+    return { tipo: "fila", etapa: "roteiro" }; // pedido ainda não apareceu na lista: gerar agora sempre começa pelo roteiro
   };
   const rtAberto = aberto ? roteiroEm(aberto.dia, aberto.hora) : null;
   const stAberto = aberto && !rtAberto ? statusDe(aberto.dia, aberto.hora) : null;
@@ -2015,7 +2017,7 @@ function GerandoPost({ status, onFechar, onAbrirCard, onDeNovo }: { status: Stat
     <b>Não deu para criar este post.</b><span>O Mac devolveu erro. Tente de novo; se repetir, mude o pedido.</span>
     <Button className="w-fit" onClick={onDeNovo}>Tentar de novo</Button></div>;
   const seg = Math.max(0, (agora - inicio) / 1000), fila = status.tipo === "fila";
-  const et = status.etapa === "roteiro" ? ETAPAS_ROTEIRO : status.etapa === "arte" ? ETAPAS_ARTE : ETAPAS_GERAR, dur = status.etapa === "arte" ? est.arte(1) : status.etapa === "roteiro" ? est.roteiro(1) : 330;
+  const et = status.etapa === "roteiro" || !status.etapa ? ETAPAS_ROTEIRO : status.etapa === "arte" ? ETAPAS_ARTE : ETAPAS_GERAR, dur = status.etapa === "arte" ? est.arte(1) : est.roteiro(1);
   const etapa = fila ? -1 : status.tipo === "criando" && status.fim ? et.length - 1 : Math.min(et.length - 1, Math.floor(seg / (dur / et.length)));
   const pct = Math.min(95, 4 + (seg / dur) * 100);
   return <div className="flex flex-col gap-4">
