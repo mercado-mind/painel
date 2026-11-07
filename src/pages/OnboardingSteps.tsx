@@ -80,10 +80,11 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
     setOpen(next || null);
     window.scrollTo(0, 0);
   };
-  const startSync = () => act(() => call(`${t}/etapas/sincronizar`, { method: "POST" }), () => {
+  const [syncClicked, setSyncClicked] = useState(false);
+  const startSync = () => { setSyncClicked(true); return act(() => call(`${t}/etapas/sincronizar`, { method: "POST" }), () => {
     goNext("ml");
     setNotice({ ok: true, text: "Sincronização iniciada! Ela roda em segundo plano, pode seguir para a próxima etapa." });
-  });
+  }).finally(() => setSyncClicked(false)); };
   const extraDone = (id: string) => act(() => call(`${t}/etapas/extra/${encodeURIComponent(id)}`, { method: "POST" }), () => setOpen(null));
   const invited = () => act(() => call(`${t}/etapas/colaborador`, { method: "POST" }), () => setOpen(null));
   const sendCost = (body: FormData) => act(() => call(`${t}/etapas/custo`, { method: "POST", body }), () => { setOpen(null); setSheetUrl(""); });
@@ -147,7 +148,7 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
 
             {open === "ml" && (!(s.ml.connected ?? s.ml.done)
               ? <Primary busy={busy} onClick={connectMl}>Conectar minha conta do Mercado Livre</Primary>
-              : !s.ml.syncRequestedAt
+              : !s.ml.syncRequestedAt && !syncClicked
                 ? (
                   <div className="space-y-3">
                     <Done text={`Conectado${s.ml.nickname ? ` · ${s.ml.nickname}` : ""}`} />
@@ -159,8 +160,8 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
                   <div className="space-y-2">
                     <Done text={`Conectado${s.ml.nickname ? ` · ${s.ml.nickname}` : ""}`} />
                     <Done
-                      wait={s.ml.syncStatus === "syncing" || s.ml.syncStatus === "error"}
-                      text={s.ml.syncStatus === "syncing" ? `Sincronizando seus anúncios${s.ml.syncProgress ? ` (${Math.min(99, s.ml.syncProgress)}%)` : ""}…`
+                      wait={!s.ml.syncRequestedAt || s.ml.syncStatus === "syncing" || s.ml.syncStatus === "error"}
+                      text={!s.ml.syncRequestedAt ? "Colocando seus anúncios na fila de sincronização…" : s.ml.syncStatus === "syncing" ? `Sincronizando seus anúncios${s.ml.syncProgress ? ` (${Math.min(99, s.ml.syncProgress)}%)` : ""}…`
                         : s.ml.syncStatus === "error" ? "A sincronização não terminou. Nosso time vai verificar." : "Anúncios sincronizados"} />
                   </div>
                 ))}
