@@ -9,9 +9,6 @@ import { hashClientOnboardingToken } from "../utils/onboardingToken";
 import { isShortLinkCode } from "./onboardingContractRules";
 import { KbService } from "./kbService";
 import { ListingSyncJobService } from "./listingSyncJobService";
-
-/** Pedir de novo em menos de 10 min reaproveita a sincronização já pedida. */
-const SYNC_COOLDOWN_MS = 10 * 60_000;
 import { DEFAULT_FIXED_STEPS, withFixedSteps } from "./kbOnboardingRules";
 import { ClientOnboardingClickUpService } from "./clientOnboardingClickupService";
 import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError } from "./onboardingStepsRules";
@@ -114,8 +111,8 @@ export class OnboardingStepsService {
         const link = await linkForSteps(token);
         const ml = await mlStatus(link.created_user_id);
         if (!ml.connected) throw new OnboardingStepsError("Conecte primeiro a sua conta do Mercado Livre.", 409);
-        const recent = link.ml_sync_requested_at && Date.now() - new Date(link.ml_sync_requested_at).getTime() < SYNC_COOLDOWN_MS;
-        if (!recent) {
+        // Uma vez só: o botão some depois do clique; um segundo pedido (clique duplo) não entra na fila de novo.
+        if (!link.ml_sync_requested_at) {
             await ListingSyncJobService.enqueue(String(link.created_user_id), String(link.created_user_id));
             const now = new Date().toISOString();
             const { error } = await supabase.from("client_onboarding_links").update({ ml_sync_requested_at: now, updated_at: now }).eq("id", link.id);
