@@ -13,6 +13,8 @@ import {
 } from "../utils/onboardingToken";
 import { contractTypeOf, isShortLinkCode, parseOnboardingContract, shortLinkCode } from "../services/onboardingContractRules";
 import { ContractsService } from "../services/contractsService";
+import { OnboardingStepsService } from "../services/onboardingStepsService";
+import { clientStepsOpen } from "../services/onboardingStepsRules";
 
 const LINK_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
@@ -49,8 +51,6 @@ const CONTRACT_LABELS: Record<ClientContractType, string> = { d0: "D0", monthly:
 const ALLOWED_LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const MAX_LOGO_SIZE = 5 * 1024 * 1024;
 const INTERNAL_ASSIGNEE = 118123786;
-const OPERATIONS_ASSIGNEE = 118082437;
-const ALIGNMENT_ASSIGNEE = 106049124;
 
 type ProvisioningState = Record<string, string | boolean>;
 type OnboardingAuthUser = {
@@ -166,92 +166,8 @@ async function ensureClickUpTasks(args: {
         await updateLink(tokenHash, { provisioning_state: state, clickup_task_id: dataTask.id });
     }
 
-    const internalTask = await ensure("task_internal_structure", { name: "Estrutura interna", assignees: [INTERNAL_ASSIGNEE] });
-    const henriqueWelcomeMessage = [
-        `Olá, ${args.responsibleName}! Seja muito bem-vindo à Mercado Mind!`,
-        "A partir de agora vamos iniciar seu processo de onboarding para deixar toda a estrutura preparada e começarmos o trabalho na sua conta.",
-        "O primeiro passo é preencher este formulário:",
-        "[LINK DO FORMULÁRIO]",
-        "É muito importante preencher todas as informações solicitadas, porque é através dele que vamos configurar seu acesso ao nosso painel e reunir tudo que precisamos para iniciar a operação.",
-        "A partir de agora, vou adicionar nosso time operacional no grupo, que irá acompanhar o preenchimento, revisar os acessos e orientar você caso exista alguma pendência durante essa etapa.",
-        "Você também será adicionado à nossa comunidade e ao grupo de avisos da Mercado Mind, onde compartilhamos informações e comunicados importantes durante o período de gestão.",
-        "Assim que o formulário estiver preenchido, nosso time dará continuidade às validações por aqui.",
-        "Seja muito bem-vindo à Mercado Mind! Vamos pra cima.",
-    ].join("\n\n");
-    await ensure("subtask_henrique_welcome", {
-        name: "Mensagens de boas-vindas",
-        description: henriqueWelcomeMessage,
-        assignees: [INTERNAL_ASSIGNEE],
-        parent: internalTask.id,
-    });
-    await ensure("subtask_create_email", { name: "Criar e-mail do cliente", assignees: [INTERNAL_ASSIGNEE], parent: internalTask.id });
-    await ensure("subtask_add_email_sheet", { name: "Adicionar e-mail do cliente na planilha", assignees: [INTERNAL_ASSIGNEE], parent: internalTask.id });
-
-    const communicationTask = await ensure("task_communication_access", { name: "Comunicação e acessos", assignees: [INTERNAL_ASSIGNEE] });
-    await ensure("subtask_create_group", { name: `Criar grupo do cliente com nome da empresa — ${args.storeName}`, assignees: [INTERNAL_ASSIGNEE], parent: communicationTask.id });
-    await ensure("subtask_add_client_group", { name: "Adicionar cliente no grupo", assignees: [INTERNAL_ASSIGNEE], parent: communicationTask.id });
-    await ensure("subtask_add_announcements", { name: "Adicionar cliente na comunidade de avisos", assignees: [INTERNAL_ASSIGNEE], parent: communicationTask.id });
-    await ensure("subtask_add_learning", { name: "Adicionar cliente na comunidade de aprendizado", assignees: [INTERNAL_ASSIGNEE], parent: communicationTask.id });
-
-    const validationTask = await ensure("task_operational_validation", { name: "Validação operacional", assignees: [OPERATIONS_ASSIGNEE] });
-    const vitorAccessValidationMessage = [
-        `Olá, ${args.responsibleName}! Tudo bem?`,
-        "Sou o Vitor, faço parte do time operacional da Mercado Mind e vou continuar com você nesta etapa do onboarding.",
-        "Agora vou conferir se toda a estrutura necessária para começarmos a gestão está funcionando corretamente.",
-        "Vou validar:",
-        "✅ Acesso ao painel da Mercado Mind",
-        "✅ Conta do Mercado Livre sincronizada com o painel",
-        "✅ Alíquota de imposto preenchida corretamente",
-        "✅ Acesso de colaborador à conta do Mercado Livre",
-        "✅ Demais acessos necessários para conseguirmos trabalhar na operação",
-        "Caso apareça alguma pendência, vou orientando você aqui pelo grupo até deixarmos tudo certo.",
-        "Assim que eu confirmar todos esses pontos, seguimos para a próxima etapa.",
-    ].join("\n");
-    await ensure("subtask_welcome", {
-        name: "Validação dos acessos",
-        description: vitorAccessValidationMessage,
-        assignees: [OPERATIONS_ASSIGNEE],
-        parent: validationTask.id,
-    });
-    for (const [key, name] of [
-        ["subtask_confirm_panel", "Confirmar acesso ao painel"],
-        ["subtask_confirm_ml", "Confirmar conta Mercado Livre sincronizada"],
-        ["subtask_confirm_tax", "Confirmar alíquota preenchida"],
-        ["subtask_validate_access", "Validar acessos"],
-        ["subtask_enter_account", "Entrar na conta do cliente"],
-        ["subtask_request_cost_sheet", "Solicitar planilha de custos do cliente"],
-    ]) await ensure(key, { name, assignees: [OPERATIONS_ASSIGNEE], parent: validationTask.id });
-
-    const postValidationMessage = [
-        `${args.responsibleName}, acessos validados por aqui. ✅`,
-        "Agora precisamos de mais duas coisas para finalizar seu onboarding.",
-        "Primeiro, envie aqui para nós a sua planilha de custos dos produtos. Esses dados são fundamentais para conseguirmos analisar preço, margem e tomar decisões sem trabalhar somente em cima de faturamento.",
-        "Depois disso, vamos agendar sua reunião de onboarding com o Cauã.",
-        "Nessa reunião ele vai:",
-        "• apresentar o painel da Mercado Mind;",
-        "• mostrar como acompanhar o trabalho da equipe;",
-        "• explicar como solicitar pesquisas de mercado e criação de anúncios;",
-        "• mostrar a dinâmica das tarefas;",
-        "• analisar sua conta junto com você;",
-        "• definir os primeiros produtos que vamos trabalhar.",
-        "Você pode escolher o melhor horário através deste link:",
-        "https://calendar.app.google/iFz1LxaWyW2o9aLYA",
-        "Depois que agendar, avise aqui no grupo para confirmarmos.",
-    ].join("\n");
-    await ensure("subtask_post_validation", {
-        name: "Custos + agendamento",
-        description: postValidationMessage,
-        assignees: [OPERATIONS_ASSIGNEE],
-        parent: validationTask.id,
-    });
-
-    const alignmentTask = await ensure("task_alignment_meeting", { name: "Reunião de alinhamento", assignees: [ALIGNMENT_ASSIGNEE] });
-    for (const [key, name] of [
-        ["subtask_first_steps", "Primeiros passos painel"],
-        ["subtask_client_start", "Preencher começo do cliente conosco"],
-        ["subtask_next_steps", "Próximos passos da conta"],
-    ]) await ensure(key, { name, assignees: [ALIGNMENT_ASSIGNEE], parent: alignmentTask.id });
-
+    // Só a tarefa "Dados do cliente" (com a logo e, depois, a planilha de custo anexadas).
+    // As demais etapas do onboarding o cliente faz no próprio link; o time acompanha na aba Clientes.
     await updateLink(tokenHash, { provisioning_state: state, clickup_tasks_created_at: new Date().toISOString() });
     return state;
 }
@@ -279,7 +195,7 @@ export class ClientOnboardingController {
 
             const { data, error, count } = await supabase
                 .from("client_onboarding_links")
-                .select("id, plan_type, contract_type, status, expires_at, processing_started_at, completed_at, failed_at, attempt_count, last_error, clickup_folder_id, clickup_advertising_list_id, clickup_general_list_id, created_user_id, panel_created_at, clickup_tasks_created_at, sheets_synced_at, sheets_clients_synced_at, sheets_access_synced_at, submitted_client_name, submitted_responsible_name, submitted_responsible_phone, created_at, updated_at", { count: "exact" })
+                .select("id, plan_type, contract_type, status, expires_at, processing_started_at, completed_at, failed_at, attempt_count, last_error, clickup_folder_id, clickup_advertising_list_id, clickup_general_list_id, created_user_id, panel_created_at, clickup_tasks_created_at, sheets_synced_at, sheets_clients_synced_at, sheets_access_synced_at, submitted_client_name, submitted_responsible_name, submitted_responsible_phone, created_at, updated_at, collaborator_invited_at, collaborator_confirmed_at, cost_sheet_at, cost_sheet_later_at, extra_steps_done", { count: "exact" })
                 .order("created_at", { ascending: false })
                 .range(from, to);
             if (error) throw error;
@@ -289,10 +205,12 @@ export class ClientOnboardingController {
                 ? await supabase.from("ml_tokens").select("owner_id, client_name").in("owner_id", ownerIds)
                 : { data: [] as any[] };
             const names = new Map((clients || []).map((client: any) => [client.owner_id, client.client_name]));
+            const stepStatus = await OnboardingStepsService.statusForLinks((data || []) as any[]);
 
             return res.json({
                 forms: (data || []).map((row: any) => ({
                     ...row,
+                    ...(stepStatus.get(row.id) || {}),
                     client_name: (row.created_user_id ? names.get(row.created_user_id) : null) || row.submitted_client_name || null,
                 })),
                 pagination: {
@@ -381,7 +299,15 @@ export class ClientOnboardingController {
     }
 
     async getForm(req: Request, res: Response) {
+        // Nunca do cache: depois do envio o mesmo link precisa abrir nas etapas, não no formulário.
+        res.setHeader("Cache-Control", "no-store");
         try {
+            // Formulário já enviado (link novo): o link vira a página das próximas etapas.
+            if (isShortLinkCode(req.params.token)) {
+                const { data: done } = await supabase.from("client_onboarding_links").select("status, created_user_id, panel_created_at")
+                    .eq("token_hash", hashClientOnboardingToken(req.params.token)).maybeSingle();
+                if (done && clientStepsOpen(done as any)) return res.json({ valid: true, completed: true });
+            }
             const { payload, tokenHash } = await resolveLinkToken(req.params.token);
             const { data: link, error } = await supabase.from("client_onboarding_links")
                 .select("status, expires_at, market_research_quantity, advertising_quantity")
@@ -419,7 +345,8 @@ export class ClientOnboardingController {
 
             const storeName = requiredText(req.body.store_name, "Nome da loja");
             const responsibleName = requiredText(req.body.responsible_name, "Nome do responsável");
-            const responsiblePhone = requiredText(req.body.responsible_phone, "Telefone do responsável");
+            const responsiblePhone = requiredText(req.body.responsible_phone, "Telefone do responsável").replace(/\D/g, "");
+            if (!/^\d{10,13}$/.test(responsiblePhone)) return res.status(400).json({ error: "Telefone do responsável: informe só números, com DDD (ex.: 16992253558)." });
             const storeNiche = requiredText(req.body.store_niche, "Nicho da loja");
             const taxRate = requiredNumber(req.body.tax_rate, "Alíquota de imposto");
             const researchQuantity = payload.marketResearchQuantity;

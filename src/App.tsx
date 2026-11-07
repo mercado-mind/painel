@@ -66,6 +66,7 @@ const GenerateImagePro = lazy(() => import("./pages/GenerateImagePro"));
 const AssetView = lazy(() => import("./pages/AssetView"));
 const PromotionsCenter = lazy(() => import("./pages/PromotionsCenter"));
 const ClientOnboarding = lazy(() => import("./pages/ClientOnboarding"));
+const OnboardingReturn = lazy(() => import("./pages/OnboardingReturn"));
 const OperationalControl = lazy(() => import("./pages/OperationalControl"));
 const KbLogin = lazy(() => import("./pages/kb/KbLogin"));
 const KbHome = lazy(() => import("./pages/kb/KbHome"));
@@ -96,6 +97,7 @@ const App = () => (
                 <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/obrigado" element={<Obrigado />} />
                 <Route path="/cadastro-cliente/:token" element={<ClientOnboarding />} />
+                <Route path="/cadastro-cliente-retorno" element={<OnboardingReturn />} />
                 <Route path="/mlb/callback" element={<MlbCallback />} />
 
                 {/* Base de Conhecimento do operacional: área própria, cada tela confere o acesso (KbShell). */}

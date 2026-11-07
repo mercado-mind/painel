@@ -1,0 +1,48 @@
+// Regras puras do onboarding em etapas (testadas em tests/onboardingSteps.test.ts).
+
+/** Depois de enviar o formulário, o link continua aberto para as etapas por este tempo. */
+export const ONBOARDING_STEPS_WINDOW_DAYS = 30;
+
+/**
+ * O cliente segue para as etapas assim que o acesso dele ao painel existe.
+ * O que vem depois (tarefas do ClickUp, planilhas) é do time: se falhar, aparece em "Precisa de atenção" na aba Clientes.
+ */
+export function clientStepsOpen(link: { status?: string | null; created_user_id?: string | null; panel_created_at?: string | null }) {
+    if (!link.created_user_id) return false;
+    if (link.status === "completed") return true;
+    return (link.status === "failed" || link.status === "processing") && !!link.panel_created_at;
+}
+
+/**
+ * 1 de N = só o formulário; cada etapa concluída soma uma. Convite enviado conta (o time confirma depois).
+ * Etapas extras (criadas na Base de Conhecimento) somam ao total.
+ */
+export function onboardingProgress(s: { ml: boolean; invited: boolean; cost: boolean; extrasDone?: number; extrasTotal?: number }) {
+    const extrasTotal = Math.max(0, s.extrasTotal || 0);
+    const extrasDone = Math.min(extrasTotal, Math.max(0, s.extrasDone || 0));
+    const done = 1 + Number(s.ml) + Number(s.invited) + Number(s.cost) + extrasDone;
+    const total = 4 + extrasTotal;
+    return { done, total, complete: done === total };
+}
+
+const COST_EXT = /\.(xlsx|xls|csv|ods|pdf)$/i;
+export const COST_MAX_BYTES = 20 * 1024 * 1024;
+export function costSheetFileError(file: { originalname: string; size: number }): string | null {
+    if (!COST_EXT.test(file.originalname || "")) return "Envie a planilha em Excel (.xlsx, .xls), CSV, ODS ou PDF.";
+    if (file.size > COST_MAX_BYTES) return "O arquivo pode ter no máximo 20 MB.";
+    if (file.size === 0) return "O arquivo está vazio.";
+    return null;
+}
+
+/**
+ * Retorno do Mercado Livre de um onboarding que não está neste banco (iniciado na homologação):
+ * repassa code e state para a API configurada em ML_OAUTH_FORWARD_URL. Só states "onb_" do formato gerado aqui.
+ */
+export function mlOAuthForwardUrl(state: string, code: string, base = process.env.ML_OAUTH_FORWARD_URL): string | null {
+    if (!base || !/^onb_[0-9a-f]{36}$/.test(state) || !code || code.length > 200) return null;
+    let u: URL;
+    try { u = new URL(base); } catch { return null; }
+    if (u.protocol !== "https:") return null;
+    const api = u.origin + (u.pathname.replace(/\/+$/, "").endsWith("/api") ? u.pathname.replace(/\/+$/, "") : `${u.pathname.replace(/\/+$/, "")}/api`);
+    return `${api}/auth/ml/callback?code=${encodeURIComponent(code)}&state=${state}`;
+}

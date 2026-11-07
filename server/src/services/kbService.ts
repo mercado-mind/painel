@@ -244,6 +244,40 @@ export class KbService {
         return { path, src: data?.signedUrl || null };
     }
 
+    /**
+     * Passo a passo de cada etapa do onboarding do cliente: o processo publicado mais recente ligado à etapa
+     * e visível para clientes. Sem processo ligado, a etapa usa o texto padrão do link.
+     */
+    static async onboardingGuides() {
+        const { data, error } = await supabase.from("kb_processes").select("published, published_at")
+            .eq("archived", false).not("published", "is", null).not("published->>onboardingStep", "is", null)
+            .order("published_at", { ascending: false });
+        if (error) { if (isMissingTableError(error)) return {}; throw error; }
+        const guides: Record<string, any> = {};
+        for (const row of (data || []) as any[]) {
+            const c = row.published as KbContent;
+            if (!c?.onboardingStep || c.onboardingStep === "extra" || guides[c.onboardingStep] || !visibleTo(c.audience, "cliente")) continue;
+            guides[c.onboardingStep] = await withMedia(c);
+        }
+        return guides;
+    }
+
+    /** Etapas extras do onboarding: processos publicados marcados como "extra", na ordem definida. */
+    static async onboardingExtras(withGuides = true) {
+        const { data, error } = await supabase.from("kb_processes").select("id, published, published_at")
+            .eq("archived", false).not("published", "is", null).eq("published->>onboardingStep", "extra");
+        if (error) { if (isMissingTableError(error)) return []; throw error; }
+        const rows = ((data || []) as any[])
+            .filter((r) => visibleTo((r.published as KbContent).audience, "cliente"))
+            .sort((a, b) => ((a.published.onboardingOrder ?? 99) - (b.published.onboardingOrder ?? 99)) || String(a.published.title).localeCompare(String(b.published.title)));
+        const out: Array<{ id: string; title: string; summary: string; guide: any }> = [];
+        for (const r of rows) {
+            const c = r.published as KbContent;
+            out.push({ id: String(r.id), title: c.title, summary: c.summary, guide: withGuides ? await withMedia(c) : null });
+        }
+        return out;
+    }
+
     static importMarkdown(md: string) {
         return { content: parseMarkdownSop(md) };
     }

@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
-import { CheckCircle2, Loader2, Store } from "lucide-react";
+import { Loader2, Store } from "lucide-react";
 import { useParams } from "react-router-dom";
+import OnboardingSteps from "./OnboardingSteps";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -25,6 +26,7 @@ export default function ClientOnboarding() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [accepted, setAccepted] = useState(false);
+  const [completed, setCompleted] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -32,10 +34,12 @@ export default function ClientOnboarding() {
       try {
         const response = await fetch(`${API_BASE_URL}/api/client-onboarding/forms/${encodeURIComponent(token)}`, {
           signal: controller.signal,
+          cache: "no-store",
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || "Link de cadastro inválido");
-        setFormInfo(data);
+        if (data.completed) setCompleted(true);
+        else setFormInfo(data);
       } catch (requestError: unknown) {
         if (!(requestError instanceof DOMException && requestError.name === "AbortError")) {
           setError(errorMessage(requestError));
@@ -45,7 +49,11 @@ export default function ClientOnboarding() {
       }
     };
     loadForm();
-    return () => controller.abort();
+    // Voltou do Mercado Livre pelo botão "voltar": o navegador restaura a página antiga da memória.
+    // Recarrega para mostrar onde o cliente realmente parou.
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) window.location.reload(); };
+    window.addEventListener("pageshow", onPageShow);
+    return () => { controller.abort(); window.removeEventListener("pageshow", onPageShow); };
   }, [token]);
 
   const submitForm = async (event: FormEvent<HTMLFormElement>) => {
@@ -54,12 +62,18 @@ export default function ClientOnboarding() {
     setSubmitting(true);
     try {
       const formData = new FormData(event.currentTarget);
-      const response = await fetch(
-        `${API_BASE_URL}/api/client-onboarding/forms/${encodeURIComponent(token)}/submit`,
-        { method: "POST", body: formData }
-      );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || "Não foi possível concluir o cadastro");
+      // O cadastro retoma de onde parou: se a configuração falhar no meio (ClickUp, planilhas),
+      // reenvia sozinho mais duas vezes antes de seguir para as etapas.
+      for (let attempt = 1; ; attempt += 1) {
+        const response = await fetch(
+          `${API_BASE_URL}/api/client-onboarding/forms/${encodeURIComponent(token)}/submit`,
+          { method: "POST", body: formData }
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Não foi possível concluir o cadastro");
+        if (!data.processing || attempt >= 3) break;
+        await new Promise((resolve) => setTimeout(resolve, attempt * 4000));
+      }
       setAccepted(true);
     } catch (requestError: unknown) {
       setError(errorMessage(requestError));
@@ -72,29 +86,13 @@ export default function ClientOnboarding() {
     return <div className="flex min-h-[70vh] items-center justify-center"><Loader2 className="h-10 w-10 animate-spin" /></div>;
   }
 
+  // Formulário enviado: o mesmo link passa a mostrar as próximas etapas.
+  if (completed || accepted) return <OnboardingSteps token={token} justSubmitted={accepted} />;
+
   if (!formInfo) {
     return (
       <div className="mx-auto flex min-h-[70vh] max-w-lg items-center px-4">
         <Card className="w-full"><CardHeader><CardTitle>Link indisponível</CardTitle><CardDescription>{error}</CardDescription></CardHeader></Card>
-      </div>
-    );
-  }
-
-  if (accepted) {
-    return (
-      <div className="mx-auto flex min-h-[70vh] max-w-xl items-center px-4 py-10">
-        <Card className="w-full border-emerald-200">
-          <CardHeader className="text-center">
-            <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
-            <CardTitle>Seus dados foram enviados!</CardTitle>
-            <CardDescription>Recebemos suas informações e iniciaremos a configuração da sua conta.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="rounded-xl bg-emerald-50 p-4 text-center text-sm text-emerald-900">
-              Se precisarmos de alguma informação adicional ou ocorrer qualquer imprevisto durante a configuração, nossa equipe entrará em contato.
-            </div>
-          </CardContent>
-        </Card>
       </div>
     );
   }
@@ -109,7 +107,7 @@ export default function ClientOnboarding() {
           <form onSubmit={submitForm} className="grid gap-5 sm:grid-cols-2">
             <div className="space-y-2 sm:col-span-2"><Label htmlFor="store_name">Nome da loja *</Label><Input id="store_name" name="store_name" required disabled={submitting} /></div>
             <div className="space-y-2"><Label htmlFor="responsible_name">Nome do responsável *</Label><Input id="responsible_name" name="responsible_name" required disabled={submitting} /></div>
-            <div className="space-y-2"><Label htmlFor="responsible_phone">Telefone do responsável *</Label><Input id="responsible_phone" name="responsible_phone" type="tel" required disabled={submitting} /></div>
+            <div className="space-y-2"><Label htmlFor="responsible_phone">Telefone do responsável *</Label><Input id="responsible_phone" name="responsible_phone" type="tel" inputMode="numeric" pattern="[0-9]{10,13}" maxLength={13} placeholder="DDD + número, só números" title="Só números, com DDD" required disabled={submitting} onChange={(e) => { e.currentTarget.value = e.currentTarget.value.replace(/\D/g, ""); }} /></div>
             <div className="space-y-2 sm:col-span-2"><Label htmlFor="store_niche">Nicho da loja *</Label><Input id="store_niche" name="store_niche" required disabled={submitting} /></div>
             <div className="space-y-2"><Label htmlFor="tax_rate">Alíquota de imposto (%) *</Label><Input id="tax_rate" name="tax_rate" type="number" min="0" max="100" step="0.01" required disabled={submitting} /></div>
             <div className="space-y-2"><Label htmlFor="logo">Logo da empresa *</Label><Input id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" required disabled={submitting} /></div>

@@ -9,8 +9,16 @@ export const KB_AUDIENCES: KbAudience[] = ["operacional", "clientes", "todos"];
 export type KbViewerKind = "time" | "cliente";
 export const visibleTo = (audience: KbAudience | undefined, kind: KbViewerKind) => kind === "time" || audience === "clientes" || audience === "todos";
 
+/** Etapa do onboarding do cliente em que o processo aparece (link do formulário). */
+/** "extra" = o próprio processo vira uma etapa nova do onboarding (o cliente marca "Já fiz"). */
+export type KbOnboardingStep = "ml" | "colaborador" | "custo" | "extra";
+export const KB_ONBOARDING_STEPS: KbOnboardingStep[] = ["ml", "colaborador", "custo", "extra"];
+
 export interface KbContent {
     audience: KbAudience;
+    onboardingStep: KbOnboardingStep | null;
+    /** Ordem da etapa extra (depois das etapas fixas). */
+    onboardingOrder: number | null;
     title: string;
     summary: string;
     categoryId: string | null;
@@ -30,7 +38,7 @@ const text = (v: unknown, max: number) => String(v ?? "").replace(/\r\n/g, "\n")
 const stepId = () => crypto.randomBytes(6).toString("hex");
 
 export function emptyContent(): KbContent {
-    return { audience: "operacional", title: "", summary: "", categoryId: null, executor: "", minutes: null, trailPosition: null, prerequisites: [], warning: "", steps: [] };
+    return { audience: "operacional", onboardingStep: null, onboardingOrder: null, title: "", summary: "", categoryId: null, executor: "", minutes: null, trailPosition: null, prerequisites: [], warning: "", steps: [] };
 }
 
 /** Só https; o link vira player quando é YouTube, Loom, Vimeo ou Google Drive. */
@@ -56,6 +64,10 @@ export function sanitizeContent(raw: any, forPublish = false): { content: KbCont
     const errors: string[] = [];
     const c = emptyContent();
     c.audience = KB_AUDIENCES.includes(raw?.audience) ? raw.audience : "operacional";
+    c.onboardingStep = KB_ONBOARDING_STEPS.includes(raw?.onboardingStep) ? raw.onboardingStep : null;
+    const order = Number(raw?.onboardingOrder);
+    c.onboardingOrder = c.onboardingStep === "extra" && raw?.onboardingOrder !== null && raw?.onboardingOrder !== "" && raw?.onboardingOrder !== undefined && Number.isFinite(order)
+        ? Math.min(50, Math.max(1, Math.round(order))) : null;
     c.title = text(raw?.title, 120);
     c.summary = text(raw?.summary, 300);
     c.categoryId = typeof raw?.categoryId === "string" && UUID.test(raw.categoryId) ? raw.categoryId : null;

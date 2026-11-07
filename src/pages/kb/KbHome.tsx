@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Search, X } from "lucide-react";
+import { Construction, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiGet, apiPost } from "@/lib/api";
 import { AUDIENCE_LABEL, KB_PREFIX, KbAudience, KbCategory, KbError, KbLoading, KbShell, dateBr } from "./kbShared";
@@ -67,6 +67,13 @@ export default function KbHome() {
           </nav>
 
           <main className="min-w-0 flex-[999_1_640px]">
+            <div role="status" className="mb-6 flex gap-3 rounded-2xl border-[1.5px] border-amber-300 bg-amber-50 p-4 text-amber-950 sm:p-5">
+              <Construction className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" aria-hidden />
+              <div>
+                <p className="font-extrabold">Base de Conhecimento em construção</p>
+                <p className="mt-1 text-[15px] leading-relaxed">Aqui vai ficar toda a central de dúvidas do cliente: o passo a passo de cada processo, com vídeos e imagens. Estamos adicionando novos conteúdos.</p>
+              </div>
+            </div>
             <h1 className="text-2xl font-extrabold tracking-tight sm:text-[34px] sm:leading-tight">{greeting()}, {q.data.name.split(" ")[0]}. O que você vai fazer hoje?</h1>
             <p className="mt-2 text-base text-[#4A5873]">{q.data.kind === "cliente" ? "O passo a passo para cuidar da sua conta no Mercado Livre, do jeito Mercado Mind." : "Todo o passo a passo do operacional da Mercado Mind, do jeito que a gente faz."}</p>
 
