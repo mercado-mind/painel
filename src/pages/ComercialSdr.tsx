@@ -10,13 +10,17 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { cn } from "@/lib/utils";
 import { FichaProvider, LeadFicha, useFicha } from "@/components/sdr/LeadFicha";
 import { AgendaTab } from "@/components/sdr/AgendaTab";
+import { FocoView } from "@/components/sdr/FocoTab";
+import { MudancasTab } from "@/components/sdr/MudancasTab";
+import { AvisoLigacao } from "@/components/sdr/AvisoLigacao";
+import { montarFluxo } from "@/components/sdr/fluxo";
 
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
 type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, boolean> };
 type FilaItem = { crm: { status: "venda" | "reuniao" | "perdido"; stage: string; at: string | null } | null; leadId: string; businessId: string; name: string; revenue: string; group: string; ad: string | null; campaign: string | null; stage: string; fromStage: string | null; movedToday: boolean; createdAt: string; tags: string[]; reason: string; url: string; aprovar?: Aprov };
 type Aprov = { from: string; to: string | null; tags: string[]; note: string; why: string; missing: string | null; businessId: string | null; done: string | null };
 type Act = { id: string; leadId: string | null; leadName: string; title: string; description: string; startDate: string | null; done: boolean; completedAt: string | null };
-type Ctx = { checkedAt: string; lastAt: string | null; lastFrom: "lead" | "nos" | null; waitingSince: string | null; messages: number; audios: number; ctxAt?: string; ctxError?: string;
+export type Ctx = { checkedAt: string; lastAt: string | null; lastFrom: "lead" | "nos" | null; waitingSince: string | null; messages: number; audios: number; ctxAt?: string; ctxError?: string;
   waitingAudio?: boolean;
   ctx?: { cenario: string; situacao: string; sinais: { sinal: string; evidencia: string }[]; abordagem: string; mensagem?: string; temperatura: "fria" | "morna" | "quente"; trava?: { tipo: string; onde: string; trecho: string; fazer: string } } };
 type Conv = { leadId: string; name: string; stage: string; group: string; createdAt: string; lastAt: string; lastFrom: "lead" | "nos"; waitingSince: string | null; inToday: number; outToday: number; total: number; responded: boolean; url: string; hasContext: boolean };
@@ -38,7 +42,7 @@ type Metrics = {
   salesOrigin: { leadId: string; name: string; value: number; wonAt: string; leadAt: string; kind: "pago-mes" | "pago-anterior" | "organico"; campaign: string | null; ad: string | null; source: string | null; tags: string[]; days: number }[];
   salesByKind: Record<"pago-mes" | "pago-anterior" | "organico", { n: number; value: number }>;
 };
-type SdrData = {
+export type SdrData = {
   config: Config; history: { at: string; by: string; change: string }[]; fila: FilaItem[]; filaFixedAt: string | null; filaFromRoutine: number | null; metrics: Metrics; flows: Flow[];
   activities: { day: string; at: string; ligar: Act[]; responder: Act[]; retirados?: Act[] } | null; metaUntil: string | null; context: Record<string, Ctx>;
   touch: { stage: string; entered: number; responded: number; toMeeting: number; responseRate: number | null }[];
@@ -56,7 +60,7 @@ type SdrData = {
   rounds: Round[]; updatedAt?: string | null; isAdmin?: boolean; crmWrites?: CrmWrite[]; chegando?: Chegou[]; chegandoAt?: string | null;
 };
 
-const TABS: [string, string][] = [["fila", "Fila do dia"], ["contato", "Em contato"], ["agenda", "Agenda de ligações"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
+const TABS: [string, string][] = [["fila", "Primeiro contato"], ["contato", "Em contato"], ["mudancas", "Mudanças"], ["agenda", "Agenda de ligações"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
 const ST: Record<string, [string, string]> = {
   aligar: ["A ligar", "bg-slate-100 text-slate-600 border border-slate-200"], naoatendeu: ["Não atendeu", "bg-amber-50 text-amber-800"],
   atendeu: ["Atendeu", "bg-indigo-50 text-indigo-700"], reuniao: ["Reunião agendada", "bg-emerald-100 text-emerald-800"], venda: ["Venda", "bg-emerald-600 text-white"], perdido: ["Perdido", "bg-red-50 text-red-700"],
@@ -169,7 +173,7 @@ function Bars({ rows, color }: { rows: { label: string; count: number; note?: st
 const th = "whitespace-nowrap border-b border-slate-200 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-400";
 const td = "border-b border-slate-100 px-3 py-2.5 align-middle";
 
-type Row = { ap?: Aprov; pergunta?: Act; call?: Act; c2?: Ctx; fromCrm: boolean; id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string; move?: { to: string; at: string } };
+export type Row = { ap?: Aprov; pergunta?: Act; call?: Act; c2?: Ctx; fromCrm: boolean; id: string; url: string; n: string; c: string; g: string; fat: string; ad: string; de: string; para: string; moved: boolean; st: string; reason: string | null; tags: string[]; q: string; cor: string; corSt: string; prop?: Proposal; corErr?: string; move?: { to: string; at: string } };
 
 /** Comercial › Operação SDR: a fila do dia do Henrique e o controle das automações, lado a lado com o Claude. Só dados reais. */
 export default function ComercialSdr() {
@@ -218,6 +222,8 @@ export default function ComercialSdr() {
   });
   }, [d]);
 
+  const contagem = useMemo(() => { if (!d) return { primeiro: 0, contato: 0 }; const f = montarFluxo(rows, d); return { primeiro: f.primeiro.length, contato: f.respondeu.length + f.aguardando.length }; }, [d, rows]);
+
   // Transcrição dos áudios: enquanto a tela está aberta e há áudio na fila, a API transcreve 2 por vez com a chave do painel.
   const audioPending = d?.audio?.pending || 0, audioReady = !!d?.audio?.ready;
   useEffect(() => {
@@ -261,10 +267,11 @@ export default function ComercialSdr() {
         </div>
       </div>
 
+      {d && <AvisoLigacao />}
       <nav className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist">
         {TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setParams({ aba: k }, { replace: true })}
           className={cn("whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-bold", tab === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>
-          {t}{k === "fila" && d && <span className="ml-1 text-xs font-semibold text-slate-400">{rows.length}</span>}</button>)}
+          {t}{k === "fila" && d && <span className="ml-1 text-xs font-semibold text-slate-400">{contagem.primeiro}</span>}{k === "contato" && d && <span className="ml-1 text-xs font-semibold text-slate-400">{contagem.contato}</span>}</button>)}
       </nav>
 
       {q.isLoading ? <div className="flex min-h-[220px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>
@@ -272,6 +279,7 @@ export default function ComercialSdr() {
         : d && <>
           {tab === "fila" && <FilaTab rows={rows} d={d} pedir={pedir} />}
           {tab === "contato" && <ContatoTab rows={rows} d={d} />}
+          {tab === "mudancas" && <MudancasTab rows={rows} d={d} />}
           {tab === "agenda" && <AgendaTab />}
           {tab === "automacoes" && <AutomacoesTab d={d} />}
           {tab === "custos" && <CustosTab d={d} />}
@@ -346,8 +354,28 @@ function ContatoTab({ rows, d }: { rows: Row[]; d: SdrData }) {
     if (!text.trim()) { toast.error("Escreva a correção antes de salvar."); return; }
     try { await apiPost("/api/comercial/sdr/correcao", { leadId: r.id, text }); toast.success("Salvo. Entra na próxima rodada."); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } catch (e) { toast.error((e as Error).message); }
   }
+  const fluxo = montarFluxo(rows, d);
+  const aguardando = fluxo.aguardando;
+  const prontosDia = aguardando.filter((i) => i.row?.ap && !i.row.ap.missing && !i.row.ap.done && i.row.ap.to);
+  const [fechando, setFechando] = useState(false);
+  async function fecharDia() {
+    if (!window.confirm(`Mover ${prontosDia.length} leads sem resposta para a próxima etapa? ${prontosDia.map((i) => `${i.name} (${i.row!.ap!.from} → ${i.row!.ap!.to})`).join("; ")}`)) return;
+    setFechando(true);
+    marcarAprovado(qc, prontosDia.map((i) => i.id));
+    try {
+      const out: { results: { status: string }[] } = await apiPost("/api/comercial/sdr/aprovar", { items: prontosDia.map((i) => ({ leadId: i.id, to: i.row!.ap!.to })) });
+      const erros = out.results.filter((x) => x.status === "erro").length;
+      toast.success(`${out.results.length - erros} leads foram para a próxima etapa${erros ? ` · ${erros} com problema` : ""}.`);
+    } catch (e) { toast.error((e as Error).message); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } finally { setFechando(false); }
+  }
   return <div className="space-y-4">
-    <Box title={`Em contato · ${noContato.length + novos.length}`} sub="Leads que já responderam. Quem espera resposta nossa há mais tempo aparece primeiro. Abra o lead para ver a conversa, responder e aprovar a mudança que a IA sugeriu.">
+    {aguardando.length > 0 && <Box title={`Tentei falar · aguardando resposta · ${aguardando.length}`} sub="Já recebeu ligação e mensagem hoje e ainda não respondeu. Ficam aqui até o fim do dia; sem resposta, avançam para a próxima etapa (D1, D2…). Se responder, sobem para a lista de baixo."
+      right={prontosDia.length > 0 ? <Button size="sm" className="h-8" disabled={fechando} onClick={fecharDia}>Fechar o dia · mover {prontosDia.length}</Button> : undefined}>
+      {aguardando.map((i) => i.row ? <LeadRow key={i.id} r={i.row} pos={aguardando.indexOf(i) + 1} open={aberto === i.id} toggle={() => setAberto(aberto === i.id ? null : i.id)} onResult={resultado} onCorrect={corrigir} />
+        : <div key={i.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm"><div><b>{i.name}</b> <span className="text-xs text-slate-500">{i.group} · {i.fat} · NOVO LEAD</span></div>
+          <Button size="sm" variant="outline" className="h-8" onClick={() => abrirFicha({ id: i.id, name: i.name })}>Abrir ficha</Button></div>)}
+    </Box>}
+    <Box title={`Em contato · ${noContato.length + novos.length}`} sub="Leads que responderam. Quem espera resposta nossa há mais tempo aparece primeiro. Abra o lead para ver a conversa, responder e aprovar a mudança que a IA sugeriu.">
       {!noContato.length && !novos.length ? <p className="p-4 text-sm text-slate-500">Ninguém respondeu ainda.</p> : <>
         {novos.map((c) => <div key={c.leadId} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm">
           <div className="min-w-0"><b>{c.name}</b> <span className="text-xs text-slate-500">chegou às {hhmm(c.createdAt)} · {c.group}</span>
@@ -364,6 +392,9 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   const [filtro, setFiltro] = useState("todos");
   const [aberto, setAberto] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [modo, setModoState] = useState<"foco" | "lista">(() => { try { return localStorage.getItem("sdr-modo") === "lista" ? "lista" : "foco"; } catch { return "foco"; } });
+  const setModo = (m: "foco" | "lista") => { setModoState(m); try { localStorage.setItem("sdr-modo", m); } catch { /* sem armazenamento */ } };
+  const fluxo = useMemo(() => montarFluxo(rows, d), [rows, d]);
   const msgHoje = new Set(d.metrics.activity?.[d.metrics.activity.length - 1]?.leadIds || []);
   const contatado = (r: Row) => r.st !== "aligar" || !!r.call?.done || msgHoje.has(r.id);
   const passa = (r: Row) => filtro === "todos" ? !r.ap?.done && !emContato(r) : filtro === "aprovados" ? !!r.ap?.done : filtro === "feitos" ? contatado(r) : filtro === "aligar" ? !contatado(r) : filtro === "correcao" ? !!r.cor : r.st === filtro;
@@ -411,7 +442,16 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
     catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
 
+  const seletor = <div className="flex items-center justify-between gap-2">
+    <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" role="group" aria-label="Modo de trabalho">
+      {([["foco", "Um por vez"], ["lista", "Lista"]] as const).map(([k, t]) => <button key={k} type="button" aria-pressed={modo === k} onClick={() => setModo(k)}
+        className={cn("rounded-md px-3.5 py-1.5 text-sm font-bold", modo === k ? "bg-slate-900 text-white" : "text-slate-500 hover:text-slate-800")}>{t}</button>)}</div>
+    <span className="text-xs text-slate-500">{fluxo.primeiro.length} sem contato · {fluxo.aguardando.length + fluxo.respondeu.length} em contato</span>
+  </div>;
+  if (modo === "foco") return <div className="space-y-4">{seletor}<FocoView fila={fluxo.primeiro} contatadosHoje={fluxo.aguardando.length + fluxo.respondeu.length} total={fluxo.primeiro.length + fluxo.aguardando.length + fluxo.respondeu.length} d={d} /></div>;
+
   return <div className="space-y-4">
+    {seletor}
     <ComoUsar ini={cfg.ini} />
     <RitmoMeta d={d} />
 
@@ -449,7 +489,7 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   </div>;
 }
 
-type Chegou = { leadId: string; name: string; createdAt: string; revenue: string; group: string; campaign: string | null; ad: string | null; firstContactAt: string | null; contactBy: string | null; url?: string | null; form?: { label: string; value: string }[]; lastIn?: { at: string; text: string } | null; lastOut?: { at: string; text: string } | null; inCount?: number; outCount?: number };
+export type Chegou = { leadId: string; name: string; createdAt: string; revenue: string; group: string; campaign: string | null; ad: string | null; firstContactAt: string | null; contactBy: string | null; url?: string | null; form?: { label: string; value: string }[]; lastIn?: { at: string; text: string } | null; lastOut?: { at: string; text: string } | null; inCount?: number; outCount?: number };
 const primeiroNome = (n: string) => n.trim().split(/\s+/)[0] || "";
 /** Mensagem do 1º contato pronta para o Henrique copiar enquanto o template não é aprovado (texto do rascunho T1/T2). */
 const msgT = (nome: string, fora: boolean) => fora
