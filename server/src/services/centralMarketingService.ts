@@ -2007,8 +2007,20 @@ export async function aplicarReorganizacao(id: string, confirmaAprovados: boolea
 // ---- Produção do plano aprovado (aba Planejar): pedido [GerarPauta] ao vigia do Mac; cards nascem em revisão ----
 const NOME_PAUTA = /^\[GerarPauta\] \d{4}-\d{2}-\d{2}$/;
 // Roteiro (Kaue, 07/11): primeiro o texto e a legenda; ele revisa e aprova, e só então a arte é feita (sem IA).
-export type Roteiro = { dia: string; hora: number; formato: string; tema: string; funil: string; pilar: string; intencao: string; slides: string[]; pagina: string; legenda: string; confirmar: string; fontes: string };
-const roteiroDe = (x: any): Roteiro => ({ dia: String(x?.dia || ""), hora: Number(x?.hora), formato: String(x?.formato || ""), tema: String(x?.tema || ""), funil: String(x?.funil || ""), pilar: String(x?.pilar || ""), intencao: String(x?.intencao || ""),
+// Diretor visual (Kaue, 07/11): o Mac devolve com o roteiro o formato e a imagem de cada slide, olhando os posts em volta.
+export type Visual = { estilo: string; resumo: string; slides: Array<{ formato: string; imagem: string }> };
+const FORMATOS_VISUAL = ["impacto", "capa_video", "tweet_escuro", "cinema", "caixinha", "tarja", "noticia_story"];
+const visualDe = (v: any): Visual | undefined => {
+  if (!v || typeof v !== "object") return undefined;
+  const resumo = String(v.resumo || "").replace(/[\u0000-\u001f]/g, " ").slice(0, 300);
+  if (v.estilo === "carrossel_azul") return { estilo: "carrossel_azul", resumo, slides: [] };
+  const slides = (Array.isArray(v.slides) ? v.slides : []).slice(0, 10)
+    .filter((s: any) => FORMATOS_VISUAL.includes(String(s?.formato)) && /^(tela:[A-Z0-9-]{2,20}|quadro:[\w.-]{3,60}|equipe|)$/.test(String(s?.imagem ?? "")))
+    .map((s: any) => ({ formato: String(s.formato), imagem: String(s.imagem ?? "") }));
+  return slides.length ? { estilo: "formatos", resumo, slides } : undefined;
+};
+export type Roteiro = { dia: string; hora: number; formato: string; tema: string; funil: string; pilar: string; intencao: string; slides: string[]; pagina: string; legenda: string; confirmar: string; fontes: string; visual?: Visual };
+const roteiroDe = (x: any): Roteiro => ({ ...(visualDe(x?.visual) ? { visual: visualDe(x?.visual) } : {}), dia: String(x?.dia || ""), hora: Number(x?.hora), formato: String(x?.formato || ""), tema: String(x?.tema || ""), funil: String(x?.funil || ""), pilar: String(x?.pilar || ""), intencao: String(x?.intencao || ""),
   slides: (Array.isArray(x?.slides) ? x.slides : []).map(String).slice(0, 10), pagina: String(x?.pagina || ""), legenda: String(x?.legenda || ""), confirmar: String(x?.confirmar || ""), fontes: String(x?.fontes || "") });
 function toPauta(t: any, now = Date.now()) {
   const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());

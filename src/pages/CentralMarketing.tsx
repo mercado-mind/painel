@@ -1666,9 +1666,8 @@ function comoFicaArte(dia: string, hora: number, slides: number, formato = "") {
   const fmt = formato.trim().toLowerCase(), umSlide = slides ? slides <= 1 : FORMATOS_FRASE.includes(fmt);
   const frase = umSlide && (hora === 12 || FORMATOS_FRASE.includes(fmt)), ensina = fmt.startsWith("carrossel") || (hora === 10 && !frase);
   if (frase) return [2, 4, 6].includes(new Date(dia + "T12:00:00Z").getUTCDay()) ? "Frase impressa em página de livro empresarial (o modelo muda a cada dia de livro)." : "Frase escrita à mão em página de caderno.";
-  if (ensina) return "Carrossel azul Mercado Mind: capa com foto real do Kaue ou da equipe, slides de texto com a cor do pilar e foto real no último slide.";
-  if (hora === 12) return "Sequência de fotos reais, com o texto numa tarja sobre cada foto.";
-  return "Fotos reais em tela cheia, uma por slide, com o texto embaixo no estilo stories.";
+  if (ensina || slides !== 1) return "O diretor visual escolhe a capa e as imagens de cada slide (telas reais do Ads e do Mercado Livre, quadros de vídeo ou foto da equipe) olhando os posts dos dias em volta, para não repetir. Você vê a composição no roteiro, antes de aprovar.";
+  return "Um slide com tela real ou foto, escolhido pelo diretor visual olhando os posts dos dias em volta.";
 }
 
 // Hoje à vista (Kaue, 07/11): coluna azul-clara com selo HOJE; dia que já passou fica apagado.
@@ -1682,7 +1681,11 @@ type PostPlano = { id: string; dia: string; hora: number; formato: string; tema:
 type PlanoMkt = { id: string; de: string; ate: string; estado: "pedido" | "andamento" | "pronto" | "erro" | "produzido"; parado: boolean; atualizado: number; posts: PostPlano[]; resumo: string; mudancas: string[]; observacoes: string; vagas: number;
   instrucoes: Array<{ texto: string; em: number; quem: string }>; travados: string[]; riscados: string[]; progresso?: { feitos: number; total: number; lote: number; lotes: number; inicio: number } | null };
 // Roteiro (Kaue, 07/11): primeiro sai o texto e a legenda; ele revisa e aprova; só aí a arte é feita (sem IA).
-type Roteiro = { dia: string; hora: number; formato: string; tema: string; funil: string; pilar: string; intencao: string; slides: string[]; pagina: string; legenda: string; confirmar: string; fontes: string };
+type Roteiro = { dia: string; hora: number; formato: string; tema: string; funil: string; pilar: string; intencao: string; slides: string[]; pagina: string; legenda: string; confirmar: string; fontes: string;
+  visual?: { estilo: string; resumo: string; slides: Array<{ formato: string; imagem: string }> } };
+// Diretor visual (Kaue, 07/11): nomes dos formatos e das imagens que ele escolhe, para o roteiro mostrar como fica cada slide.
+const NOME_FORMATO: Record<string, string> = { impacto: "Capa de impacto", capa_video: "Capa de vídeo", tweet_escuro: "Tweet com imagem", cinema: "Cinema (tela no meio)", caixinha: "Caixinha de pergunta", tarja: "Tarja azul", noticia_story: "Stories" };
+const nomeImagem = (im: string) => im === "equipe" ? "foto da equipe" : im.startsWith("quadro:") ? "quadro de vídeo do Kaue" : im.startsWith("tela:") ? `tela real ${im.slice(5)}` : "imagem escolhida na hora da arte";
 type Producao = { id?: string; criado?: number; atualizado?: number; estado: string; etapa?: string; parado?: boolean; criados: number; comArte?: number | null; vagas: number; posts?: Array<{ dia: string; hora: number; formato: string; tema: string }>; roteiros?: Roteiro[] } | null;
 type Ocupado = { id: string; dia: string; hora: number; titulo: string; formato: CardMkt["formato"]; state: State; thumb: string | null };
 type RespPlanejar = { plano: PlanoMkt | null; producao: Producao; producoes?: NonNullable<Producao>[]; calendario: Ocupado[]; formatos: string[]; horas: number[]; feed: number };
@@ -1984,7 +1987,13 @@ function RoteiroPainel({ r, pendente, onFechar, onAprovar, onRefazer, onDescarta
     <div className="flex items-center justify-between"><b className="text-lg">Roteiro · {rotDia(r.dia)} às {hh(r.hora)}</b><Button size="sm" variant="ghost" onClick={onFechar}>Fechar</Button></div>
     <p className="flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{r.formato}</span>{r.funil && <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">{r.funil}</span>}<span className="text-slate-500">{r.tema}</span></p>
     {r.intencao && <p className="rounded-md bg-slate-50 p-2 text-sm text-slate-700"><b>Intenção:</b> {r.intencao}</p>}
-    <div className="rounded-md border border-violet-200 bg-violet-50/50 p-2 text-sm text-slate-700"><b className="text-violet-800">Composição visual: </b>{comoFicaArte(r.dia, r.hora, slides.length, r.formato)} {slides.length} slide{slides.length === 1 ? "" : "s"}; a capa é o 1º.</div>
+    <div className="rounded-md border border-violet-200 bg-violet-50/50 p-2 text-sm text-slate-700"><b className="text-violet-800">Composição visual: </b>
+      {r.visual?.estilo === "formatos" ? <>{r.visual.resumo || "Escolhida pelo diretor visual olhando os posts dos dias em volta."}
+        <ol className="mt-1.5 flex flex-col gap-0.5 text-xs">{slides.map((_, i) => { const v = r.visual!.slides[i]; return <li key={i}><b>{i === 0 ? "Capa" : `Slide ${i + 1}`}:</b> {v ? `${NOME_FORMATO[v.formato] || v.formato} · ${nomeImagem(v.imagem)}` : "tweet com imagem (slide novo)"}</li>; })}</ol>
+        <span className="mt-1 block text-[11px] text-slate-500">Na hora da arte ele confere de novo: capa diferente no dia, no máximo 3 posts com rosto por dia e tela sem repetir perto. Texto que não couber vai para o tweet.</span></>
+        : r.visual?.estilo === "carrossel_azul" ? <>{r.visual.resumo} Carrossel azul Mercado Mind, com foto da equipe na capa e no último slide.</>
+        : slides.length === 1 && FORMATOS_FRASE.includes(r.formato.trim().toLowerCase()) ? <>{comoFicaArte(r.dia, r.hora, 1, r.formato)}</>
+        : <>Este roteiro veio sem a escolha do diretor visual: sai no modelo padrão do formato ({r.formato.toLowerCase().startsWith("carrossel") ? "carrossel azul com foto da equipe na capa e no fim" : "fotos reais com o texto embaixo"}). {slides.length} slide{slides.length === 1 ? "" : "s"}.</>}</div>
     {r.confirmar && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900"><b>Ponto para você conferir:</b> {r.confirmar} <span className="block text-xs text-amber-800">A IA não achou isso na metodologia do CÉREBRO (SOPs). Confira o texto ou ajuste o slide antes de aprovar.</span></p>}
     <div className="flex flex-col gap-2">{slides.map((x, i) => <label key={i} className="flex flex-col gap-1 text-xs font-semibold text-slate-600">{i === 0 ? "Capa" : i === slides.length - 1 && slides.length > 2 ? `Slide ${i + 1} · chamada` : `Slide ${i + 1}`}
       <textarea rows={Math.min(6, Math.max(2, Math.ceil(x.length / 55) + x.split("\n").length - 1))} maxLength={500} value={x} onChange={(e) => setSlides(slides.map((y, j) => (j === i ? e.target.value : y)))} className={`rounded-md border p-2 text-sm font-normal text-slate-900 ${i === 0 ? "border-violet-400 bg-violet-50/40 font-semibold" : "border-slate-300"}`} /></label>)}</div>
