@@ -11,7 +11,7 @@ import { KbService } from "./kbService";
 import { ListingSyncJobService } from "./listingSyncJobService";
 import { DEFAULT_FIXED_STEPS, withFixedSteps } from "./kbOnboardingRules";
 import { ClientOnboardingClickUpService } from "./clientOnboardingClickupService";
-import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError } from "./onboardingStepsRules";
+import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError, COST_UPLOAD_COOLDOWN_MS } from "./onboardingStepsRules";
 
 export const COST_BUCKET = "onboarding-custos";
 
@@ -32,6 +32,12 @@ async function linkForSteps(token: string) {
     const age = Date.now() - new Date(link.completed_at || link.panel_created_at || 0).getTime();
     if (age > ONBOARDING_STEPS_WINDOW_DAYS * 86_400_000) throw new OnboardingStepsError("Este link já foi encerrado. Fale com o nosso time no WhatsApp.", 410);
     return link;
+}
+
+/** Já tem anúncios no painel: a conta foi sincronizada antes (clientes que conectaram antes do botão Sincronizar existir). */
+async function hasListings(ownerId: string) {
+    const { count, error } = await supabase.from("ml_listings").select("id", { count: "exact", head: true }).eq("owner_id", ownerId);
+    return !error && (count || 0) > 0;
 }
 
 async function mlStatus(ownerId: string) {
@@ -68,11 +74,13 @@ export class OnboardingStepsService {
             supabase.auth.admin.getUserById(link.created_user_id),
             clientFlow(),
         ]);
+        const synced = !!link.ml_sync_requested_at || (ml.connected && await hasListings(String(link.created_user_id)));
+        const syncRequestedAt = link.ml_sync_requested_at || (synced ? link.completed_at || link.panel_created_at : null);
         const doneMap = (link.extra_steps_done || {}) as Record<string, string>;
         const flow = flowRows.map((f) => ({ ...f, doneAt: f.kind === "extra" ? doneMap[f.id] || null : null }));
         const extras = flow.filter((f) => f.kind === "extra");
         const steps = {
-            ml: { done: ml.connected && !!link.ml_sync_requested_at, connected: ml.connected, nickname: ml.nickname, syncRequestedAt: link.ml_sync_requested_at, syncStatus: ml.syncStatus, syncProgress: ml.syncProgress },
+            ml: { done: ml.connected && synced, connected: ml.connected, nickname: ml.nickname, syncRequestedAt, syncStatus: ml.syncStatus, syncProgress: ml.syncProgress },
             colaborador: { invitedAt: link.collaborator_invited_at, confirmedAt: link.collaborator_confirmed_at },
             custo: { sentAt: link.cost_sheet_at, fileName: link.cost_sheet_name, url: link.cost_sheet_url, laterAt: link.cost_sheet_later_at },
         };
@@ -82,8 +90,11 @@ export class OnboardingStepsService {
             panelEmail: auth.data?.user?.email || null,
             steps,
             flow,
+            // Compatibilidade com a página antiga ainda aberta no navegador do cliente (remover na próxima versão).
+            guides: {},
+            extras: [],
             progress: onboardingProgress({
-                ml: ml.connected && !!link.ml_sync_requested_at, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at),
+                ml: ml.connected && synced, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at),
                 extrasDone: extras.filter((e) => e.doneAt).length, extrasTotal: extras.length,
             }),
         };
@@ -153,6 +164,9 @@ export class OnboardingStepsService {
             if (error) throw error;
             return { ok: true };
         }
+        if (link.cost_sheet_at && Date.now() - new Date(link.cost_sheet_at).getTime() < COST_UPLOAD_COOLDOWN_MS) {
+            throw new OnboardingStepsError("Recebemos a sua planilha agora há pouco. Aguarde alguns segundos para enviar outra.", 429);
+        }
         if (input.file) {
             const problem = costSheetFileError(input.file);
             if (problem) throw new OnboardingStepsError(problem);
@@ -164,6 +178,8 @@ export class OnboardingStepsService {
                 cost_sheet_path: path, cost_sheet_name: input.file.originalname.slice(0, 200), cost_sheet_url: null, cost_sheet_at: now, cost_sheet_later_at: null, updated_at: now,
             }).eq("id", link.id);
             if (error) throw error;
+            // A planilha nova substitui a anterior: o arquivo antigo sai do armazenamento.
+            if (link.cost_sheet_path && link.cost_sheet_path !== path) await supabase.storage.from(COST_BUCKET).remove([link.cost_sheet_path]).catch(() => undefined);
             await toClickUp(link, (taskId) => ClientOnboardingClickUpService.attachFile(taskId, input.file!));
             return { ok: true };
         }
@@ -207,9 +223,12 @@ export class OnboardingStepsService {
             clientFlow().then((f) => f.filter((e) => e.kind === "extra")).catch(() => [] as Array<{ id: string; title: string }>),
         ]);
         const connected = new Set((data || []).filter((r: any) => r.ml_user_id).map((r: any) => String(r.owner_id)));
+        const withListings = new Set<string>();
+        await Promise.all(rows.filter((r) => r.created_user_id && !r.ml_sync_requested_at && connected.has(String(r.created_user_id)))
+            .map(async (r) => { if (await hasListings(String(r.created_user_id))) withListings.add(String(r.created_user_id)); }));
         return new Map(rows.map((r) => [r.id, {
             ml_connected: !!r.created_user_id && connected.has(String(r.created_user_id)),
-            ml_synced: !!r.ml_sync_requested_at,
+            ml_synced: !!r.ml_sync_requested_at || (!!r.created_user_id && withListings.has(String(r.created_user_id))),
             extra_steps: extras.map((e) => ({ title: e.title, done: !!r.extra_steps_done?.[e.id] })),
         }]));
     }

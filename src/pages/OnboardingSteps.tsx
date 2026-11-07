@@ -91,6 +91,7 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
   const onFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]; e.target.value = "";
     if (!file) return;
+    if (file.size > 4 * 1024 * 1024) { setNotice({ ok: false, text: "O arquivo pode ter no máximo 4 MB. Se for maior, envie o link do Google Planilhas." }); return; }
     const fd = new FormData(); fd.append("file", file); void sendCost(fd);
   };
   const sendUrl = () => { const fd = new FormData(); fd.append("url", sheetUrl.trim()); void sendCost(fd); };
@@ -178,7 +179,7 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
                   {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5" />} {s.custo.sentAt ? "Enviar outra planilha" : "Enviar a planilha"}
                   <input type="file" accept=".xlsx,.xls,.csv,.ods,.pdf" className="sr-only" onChange={onFile} disabled={busy} />
                 </label>
-                <p className="text-center text-xs text-[#4A5873]">Excel, CSV, ODS ou PDF, até 20 MB.</p>
+                <p className="text-center text-xs text-[#4A5873]">Excel, CSV, ODS ou PDF, até 4 MB.</p>
                 <div>
                   <label htmlFor="sheet-url" className="text-sm font-bold">Ou cole o link do Google Planilhas</label>
                   <div className="mt-1.5 flex gap-2">

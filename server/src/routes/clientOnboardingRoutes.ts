@@ -26,7 +26,6 @@ const run = (label: string, fn: (req: any) => Promise<any>) => async (req: any, 
         return res.json(await fn(req));
     } catch (error: any) {
         if (error instanceof OnboardingStepsError) return res.status(error.status).json({ error: error.message });
-        if (error?.code === "LIMIT_FILE_SIZE") return res.status(400).json({ error: "O arquivo pode ter no máximo 20 MB." });
         console.error(`[Onboarding etapas] ${label}:`, error?.message || error);
         return res.status(500).json({ error: `Não foi possível ${label}. Tente de novo.` });
     }
@@ -36,7 +35,12 @@ router.post("/forms/:token/etapas/mercado-livre", run("abrir o Mercado Livre", (
 router.post("/forms/:token/etapas/sincronizar", run("iniciar a sincronização", (req) => OnboardingStepsService.startSync(String(req.params.token))));
 router.post("/forms/:token/etapas/extra/:processId", run("salvar", (req) => OnboardingStepsService.extraDone(String(req.params.token), String(req.params.processId))));
 router.post("/forms/:token/etapas/colaborador", run("salvar", (req) => OnboardingStepsService.collaboratorInvited(String(req.params.token))));
-router.post("/forms/:token/etapas/custo", costUpload.single("file"), run("enviar a planilha", (req) =>
+// Erro do multer (arquivo grande) vira JSON legível, em vez da página de erro do Express.
+const costFile = (req: any, res: any, next: any) => costUpload.single("file")(req, res, (error: any) => {
+    if (!error) return next();
+    return res.status(400).json({ error: error?.code === "LIMIT_FILE_SIZE" ? "O arquivo pode ter no máximo 4 MB." : "Não foi possível ler o arquivo. Tente de novo." });
+});
+router.post("/forms/:token/etapas/custo", costFile, run("enviar a planilha", (req) =>
     OnboardingStepsService.costSheet(String(req.params.token), { file: req.file, url: req.body?.url, later: req.body?.later === "true" || req.body?.later === true })));
 
 // Time (aba Clientes): confirmar o acesso de colaborador e abrir a planilha de custo.

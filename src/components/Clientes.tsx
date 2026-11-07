@@ -158,10 +158,15 @@ export function Clientes() {
   };
   const openCostSheet = async (link: OnboardingLinkStatus) => {
     setOnboardingActionId(link.id);
+    // Abre a aba no clique (o Safari bloqueia window.open depois de um await) e só depois coloca o endereço.
+    const tab = window.open("", "_blank");
     try {
       const result = await apiGet(`/api/client-onboarding/forms/${link.id}/planilha-custo`, undefined);
-      if (result?.url) window.open(result.url, "_blank", "noopener");
+      if (result?.url && tab) { tab.opener = null; tab.location.href = result.url; }
+      else if (result?.url) window.open(result.url, "_blank", "noopener");
+      else tab?.close();
     } catch (error) {
+      tab?.close();
       toast({ title: "Não foi possível abrir a planilha", description: error instanceof Error ? error.message : "Tente de novo.", variant: "destructive" });
     } finally {
       setOnboardingActionId(null);
