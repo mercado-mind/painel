@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { comUsuarioCentral, criarFonteSupabase, fonteCentral, ConflitoVersaoError } from "../src/services/centralSupabaseFonte";
-import { aprovarCard, ultimaSugestao, cardDetalhe, dayStart, filaAprovacao, historicoCard, limparCacheComentarios, limparCacheFila, resumosCorrecao, thumbDoCard, listCards, pedirCorrecao, pedirRodada, salvarCaixinha, trocarHorario } from "../src/services/centralMarketingService";
+import { planejar, aprovarCard, ultimaSugestao, cardDetalhe, dayStart, filaAprovacao, historicoCard, limparCacheComentarios, limparCacheFila, resumosCorrecao, thumbDoCard, listCards, pedirCorrecao, pedirRodada, salvarCaixinha, trocarHorario } from "../src/services/centralMarketingService";
 import { importar, lerAnexo } from "../src/scripts/centralImportarClickup";
 
 // ---- Supabase simulado (em memória): só o que a fonte e a importação usam ----
@@ -214,3 +214,15 @@ test("central/ressalvas: auditoria grava o e-mail logado e a autoria continua pa
   assert.equal(db.tabelas.central_auditoria.at(-1).quem, "painel"); // fora de requisição (rotinas): padrão
 });
 
+
+test("central/supabase: Preencher de novo troca o período do pedido (nome) no banco", async () => {
+  const db = supabaseSimulado();
+  const f = criarFonteSupabase(db, LISTAS);
+  const now = Date.parse("2026-11-07T13:00:00Z");
+  const r = await planejar("2026-11-18", "2026-11-18", "", "kaue@x", f, now);
+  const ev = db.tabelas.central_eventos.find((e) => e.nome.startsWith("[Planejar]"));
+  await f(`/task/${r.id}/tag/planejar-pedido`, { method: "DELETE" });
+  await f(`/task/${r.id}/tag/planejar-pronto`, { method: "POST" });
+  await planejar("2026-11-02", "2026-11-08", "", "kaue@x", f, now);
+  assert.equal(ev.nome, "[Planejar] 2026-11-07 a 2026-11-08"); // a semana da tela, de hoje em diante
+});
