@@ -10,6 +10,7 @@ import { loadComercialData as loadAll, readAll, readCfg, sdrConfig, writeCfg } f
 import { getComercialSyncQueue, getSdrRoundQueue } from "../queues/comercialQueue";
 import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
+import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPulse, cleanAnswers, qualificationNote, noteSafe, type Ficha } from "../services/sdrLead";
 import { SDR_CRM_WRITES_KEY, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
@@ -266,10 +267,10 @@ async function requestCrmWrite(req: any, job: NewCrmJob, jobKey?: string): Promi
     const id = `w${Date.now()}${Math.floor(Math.random() * 1000)}`;
     const log = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
     const leadId = (job as any).leadId || "", since10 = new Date(Date.now() - 600_000).toISOString(), today = brDay();
-    const sig = job.kind === "resultado" ? `${job.result}|${job.reason || ""}` : job.kind;
+    const sig = job.kind === "resultado" ? `${job.result}|${job.reason || ""}` : job.kind === "nota" ? `nota|${job.text.length}|${job.text.slice(0, 120)}` : job.kind;
     if (job.kind !== "desfazer" && log.some((w) => w.leadId === leadId && w.kind === job.kind && (w as any).sig === sig && w.at >= since10 && w.status !== "erro")) return null;
     const ofToday = log.filter((w) => brDay(Date.parse(w.at)) === today && w.kind !== "desfazer");
-    if (job.kind !== "desfazer" && (ofToday.filter((w) => w.leadId === leadId).length >= CRM_LIMIT_LEAD_DAY || ofToday.filter((w) => w.by === who(req)).length >= CRM_LIMIT_USER_DAY)) throw Object.assign(new Error("limite"), { limit: true });
+    if (job.kind !== "desfazer" && (ofToday.filter((w) => w.leadId === leadId).length >= (job.kind === "nota" ? 30 : CRM_LIMIT_LEAD_DAY) || ofToday.filter((w) => w.by === who(req)).length >= CRM_LIMIT_USER_DAY)) throw Object.assign(new Error("limite"), { limit: true });
     const entry: CrmWrite = { id, at: new Date().toISOString(), by: who(req), leadId: (job as any).leadId || "", kind: job.kind, status: "pedido", mode: "simulado", sig, ...(job.kind === "desfazer" ? { undoOf: job.undoOf } : {}) } as CrmWrite;
     await writeCfg(SDR_CRM_WRITES_KEY, [...log, entry].slice(-500));
     try { await getSdrRoundQueue().add("sdr-write", { ...job, writeId: id }, { jobId: jobKey || id, attempts: 1, removeOnComplete: 100, removeOnFail: 100 }); }
@@ -516,7 +517,7 @@ router.post("/sdr/mensagens", async (req, res) => {
     try {
         assertMarketingDevelopment();
         if (!(await leadExists(leadId))) return res.status(404).json({ error: "Lead não encontrado no painel." });
-        await getSdrRoundQueue().add("sdr-messages", { leadId }, { jobId: `msg-${leadId}-${Math.floor(Date.now() / 120_000)}`, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });
+        await getSdrRoundQueue().add("sdr-messages", { leadId }, { jobId: `msg-${leadId}-${Math.floor(Date.now() / 20_000)}`, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });
         return res.status(202).json({ ok: true });
     } catch { return res.status(503).json({ error: "Não foi possível buscar as mensagens agora." }); }
 });
@@ -560,5 +561,185 @@ router.post("/sdr/fluxo", async (req, res) => {
         return res.status(201).json({ flow });
     } catch { return res.status(503).json({ error: "Não foi possível salvar o rascunho." }); }
 });
+
+/* ---------- Ficha do lead (telefone, notas, qualificação, anotações de ligação) e tempo real ---------- */
+/** Versão do que a tela mostra: muda quando qualquer rotina do SDR grava algo. A tela confere isso a cada poucos segundos. */
+router.get("/sdr/pulso", async (_req, res) => {
+    try {
+        assertMarketingDevelopment();
+        const keys = ["sdr_chegando", "sdr_fila", "sdr_results", "sdr_activities", "sdr_crm_writes", "sdr_corrections", "sdr_context", "sdr_msgs", SDR_PULSE_KEY, "sdr_rounds"];
+        const [cfg, biz, notas, qual] = await Promise.all([
+            supabase.from("crm_config").select("key, updated_at").in("key", keys),
+            supabase.from("crm_businesses").select("synced_at").order("synced_at", { ascending: false }).limit(1),
+            supabase.from("sdr_lead_notas").select("created_at").order("created_at", { ascending: false }).limit(1),
+            supabase.from("sdr_lead_qualificacao").select("updated_at").order("updated_at", { ascending: false }).limit(1),
+        ]);
+        const v = [...(cfg.data || []).map((r: any) => `${r.key}:${r.updated_at}`), biz.data?.[0]?.synced_at, notas.data?.[0]?.created_at, qual.data?.[0]?.updated_at].join("|");
+        return res.json({ v, at: new Date().toISOString() });
+    } catch { return res.status(503).json({ error: "pulso indisponível" }); }
+});
+/** Tudo que a ficha mostra: o que já está guardado (qualificação, anotações) e a última leitura ao vivo do DataCrazy. */
+router.get("/sdr/lead/:leadId", async (req, res) => {
+    const leadId = String(req.params.leadId);
+    if (!LEAD_ID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    try {
+        assertMarketingDevelopment();
+        const [fichas, q, n, lead] = await Promise.all([
+            readCfg<Record<string, Ficha>>(SDR_FICHAS_KEY, {}),
+            supabase.from("sdr_lead_qualificacao").select("answers, updated_by, updated_at").eq("lead_id", leadId).maybeSingle(),
+            supabase.from("sdr_lead_notas").select("id, body, author, created_at").eq("lead_id", leadId).order("created_at", { ascending: false }).limit(100),
+            supabase.from("crm_leads").select("id, name, created_at, campaign, ad, revenue, marketplace, commercial").eq("id", leadId).maybeSingle(),
+        ]);
+        const ficha = fichas[leadId] || null;
+        const writes = (await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, [])).filter((w) => w.leadId === leadId && ["mensagem", "nota", "aprovacao", "tags"].includes(w.kind)).slice(-12).reverse()
+            .map((w) => ({ id: w.id, at: w.at, by: w.by, kind: w.kind, status: w.status, mode: w.mode, error: w.error || null, note: w.note || null }));
+        const agenda = await supabase.from("sdr_agenda").select("id, at, status, source, note, remind30_at, remind5_at, calling_at, remind_error").eq("lead_id", leadId).order("at", { ascending: false }).limit(10);
+        const fresh = !!ficha && Date.now() - Date.parse(ficha.at) < FICHA_FRESH_MS;
+        return res.json({
+            ficha, fresh, questions: QUALIF_QUESTIONS, writes, agenda: agenda.data || [],
+            qualificacao: q.data ? { answers: q.data.answers || {}, by: q.data.updated_by, at: q.data.updated_at } : { answers: {}, by: null, at: null },
+            notas: (n.data || []).map((r: any) => ({ id: r.id, text: r.body, by: r.author, at: r.created_at })),
+            lead: lead.data ? { id: lead.data.id, name: lead.data.name, createdAt: lead.data.created_at, campaign: lead.data.campaign, ad: lead.data.ad, revenue: lead.data.revenue, marketplace: lead.data.marketplace } : null,
+        });
+    } catch { return res.status(503).json({ error: "Não foi possível abrir a ficha agora." }); }
+});
+/** Pede ao worker uma leitura ao vivo do lead no DataCrazy (telefone, notas e etapa). */
+router.post("/sdr/lead/:leadId/ficha", async (req, res) => {
+    const leadId = String(req.params.leadId);
+    if (!CRM_UUID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    try {
+        assertMarketingDevelopment();
+        await getSdrRoundQueue().add("sdr-ficha", { leadId }, { jobId: `ficha-${leadId}-${Math.floor(Date.now() / 20_000)}`, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });
+        return res.status(202).json({ ok: true });
+    } catch { return res.status(503).json({ error: "Não foi possível atualizar a ficha agora." }); }
+});
+/** Qualificação: salva as respostas (as 10 perguntas) e manda um resumo como nota ao lead no DataCrazy. */
+router.put("/sdr/lead/:leadId/qualificacao", async (req, res) => {
+    const leadId = String(req.params.leadId);
+    if (!CRM_UUID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    const answers = cleanAnswers(req.body?.answers);
+    try {
+        assertMarketingDevelopment();
+        const at = new Date().toISOString();
+        const { error } = await supabase.from("sdr_lead_qualificacao").upsert({ lead_id: leadId, answers, updated_by: who(req), updated_at: at }, { onConflict: "lead_id" });
+        if (error) throw error;
+        let crm: string | null = null;
+        if (req.body?.sendToCrm !== false && Object.keys(answers).length) {
+            try { const w = await requestCrmWrite(req, { kind: "nota", leadId, text: qualificationNote(answers, who(req), brDay()), by: who(req) } as any, `qual-${leadId}-${Math.floor(Date.now() / 60_000)}`); crm = w ? w.status : "repetido"; }
+            catch { crm = "limite"; }
+        }
+        await bumpPulse("qualificacao");
+        return res.json({ ok: true, answers, at, crm });
+    } catch { return res.status(503).json({ error: "Não foi possível salvar a qualificação." }); }
+});
+/** Anotação do Henrique durante ou depois da ligação: fica na ficha e vai como nota ao lead no DataCrazy. */
+router.post("/sdr/lead/:leadId/nota", async (req, res) => {
+    const leadId = String(req.params.leadId), text = String(req.body?.text || "").trim();
+    if (!CRM_UUID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    if (!text || text.length > 2000) return res.status(400).json({ error: "Escreva a anotação (até 2.000 caracteres)." });
+    try {
+        assertMarketingDevelopment();
+        const { data, error } = await supabase.from("sdr_lead_notas").insert({ lead_id: leadId, body: text, author: who(req) }).select("id, body, author, created_at").single();
+        if (error) throw error;
+        let crm: string | null = null;
+        try { const w = await requestCrmWrite(req, { kind: "nota", leadId, text: `[Painel SDR] ${brDay()} · Anotação da ligação · ${noteSafe(who(req).split("@")[0], 40)}\n${noteSafe(text, 2000)}`, by: who(req) } as any, `nota-${data.id}`); crm = w ? w.status : "repetido"; }
+        catch { crm = "limite"; }
+        await bumpPulse("nota");
+        return res.status(201).json({ nota: { id: data.id, text: data.body, by: data.author, at: data.created_at }, crm });
+    } catch { return res.status(503).json({ error: "Não foi possível salvar a anotação." }); }
+});
+
+
+/* ---------- Ações dentro da ficha: responder, mover etapa, tags, agenda de ligações ---------- */
+/** Mensagem de texto do Henrique ao lead (só com a janela de 24 h aberta; o worker confere). */
+router.post("/sdr/lead/:leadId/mensagem", async (req, res) => {
+    const leadId = String(req.params.leadId), text = String(req.body?.text || "").trim();
+    if (!CRM_UUID.test(leadId)) return res.status(400).json({ error: "Lead inválido." });
+    if (!text || text.length > 1000) return res.status(400).json({ error: "Escreva a mensagem (até 1.000 caracteres)." });
+    try {
+        assertMarketingDevelopment();
+        const w = await requestCrmWrite(req, { kind: "mensagem", leadId, text, by: who(req) } as any, `msg-${leadId}-${Date.now()}`);
+        await bumpPulse("mensagem");
+        return res.status(202).json({ ok: true, write: w ? { id: w.id, status: w.status } : null });
+    } catch (e: any) { return res.status(e?.limit ? 429 : 503).json({ error: e?.limit ? "Limite de envios do dia atingido." : "Não foi possível enviar agora." }); }
+});
+const MOVE_TO = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "Reunião agendada", "Perdido"] as const;
+/** Mover o negócio do lead de etapa (a partir de uma etapa da cadência do funil SDR). Confere ao vivo no DataCrazy antes de mover. */
+router.post("/sdr/lead/:leadId/mover", async (req, res) => {
+    const leadId = String(req.params.leadId), to = String(req.body?.to || ""), reason = req.body?.reason ? String(req.body.reason) : null;
+    if (!CRM_UUID.test(leadId) || !(MOVE_TO as readonly string[]).includes(to)) return res.status(400).json({ error: "Etapa inválida." });
+    if (to === "Perdido" && (!reason || !LOSS_REASONS.includes(reason))) return res.status(400).json({ error: "Escolha o motivo da perda." });
+    try {
+        assertMarketingDevelopment();
+        const { data: bs } = await supabase.from("crm_businesses").select("id, stage_id, stage_name, status, pipeline_name, last_moved_at").eq("lead_id", leadId).eq("status", "in_process").order("last_moved_at", { ascending: false });
+        const b = (bs || []).find((x: any) => SDR_CADENCE_STAGE_IDS.includes(String(x.stage_id)));
+        if (!b) return res.status(409).json({ error: "Este lead não tem negócio na cadência do funil SDR (ou já saiu dela). Abra a ficha de novo para atualizar." });
+        if (b.stage_name === to) return res.status(409).json({ error: `O negócio já está em ${to}.` });
+        const note = to === "Perdido" ? `Perdido · motivo: ${reason}` : to === "Reunião agendada" ? "Reunião marcada" : `Etapa ajustada pelo Henrique`;
+        const w = await requestCrmWrite(req, { kind: "aprovacao", leadId, businessId: String(b.id), fromId: String(b.stage_id), from: String(b.stage_name), toId: STAGE_IDS[to] || null, to, tags: to === "Reunião agendada" ? ["Ligação agendada"] : [], note, by: who(req) }, `mover-${leadId}-${Date.now()}`);
+        await bumpPulse("mover");
+        return res.status(202).json({ ok: true, write: w ? { id: w.id, status: w.status } : null });
+    } catch (e: any) { return res.status(e?.limit ? 429 : 503).json({ error: e?.limit ? "Limite de mudanças do dia atingido." : "Não foi possível mover agora." }); }
+});
+const TAGS_OK = ["Cadência D1-D7 ativa", "Não contatar", "Presencial 100k+", "Ligação agendada", "De molho 15d", "Revisar retorno à cadência"];
+router.post("/sdr/lead/:leadId/tags", async (req, res) => {
+    const leadId = String(req.params.leadId);
+    const add = (Array.isArray(req.body?.add) ? req.body.add : []).map(String), remove = (Array.isArray(req.body?.remove) ? req.body.remove : []).map(String);
+    if (!CRM_UUID.test(leadId) || !add.concat(remove).length || add.concat(remove).some((t: string) => !TAGS_OK.includes(t))) return res.status(400).json({ error: "Tag inválida." });
+    try {
+        assertMarketingDevelopment();
+        const w = await requestCrmWrite(req, { kind: "tags", leadId, add, remove, note: String(req.body?.note || "").slice(0, 200), by: who(req) } as any, `tags-${leadId}-${Date.now()}`);
+        await bumpPulse("tags");
+        return res.status(202).json({ ok: true, write: w ? { id: w.id, status: w.status } : null });
+    } catch (e: any) { return res.status(e?.limit ? 429 : 503).json({ error: "Não foi possível mudar as tags agora." }); }
+});
+/** Leads que terminaram o descanso de 15 dias e esperam o Henrique decidir se voltam para a cadência. */
+router.get("/sdr/revisao", async (_req, res) => {
+    try {
+        assertMarketingDevelopment();
+        const { data, error } = await supabase.from("crm_leads").select("id, name, created_at, revenue, tags").contains("tags", ["Revisar retorno à cadência"]).order("created_at", { ascending: false }).limit(100);
+        if (error) throw error;
+        return res.json({ items: (data || []).map((l: any) => ({ leadId: l.id, name: l.name, createdAt: l.created_at, revenue: l.revenue })) });
+    } catch { return res.status(503).json({ error: "Não foi possível ler a lista de revisão." }); }
+});
+/** Agenda de ligações: atrasadas, hoje e próximos dias. */
+router.get("/sdr/agenda", async (_req, res) => {
+    try {
+        assertMarketingDevelopment();
+        const from = new Date(Date.now() - 3 * 86_400_000).toISOString(), to = new Date(Date.now() + 8 * 86_400_000).toISOString();
+        const { data, error } = await supabase.from("sdr_agenda").select("*").gte("at", from).lte("at", to).order("at", { ascending: true }).limit(300);
+        if (error) throw error;
+        return res.json({ items: data || [], now: new Date().toISOString() });
+    } catch { return res.status(503).json({ error: "Não foi possível ler a agenda." }); }
+});
+router.post("/sdr/agenda", async (req, res) => {
+    const leadId = String(req.body?.leadId || ""), at = Date.parse(String(req.body?.at || "")), name = String(req.body?.name || "").slice(0, 120);
+    if (!CRM_UUID.test(leadId) || !Number.isFinite(at)) return res.status(400).json({ error: "Informe o lead e o horário." });
+    if (at < Date.now() - 5 * 60_000 || at > Date.now() + 60 * 86_400_000) return res.status(400).json({ error: "Horário fora do intervalo (de agora até 60 dias)." });
+    try {
+        assertMarketingDevelopment();
+        // Uma ligação aberta por lead: marcar de novo remarca a anterior.
+        await supabase.from("sdr_agenda").update({ status: "remarcada", updated_at: new Date().toISOString() }).eq("lead_id", leadId).eq("status", "agendada");
+        const { data, error } = await supabase.from("sdr_agenda").insert({ lead_id: leadId, lead_name: name || null, at: new Date(at).toISOString(), source: "henrique", note: String(req.body?.note || "").slice(0, 300) || null, created_by: who(req) }).select("*").single();
+        if (error) throw error;
+        await bumpPulse("agenda");
+        return res.status(201).json({ item: data });
+    } catch { return res.status(503).json({ error: "Não foi possível marcar a ligação." }); }
+});
+router.patch("/sdr/agenda/:id", async (req, res) => {
+    const id = Number(req.params.id), status = req.body?.status ? String(req.body.status) : null;
+    if (!Number.isInteger(id) || (status && !["agendada", "feita", "nao_atendeu", "cancelada"].includes(status))) return res.status(400).json({ error: "Pedido inválido." });
+    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (status) patch.status = status;
+    if (req.body?.at) { const t = Date.parse(String(req.body.at)); if (!Number.isFinite(t)) return res.status(400).json({ error: "Horário inválido." }); patch.at = new Date(t).toISOString(); patch.remind30_at = null; patch.remind5_at = null; patch.calling_at = null; patch.remind_error = null; patch.status = "agendada"; }
+    try {
+        assertMarketingDevelopment();
+        const { data, error } = await supabase.from("sdr_agenda").update(patch).eq("id", id).select("*").single();
+        if (error) throw error;
+        await bumpPulse("agenda");
+        return res.json({ item: data });
+    } catch { return res.status(503).json({ error: "Não foi possível atualizar a ligação." }); }
+});
+
 
 export default router;

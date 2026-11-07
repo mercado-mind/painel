@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ListChecks, Loader2, Lock, Plus, Trash2, Workflow } from "lucide-react";
 import { toast } from "sonner";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
-import { AUDIENCE_LABEL, KB_PREFIX, KbAudience, KbCategory, KbError, KbLoading, KbShell, dateBr } from "./kbShared";
+import { AUDIENCE_LABEL, KB_PREFIX, KbAudience, KbCategory, KbError, KbLoading, KbShell, OnboardingStepView, dateBr } from "./kbShared";
 
 interface Row { id: string; slug: string; title: string; category: string; audience: KbAudience; steps: number; version: number; archived: boolean; status: "rascunho" | "publicado" | "alterado"; publishedAt: string | null; updatedAt: string; updatedBy: string | null }
 interface Question { id: string; process_id: string | null; processTitle: string | null; step_id: string | null; kind: "duvida" | "correcao" | "pedido"; text: string; user_name: string | null; from_client: boolean; created_at: string }
@@ -17,15 +17,17 @@ export const STATUS_LABEL: Record<Row["status"], { label: string; cls: string }>
 };
 const KIND: Record<Question["kind"], string> = { duvida: "Dúvida", correcao: "Sugestão de correção", pedido: "Pedido de processo" };
 
-/** /base-de-conhecimento/gerenciar: processos, dúvidas e pedidos, categorias. */
+/** /base-de-conhecimento/gerenciar: processos, etapas do onboarding, dúvidas e pedidos, categorias. */
 export default function KbManage() {
   const [params, setParams] = useSearchParams();
-  const tab = (params.get("aba") as "processos" | "duvidas" | "categorias") || "processos";
+  const tab = (params.get("aba") as "processos" | "etapas" | "duvidas" | "categorias") || "processos";
   const q = useQuery<Manage>({ queryKey: ["kb", "manage"], queryFn: () => apiGet("/api/kb/manage") as Promise<Manage> });
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
+  const [choosing, setChoosing] = useState(false);
 
   const create = async () => {
+    setChoosing(false);
     setCreating(true);
     try {
       const r = await apiPost("/api/kb/manage/processes", { title: "Novo processo" }) as { id: string };
@@ -33,13 +35,13 @@ export default function KbManage() {
     } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível criar."); setCreating(false); }
   };
 
-  const tabs = [["processos", "Processos"], ["duvidas", `Dúvidas e pedidos${q.data?.questions.length ? ` (${q.data.questions.length})` : ""}`], ["categorias", "Categorias"]] as const;
+  const tabs = [["processos", "Processos"], ["etapas", "Etapas"], ["duvidas", `Dúvidas e pedidos${q.data?.questions.length ? ` (${q.data.questions.length})` : ""}`], ["categorias", "Categorias"]] as const;
   return (
     <KbShell editor>
       <div className="mx-auto max-w-[1200px] px-4 py-6 sm:px-8">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-extrabold tracking-tight">Gerenciar processos</h1>
-          <button type="button" onClick={create} disabled={creating} className="ml-auto inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0840A5] px-5 font-bold text-white hover:bg-[#062F7A] disabled:opacity-70">
+          <button type="button" onClick={() => setChoosing(true)} disabled={creating} className="ml-auto inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0840A5] px-5 font-bold text-white hover:bg-[#062F7A] disabled:opacity-70">
             {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} Novo processo
           </button>
         </div>
@@ -51,13 +53,88 @@ export default function KbManage() {
         </nav>
         {q.isLoading ? <KbLoading /> : !q.data ? <KbError error={q.error} /> : (
           <div className="mt-5">
-            {tab === "processos" && <ProcessList rows={q.data.processes} onCreate={create} />}
+            {tab === "processos" && <ProcessList rows={q.data.processes} onCreate={() => setChoosing(true)} />}
+            {tab === "etapas" && <Steps />}
             {tab === "duvidas" && <Questions items={q.data.questions} />}
             {tab === "categorias" && <Categories items={q.data.categories} />}
           </div>
         )}
       </div>
+      {choosing && (
+        <div role="dialog" aria-modal="true" aria-labelledby="novo-tipo" className="fixed inset-0 z-50 flex items-center justify-center bg-[#081226]/50 p-4" onClick={() => setChoosing(false)}>
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 text-[#081836]" onClick={(e) => e.stopPropagation()}>
+            <h2 id="novo-tipo" className="text-xl font-extrabold">O que você quer criar?</h2>
+            <div className="mt-4 grid gap-3">
+              <button type="button" onClick={create} className="flex items-start gap-3 rounded-xl border-[1.5px] border-[#DCE4F3] p-4 text-left hover:border-[#0840A5]">
+                <ListChecks className="mt-0.5 h-5 w-5 shrink-0 text-[#0840A5]" />
+                <span><span className="block font-extrabold">Processo de categoria</span><span className="mt-0.5 block text-sm text-[#4A5873]">Passo a passo completo, com prints e vídeos, que aparece na base para o time ou para clientes.</span></span>
+              </button>
+              <button type="button" onClick={() => navigate(`${KB_PREFIX}/gerenciar/etapas/nova`)} className="flex items-start gap-3 rounded-xl border-[1.5px] border-[#DCE4F3] p-4 text-left hover:border-[#0840A5]">
+                <Workflow className="mt-0.5 h-5 w-5 shrink-0 text-[#0840A5]" />
+                <span><span className="block font-extrabold">Etapa do onboarding</span><span className="mt-0.5 block text-sm text-[#4A5873]">Aparece para o cliente no link do cadastro, depois do formulário: título, descrição, passo a passo e vídeo.</span></span>
+              </button>
+            </div>
+            <button type="button" onClick={() => setChoosing(false)} className="mt-4 min-h-[44px] w-full rounded-lg text-sm font-bold text-[#4A5873]">Cancelar</button>
+          </div>
+        </div>
+      )}
     </KbShell>
+  );
+}
+
+const STEP_KIND_LABEL: Record<OnboardingStepView["kind"], string> = {
+  ml: "Fixa · botão Conectar Mercado Livre",
+  colaborador: "Fixa · botão Já enviei o convite",
+  custo: "Fixa · envio da planilha",
+  extra: "Cliente marca Já fiz",
+};
+
+/** Aba Etapas: a ordem aqui é a ordem do link do cliente. */
+function Steps() {
+  const qc = useQueryClient();
+  const q = useQuery<OnboardingStepView[]>({ queryKey: ["kb", "etapas"], queryFn: () => apiGet("/api/kb/manage/etapas") as Promise<OnboardingStepView[]> });
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    setBusy(true);
+    try { await fn(); toast.success(ok); await qc.invalidateQueries({ queryKey: ["kb", "etapas"] }); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível salvar."); }
+    finally { setBusy(false); setConfirmDelete(null); }
+  };
+  const move = (index: number, dir: -1 | 1) => {
+    const list = [...(q.data || [])];
+    const [item] = list.splice(index, 1);
+    list.splice(index + dir, 0, item);
+    void run(() => apiPut("/api/kb/manage/etapas/ordem", { ids: list.map((s) => s.id) }), "Ordem salva");
+  };
+  if (q.isLoading) return <KbLoading />;
+  if (!q.data) return <KbError error={q.error} />;
+  return (
+    <div className="max-w-3xl">
+      <p className="mb-3 text-sm text-[#4A5873]">O cliente vê estas etapas no link do cadastro, nesta ordem, depois de "Seus dados". As fixas têm botão próprio e não podem ser excluídas.</p>
+      <ol className="flex flex-col gap-2">
+        {q.data.map((s, i) => (
+          <li key={s.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#DCE4F3] bg-white p-4">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#E6EEFF] text-sm font-extrabold text-[#0840A5]">{i + 2}</span>
+            <div className="min-w-0 flex-1">
+              <Link to={`${KB_PREFIX}/gerenciar/etapas/${s.id}`} className="font-bold text-[#081836] hover:text-[#0840A5] hover:underline">{s.title}</Link>
+              <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#4A5873]">{s.kind !== "extra" && <Lock className="h-3 w-3" aria-hidden />}{STEP_KIND_LABEL[s.kind]} · {s.steps.length} passo(s){s.videoEmbed ? " · vídeo" : ""}{s.updatedBy ? ` · ${s.updatedBy}` : ""}</p>
+            </div>
+            <div className="flex items-center gap-1">
+              <button type="button" aria-label={`Subir ${s.title}`} disabled={busy || i === 0} onClick={() => move(i, -1)} className="flex h-10 w-10 items-center justify-center rounded-lg text-[#4A5873] hover:bg-[#EEF2F9] disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
+              <button type="button" aria-label={`Descer ${s.title}`} disabled={busy || i === q.data.length - 1} onClick={() => move(i, 1)} className="flex h-10 w-10 items-center justify-center rounded-lg text-[#4A5873] hover:bg-[#EEF2F9] disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
+              <Link to={`${KB_PREFIX}/gerenciar/etapas/${s.id}`} className="inline-flex min-h-[40px] items-center rounded-lg px-3 text-sm font-bold text-[#0840A5] hover:bg-[#E6EEFF]">Editar</Link>
+              {s.kind === "extra" && (confirmDelete === s.id ? (
+                <button type="button" disabled={busy} onClick={() => run(() => apiDelete(`/api/kb/manage/etapas/${s.id}`), "Etapa excluída")} className="min-h-[40px] rounded-lg bg-red-600 px-3 text-sm font-bold text-white">Confirmar exclusão</button>
+              ) : (
+                <button type="button" aria-label={`Excluir ${s.title}`} disabled={busy} onClick={() => setConfirmDelete(s.id)} className="flex h-10 w-10 items-center justify-center rounded-lg text-[#4A5873] hover:bg-red-50 hover:text-red-700"><Trash2 className="h-4 w-4" /></button>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ol>
+      <Link to={`${KB_PREFIX}/gerenciar/etapas/nova`} className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0840A5] px-5 font-bold text-white hover:bg-[#062F7A]"><Plus className="h-4 w-4" /> Nova etapa</Link>
+    </div>
   );
 }
 

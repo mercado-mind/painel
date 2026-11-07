@@ -892,25 +892,14 @@ export async function planoDoCard(id: string, fetcher = clickup) {
 // ---- Lista "Central — Sistema": resumo com IA e Radar (gravados pelas rotinas) ----
 export const SISTEMA_LIST_ID = process.env.CENTRAL_MKT_SISTEMA_LIST || "1400480000009940";
 export type RadarItem = { id: string; titulo: string; tipo: string; fato: string; fonte: string; acao: string; status: string; url: string; criado: number };
-export function linhasResumo(desc: string) {
-  return desc.split("\n").map((l) => l.replace(/^[-*]\s*/, "").trim()).filter((l) => /^(Fato|Hipótese|Hipotese|Recomendação|Recomendacao):/i.test(l));
-}
 // Três rotinas gravam com a etiqueta "resumo": o título separa o que é cada uma.
 const RE_SUGESTAO_DIA = /^\s*Sugest[aã]o do dia\b/i, RE_REVISAO_SEMANA = /^\s*Revis[aã]o da semana\b/i;
 export const ehResumoDoDia = (nome: unknown) => !RE_SUGESTAO_DIA.test(String(nome)) && !RE_REVISAO_SEMANA.test(String(nome));
 const eventosResumo = async (fetcher: typeof clickup) => (await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=resumo&include_markdown_description=true&include_closed=true`))?.tasks || [];
 const textoEvento = (t: any) => ({ titulo: String(t.name), texto: String(t.markdown_description || t.description || "").slice(0, 6000), criado: Number(t.date_created || 0) });
-export async function sugestaoDoDia(dia: string, fetcher = clickup) {
-  const t = (await eventosResumo(fetcher)).filter((x: any) => RE_SUGESTAO_DIA.test(String(x.name)) && String(x.name).includes(dia)).sort((a: any, b: any) => Number(b.date_created || 0) - Number(a.date_created || 0))[0];
-  return t ? textoEvento(t) : null;
-}
 export async function revisaoDaSemana(fetcher = clickup) {
   const t = (await eventosResumo(fetcher)).filter((x: any) => RE_REVISAO_SEMANA.test(String(x.name))).sort((a: any, b: any) => Number(b.date_created || 0) - Number(a.date_created || 0))[0];
   return t ? textoEvento(t) : null;
-}
-export async function resumoIA(dia: string, fetcher = clickup) {
-  const t = (await eventosResumo(fetcher)).find((x: any) => ehResumoDoDia(x.name) && String(x.name).includes(dia));
-  return t ? { dia, linhas: linhasResumo(String(t.markdown_description || t.description || "")), url: t.url } : null;
 }
 export function toRadar(t: any): RadarItem {
   const desc = String(t.markdown_description || t.description || "");
@@ -943,6 +932,28 @@ export function proximoHorario(c: Card, ocupados: Set<string>, hoje: string): { 
     if (!ocupados.has(`${dia}:${hora}`)) return { dia, hora };
   }
   return null;
+}
+// Trocar data (Kaue, 06/11): mostra a grade dos próximos 14 dias com o que já ocupa cada horário e já sugere o melhor livre.
+export type SlotGrade = { dia: string; hora: number; passado: boolean; ocupado: { id: string; titulo: string; formato: Formato } | null };
+export async function horariosLivres(id: string, formato: Formato, fetcher = clickup, now = Date.now()) {
+  const hoje = localDay(now), horaAgora = new Date(now + TZ_OFFSET).getUTCHours();
+  const cards = (await listCards(hoje, 14, fetcher)).filter((c) => c.id !== id && c.state !== "standby" && c.state !== "fechado" && c.due);
+  const dias = Array.from({ length: 14 }, (_, i) => localDay(dayStart(hoje) + i * DAY + 12 * 3600_000));
+  if (formato === "story") {
+    const porDia = dias.map((dia) => ({ dia, stories: cards.filter((c) => c.formato === "story" && c.day === dia).length }));
+    const futuros = porDia.slice(horaAgora >= 20 ? 1 : 0, 7);
+    const melhor = futuros.reduce((a, b) => (b.stories < a.stories ? b : a), futuros[0]);
+    return { formato, slots: [] as SlotGrade[], stories: porDia, sugestao: melhor ? { dia: melhor.dia, hora: melhor.dia === hoje ? Math.min(21, horaAgora + 1) : 9 } : null };
+  }
+  const preferida = formato === "reel" ? REGRAS.reels_hora : HORA_POR_FORMATO[formato] ?? 12;
+  const horas = [...new Set([...horasFeed(), preferida])].sort((a, b) => a - b);
+  const slots: SlotGrade[] = dias.flatMap((dia) => horas.map((hora) => {
+    const c = cards.find((x) => x.formato !== "story" && x.day === dia && new Date(x.due! + TZ_OFFSET).getUTCHours() === hora);
+    return { dia, hora, passado: dia === hoje && hora <= horaAgora, ocupado: c ? { id: c.id, titulo: c.title, formato: c.formato } : null };
+  }));
+  const livres = slots.filter((x) => !x.passado && !x.ocupado);
+  const sug = livres.find((x) => x.hora === preferida) || livres[0] || null;
+  return { formato, slots, stories: [] as Array<{ dia: string; stories: number }>, sugestao: sug ? { dia: sug.dia, hora: sug.hora } : null };
 }
 export async function definirHorarios(fetcher = clickup, now = Date.now()) {
   const lidos = await todasAsPaginas(`/list/${CENTRAL_LIST_ID}/task?statuses[]=aprovado&include_closed=false`, fetcher, (await loteDe(fetcher)) ? 500 : 100);
@@ -1177,8 +1188,23 @@ export function indicadoresDias(dias: string[], cards: Card[], posts: PostMetric
     const feed = ps.filter((p) => p.tipo !== "reel").length, reels = ps.filter((p) => p.tipo === "reel").length;
     const caixinha = temCaixinha(cards, dia) ? caixinhasNoDia(cards, dia) : null;
     return { dia, previstos: cards.filter((c) => c.day === dia && c.state !== "standby" && c.state !== "fechado").length, feed, reels,
-      stories: dia in stories ? stories[dia] : null, caixinha, cumprido: feed >= METAS.feed && reels >= METAS.reels && (caixinha === null || caixinha >= METAS.caixinhas) };
+      stories: dia in stories ? stories[dia] : null, caixinha, cumprido: feed >= METAS.feed && reels >= METAS.reels && (!(dia in stories) || stories[dia] >= METAS.stories) };
   });
+}
+// Cor do dia (Kaue, 06/11): caixinha não conta mais; stories contam pelo Instagram (qualquer story, não só caixinha).
+// Verde: bateu feed, Reels e stories. Vermelho: nada saiu ou menos da metade do feed + Reels. Amarelo: o resto.
+export type NivelDia = "verde" | "amarelo" | "vermelho";
+export function nivelDia(d: Pick<DiaInd, "feed" | "reels" | "stories">): NivelDia {
+  const ok = d.feed >= METAS.feed && d.reels >= METAS.reels && (d.stories === null || d.stories >= METAS.stories);
+  if (ok) return "verde";
+  const feito = Math.min(d.feed, METAS.feed) + Math.min(d.reels, METAS.reels);
+  return feito * 2 < METAS.feed + METAS.reels ? "vermelho" : "amarelo";
+}
+/** Dia futuro: quantos feed/Reels já estão aprovados ou em revisão para a data, contra a meta. */
+export function coberturaDia(dia: string, cards: Card[]) {
+  const doDia = cards.filter((c) => c.day === dia && c.formato !== "story" && !ehCaixinha(c) && !["standby", "fechado"].includes(c.state));
+  const prontos = doDia.filter((c) => ["aprovado", "programado", "postado"].includes(c.state));
+  return { aprovados: prontos.length, emRevisao: doDia.length - prontos.length, meta: METAS.feed + METAS.reels };
 }
 export function indicadoresSemanas(dias: DiaInd[]): SemanaInd[] {
   const out: SemanaInd[] = [];
@@ -1386,8 +1412,8 @@ export async function pedirSugestao(cardId: string, pontos: unknown, quem: strin
 
 // ---- Configurações editáveis (Kaue, 01/11): metas e regras no evento "[Config] Central", lidas também pelo Mac (central_db.config_central) ----
 export type Metas = { feed: number; reels: number; stories: number; caixinhas: number };
-export type RegrasSemana = { azul_max: number; formatos_min: number; reels_hora: number; funil: string };
-export const REGRAS_PADRAO: RegrasSemana = { azul_max: 2, formatos_min: 6, reels_hora: 18, funil: "10h = meio, fundo na quarta e no sábado; 12h = topo; 18h = meio, segunda fundo, sábado topo. Mix: cerca de 40% topo, 45% meio, 15% fundo." };
+export type RegrasSemana = { azul_max: number; formatos_min: number; reels_hora: number; funil: string; horas_feed: number[] };
+export const REGRAS_PADRAO: RegrasSemana = { azul_max: 2, formatos_min: 6, reels_hora: 18, funil: "10h = meio, fundo na quarta e no sábado; 12h = topo; 18h = meio, segunda fundo, sábado topo. Mix: cerca de 40% topo, 45% meio, 15% fundo.", horas_feed: [10, 12, 18] };
 export const METAS_PADRAO: Metas = { feed: 3, reels: 1, stories: 10, caixinhas: 10 };
 export const REGRAS = { ...REGRAS_PADRAO };
 const NOME_CONFIG = "[Config] Central";
@@ -1401,6 +1427,7 @@ export function lerConfig(desc: string) {
   if (inteiro(j?.regras?.formatos_min, 1, 21)) regras.formatos_min = j.regras.formatos_min;
   if (inteiro(j?.regras?.reels_hora, 6, 23)) regras.reels_hora = j.regras.reels_hora;
   if (typeof j?.regras?.funil === "string") regras.funil = j.regras.funil.slice(0, 1500);
+  regras.horas_feed = horasFeed(metas.feed, Array.isArray(j?.regras?.horas_feed) ? j.regras.horas_feed : REGRAS_PADRAO.horas_feed); // sempre os horários que valem de fato
   return { metas, regras };
 }
 let configAte = 0;
@@ -1522,9 +1549,11 @@ export async function moverCaixinha(id: string, dia: string, fetcher = clickup, 
   cache.clear(); cacheFila = null;
 }
 export const TEMAS_CAIXINHA = ["ads", "precificacao", "cadastro", "gestao", "full", "flex", "pesquisa", "promocoes", "clips", "reputacao"];
-export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, quem: string, fetcher = clickup, now = Date.now(), pedido: { texto?: unknown; destino?: unknown; modo?: unknown } = {}) {
+export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, quem: string, fetcher = clickup, now = Date.now(), pedido: { texto?: unknown; destino?: unknown; modo?: unknown; visual?: unknown; abertura?: unknown } = {}) {
   const t = String(tema || ""), n = Number(quantidade), destino = pedido.destino === "hoje" ? "hoje" : "fila";
   const texto = String(pedido.texto ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const visual = ["variado", "equipe", "liso"].includes(String(pedido.visual)) ? String(pedido.visual) : "variado";
+  const abertura = String(pedido.abertura ?? "").replace(/[\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").replace(/[<>`~]/g, "").trim().slice(0, 120);
   if (t && !TEMAS_CAIXINHA.includes(t)) throw new Error("Tema inválido.");
   if (!Number.isInteger(n) || n < 1 || n > 30) throw new Error("Quantidade de 1 a 30.");
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-caixinhas`);
@@ -1533,7 +1562,7 @@ export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, qu
     if (g.estado === "pedido" || g.estado === "andamento") throw new Error("Já há um pedido em andamento. Espere terminar.");
     if (g.parado) await soltarPedidoParado(x, "gerar-caixinhas", fetcher);
   }
-  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarCaixinhas] ${now}`, description: JSON.stringify({ tema: t, texto, destino, quantidade: n, quem, ...(pedido.modo === "gravar" ? { modo: "gravar" } : {}) }), tags: ["gerar-caixinhas", "gerar-caixinhas-pedido"] }) });
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarCaixinhas] ${now}`, description: JSON.stringify({ tema: t, texto, destino, quantidade: n, quem, visual, ...(abertura ? { abertura } : {}), ...(pedido.modo === "gravar" ? { modo: "gravar" } : {}) }), tags: ["gerar-caixinhas", "gerar-caixinhas-pedido"] }) });
 }
 
 // ---- Vídeos 3D (PRJ-TI-009): pedido em texto livre -> pauta para aprovar -> vídeo -> aprovar. O Mac executa; o painel só move as etiquetas. ----
@@ -1819,6 +1848,14 @@ export async function pedirReorganizacao(instrucao: unknown, incluirAprovados: u
 }
 // Grade do Mac (central_reorganizar.GRADE) mais a hora do Reels configurada.
 export const GRADE_HORAS = [10, 12, 18];
+const HORAS_EXTRA_FEED = [15, 20, 8, 21, 14, 16, 9, 19, 11, 13, 17, 7];
+/** Horários do feed (Ajustes, Kaue 06/11): um por post da meta do dia; faltando horário, completa com os mais usados. Igual ao central_db.horas_feed. */
+export function horasFeed(n: number = METAS.feed, lista: unknown = REGRAS.horas_feed): number[] {
+  const alvo = Math.max(1, Math.min(12, Number(n) || 3));
+  const hs = [...new Set((Array.isArray(lista) ? lista : []).filter((h) => inteiro(h, 6, 23)) as number[])].sort((a, b) => a - b).slice(0, alvo);
+  for (const h of [...GRADE_HORAS, ...HORAS_EXTRA_FEED]) { if (hs.length >= alvo) break; if (!hs.includes(h)) hs.push(h); }
+  return hs.sort((a, b) => a - b);
+}
 const horaDoCard = (c: Card) => (c.due ? new Date(c.due + TZ_OFFSET).getUTCHours() : null);
 const ocupaHorario = (c: Card) => c.formato !== "story" && !c.gravar && c.state !== "standby" && c.state !== "fechado";
 // Mesmas datas de validade de central_reorganizar.validar_semana.
@@ -1860,7 +1897,7 @@ async function executarMudancas(mudancas: MudancaReorg[], confirmaAprovados: boo
       if (vistos.has(m.id)) { puladas.push({ nome: m.nome, motivo: "o card aparece duas vezes na proposta" }); continue; }
       vistos.add(m.id);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(m.dia)) || dayStart(m.dia) + m.hora * 3600_000 <= now) { puladas.push({ nome: m.nome, motivo: "o horário de destino já passou" }); continue; }
-      if (!GRADE_HORAS.includes(m.hora) && m.hora !== REGRAS.reels_hora) { puladas.push({ nome: m.nome, motivo: `${m.hora}h está fora da grade` }); continue; }
+      if (!horasFeed().includes(m.hora) && m.hora !== REGRAS.reels_hora) { puladas.push({ nome: m.nome, motivo: `${m.hora}h está fora da grade` }); continue; }
       const d = await cardDetalhe(m.id, fetcher);
       const hora = d.due ? new Date(d.due + TZ_OFFSET).getUTCHours() : null;
       const validade = validadeNoDia(m.dia, `${d.name} ${d.descricao}`);
@@ -1922,31 +1959,19 @@ export async function aplicarReorganizacao(id: string, confirmaAprovados: boolea
   return { aplicadas, puladas };
 }
 
-// ---- Gerar pauta da semana (manual, Kaue 01/11): pedido ao vigia do Mac; cards nascem em revisão ----
+// ---- Produção do plano aprovado (aba Planejar): pedido [GerarPauta] ao vigia do Mac; cards nascem em revisão ----
 const NOME_PAUTA = /^\[GerarPauta\] \d{4}-\d{2}-\d{2}$/;
 function toPauta(t: any, now = Date.now()) {
   const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
   let j: any = {};
   try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
   const { estado, parado } = estadoPedidoMac(tags, "gerar-pauta", Number(t.date_created || 0), now);
-  return { id: t.id, semana: String(t.name).split(" ").pop(), estado, parado, prioridade: String(j.prioridade || ""), criados: Number(j.criados) || 0, comArte: Number.isFinite(j.com_arte) ? Number(j.com_arte) : null, vagas: Number(j.vagas) || 0, criado: Number(t.date_created || 0) };
+  return { id: t.id, semana: String(t.name).split(" ").pop(), estado, parado, prioridade: String(j.prioridade || ""), criados: Number(j.criados) || 0, comArte: Number.isFinite(j.com_arte) ? Number(j.com_arte) : null, vagas: Number(j.vagas) || 0, criado: Number(t.date_created || 0), atualizado: Number(t.date_updated || t.date_created || 0),
+    posts: (Array.isArray(j.plano) ? j.plano : []).map((x: any) => ({ dia: String(x?.dia || ""), hora: Number(x?.hora), formato: String(x?.formato || ""), tema: String(x?.tema || "") })) };
 }
 export async function ultimaPauta(fetcher = clickup, now = Date.now()) {
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
   return (r?.tasks || []).filter((t: any) => NOME_PAUTA.test(t.name)).map((t: any) => toPauta(t, now)).sort((a: any, b: any) => b.criado - a.criado)[0] || null;
-}
-export async function pedirPauta(prioridade: unknown, semana: unknown, quem: string, fetcher = clickup, now = Date.now()) {
-  const seg = segundaDe(localDay(now)), prox = localDay(dayStart(seg) + 7 * DAY + 12 * 3600_000);
-  const alvo = String(semana || prox);
-  if (alvo !== seg && alvo !== prox) throw new Error("Escolha esta semana ou a próxima.");
-  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
-  for (const x of (r?.tasks || []).filter((t: any) => NOME_PAUTA.test(t.name))) {
-    const p = toPauta(x, now);
-    if (p.estado === "pedido" || p.estado === "andamento") throw new Error("Já há uma pauta sendo gerada.");
-    if (p.parado) await soltarPedidoParado(x, "gerar-pauta", fetcher);
-  }
-  const texto = String(prioridade ?? "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 300);
-  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarPauta] ${alvo}`, description: JSON.stringify({ prioridade: texto, quem }), tags: ["gerar-pauta", "gerar-pauta-pedido"] }) });
 }
 // Motivos de descarte, legíveis para a rodada de pauta e para a revisão geral (Mac: python3 -I central_db.py descartes).
 export function motivoDescarte(comments: any[]) {
@@ -2024,4 +2049,335 @@ export async function aprender(fetcher = clickup, now = Date.now()) {
   const coms = lote ? await lote.comentariosEmLote(cards.map((c) => c.id)) : new Map<string, any[]>();
   const metricasVieram = [...new Set(meds.flatMap((x) => Object.keys(x.metricas)))].sort();
   return { insights: insightsAprender(meds, { publicados, previstos }), rodadas: rodadasCorrecao(coms), medidos: meds.length, metricasVieram, revisao: await revisaoDaSemana(fetcher).catch(() => null) };
+}
+
+// ---- Diretrizes da pauta (Kaue, 06/11): o que o Aprender tirou dos 28 dias fica visível ANTES de gerar ----
+// O painel propõe; o Kaue tira, edita ou acrescenta. O pedido de pauta leva só as ativas (central_pauta.py → pedido.json).
+export type Diretriz = { id: string; tipo: "replicar" | "evitar" | "variar" | "minha"; texto: string; base: string; ativa: boolean; editada?: boolean;
+  post?: { link: string; thumb: string | null; legenda: string; tipo: string; dia: string; slot: string; intencao: string; alcance: number; salvos: number; envios: number; porMil: number; medianaPorMil: number } };
+type DiretrizesSalvas = { tiradas: string[]; editadas: Record<string, string>; minhas: Array<{ id: string; texto: string }> };
+const NOME_DIRETRIZES = "[Diretrizes] Pauta";
+async function tarefaDiretrizes(fetcher: typeof clickup) {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=central-diretrizes`);
+  return (r?.tasks || []).find((t: any) => t.name === NOME_DIRETRIZES) || null;
+}
+const lerDiretrizes = (desc: string): DiretrizesSalvas => {
+  try { const j = JSON.parse(desc); return { tiradas: Array.isArray(j.tiradas) ? j.tiradas.map(String) : [], editadas: j.editadas && typeof j.editadas === "object" ? j.editadas : {}, minhas: Array.isArray(j.minhas) ? j.minhas.filter((m: any) => m?.id && m?.texto) : [] }; }
+  catch { return { tiradas: [], editadas: {}, minhas: [] }; }
+};
+const curtoLeg = (s: string) => (s || "(sem legenda)").replace(/\s+/g, " ").trim().slice(0, 70);
+const forcaPost = (p: PostMetrica) => (p.salvosMil || 0) + (p.enviosMil || 0);
+const FORMATO_TITULO = /—\s*\d{2}\/\d{2}\s*—\s*([^—]+?)\s*—/;
+const MIN_ACOES = 5; // menos de 5 salvos + envios é amostra pequena: 1 salvo a mais mudaria a regra (Replicador, 06/11)
+const slotDe = (iso: string) => { const h = new Date(Date.parse(iso) + TZ_OFFSET).getUTCHours(); return h < 11 ? 10 : h < 15 ? 12 : 18; };
+const INTENCAO_SLOT: Record<number, string> = { 10: "meio (ensina, gera salvos)", 12: "topo (alcance, gera envios)", 18: "meio (conexão ou prova)" };
+const nfBR = (n: number) => Math.round(n).toLocaleString("pt-BR");
+/** Regras automáticas: melhores e piores dos 28 dias pela força (salvos + envios a cada mil alcançados) e o que mais se repetiu em 14 dias. */
+export function diretrizesAuto(posts: PostMetrica[], titulos14: string[], now = Date.now()): Diretriz[] {
+  const p28 = posts.filter((p) => Date.parse(p.data) > now - 28 * DAY && p.alcance > 0);
+  const out: Diretriz[] = [];
+  // Sem salvos e envios por post (a API não entregou), não há o que comparar: nada de regra com zero.
+  if (p28.length >= 4 && p28.some((p) => forcaPost(p) > 0)) {
+    const med = mediana(p28.map(forcaPost)), medAlc = mediana(p28.map((p) => p.alcance));
+    const ord = [...p28].sort((a, b) => forcaPost(b) - forcaPost(a));
+    const ficha = (p: PostMetrica) => { const sl = slotDe(p.data); return { link: p.link, thumb: p.thumb, legenda: curtoLeg(p.legenda), tipo: p.tipo, dia: ddmmDe(localDay(Date.parse(p.data))), slot: `${sl}h`, intencao: INTENCAO_SLOT[sl], alcance: p.alcance, salvos: p.salvos, envios: p.compart, porMil: Math.round(forcaPost(p) * 10) / 10, medianaPorMil: Math.round(med * 10) / 10 }; };
+    const numeros = (p: PostMetrica) => `${nfBR(p.alcance)} pessoas alcançadas (mediana ${nfBR(medAlc)}), ${p.salvos} salvos e ${p.compart} envios: ${f1(forcaPost(p))} a cada mil pessoas, contra ${f1(med)} da mediana da conta`;
+    for (const p of ord.slice(0, 3).filter((p) => forcaPost(p) >= med * 1.3 && p.salvos + p.compart >= MIN_ACOES))
+      out.push({ id: `rep:${p.id}`, tipo: "replicar", texto: `Fazer outro ${p.tipo} no mesmo jeito de "${curtoLeg(p.legenda)}" (mesma estrutura e tipo de gancho, ${slotDe(p.data)}h), com tema novo.`, base: numeros(p), ativa: true, post: ficha(p) });
+    for (const p of ord.slice(-2).filter((p) => forcaPost(p) < med * 0.7 && Date.parse(p.data) < now - 7 * DAY))
+      out.push({ id: `evi:${p.id}`, tipo: "evitar", texto: `Não repetir o jeito de "${curtoLeg(p.legenda)}" (${p.tipo}, ${slotDe(p.data)}h).`, base: `${numeros(p)}. Medido depois de 7 dias.`, ativa: true, post: ficha(p) });
+    const porTipo = [...agrupar(p28, (p) => p.tipo)].map(([t, ps]) => ({ t, n: ps.length, v: mediana(ps.map(forcaPost)), a: mediana(ps.map((p) => p.alcance)) })).filter((x) => x.n >= 3).sort((a, b) => b.v - a.v);
+    if (porTipo.length > 1) out.push({ id: `fmt:${porTipo[0].t}`, tipo: "replicar", texto: `Dar mais espaço a ${porTipo[0].t}: é o formato que mais gera salvos e envios.`, base: porTipo.map((x) => `${x.t}: ${x.n} posts, ${f1(x.v)} salvos+envios a cada mil, alcance mediano ${nfBR(x.a)}`).join(" · "), ativa: true });
+  }
+  const formatos = titulos14.map((t) => (FORMATO_TITULO.exec(t)?.[1] || "").replace(/\s*\(.*$/, "").trim()).filter((f) => f && !/story|caixinha/i.test(f));
+  const cont = [...agrupar(formatos, (f) => f.toLowerCase())].map(([f, xs]) => ({ f: xs[0], n: xs.length })).sort((a, b) => b.n - a.n);
+  if (formatos.length >= 6 && cont[0] && cont[0].n / formatos.length >= 0.35)
+    out.push({ id: `var:${cont[0].f.toLowerCase()}`, tipo: "variar", texto: `Variar: "${cont[0].f}" foi ${cont[0].n} de ${formatos.length} posts nos últimos 14 dias. Trocar por formatos que quase não saíram.`, base: cont.slice(0, 5).map((x) => `${x.f} ${x.n}`).join(" · "), ativa: true });
+  const palavras = titulos14.filter((t) => !/story|caixinha/i.test(t)).flatMap((t) => (t.split("—").slice(3).join(" ") || "").toLowerCase().match(/[a-zà-ú]{5,}/g) || []);
+  const pc = [...agrupar(palavras, (w) => w)].map(([w, xs]) => ({ w, n: xs.length })).filter((x) => !/^(sobre|quando|antes|conta|depois|ninguem|ninguém|todos|vende|vendas)$/.test(x.w)).sort((a, b) => b.n - a.n);
+  if (pc[0] && pc[0].n >= 4) out.push({ id: `tema:${pc[0].w}`, tipo: "variar", texto: `O tema "${pc[0].w}" apareceu em ${pc[0].n} títulos em 14 dias. Na próxima pauta, no máximo 1 em cada 4 posts sobre ele.`, base: pc.slice(0, 5).map((x) => `${x.w} ${x.n}`).join(" · "), ativa: true });
+  return out;
+}
+export async function diretrizes(fetcher = clickup, now = Date.now()) {
+  const [m, t, cards] = await Promise.all([metricas(), tarefaDiretrizes(fetcher), listCards(localDay(now - 14 * DAY), 15, fetcher).catch(() => [] as Card[])]);
+  const salvas = lerDiretrizes(String(t?.description || ""));
+  const auto = diretrizesAuto(m.posts, cards.filter((c) => c.day && c.day <= localDay(now)).map((c) => c.name), now)
+    .map((d) => ({ ...d, ativa: !salvas.tiradas.includes(d.id), texto: salvas.editadas[d.id] || d.texto, editada: !!salvas.editadas[d.id] }));
+  const minhas: Diretriz[] = salvas.minhas.map((x) => ({ id: x.id, tipo: "minha", texto: String(x.texto).slice(0, 300), base: "regra sua", ativa: !salvas.tiradas.includes(x.id) }));
+  return { diretrizes: [...auto, ...minhas], erroInstagram: m.erro, posts28: m.posts.filter((p) => Date.parse(p.data) > now - 28 * DAY).length };
+}
+/** acao: tirar | voltar | editar (id + texto) | nova (texto) | apagar (só as suas). */
+export async function ajustarDiretriz(acao: unknown, id: unknown, texto: unknown, fetcher = clickup) {
+  const t = await tarefaDiretrizes(fetcher);
+  const s = lerDiretrizes(String(t?.description || ""));
+  const k = String(id || "").slice(0, 120), txt = String(texto ?? "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 300);
+  if (acao === "tirar") s.tiradas = [...new Set([...s.tiradas, k])];
+  else if (acao === "voltar") s.tiradas = s.tiradas.filter((x) => x !== k);
+  else if (acao === "editar") { if (txt.length < 3) throw new Error("Escreva a regra."); s.editadas[k] = txt; }
+  else if (acao === "nova") { if (txt.length < 3) throw new Error("Escreva a regra."); s.minhas.push({ id: `minha:${Date.now()}`, texto: txt }); }
+  else if (acao === "apagar") { s.minhas = s.minhas.filter((x) => x.id !== k); s.tiradas = s.tiradas.filter((x) => x !== k); }
+  else throw new Error("Ação inválida.");
+  const desc = JSON.stringify(s);
+  if (t) await fetcher(`/task/${t.id}`, { method: "PUT", body: JSON.stringify({ description: desc }) });
+  else await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: NOME_DIRETRIZES, description: desc, tags: ["central-diretrizes"] }) });
+}
+
+// ---- Sugestões de vídeo do mini-Kaue (Kaue, 06/11): 2 por dia sobre a empresa e o painel, nada gerado antes de ele escolher ----
+// "Usar" só preenche o pedido: o Mac escreve roteiro, direção e imagens, e o vídeo só sai depois que ele aprova a pauta.
+export type SugestaoV3d = { id: string; tema: string; ideia: string; direcao: string; imagens: string };
+export const SUGESTOES_V3D: SugestaoV3d[] = [
+  { id: "painel-rotina", tema: "Um dia de conta dentro do painel", ideia: "O mini-Kaue abre o painel de manhã e mostra o que a equipe olha primeiro em cada conta: vendas, visitas e o que pede ação no dia.", direcao: "Boneco ao lado de uma tela grande do painel; a câmera aproxima de cada bloco conforme ele fala.", imagens: "Telas reais do painel (sem nome nem produto de cliente), logo Mercado Mind." },
+  { id: "revisao-08h", tema: "A reunião das 8h", ideia: "Como a equipe começa o dia: a revisão operacional que aponta quais contas precisam de atenção antes de o cliente perceber.", direcao: "Mini-Kaue numa mesa de reunião 3D; cartões de alerta aparecem um a um.", imagens: "Foto real da equipe à mesa (1 frame rápido), tela do relatório diário sem dados de cliente." },
+  { id: "tarefas-equipe", tema: "Quem faz o quê na sua conta", ideia: "Cada conta tem gente cuidando de operação e de publicidade; o mini-Kaue mostra como as tarefas chegam para cada um.", direcao: "Boneco distribuindo cartões para três mesas; cada mesa acende com uma função.", imagens: "Quadro de tarefas real com nomes de cliente borrados ou fora do quadro." },
+  { id: "analise-semanal", tema: "A análise semanal da conta", ideia: "Toda semana a conta passa por uma análise da operação e da publicidade, e vira relatório para o cliente.", direcao: "Mini-Kaue folheando um relatório 3D que se abre em gráficos.", imagens: "Página do relatório semanal com números genéricos ou borrados." },
+  { id: "pesquisa-mercado", tema: "Antes de entrar num produto", ideia: "Como a pesquisa de mercado da Mercado Mind ajuda a decidir se vale entrar num produto, sem achismo.", direcao: "Boneco com lupa sobre uma prateleira de produtos 3D; a lupa revela números.", imagens: "Tela real da pesquisa de mercado do painel, sem produto de cliente." },
+  { id: "bastidor-equipe", tema: "Quem está por trás da sua conta", ideia: "Apresentar a equipe: quem cuida de operação, publicidade e atendimento, e como eles se falam no dia a dia.", direcao: "Mini-Kaue andando pelo escritório 3D e apontando para cada lugar.", imagens: "Fotos reais da equipe e do escritório (até 3)." },
+  { id: "alerta-conta", tema: "O alerta que chega antes do problema", ideia: "Quando algo sai do normal numa conta, o painel avisa a equipe. O mini-Kaue mostra um alerta chegando e o que a equipe faz com ele.", direcao: "Celular 3D vibrando com uma notificação; o boneco corre para a tela.", imagens: "Print de notificação genérica; tela de alerta do painel sem dados de cliente." },
+  { id: "onboarding", tema: "Os primeiros dias de um cliente", ideia: "O que acontece depois que o cliente fecha: reunião, linha de base da conta e a estratégia dos primeiros 30 dias.", direcao: "Linha do tempo 3D com marcos; o boneco caminha por ela.", imagens: "Calendário e checklist do onboarding (modelo, sem cliente)." },
+  { id: "diagnostico", tema: "Como é o diagnóstico gratuito", ideia: "Passo a passo do diagnóstico: o formulário, a conversa e o que a equipe olha na conta antes de propor algo.", direcao: "Boneco com prancheta, três etapas aparecendo como degraus.", imagens: "Tela do formulário e do agendamento." },
+  { id: "comunidade", tema: "A comunidade de vendedores", ideia: "Mostrar a comunidade da Mercado Mind: o que acontece lá dentro e para quem ela serve.", direcao: "Mini-Kaue no centro de uma roda de bonecos menores conversando.", imagens: "Print da comunidade sem nome de participante." },
+  { id: "conteudo-aula", tema: "Por dentro de uma aula ao vivo", ideia: "Bastidores de uma aula: como a equipe escolhe o tema e prepara o material a partir das dúvidas dos vendedores.", direcao: "Boneco num palco 3D com telão; perguntas caem do alto.", imagens: "Trecho real de aula (sem nomes de participantes)." },
+  { id: "black-preparo", tema: "Como a equipe prepara as contas para a Black", ideia: "O checklist que a equipe roda nas contas antes da Black Friday: estoque, anúncios e publicidade.", direcao: "Mini-Kaue riscando itens de um checklist gigante.", imagens: "Checklist modelo; tela do painel sem cliente." },
+  { id: "relatorio-cliente", tema: "O que o cliente recebe toda semana", ideia: "O relatório que chega para o cliente: o que ele mostra e por que a equipe manda toda semana.", direcao: "Envelope 3D se abrindo e virando um painel de números.", imagens: "Relatório modelo com dados fictícios marcados como exemplo." },
+  { id: "por-que-mm", tema: "Por que a Mercado Mind existe", ideia: "A história curta de por que o Kaue criou a Mercado Mind e o problema que ela resolve para quem vende no Mercado Livre.", direcao: "Mini-Kaue folheando um álbum de fotos 3D com o começo da empresa.", imagens: "Acervo histórico do Kaue (fotos antigas reais)." },
+  { id: "central-conteudo", tema: "Como sai o conteúdo do Kaue", ideia: "Os bastidores do próprio Instagram: pauta, aprovação no painel e publicação no horário certo.", direcao: "Boneco aprovando cards numa tela que viram posts no celular.", imagens: "Tela real da Central (Hoje / Aprovar)." },
+  { id: "sdr", tema: "Do formulário à primeira conversa", ideia: "O que acontece quando alguém preenche o formulário: quem entra em contato, em quanto tempo e para quê.", direcao: "Cronômetro 3D girando enquanto o boneco pega o telefone.", imagens: "Tela da Operação SDR sem nome nem telefone de lead." },
+];
+const NOME_SUG_V3D = "[Sugestões] Vídeos 3D";
+async function tarefaSugV3d(fetcher: typeof clickup) {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=central-sugestoes-v3d`);
+  return (r?.tasks || []).find((t: any) => t.name === NOME_SUG_V3D) || null;
+}
+const lerSugV3d = (desc: string): { fora: string[] } => { try { const j = JSON.parse(desc); return { fora: Array.isArray(j.fora) ? j.fora.map(String) : [] }; } catch { return { fora: [] }; } };
+/** As 2 do dia saem em rodízio entre as que ainda não foram usadas nem excluídas. */
+export function escolherSugestoesV3d(fora: string[], dia: string, n = 2) {
+  const livres = SUGESTOES_V3D.filter((s) => !fora.includes(s.id));
+  if (!livres.length) return [];
+  const k = Math.floor(dayStart(dia) / DAY) % livres.length;
+  return Array.from({ length: Math.min(n, livres.length) }, (_, i) => livres[(k + i) % livres.length]);
+}
+export async function sugestoesV3d(fetcher = clickup, now = Date.now()) {
+  const s = lerSugV3d(String((await tarefaSugV3d(fetcher))?.description || ""));
+  return { sugestoes: escolherSugestoesV3d(s.fora, localDay(now)), restantes: SUGESTOES_V3D.length - s.fora.length };
+}
+export async function marcarSugestaoV3d(id: unknown, fetcher = clickup) {
+  const k = String(id || "");
+  if (!SUGESTOES_V3D.some((s) => s.id === k)) throw new Error("Sugestão não encontrada.");
+  const t = await tarefaSugV3d(fetcher), s = lerSugV3d(String(t?.description || ""));
+  const desc = JSON.stringify({ fora: [...new Set([...s.fora, k])] });
+  if (t) await fetcher(`/task/${t.id}`, { method: "PUT", body: JSON.stringify({ description: desc }) });
+  else await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: NOME_SUG_V3D, description: desc, tags: ["central-sugestoes-v3d"] }) });
+}
+
+// ---- Aba Planejar (Kaue, 06/11): plano primeiro, correção por conversa, produção só do plano aprovado ----
+// O painel cria "[Planejar] AAAA-MM-DD a AAAA-MM-DD"; o Mac (central_planejar.py) devolve o plano no mesmo card.
+// "Aprovar e produzir" cria o [GerarPauta] com o plano: o central_pauta.py escreve exatamente esses posts e faz as artes.
+export type PostPlano = { id: string; dia: string; hora: number; formato: string; tema: string; gancho: string; porque: string; funil: string; pedido: string; aprovado: boolean; editado: boolean };
+export type Plano = { id: string; de: string; ate: string; estado: "pedido" | "andamento" | "pronto" | "erro" | "produzido"; parado: boolean; atualizado: number;
+  posts: PostPlano[]; resumo: string; mudancas: string[]; observacoes: string; vagas: number; instrucoes: Array<{ texto: string; em: number; quem: string }>; travados: string[]; riscados: string[] };
+const NOME_PLANO = /^\[Planejar\] (\d{4}-\d{2}-\d{2}) a (\d{4}-\d{2}-\d{2})$/;
+const PLANO_PARADO_MS = 15 * 60_000;
+export const FORMATOS_PLANO = ["Carrossel", "Carrossel curto", "Frase", "Frase com foto", "Opinião tweet", "Texto do Insta", "Página grifada", "Cinema em cenas", "História"];
+const lerJ = (t: any) => { try { return JSON.parse(String(t?.description || "{}")); } catch { return {}; } };
+const postDe = (x: any, aprovados: string[], editados: string[]): PostPlano => {
+  const id = String(x.id || `${x.dia}-${x.hora}`);
+  return { id, dia: String(x.dia), hora: Number(x.hora), formato: String(x.formato || ""), tema: String(x.tema || ""), gancho: String(x.gancho || ""), porque: String(x.porque || ""), funil: String(x.funil || ""), pedido: String(x.pedido || ""), aprovado: aprovados.includes(id), editado: editados.includes(id) };
+};
+export function toPlano(t: any, now = Date.now()): Plano {
+  const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
+  const j: any = lerJ(t);
+  const [, de = "", ate = ""] = NOME_PLANO.exec(String(t.name)) || [];
+  const atualizado = Number(t.date_updated || t.date_created || 0);
+  const emFila = tags.includes("planejar-pedido") || tags.includes("planejar-andamento");
+  const estado: Plano["estado"] = tags.includes("planejar-produzido") ? "produzido" : emFila ? (tags.includes("planejar-andamento") ? "andamento" : "pedido") : tags.includes("planejar-erro") ? "erro" : "pronto";
+  const parado = emFila && now - atualizado > PLANO_PARADO_MS;
+  const p = j.plano || {}, aprovados = (j.aprovados || []).map(String), editados = (j.editados || []).map(String);
+  const posts = (Array.isArray(p.posts) ? p.posts : []).filter((x: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(x?.dia)) && horasFeed().includes(Number(x?.hora))).map((x: any) => postDe(x, aprovados, editados))
+    .sort((a: PostPlano, b: PostPlano) => a.dia.localeCompare(b.dia) || a.hora - b.hora);
+  return { id: String(t.id), de, ate, estado: parado ? "erro" : estado, parado, atualizado, posts, resumo: String(p.resumo || ""), mudancas: Array.isArray(p.mudancas) ? p.mudancas.map(String) : [], observacoes: String(p.observacoes || ""),
+    vagas: Number(p.vagas) || 0, instrucoes: Array.isArray(j.instrucoes) ? j.instrucoes : [], travados: Array.isArray(j.travados) ? j.travados.map(String) : [], riscados: Array.isArray(j.riscados) ? j.riscados.map(String) : [] };
+}
+async function tarefasPlano(fetcher: typeof clickup) {
+  return ((await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=planejar&include_closed=true`))?.tasks || []).filter((t: any) => NOME_PLANO.test(String(t.name)));
+}
+/** Plano mais recente + o que já está no calendário do período (o editor mostra os dois na mesma grade). */
+export async function ultimoPlano(fetcher = clickup, now = Date.now()) {
+  const ts = await tarefasPlano(fetcher);
+  const t = ts.sort((a: any, b: any) => Number(b.date_created || 0) - Number(a.date_created || 0))[0];
+  return t ? toPlano(t, now) : null;
+}
+export async function calendarioDoPeriodo(de: string, ate: string, fetcher = clickup) {
+  const n = Math.round((dayStart(ate) - dayStart(de)) / DAY) + 1;
+  const cards = await listCards(de, Math.max(1, Math.min(15, n)), fetcher);
+  return cards.filter((c) => c.due && c.formato !== "story" && !ehCaixinha(c) && !["standby", "fechado"].includes(c.state))
+    .map((c) => ({ id: c.id, dia: c.day!, hora: new Date(c.due! + TZ_OFFSET).getUTCHours(), titulo: c.title, formato: c.formato, state: c.state, thumb: c.thumb }));
+}
+/** Período pedido pela tela (a semana ou o dia que ele está vendo), sempre de hoje para frente e no máximo 31 dias. */
+export function periodoPlano(de: unknown, ate: unknown, now = Date.now()) {
+  const hoje = localDay(now), ok = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  const ini = ok(de) && (de as string) > hoje ? (de as string) : hoje;
+  const fim = ok(ate) ? (ate as string) : localDay(dayStart(ini) + 6 * DAY + 12 * 3600_000);
+  if (fim < ini) throw new Error("Esse período já passou.");
+  if (dayStart(fim) - dayStart(ini) > 31 * DAY) throw new Error("Escolha no máximo um mês.");
+  return { de: ini, ate: fim };
+}
+const textoPlano = (v: unknown, n = 600) => String(v ?? "").replace(/[\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+const idsPlano = (v: unknown) => (Array.isArray(v) ? v : []).map(String).filter((x) => /^\d{4}-\d{2}-\d{2}-\d{1,2}$/.test(x)).slice(0, 60);
+async function diretrizesAtivas(fetcher: typeof clickup, now: number) {
+  return (await diretrizes(fetcher, now).catch(() => ({ diretrizes: [] as Diretriz[] }))).diretrizes.filter((d) => d.ativa).map((d) => `${d.tipo}: ${d.texto}`);
+}
+/** "Preencher vagas" (Kaue, 06/11): um rascunho só, que junta as ideias de todas as semanas. Cada pedido preenche só as vagas
+ * do período visível; as ideias que já existem vão travadas (a IA não mexe nelas) e o card é renomeado para o período pedido. */
+export async function planejar(de: unknown, ate: unknown, instrucao: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  const per = periodoPlano(de, ate, now);
+  const ts = (await tarefasPlano(fetcher)).sort((a: any, b: any) => Number(b.date_created || 0) - Number(a.date_created || 0));
+  for (const t of ts) {
+    const p = toPlano(t, now);
+    if (p.estado === "pedido" || p.estado === "andamento") throw new Error("Já há ideias sendo geradas. Espere elas voltarem.");
+    if (p.parado) await soltarPedidoParado(t, "planejar", fetcher);
+  }
+  const txt = textoPlano(instrucao), instr = txt ? [{ texto: txt, em: now, quem }] : [];
+  const ativo = ts[0] && toPlano(ts[0], now).estado !== "produzido" ? ts[0] : null;
+  if (ativo) {
+    const j = lerJ(ativo), p = toPlano(ativo, now);
+    await fetcher(`/task/${ativo.id}`, { method: "PUT", body: JSON.stringify({ name: `[Planejar] ${per.de} a ${per.ate}`, description: JSON.stringify({ ...j,
+      instrucoes: [...(Array.isArray(j.instrucoes) ? j.instrucoes : []), ...instr].slice(-20), travados: p.posts.map((x) => x.id), riscados: [], diretrizes: await diretrizesAtivas(fetcher, now) }) }) });
+    await fetcher(`/task/${ativo.id}/tag/planejar-pedido`, { method: "POST" });
+    if (p.estado === "erro") await fetcher(`/task/${ativo.id}/tag/planejar-erro`, { method: "DELETE" });
+    return { id: String(ativo.id), ...per };
+  }
+  const desc = { instrucoes: instr, travados: [], riscados: [], aprovados: [], editados: [], diretrizes: await diretrizesAtivas(fetcher, now), quem };
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Planejar] ${per.de} a ${per.ate}`, description: JSON.stringify(desc), tags: ["planejar", "planejar-pedido"] }) });
+  return { id: String(t?.id || ""), ...per };
+}
+async function cardPlano(id: string, fetcher: typeof clickup, now = Date.now()) {
+  if (!idCardValido(id)) throw new Error("Plano inválido.");
+  await carregarConfig(fetcher); // horários do feed dos Ajustes: sem isso, ideia num horário novo sumiria ao aprovar
+  const t = await fetcher(`/task/${id}`);
+  if (String(t?.list?.id) !== SISTEMA_LIST_ID || !NOME_PLANO.test(String(t?.name))) throw new Error("Esse item não é um plano.");
+  return { t, j: lerJ(t), p: toPlano(t, now) };
+}
+const editavelPlano = (p: Plano) => {
+  if (p.estado === "pedido" || p.estado === "andamento") throw new Error("O plano ainda está sendo montado. Espere ele voltar.");
+  if (p.estado === "produzido") throw new Error("Esse plano já foi para produção. Comece um plano novo.");
+};
+const plano0 = (j: any) => (j?.plano && Array.isArray(j.plano.posts) ? j.plano : { posts: [] });
+const salvarJ = (id: string, j: any, fetcher: typeof clickup) => fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ description: JSON.stringify(j) }) });
+/** Correção pela IA. dia (opcional) = só aquele dia muda: o resto do plano vai travado. Aprovados e editados à mão nunca mudam. */
+export async function corrigirPlano(id: string, texto: unknown, travados: unknown, riscados: unknown, quem: string, fetcher = clickup, now = Date.now(), dia: unknown = null) {
+  const { j, p } = await cardPlano(id, fetcher, now);
+  editavelPlano(p);
+  const soDia = typeof dia === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dia) ? dia : null;
+  const fixos = p.posts.filter((x) => x.aprovado || x.editado || (soDia && x.dia !== soDia)).map((x) => x.id);
+  const tr = [...new Set([...idsPlano(travados), ...fixos])], ri = idsPlano(riscados).filter((x) => !tr.includes(x));
+  const txt = textoPlano(texto);
+  if (!txt && !ri.length) throw new Error("Escreva o que mudar ou marque algum post para trocar.");
+  const instr = txt ? [{ texto: soDia ? `Só no dia ${soDia.slice(8, 10)}/${soDia.slice(5, 7)}: ${txt}` : txt, em: now, quem }] : [];
+  const desc = JSON.stringify({ ...j, instrucoes: [...(Array.isArray(j.instrucoes) ? j.instrucoes : []), ...instr].slice(-20), travados: tr, riscados: ri, diretrizes: await diretrizesAtivas(fetcher, now) });
+  // Só um dia: o Mac preenche e troca só nele (o período do card vira aquele dia); o resto das ideias volta travado.
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify(soDia ? { name: `[Planejar] ${soDia} a ${soDia}`, description: desc } : { description: desc }) });
+  await fetcher(`/task/${id}/tag/planejar-pedido`, { method: "POST" });
+  if (p.estado === "erro") await fetcher(`/task/${id}/tag/planejar-erro`, { method: "DELETE" });
+}
+/** Ideia escrita à mão sem rascunho aberto ("+ escrever ideia" numa vaga): abre um rascunho vazio, já pronto para editar. */
+export async function rascunhoPlano(fetcher = clickup, now = Date.now()) {
+  const p = await ultimoPlano(fetcher, now);
+  if (p && p.estado !== "produzido") return p.id;
+  const hoje = localDay(now);
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Planejar] ${hoje} a ${hoje}`, description: JSON.stringify({ instrucoes: [], travados: [], riscados: [], aprovados: [], editados: [], plano: { posts: [] } }), tags: ["planejar", "planejar-pronto"] }) });
+  return String(t?.id || "");
+}
+/** Edição direta (sem IA): cria ou troca o post de um horário. Editado fica travado para a IA. */
+export async function editarPostPlano(id: string, campos: any, fetcher = clickup, now = Date.now()) {
+  const { j, p } = await cardPlano(id, fetcher, now);
+  editavelPlano(p);
+  const dia = String(campos?.dia || ""), hora = Number(campos?.hora);
+  const horas = horasFeed();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || dia < localDay(now) || !horas.includes(hora)) throw new Error(`Escolha um dia de hoje em diante e um horário do feed (${horas.map((h) => `${h}h`).join(", ")}).`);
+  const formato = FORMATOS_PLANO.find((f) => f === campos?.formato);
+  // Post de feed não pede frase de capa (Kaue, 06/11): formato + tema + o pedido dele; a capa sai do gerador.
+  const tema = textoPlano(campos?.tema, 70), gancho = textoPlano(campos?.gancho, 90), pedido = textoPlano(campos?.pedido, 600);
+  if (!formato || (tema.length < 3 && pedido.length < 10)) throw new Error("Escolha o formato e um tema (ou escreva o que quer no post).");
+  const novoId = `${dia}-${hora}`, antigo = String(campos?.id || novoId);
+  const outro = antigo !== novoId ? (plano0(j).posts || []).find((x: any) => String(x.id || `${x.dia}-${x.hora}`) === novoId) : null;
+  if (outro && campos?.trocar !== true) throw new Error("Esse horário já tem outra ideia. Arraste uma sobre a outra para trocar de lugar.");
+  const ant = p.posts.find((x) => x.id === antigo);
+  // Arrastar uma ideia sobre a outra (Kaue, 06/11): as duas trocam de dia e horário.
+  const trocada = outro && ant ? { ...outro, id: antigo, dia: ant.dia, hora: ant.hora } : null;
+  const plano = j.plano || { posts: [] };
+  const resto = (plano.posts || []).filter((x: any) => ![antigo, novoId].includes(String(x.id || `${x.dia}-${x.hora}`))).concat(trocada ? [trocada] : []);
+  const post = { id: novoId, dia, hora, formato, tema: tema || pedido.slice(0, 70), gancho, pedido, porque: textoPlano(campos?.porque, 240) || "Escolha sua.", funil: ["topo", "meio", "fundo"].includes(campos?.funil) ? campos.funil : "" };
+  // Marcas (aprovado, editado) acompanham a ideia quando ela muda de lugar; na troca, as da outra vão junto com ela.
+  const troca = (l: unknown) => { const a = Array.isArray(l) ? l.map(String) : []; const out = a.filter((x) => x !== antigo && x !== novoId);
+    if (a.includes(antigo)) out.push(novoId); if (trocada && a.includes(novoId)) out.push(antigo); return [...new Set(out)]; };
+  await salvarJ(id, { ...j, plano: { ...plano, posts: [...resto, post] }, editados: [...new Set([...troca(j.editados), novoId])], aprovados: troca(j.aprovados) }, fetcher);
+}
+export async function removerPostPlano(id: string, postId: unknown, fetcher = clickup, now = Date.now()) {
+  const { j, p } = await cardPlano(id, fetcher, now);
+  editavelPlano(p);
+  const k = String(postId || "");
+  const plano = j.plano || { posts: [] }, tira = (l: unknown) => (Array.isArray(l) ? l.map(String) : []).filter((x) => x !== k);
+  await salvarJ(id, { ...j, plano: { ...plano, posts: (plano.posts || []).filter((x: any) => String(x.id || `${x.dia}-${x.hora}`) !== k) }, aprovados: tira(j.aprovados), editados: tira(j.editados), travados: tira(j.travados) }, fetcher);
+}
+/** Aprovar ou desaprovar posts (um, um dia inteiro ou tudo). Aprovado não muda mais nas correções da IA. */
+export async function aprovarPostsPlano(id: string, ids: unknown, aprovado: boolean, fetcher = clickup, now = Date.now()) {
+  const { j, p } = await cardPlano(id, fetcher, now);
+  editavelPlano(p);
+  const alvo = idsPlano(ids).filter((x) => p.posts.some((y) => y.id === x));
+  if (!alvo.length) throw new Error("Nenhum post desse plano foi escolhido.");
+  const atuais = (Array.isArray(j.aprovados) ? j.aprovados.map(String) : []) as string[];
+  await salvarJ(id, { ...j, aprovados: aprovado ? [...new Set([...atuais, ...alvo])] : atuais.filter((x) => !alvo.includes(x)) }, fetcher);
+}
+// Produções entram em fila (o Mac faz uma por vez); só não pode haver duas para o mesmo horário.
+async function filaLivre(tasks: any[], posts: Array<{ dia: string; hora: number }>, fetcher: typeof clickup, now: number) {
+  for (const x of tasks.filter((y: any) => NOME_PAUTA.test(y.name))) {
+    const g = toPauta(x, now);
+    if (g.parado) { await soltarPedidoParado(x, "gerar-pauta", fetcher); continue; }
+    const choque = (g.estado === "pedido" || g.estado === "andamento") && g.posts.find((a) => posts.some((b) => a.dia === b.dia && a.hora === b.hora));
+    if (choque) throw new Error(`O post de ${choque.dia.slice(8)}/${choque.dia.slice(5, 7)} às ${choque.hora}h já está sendo criado.`);
+  }
+}
+/** Gerar um post agora (Kaue, 06/11): formato + tema + pedido dele; texto, legenda e arte saem prontos e o card entra no Calendário em revisão. */
+export async function gerarPostAgora(campos: any, quem: string, fetcher = clickup, now = Date.now()) {
+  const dia = String(campos?.dia || ""), hora = Number(campos?.hora), horas = horasFeed(), hoje = localDay(now), horaAgora = new Date(now + TZ_OFFSET).getUTCHours();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || dia < hoje || !horas.includes(hora)) throw new Error(`Escolha um dia de hoje em diante e um horário do feed (${horas.map((h) => `${h}h`).join(", ")}).`);
+  if (dia === hoje && hora <= horaAgora + 1) throw new Error("Esse horário está em cima da hora. Escolha um mais tarde.");
+  const formato = FORMATOS_PLANO.find((f) => f === campos?.formato);
+  const tema = textoPlano(campos?.tema, 70), pedido = textoPlano(campos?.pedido, 600), gancho = textoPlano(campos?.gancho, 90);
+  if (!formato || (tema.length < 3 && pedido.length < 10)) throw new Error("Escolha o formato e um tema (ou escreva o que quer no post).");
+  if ((await calendarioDoPeriodo(dia, dia, fetcher)).some((c) => c.hora === hora)) throw new Error("Esse horário já tem post no Calendário.");
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
+  await filaLivre(r?.tasks || [], [{ dia, hora }], fetcher, now);
+  const funil = ["topo", "meio", "fundo"].includes(campos?.funil) ? campos.funil : "";
+  const plano = [{ dia, hora, formato, tema: tema || pedido.slice(0, 70), gancho, porque: textoPlano(campos?.porque, 240), funil, pedido }];
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarPauta] ${segundaDe(dia)}`, description: JSON.stringify({ prioridade: "", quem, plano, diretrizes: await diretrizesAtivas(fetcher, now), planejar: "" }), tags: ["gerar-pauta", "gerar-pauta-pedido"] }) });
+  // A ideia que estava nesse horário sai do plano: agora ela é o post.
+  const id = String(campos?.id || "");
+  if (id) { const p = await ultimoPlano(fetcher, now); if (p && ["pronto", "erro"].includes(p.estado) && p.posts.some((x) => x.id === id)) await removerPostPlano(p.id, id, fetcher, now).catch(() => undefined); }
+  return { ok: true };
+}
+/** Produções das últimas 24 h, para a tela mostrar cada horário criando, pronto ou com erro. */
+export async function pautasRecentes(fetcher = clickup, now = Date.now()) {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
+  return (r?.tasks || []).filter((t: any) => NOME_PAUTA.test(t.name)).map((t: any) => toPauta(t, now)).filter((g: any) => g.criado > now - DAY).sort((a: any, b: any) => b.criado - a.criado);
+}
+/** Montar: só os aprovados vão para o gerador de texto, legenda e arte. O resto do plano continua para ajustar depois. */
+export async function produzirPlano(id: string, quem: string, fetcher = clickup, now = Date.now(), ids: unknown = null) {
+  const { j, p } = await cardPlano(id, fetcher, now);
+  if (p.estado !== "pronto") throw new Error(p.estado === "produzido" ? "Esse plano já foi para produção." : "O plano ainda não está pronto.");
+  const so = Array.isArray(ids) ? idsPlano(ids) : null; // fase 2 por post ou por dia; sem lista, todos os aprovados
+  const aprovados = p.posts.filter((x) => x.aprovado && (!so || so.includes(x.id)));
+  if (!aprovados.length) throw new Error(so ? "Aprove esse post (ou o dia) antes de gerar." : "Aprove pelo menos um post (ou um dia) antes de gerar.");
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
+  await filaLivre(r?.tasks || [], aprovados, fetcher, now);
+  const seg = segundaDe(aprovados[0].dia);
+  const plano = aprovados.map(({ dia, hora, formato, tema, gancho, porque, funil, pedido }) => ({ dia, hora, formato, tema, gancho, porque, funil, pedido }));
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarPauta] ${seg}`, description: JSON.stringify({ prioridade: "", quem, plano, diretrizes: Array.isArray(j.diretrizes) ? j.diretrizes : [], planejar: id }), tags: ["gerar-pauta", "gerar-pauta-pedido"] }) });
+  const montados = new Set(aprovados.map((x) => x.id));
+  const restam = p.posts.filter((x) => !montados.has(x.id));
+  const plan = j.plano || { posts: [] };
+  // O que foi montado sai do plano; sobrou algo, o plano continua aberto para o resto.
+  await salvarJ(id, { ...j, plano: { ...plan, posts: (plan.posts || []).filter((x: any) => !montados.has(String(x.id || `${x.dia}-${x.hora}`))) }, aprovados: (Array.isArray(j.aprovados) ? j.aprovados.map(String) : []).filter((x: string) => !montados.has(x)), montados: [...(j.montados || []), ...montados] }, fetcher);
+  if (!restam.length) await fetcher(`/task/${id}/tag/planejar-produzido`, { method: "POST" });
+  return { montados: montados.size, restam: restam.length };
 }

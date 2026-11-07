@@ -80,8 +80,3 @@ test("público: o time vê tudo; cliente só vê processos para clientes ou para
     assert.equal(sanitizeContent({ audience: "clientes" }).content.audience, "clientes");
 });
 
-test("etapa extra do onboarding guarda a ordem; outras etapas não", () => {
-    assert.equal(sanitizeContent({ onboardingStep: "extra", onboardingOrder: "3" }).content.onboardingOrder, 3);
-    assert.equal(sanitizeContent({ onboardingStep: "extra", onboardingOrder: 999 }).content.onboardingOrder, 50);
-    assert.equal(sanitizeContent({ onboardingStep: "ml", onboardingOrder: 2 }).content.onboardingOrder, null);
-});

@@ -8,7 +8,9 @@
  * Cada gravação fica em sdr_crm_writes com o antes e o depois, e o texto da atividade pode ser desfeito.
  */
 import { paceCrmRequest } from "./marketingLeadsService";
-import { dcGet, listOf } from "./comercialSync";
+import { dcGet, listOf, normalizeBusiness } from "./comercialSync";
+import { syncBusinessesOfLead } from "./sdrLead";
+import { sendLeadText } from "./sdrAgenda";
 import { readCfg, writeCfg } from "./comercialData";
 import { SDR_CADENCE_STAGE_IDS, SDR_KEYS, brDay } from "./comercialSdr";
 import type { SdrActivities } from "./sdrMonitor";
@@ -20,7 +22,7 @@ const MARK = "[Painel SDR]";
 export const RESULT_LABEL: Record<string, string> = { naoatendeu: "Não atendeu", atendeu: "Atendeu", reuniao: "Reunião marcada", perdido: "Perdido" };
 
 export type CrmWrite = {
-  id: string; at: string; by: string; leadId: string; kind: "resultado" | "proposta" | "desfazer" | "aprovacao";
+  id: string; at: string; by: string; leadId: string; kind: "resultado" | "proposta" | "desfazer" | "aprovacao" | "nota" | "mensagem" | "tags";
   status: "gravado" | "simulado" | "erro" | "desfeito" | "pedido" | "parcial"; mode: "real" | "simulado";
   note?: string; activityId?: string | null; before?: string | null; after?: string | null; error?: string; undoOf?: string; sig?: string;
   stage?: { businessId: string; fromId: string; from: string; toId: string | null; to: string | null } | null; tags?: string[];
@@ -28,6 +30,9 @@ export type CrmWrite = {
 export type CrmWriteJob =
   | { kind: "resultado"; writeId: string; leadId: string; result: string; reason: string | null; by: string }
   | { kind: "proposta"; writeId: string; leadId: string; cenario: string; proxima_acao: string; proxima_data: string | null; confianca: string; by: string }
+  | { kind: "nota"; writeId: string; leadId: string; text: string; by: string }
+  | { kind: "mensagem"; writeId: string; leadId: string; text: string; by: string }
+  | { kind: "tags"; writeId: string; leadId: string; add: string[]; remove: string[]; note: string; by: string }
   | { kind: "desfazer"; writeId: string; undoOf: string; by: string }
   | { kind: "aprovacao"; writeId: string; leadId: string; businessId: string; fromId: string; from: string; toId: string | null; to: string | null; tags: string[]; note: string; by: string };
 
@@ -116,7 +121,12 @@ export async function runSdrWrite(job: CrmWriteJob): Promise<{ ok: boolean; summ
         // 1. Confere que o negócio é do lead e continua na etapa que o Henrique viu.
         const biz = await dcGet(`businesses/${job.businessId}`, {}, key!);
         if (String(biz?.leadId || biz?.lead?.id || "") !== job.leadId) throw new Error("O negócio não é deste lead.");
-        if (String(biz?.stageId || biz?.stage?.id || "") !== job.fromId) throw new Error(`A etapa mudou no CRM depois da revisão (não está mais em ${job.from}). Atualize e revise de novo.`);
+        if (String(biz?.stageId || biz?.stage?.id || "") !== job.fromId) {
+          // O espelho estava atrasado: grava a etapa de agora para a tela já mostrar certo, e pede nova revisão (sem mover nada).
+          let agora = "";
+          try { const nb = normalizeBusiness({ ...biz, leadId: job.leadId }); agora = String(nb.stage_name || ""); await syncBusinessesOfLead(job.leadId, [nb]); } catch { /* segue com a mensagem */ }
+          throw new Error(`A etapa já tinha mudado no DataCrazy${agora ? ` (agora em ${agora})` : ""}. A tela foi atualizada: revise e aprove de novo.`);
+        }
         const stage = { businessId: job.businessId, fromId: job.fromId, from: job.from, toId: job.toId, to: job.to };
         if (job.toId) {
           await dcSend("POST", "businesses/actions/move", { ids: [job.businessId], destinationStageId: job.toId }, key!);
@@ -143,6 +153,48 @@ export async function runSdrWrite(job: CrmWriteJob): Promise<{ ok: boolean; summ
       await patchLog(job.writeId, { status: real ? "gravado" : "simulado", mode: real ? "real" : "simulado", note,
         stage: { businessId: job.businessId, fromId: job.fromId, from: job.from, toId: job.toId, to: job.to }, tags: real ? tagsAdded : job.tags });
       return { ok: true, summary: `${real ? "gravado" : "simulado"}: aprovação${job.to ? ` ${job.from}→${job.to}` : ""}` };
+    }
+    if (job.kind === "mensagem") {
+      // Texto do Henrique para o lead (só com a janela de 24 h aberta). O clique humano é o que dispara.
+      if (!LEAD_UUID.test(job.leadId)) throw new Error("lead inválido");
+      if (!String(job.text || "").trim()) throw new Error("mensagem vazia");
+      if (real) { const out = await sendLeadText(job.leadId, job.text); if (!out.ok) throw new Error(out.error || "não enviou"); }
+      await patchLog(job.writeId, { status: real ? "gravado" : "simulado", mode: real ? "real" : "simulado", note: String(job.text).slice(0, 300) });
+      return { ok: true, summary: `${real ? "enviada" : "simulada"}: mensagem` };
+    }
+    if (job.kind === "tags") {
+      // Soma e tira tags do lead (o PATCH troca a lista inteira, então confere antes e depois). Só usa tag que já existe.
+      if (!LEAD_UUID.test(job.leadId)) throw new Error("lead inválido");
+      let added: string[] = [], removed: string[] = [];
+      if (real) {
+        const lead = await dcGet(`leads/${job.leadId}`, {}, key!);
+        if (!Array.isArray(lead?.tags) || lead.tags.some((t: any) => !t?.id)) throw new Error("Não consegui ler as tags atuais do lead.");
+        const have = lead.tags.map((t: any) => ({ id: String(t.id), name: String(t?.name || "") }));
+        const all = listOf(await dcGet("tags", { take: "200", skip: "0" }, key!));
+        const lc = (v: string) => v.toLowerCase();
+        const drop = new Set(job.remove.map(lc));
+        const keep = have.filter((h: any) => !drop.has(lc(h.name)));
+        removed = have.filter((h: any) => drop.has(lc(h.name))).map((h: any) => h.name);
+        const want = job.add.map((n) => all.find((t: any) => lc(String(t?.name || "")) === lc(n))).filter((t: any) => t && !keep.some((h: any) => h.id === String(t.id)));
+        const missing = job.add.filter((n) => !all.some((t: any) => lc(String(t?.name || "")) === lc(n)));
+        if (missing.length) throw new Error(`A tag não existe no DataCrazy: ${missing.join(", ")}.`);
+        const again = await dcGet(`leads/${job.leadId}`, {}, key!);
+        if (!Array.isArray(again?.tags) || again.tags.length !== have.length) throw new Error("As tags do lead mudaram agora: tente de novo.");
+        await dcSend("PATCH", `leads/${job.leadId}`, { tags: [...keep.map((h: any) => ({ id: h.id })), ...want.map((t: any) => ({ id: String(t.id) }))] }, key!);
+        added = want.map((t: any) => String(t.name));
+        if (job.note) await dcSend("POST", `leads/${job.leadId}/notes`, { note: `${MARK} ${brDay()} · ${clean(job.note, 200)} · por ${shortWho(job.by)}` }, key!);
+      }
+      await patchLog(job.writeId, { status: real ? "gravado" : "simulado", mode: real ? "real" : "simulado", tags: real ? added : job.add, note: job.note });
+      return { ok: true, summary: `${real ? "gravado" : "simulado"}: tags +${added.length} -${removed.length}` };
+    }
+    if (job.kind === "nota") {
+      // Qualificação ou anotação de ligação do Henrique: vai como nota no lead (texto já limpo pelo painel).
+      if (!LEAD_UUID.test(job.leadId)) throw new Error("lead inválido");
+      const note = String(job.text || "").slice(0, 3500);
+      if (!note.trim()) throw new Error("nota vazia");
+      if (real) await dcSend("POST", `leads/${job.leadId}/notes`, { note }, key!);
+      await patchLog(job.writeId, { status: real ? "gravado" : "simulado", mode: real ? "real" : "simulado", note: note.slice(0, 300) });
+      return { ok: true, summary: `${real ? "gravado" : "simulado"}: nota` };
     }
     if (job.kind === "desfazer") {
       const orig = log.find((w) => w.id === job.undoOf);

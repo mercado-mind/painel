@@ -26,10 +26,13 @@ export function onboardingProgress(s: { ml: boolean; invited: boolean; cost: boo
 }
 
 const COST_EXT = /\.(xlsx|xls|csv|ods|pdf)$/i;
-export const COST_MAX_BYTES = 20 * 1024 * 1024;
+/** A Vercel recusa corpos acima de 4,5 MB: o limite real do envio é 4 MB. */
+export const COST_MAX_BYTES = 4 * 1024 * 1024;
+/** Entre dois envios de planilha do mesmo link (evita abuso de um link vazado e spam na tarefa do ClickUp). */
+export const COST_UPLOAD_COOLDOWN_MS = 30_000;
 export function costSheetFileError(file: { originalname: string; size: number }): string | null {
     if (!COST_EXT.test(file.originalname || "")) return "Envie a planilha em Excel (.xlsx, .xls), CSV, ODS ou PDF.";
-    if (file.size > COST_MAX_BYTES) return "O arquivo pode ter no máximo 20 MB.";
+    if (file.size > COST_MAX_BYTES) return "O arquivo pode ter no máximo 4 MB.";
     if (file.size === 0) return "O arquivo está vazio.";
     return null;
 }
