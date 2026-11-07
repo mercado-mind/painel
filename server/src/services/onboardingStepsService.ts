@@ -34,6 +34,12 @@ async function linkForSteps(token: string) {
     return link;
 }
 
+/** Já tem anúncios no painel: a conta foi sincronizada antes (clientes que conectaram antes do botão Sincronizar existir). */
+async function hasListings(ownerId: string) {
+    const { count, error } = await supabase.from("ml_listings").select("id", { count: "exact", head: true }).eq("owner_id", ownerId);
+    return !error && (count || 0) > 0;
+}
+
 async function mlStatus(ownerId: string) {
     const { data } = await supabase.from("ml_tokens").select("ml_user_id, ml_user_data, client_name, sync_status, sync_progress").eq("owner_id", ownerId).maybeSingle();
     const row: any = data;
@@ -68,11 +74,13 @@ export class OnboardingStepsService {
             supabase.auth.admin.getUserById(link.created_user_id),
             clientFlow(),
         ]);
+        const synced = !!link.ml_sync_requested_at || (ml.connected && await hasListings(String(link.created_user_id)));
+        const syncRequestedAt = link.ml_sync_requested_at || (synced ? link.completed_at || link.panel_created_at : null);
         const doneMap = (link.extra_steps_done || {}) as Record<string, string>;
         const flow = flowRows.map((f) => ({ ...f, doneAt: f.kind === "extra" ? doneMap[f.id] || null : null }));
         const extras = flow.filter((f) => f.kind === "extra");
         const steps = {
-            ml: { done: ml.connected && !!link.ml_sync_requested_at, connected: ml.connected, nickname: ml.nickname, syncRequestedAt: link.ml_sync_requested_at, syncStatus: ml.syncStatus, syncProgress: ml.syncProgress },
+            ml: { done: ml.connected && synced, connected: ml.connected, nickname: ml.nickname, syncRequestedAt, syncStatus: ml.syncStatus, syncProgress: ml.syncProgress },
             colaborador: { invitedAt: link.collaborator_invited_at, confirmedAt: link.collaborator_confirmed_at },
             custo: { sentAt: link.cost_sheet_at, fileName: link.cost_sheet_name, url: link.cost_sheet_url, laterAt: link.cost_sheet_later_at },
         };
@@ -83,7 +91,7 @@ export class OnboardingStepsService {
             steps,
             flow,
             progress: onboardingProgress({
-                ml: ml.connected && !!link.ml_sync_requested_at, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at),
+                ml: ml.connected && synced, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at),
                 extrasDone: extras.filter((e) => e.doneAt).length, extrasTotal: extras.length,
             }),
         };
@@ -207,9 +215,12 @@ export class OnboardingStepsService {
             clientFlow().then((f) => f.filter((e) => e.kind === "extra")).catch(() => [] as Array<{ id: string; title: string }>),
         ]);
         const connected = new Set((data || []).filter((r: any) => r.ml_user_id).map((r: any) => String(r.owner_id)));
+        const withListings = new Set<string>();
+        await Promise.all(rows.filter((r) => r.created_user_id && !r.ml_sync_requested_at && connected.has(String(r.created_user_id)))
+            .map(async (r) => { if (await hasListings(String(r.created_user_id))) withListings.add(String(r.created_user_id)); }));
         return new Map(rows.map((r) => [r.id, {
             ml_connected: !!r.created_user_id && connected.has(String(r.created_user_id)),
-            ml_synced: !!r.ml_sync_requested_at,
+            ml_synced: !!r.ml_sync_requested_at || (!!r.created_user_id && withListings.has(String(r.created_user_id))),
             extra_steps: extras.map((e) => ({ title: e.title, done: !!r.extra_steps_done?.[e.id] })),
         }]));
     }
