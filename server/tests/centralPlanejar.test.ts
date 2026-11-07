@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aprovarPostsPlano, aprovarRoteiros, descartarRoteiro, pautasRecentes, refazerRoteiro, gerarPostAgora, corrigirPlano, editarPostPlano, horasFeed, lerConfig, periodoPlano, planejar, produzirPlano, removerPostPlano, SISTEMA_LIST_ID, toPlano, ultimoPlano } from "../src/services/centralMarketingService";
+import { escolherHorarios, rankHorarios, aprovarPostsPlano, aprovarRoteiros, descartarRoteiro, pautasRecentes, refazerRoteiro, gerarPostAgora, corrigirPlano, editarPostPlano, horasFeed, lerConfig, periodoPlano, planejar, produzirPlano, removerPostPlano, SISTEMA_LIST_ID, toPlano, ultimoPlano } from "../src/services/centralMarketingService";
 
 const AGORA = Date.parse("2026-11-06T15:00:00Z"); // sexta, 12h em São Paulo
 const tags = (...n: string[]) => n.map((name) => ({ name }));
@@ -164,10 +164,10 @@ test("roteiro primeiro: aprovar com edição vira pedido de arte; legenda quebra
   await assert.rejects(aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, legenda: "sem hashtag nenhuma, mas com texto bem comprido aqui" }], "kaue", b.f, AGORA), /5 hashtags/);
   await assert.rejects(aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, slides: ["Capa", "Fontes: SOP de Ads"] }], "kaue", b.f, AGORA), /slide 2 tem nota interna/);
   await assert.rejects(aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, legenda: `**Atenção** ${LEG}` }], "kaue", b.f, AGORA), /legenda tem nota interna/);
-  assert.deepEqual(await aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, slides: ["Capa nova", " ", "Fim"] }, { dia: "2026-11-07", hora: 10 }], "kaue", b.f, AGORA), { enviados: 1 });
+  assert.deepEqual(await aprovarRoteiros("evgp0001", [{ dia: "2026-11-07", hora: 10, slides: ["Capa **nova**", " ", "Fim"] }, { dia: "2026-11-07", hora: 10 }], "kaue", b.f, AGORA), { enviados: 1 }); // grifo vale
   const arte = Object.values(b.tarefas).find((t: any) => t.id !== "evgp0001" && String(t.name).startsWith("[GerarPauta]")) as any;
   const j = JSON.parse(arte.description);
-  assert.deepEqual([j.etapa, j.roteiros[0].slides, arte.tags.map((g: any) => g.name)], ["arte", ["Capa nova", "Fim"], ["gerar-pauta", "gerar-pauta-pedido"]]);
+  assert.deepEqual([j.etapa, j.roteiros[0].slides, arte.tags.map((g: any) => g.name)], ["arte", ["Capa **nova**", "Fim"], ["gerar-pauta", "gerar-pauta-pedido"]]);
   assert.deepEqual(JSON.parse(b.tarefas.evgp0001.description).roteiros.map((r: any) => r.hora), [12]); // o outro continua esperando
   await descartarRoteiro("evgp0001", "2026-11-07", 12, b.f, AGORA);
   assert.ok(b.tarefas.evgp0001.tags.some((g: any) => g.name === "gerar-pauta-pronta")); // nada mais a decidir: fecha
@@ -188,4 +188,16 @@ test("preencher: barra de progresso só enquanto o Mac trabalha", () => {
   const prog = { feitos: 12, total: 22, lote: 1, lotes: 2, inicio: AGORA - 70_000 };
   assert.deepEqual(toPlano(plano(["planejar-andamento"], [P1], { progresso: prog }), AGORA).progresso, prog);
   assert.equal(toPlano(plano(["planejar-pronto"], [P1], { progresso: prog }), AGORA).progresso, null);
+});
+
+test("melhores horários: compara cada post com o seu tipo, pede amostra mínima e 2 h entre horários", () => {
+  const P = (h: number, tipo: string, alcance: number) => ({ data: new Date(Date.UTC(2026, 10, 3, h + 3)).toISOString(), tipo, alcance, salvos: 1, compart: 1 });
+  const posts = [...[1, 2, 3, 4].map(() => P(9, "carrossel", 300)), ...[1, 2, 3, 4].map(() => P(18, "carrossel", 150)), ...[1, 2, 3, 4].map(() => P(10, "reel", 2000)), ...[1, 2, 3, 4].map(() => P(20, "reel", 1000)), P(23, "carrossel", 5000)];
+  const rank = rankHorarios(posts);
+  assert.equal(rank[0].hora, 23); assert.equal(rank[0].confianca, "sinal"); // 1 post só: aparece, mas marcado
+  assert.ok(rank.find((r) => r.hora === 9)!.indice > rank.find((r) => r.hora === 18)!.indice); // carrossel com carrossel
+  const dois = escolherHorarios(rank, 2);
+  assert.ok(dois.every((h) => rank.find((r) => r.hora === h)?.confianca === "dado")); // primeiro os com amostra
+  assert.ok(Math.abs(dois[0] - dois[1]) >= 2);
+  assert.equal(escolherHorarios(rank, 8).length, 8); // meta alta completa com a grade
 });

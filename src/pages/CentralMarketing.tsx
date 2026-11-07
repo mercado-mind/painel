@@ -1654,6 +1654,21 @@ function DiretrizesPauta() {
   </div>;
 }
 
+// Tempo estimado (Kaue, 07/11), medido no Mac: ideias em partes de até 9 vagas, 3 ao mesmo tempo, ~75 s por rodada de partes;
+// roteiro ~60 s o primeiro e ~20 s cada um a mais na mesma chamada; arte ~ARTE_S por post (sem IA). Fila: até 10 s.
+const ARTE_S = 45;
+const est = { ideias: (v: number) => 15 + Math.ceil(Math.ceil(Math.max(1, v) / 9) / 3) * 75, roteiro: (n: number) => 70 + Math.max(0, n - 1) * 20, arte: (n: number) => 15 + Math.max(1, n) * ARTE_S };
+const tempo = (seg: number) => (seg < 90 ? "cerca de 1 min" : `cerca de ${Math.round(seg / 60)} min`);
+const NAVEGAR = "Pode navegar livremente por outras abas ou fechar este painel: a geração continua no Mac e aparece aqui quando terminar.";
+// Como fica a arte: espelha o central_arte.montar do Mac, que decide pelo horário e pelo número de slides (a IA não escolhe layout).
+function comoFicaArte(dia: string, hora: number, slides: number, formato = "") {
+  const umSlide = slides ? slides <= 1 : /^Frase|tweet/i.test(formato);
+  if (hora === 10) return "Carrossel azul Mercado Mind: capa com foto real do Kaue ou da equipe, slides de texto com a cor do pilar e foto real no último slide.";
+  if (hora === 12 && umSlide) return [2, 4, 6].includes(new Date(dia + "T12:00:00Z").getUTCDay()) ? "Frase impressa em página de livro empresarial (o modelo muda a cada dia de livro)." : "Frase escrita à mão em página de caderno.";
+  if (hora === 12) return "Sequência de fotos reais, com o texto numa tarja sobre cada foto.";
+  return "Fotos reais em tela cheia, uma por slide, com o texto embaixo no estilo stories.";
+}
+
 // Hoje à vista (Kaue, 07/11): coluna azul-clara com selo HOJE; dia que já passou fica apagado.
 const COL_HOJE = "border-2 border-blue-600 bg-blue-50/70 shadow-md ring-2 ring-blue-200";
 const SeloHoje = () => <span className="ml-1 rounded-full bg-blue-700 px-2 py-0.5 align-middle text-[10px] font-bold uppercase tracking-wide text-white">Hoje</span>;
@@ -1765,6 +1780,7 @@ function PlanejarView() {
   };
   const rtAberto = aberto ? roteiroEm(aberto.dia, aberto.hora) : null;
   const stAberto = aberto && !rtAberto ? statusDe(aberto.dia, aberto.hora) : null;
+  const nVagasPedido = p?.vagas || nVagas;
   const pg = p?.progresso, pgSeg = pg ? Math.max(0, (Date.now() - pg.inicio) / 1000) : 0;
   // As partes rodam juntas (cerca de 70 s no total): a barra anda pelo tempo e pula quando uma parte volta.
   const pgPct = pg ? Math.min(99, Math.max(pg.feitos / pg.total, Math.min(0.92, pgSeg / 80)) * 100) : 0;
@@ -1794,20 +1810,22 @@ function PlanejarView() {
         {gerando ? <span className="flex items-center gap-2 text-sm font-semibold text-blue-700"><Loader2 className="h-4 w-4 animate-spin" />Gerando ideias para {rotDia(geraDe)}{geraDe !== geraAte ? ` a ${rotDia(geraAte)}` : ""}</span>
           : nVagas > 0 && <>
             <input value={pedidoTxt} maxLength={600} onChange={(e) => setPedidoTxt(e.target.value)} placeholder="Opcional: mais bastidor, nada de Black…" className="w-56 rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
-            <Button variant="outline" className="border-blue-300 text-blue-800" disabled={preencher.isPending} onClick={() => preencher.mutate(pedidoTxt)}>Preencher {nVagas} vaga{nVagas === 1 ? "" : "s"} com ideias</Button></>}
+            <Button variant="outline" className="border-blue-300 text-blue-800" disabled={preencher.isPending} onClick={() => preencher.mutate(pedidoTxt)}>Preencher {nVagas} vaga{nVagas === 1 ? "" : "s"} com ideias</Button>
+            <span className="text-[11px] text-slate-500">~{tempo(est.ideias(nVagas)).replace("cerca de ", "")}</span></>}
         {!gerando && aAprovar.length > 0 && <Button variant="outline" disabled={aprovar.isPending} onClick={() => aprovar.mutate({ ids: aAprovar.map((x) => x.id), aprovado: true })}>Aprovar as {aAprovar.length}</Button>}
-        <Button className="bg-emerald-700 hover:bg-emerald-800" disabled={!aprovadas.length || travado || produzindo} onClick={() => { if (confirm(`Escrever o roteiro de ${aprovadas.length} ideia(s) aprovada(s)? Sai o texto e a legenda de cada uma; a arte só depois que você aprovar o roteiro.`)) aplicar.mutate(aprovadas.map((x) => x.id)); }}>Escrever {aprovadas.length} roteiro{aprovadas.length === 1 ? "" : "s"}</Button>
-        {rotVisiveis.length > 0 && <Button className="bg-violet-700 hover:bg-violet-800" disabled={aprovarRot.isPending} onClick={() => { if (confirm(`Aprovar ${rotVisiveis.length} roteiro(s) como estão e fazer a arte?`)) for (const de of [...new Set(rotVisiveis.map((x) => x.de))]) aprovarRot.mutate({ de, itens: rotVisiveis.filter((x) => x.de === de).map((x) => ({ dia: x.r.dia, hora: x.r.hora })) }); }}>Aprovar {rotVisiveis.length} roteiro{rotVisiveis.length === 1 ? "" : "s"} e fazer a arte</Button>}
+        <Button className="bg-emerald-700 hover:bg-emerald-800" disabled={!aprovadas.length || travado || produzindo} onClick={() => { if (confirm(`Escrever o roteiro de ${aprovadas.length} ideia(s) aprovada(s)? Sai o texto e a legenda de cada uma; a arte só depois que você aprovar o roteiro.\n\nTempo estimado: ${tempo(est.roteiro(aprovadas.length))}. ${NAVEGAR}`)) aplicar.mutate(aprovadas.map((x) => x.id)); }}>Escrever {aprovadas.length} roteiro{aprovadas.length === 1 ? "" : "s"}</Button>
+        {rotVisiveis.length > 0 && <Button className="bg-violet-700 hover:bg-violet-800" disabled={aprovarRot.isPending} onClick={() => { if (confirm(`Aprovar ${rotVisiveis.length} roteiro(s) como estão e fazer a arte?\n\nTempo estimado: ${tempo(est.arte(rotVisiveis.length))}. ${NAVEGAR}`)) for (const de of [...new Set(rotVisiveis.map((x) => x.de))]) aprovarRot.mutate({ de, itens: rotVisiveis.filter((x) => x.de === de).map((x) => ({ dia: x.r.dia, hora: x.r.hora })) }); }}>Aprovar {rotVisiveis.length} roteiro{rotVisiveis.length === 1 ? "" : "s"} e fazer a arte</Button>}
       </div>
       {gerando && <div className="flex w-full flex-col gap-1">
         <div className="h-2.5 overflow-hidden rounded-full bg-blue-100"><div className={`h-full rounded-full bg-blue-600 transition-all duration-1000 ${pg ? "" : "w-1/12 animate-pulse"}`} style={pg ? { width: `${Math.max(4, pgPct)}%` } : undefined} /></div>
+        <span className="text-xs font-semibold text-blue-900">Tempo estimado: {tempo(est.ideias(pg?.total || nVagasPedido))}. {NAVEGAR}</span>
         <span className="text-xs text-slate-600">{!pg ? (p?.estado === "pedido" || preencher.isPending ? "Na fila: o Mac pega o pedido em até 10 segundos." : "Lendo as regras e o calendário…")
           : `${pg.feitos} de ${pg.total} vaga${pg.total === 1 ? "" : "s"} prontas · ${pg.lote} de ${pg.lotes} parte${pg.lotes === 1 ? "" : "s"} · ${Math.floor(pgSeg / 60)}:${String(Math.floor(pgSeg % 60)).padStart(2, "0")} (as partes rodam juntas, cerca de 1 min no total). As ideias já aparecem no calendário.`}</span>
       </div>}
     </div>
     {p?.estado === "erro" && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{p.parado ? "O Mac não respondeu ao pedido de ideias. Confira se ele está ligado e clique em Preencher de novo." : "Deu erro ao gerar as ideias. Clique em Preencher de novo."}</p>}
     {p?.estado === "pronto" && p.observacoes && /Preencher de novo/.test(p.observacoes) && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{p.observacoes.match(/\d+ vaga\(s\) ficaram sem ideia[^.]*\./)?.[0] || "Algumas vagas ficaram sem ideia."} Clique em Preencher de novo para completar.</p>}
-    {produzindo && <p className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><Loader2 className="h-4 w-4 animate-spin" />{ativas.every((g) => g.etapa === "arte") ? `Fazendo a arte de ${nCriando} post(s). Quando terminar, aparecem aqui como "já criado" e no Calendário.` : ativas.every((g) => g.etapa === "roteiro") ? `Escrevendo ${nCriando} roteiro(s): texto e legenda. Quando chegarem, ficam roxos aqui para você revisar.` : `Criando ${nCriando} post(s).`}</p>}
+    {produzindo && <p className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><Loader2 className="h-4 w-4 shrink-0 animate-spin" /><span>{ativas.every((g) => g.etapa === "arte") ? <><b>Fazendo a arte de {nCriando} post(s)</b> · tempo estimado {tempo(est.arte(nCriando))}. Ficam prontos como "já criado" aqui e vão para Aprovar.</> : ativas.every((g) => g.etapa === "roteiro") ? <><b>Escrevendo {nCriando} roteiro(s)</b> (texto e legenda) · tempo estimado {tempo(est.roteiro(nCriando))}. Quando chegarem, ficam roxos aqui para você revisar.</> : <><b>Criando {nCriando} post(s)</b>.</>} {NAVEGAR}</span></p>}
 
     {/* Legenda: 4 estados, só */}
     <div className="flex flex-wrap gap-4 text-xs text-slate-600">
@@ -1816,7 +1834,7 @@ function PlanejarView() {
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-blue-700 bg-blue-100" />Ideia aprovada</span>
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-violet-600 bg-violet-100" />Roteiro para revisar</span>
       <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-dashed border-slate-300" />Vaga livre</span>
-      {produzindo && <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded bg-amber-200" />Criando</span>}
+      {produzindo && <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded bg-amber-200" />Em produção (roteiro ou arte sendo feitos)</span>}
       {mudas.length > 0 && <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-5 rounded border-2 border-dashed border-orange-500 bg-orange-50" />Revisão proposta (ainda não aplicada)</span>}
     </div>
 
@@ -1900,7 +1918,7 @@ function EditorPostPlano({ dia, hora, post, hoje, horaAgora, horas, formatos, oc
   dia: string; hora: number; post: PostPlano | null; hoje: string; horaAgora: number; horas: number[]; formatos: string[]; ocupados: Ocupado[]; posts: PostPlano[]; bloqueado: boolean; pendente: boolean; status: StatusGerar | null; onFechar: () => void;
   onSalvar: (b: Record<string, unknown>) => void; onRemover: (id: string) => void; onAprovar: (id: string, a: boolean) => void; onOutra: (id: string, texto: string) => void;
   onGerar: (b: Record<string, unknown>) => void; onAbrirCard: (id: string) => void }) {
-  const [f, setF] = useState({ dia, hora, formato: post?.formato || formatos[0], tema: post?.tema || "", pedido: post?.pedido || "" });
+  const [f, setF] = useState({ dia, hora, formato: post?.formato || formatos[0], tema: post?.tema || "", pedido: post?.pedido || "" }), [mexer, setMexer] = useState(!post);
   const temaDoDia = SEMANA[(new Date(f.dia + "T12:00:00Z").getUTCDay() + 6) % 7][1];
   const livre = (d: string, h: number) => !ocupados.some((o) => o.dia === d && o.hora === h) && !posts.some((x) => x.dia === d && x.hora === h && x.id !== post?.id);
   const futuro = (d: string, h: number) => d > hoje || (d === hoje && h > horaAgora + 1);
@@ -1913,7 +1931,17 @@ function EditorPostPlano({ dia, hora, post, hoje, horaAgora, horas, formatos, oc
   <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col gap-4 overflow-y-auto border-l border-slate-200 bg-white p-5 shadow-2xl">
     <div className="flex items-center justify-between"><b className="text-lg">{status ? "Post" : post ? (post.aprovado ? "Ideia aprovada" : "Ideia") : "Novo post"} · {rotDia(status ? dia : f.dia)} às {hh(status ? hora : f.hora)}</b><Button size="sm" variant="ghost" onClick={onFechar}>Fechar</Button></div>
     {status ? <GerandoPost status={status} onFechar={onFechar} onAbrirCard={onAbrirCard} onDeNovo={() => onGerar(corpo())} /> : <>
-      {post?.porque && post.porque !== "Escolha sua." && <p className="rounded-md bg-slate-50 p-2 text-sm text-slate-700"><b>Por que a IA sugeriu:</b> {post.porque}</p>}
+      {post && <div className="flex flex-col gap-2 rounded-xl border-2 border-blue-200 bg-blue-50/60 p-3">
+        <span className="text-[11px] font-bold uppercase tracking-wide text-blue-700">{post.porque === "Escolha sua." ? "Sua ideia" : "O que a IA sugeriu"}</span>
+        <p className="flex flex-wrap gap-1.5 text-xs"><span className="rounded-full bg-blue-700 px-2 py-0.5 font-semibold text-white">{post.formato}</span>{post.funil && <span className="rounded-full bg-white px-2 py-0.5 font-semibold text-blue-800 ring-1 ring-blue-200">{post.funil === "topo" ? "topo: alcance" : post.funil === "meio" ? "meio: ensina" : "fundo: leva ao diagnóstico"}</span>}</p>
+        <b className="text-base leading-snug text-slate-900">{post.tema}</b>
+        {post.gancho && <p className="text-sm text-slate-800"><span className="font-semibold text-slate-500">Capa: </span>“{post.gancho}”</p>}
+        {post.pedido && <p className="text-sm text-slate-800"><span className="font-semibold text-slate-500">O que vai ser falado: </span>{post.pedido}</p>}
+        {post.porque && post.porque !== "Escolha sua." && <p className="text-sm text-slate-700"><span className="font-semibold text-slate-500">Por quê: </span>{post.porque}</p>}
+        <p className="text-sm text-slate-700"><span className="font-semibold text-slate-500">Como fica a arte: </span>{comoFicaArte(f.dia, f.hora, 0, f.formato)}</p>
+      </div>}
+      {post && !mexer && <button type="button" className="w-fit text-sm font-semibold text-blue-700 hover:underline" onClick={() => setMexer(true)}>Quer mudar algo antes? Formato, tema, dia ou um pedido seu</button>}
+      {mexer && <>
       <div className="grid grid-cols-2 gap-2">
         <label className="flex flex-col gap-1 text-xs font-semibold">Dia<input type="date" min={hoje} value={f.dia} onChange={(e) => e.target.value && setF({ ...f, dia: e.target.value })} className="rounded-md border border-slate-300 p-1.5 text-sm font-normal" /></label>
         <label className="flex flex-col gap-1 text-xs font-semibold">Horário<select value={f.hora} onChange={(e) => setF({ ...f, hora: Number(e.target.value) })} className="rounded-md border border-slate-300 p-1.5 text-sm font-normal">{horas.map((h) => { const ok = livre(f.dia, h) && futuro(f.dia, h); return <option key={h} value={h} disabled={!ok}>{hh(h)}{ok ? "" : livre(f.dia, h) ? " (já passou)" : " (ocupado)"}</option>; })}</select></label>
@@ -1925,10 +1953,12 @@ function EditorPostPlano({ dia, hora, post, hoje, horaAgora, horas, formatos, oc
         <input value={TEMAS_PILAR.includes(f.tema) || f.tema === temaDoDia ? "" : f.tema} maxLength={70} onChange={(e) => setF({ ...f, tema: e.target.value })} className="rounded-md border border-slate-300 p-2 text-sm" placeholder="Ou escreva outro tema" /></div>
       <label className="flex flex-col gap-1.5 text-xs font-semibold">O que você quer neste post?
         <textarea rows={4} maxLength={600} value={f.pedido} onChange={(e) => setF({ ...f, pedido: e.target.value })} className="rounded-md border border-slate-300 p-2 text-sm font-normal" placeholder="Ex.: conta o caso de um cliente que destravou as vendas arrumando o Ads. Tom direto, com um passo a passo no fim." /></label>
+      </>}
       {!lugarOk && <p className="text-xs text-red-700">{livre(f.dia, f.hora) ? "Esse horário já passou ou está em cima da hora." : "Esse horário já tem post."} Escolha outro.</p>}
       <div className="flex flex-col gap-1.5">
-        <Button className="h-11 w-full bg-blue-700 text-base hover:bg-blue-800" disabled={pendente || !completo || !lugarOk} onClick={() => onGerar(corpo())}><Sparkles className="mr-2 h-4 w-4" />Gerar roteiro</Button>
-        <span className="text-center text-xs text-slate-500">1º sai o roteiro (capa, texto e legenda). Você lê, ajusta e aprova; só aí a arte é feita.</span></div>
+        <Button className="h-11 w-full bg-blue-700 text-base hover:bg-blue-800" disabled={pendente || !completo || !lugarOk} onClick={() => onGerar(corpo())}><Sparkles className="mr-2 h-4 w-4" />{post ? "Escrever o roteiro desta ideia" : "Gerar roteiro"}</Button>
+        <span className="text-center text-xs text-slate-600"><b>Tempo estimado: {tempo(est.roteiro(1))}.</b> Sai o roteiro slide a slide e a legenda; você confere e aprova, e só então a arte é feita.</span>
+        <span className="text-center text-[11px] text-slate-500">{NAVEGAR}</span></div>
       <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
         {!post && <Button variant="outline" disabled={pendente || bloqueado || !completo || !lugarOk} onClick={() => onSalvar(corpo())}>Guardar como ideia</Button>}
         {mudou && <Button variant="outline" disabled={pendente || bloqueado || !completo || !lugarOk} onClick={() => onSalvar(corpo())}>Salvar mudanças</Button>}
@@ -1952,7 +1982,8 @@ function RoteiroPainel({ r, pendente, onFechar, onAprovar, onRefazer, onDescarta
     <div className="flex items-center justify-between"><b className="text-lg">Roteiro · {rotDia(r.dia)} às {hh(r.hora)}</b><Button size="sm" variant="ghost" onClick={onFechar}>Fechar</Button></div>
     <p className="flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{r.formato}</span>{r.funil && <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">{r.funil}</span>}<span className="text-slate-500">{r.tema}</span></p>
     {r.intencao && <p className="rounded-md bg-slate-50 p-2 text-sm text-slate-700"><b>Intenção:</b> {r.intencao}</p>}
-    {r.confirmar && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900"><b>Confirmar antes:</b> {r.confirmar}</p>}
+    <div className="rounded-md border border-violet-200 bg-violet-50/50 p-2 text-sm text-slate-700"><b className="text-violet-800">Composição visual: </b>{comoFicaArte(r.dia, r.hora, slides.length, r.formato)} {slides.length} slide{slides.length === 1 ? "" : "s"}; a capa é o 1º.</div>
+    {r.confirmar && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900"><b>Ponto para você conferir:</b> {r.confirmar} <span className="block text-xs text-amber-800">A IA não achou isso na metodologia do CÉREBRO (SOPs). Confira o texto ou ajuste o slide antes de aprovar.</span></p>}
     <div className="flex flex-col gap-2">{slides.map((x, i) => <label key={i} className="flex flex-col gap-1 text-xs font-semibold text-slate-600">{i === 0 ? "Capa" : i === slides.length - 1 && slides.length > 2 ? `Slide ${i + 1} · chamada` : `Slide ${i + 1}`}
       <textarea rows={Math.min(6, Math.max(2, Math.ceil(x.length / 55) + x.split("\n").length - 1))} maxLength={500} value={x} onChange={(e) => setSlides(slides.map((y, j) => (j === i ? e.target.value : y)))} className={`rounded-md border p-2 text-sm font-normal text-slate-900 ${i === 0 ? "border-violet-400 bg-violet-50/40 font-semibold" : "border-slate-300"}`} /></label>)}</div>
     {r.pagina && <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">Texto da página do livro<textarea rows={5} maxLength={800} value={pagina} onChange={(e) => setPagina(e.target.value)} className="rounded-md border border-slate-300 p-2 text-sm font-normal" /></label>}
@@ -1960,7 +1991,8 @@ function RoteiroPainel({ r, pendente, onFechar, onAprovar, onRefazer, onDescarta
       <textarea rows={7} maxLength={2200} value={legenda} onChange={(e) => setLegenda(e.target.value)} className="rounded-md border border-slate-300 p-2 text-sm font-normal" /></label>
     <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-3">
       <Button className="h-11 w-full bg-violet-700 text-base hover:bg-violet-800" disabled={pendente || slides.some((x) => !x.trim())} onClick={() => onAprovar(mudou ? { slides, legenda, pagina } : {})}><Check className="mr-2 h-4 w-4" />{mudou ? "Salvar, aprovar e fazer a arte" : "Aprovar e fazer a arte"}</Button>
-      <span className="text-center text-xs text-slate-500">A arte sai deste texto, sem nova chamada à IA. O post entra no Calendário em revisão.</span></div>
+      <span className="text-center text-xs text-slate-600"><b>Tempo estimado da arte: {tempo(est.arte(1))}.</b> Sai deste texto, sem nova chamada à IA; o post vai para Aprovar.</span>
+      <span className="text-center text-[11px] text-slate-500">{NAVEGAR}</span></div>
     {refazer ? <div className="flex flex-col gap-1.5 rounded-md bg-slate-50 p-2"><textarea autoFocus rows={3} maxLength={600} value={pedido} onChange={(e) => setPedido(e.target.value)} placeholder="O que mudar? Ex.: capa mais forte, menos slides, termina com uma pergunta" className="rounded border border-slate-300 p-2 text-sm" />
       <div className="flex gap-2"><Button size="sm" disabled={pendente || pedido.trim().length < 5} onClick={() => onRefazer(pedido)}>Refazer roteiro</Button><Button size="sm" variant="ghost" onClick={() => setRefazer(false)}>Cancelar</Button></div></div>
       : <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={pendente} onClick={() => setRefazer(true)}>Pedir outro roteiro</Button><Button variant="outline" className="text-red-700" disabled={pendente} onClick={onDescartar}>Descartar</Button></div>}
@@ -1983,7 +2015,7 @@ function GerandoPost({ status, onFechar, onAbrirCard, onDeNovo }: { status: Stat
     <b>Não deu para criar este post.</b><span>O Mac devolveu erro. Tente de novo; se repetir, mude o pedido.</span>
     <Button className="w-fit" onClick={onDeNovo}>Tentar de novo</Button></div>;
   const seg = Math.max(0, (agora - inicio) / 1000), fila = status.tipo === "fila";
-  const et = status.etapa === "roteiro" ? ETAPAS_ROTEIRO : status.etapa === "arte" ? ETAPAS_ARTE : ETAPAS_GERAR, dur = status.etapa === "roteiro" ? 150 : status.etapa === "arte" ? 120 : 330;
+  const et = status.etapa === "roteiro" ? ETAPAS_ROTEIRO : status.etapa === "arte" ? ETAPAS_ARTE : ETAPAS_GERAR, dur = status.etapa === "arte" ? est.arte(1) : status.etapa === "roteiro" ? est.roteiro(1) : 330;
   const etapa = fila ? -1 : status.tipo === "criando" && status.fim ? et.length - 1 : Math.min(et.length - 1, Math.floor(seg / (dur / et.length)));
   const pct = Math.min(95, 4 + (seg / dur) * 100);
   return <div className="flex flex-col gap-4">
@@ -1999,7 +2031,7 @@ function GerandoPost({ status, onFechar, onAbrirCard, onDeNovo }: { status: Stat
       {et.map((e, i) => <li key={e} className={`flex items-center gap-2 ${i < etapa ? "text-emerald-700" : i === etapa ? "font-semibold text-blue-800" : "text-slate-400"}`}>
         {i < etapa ? <Check className="h-4 w-4" /> : i === etapa ? <Loader2 className="h-4 w-4 animate-spin" /> : <i className="inline-block h-4 w-4 rounded-full border border-slate-300" />}{e}</li>)}
     </ul>
-    <p className="text-xs text-slate-500">{Math.floor(seg / 60)}:{String(Math.floor(seg % 60)).padStart(2, "0")} · {status.etapa === "roteiro" ? "costuma levar de 1 a 3 minutos. Pode fechar: o roteiro chega roxo no calendário para você revisar." : status.etapa === "arte" ? "costuma levar de 1 a 2 minutos por post. Pode fechar: o post aparece pronto aqui e no Calendário." : "costuma levar de 3 a 6 minutos. Pode fechar: o post aparece pronto aqui e no Calendário."}</p>
+    <p className="text-xs text-slate-500">{Math.floor(seg / 60)}:{String(Math.floor(seg % 60)).padStart(2, "0")} · tempo estimado {tempo(status.etapa === "arte" ? est.arte(1) : est.roteiro(1))}. {NAVEGAR}</p>
   </div>;
 }
 
@@ -2008,10 +2040,10 @@ type MudReorg = { id: string; nome: string; de_dia: string; de_hora: number | nu
 type Reorg = { id: string; estado: string; instrucao: string; incluirAprovados: boolean; resultado: { aplicadas: number; puladas: Array<{ nome: string; motivo: string }> } | null; proposta: { mudancas: MudReorg[]; resumo: string; observacoes: string; buracos: string[]; bloqueios: string[]; avisos: string[] } | null };
 function ReorganizarSemana({ abrirJa = false }: { abrirJa?: boolean } = {}) {
   const qc = useQueryClient();
-  const [abrir, setAbrir] = useState(abrirJa), [txt, setTxt] = useState(""), [aprov, setAprov] = useState(false);
+  const [abrir, setAbrir] = useState(abrirJa), [txt, setTxt] = useState(""), [aprov, setAprov] = useState(false), [dias, setDias] = useState(7);
   const q = useQuery<{ reorganizacao: Reorg | null }>({ queryKey: ["central-marketing", "reorganizar"], queryFn: () => apiRequest("/api/central-marketing/reorganizar", { noCache: true }) as Promise<{ reorganizacao: Reorg | null }>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
     refetchInterval: (qq) => { const e = (qq.state.data as any)?.reorganizacao?.estado; return e === "pedido" || e === "andamento" ? 20_000 : false; } });
-  const pedir = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/reorganizar", { method: "POST", body: JSON.stringify({ instrucao: txt, incluirAprovados: aprov }) }), onSuccess: () => { toast.success("Pedido enviado ao Mac."); qc.invalidateQueries({ queryKey: ["central-marketing", "reorganizar"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const pedir = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/reorganizar", { method: "POST", body: JSON.stringify({ instrucao: txt, incluirAprovados: aprov, dias }) }), onSuccess: () => { toast.success("Pedido enviado ao Mac."); qc.invalidateQueries({ queryKey: ["central-marketing", "reorganizar"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const r = q.data?.reorganizacao, p = r?.proposta;
   const aplicar = useMutation({ mutationFn: (conf: boolean) => apiRequest(`/api/central-marketing/reorganizar/${r!.id}/aplicar`, { method: "POST", body: JSON.stringify({ confirmaAprovados: conf }) }) as Promise<{ aplicadas: number; puladas: unknown[] }>, onSuccess: (x) => { x.puladas.length ? toast.warning(`${x.aplicadas} movido(s), ${x.puladas.length} não aplicado(s). Veja o motivo abaixo.`) : toast.success(`${x.aplicadas} card(s) movido(s)`); qc.invalidateQueries({ queryKey: ["central-marketing"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const gerando = r?.estado === "pedido" || r?.estado === "andamento";
@@ -2022,6 +2054,8 @@ function ReorganizarSemana({ abrirJa = false }: { abrirJa?: boolean } = {}) {
     {abrir && <>
       <textarea rows={2} maxLength={500} aria-label="Instrução" value={txt} onChange={(e) => setTxt(e.target.value)} className="w-full min-w-0 rounded-md border border-slate-300 p-2 text-sm" placeholder='Ex.: dê prioridade a posts da Black' />
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={aprov} onChange={(e) => setAprov(e.target.checked)} /> Pode mover também os aprovados</label>
+      <div className="flex flex-wrap items-center gap-1.5 text-sm"><span className="font-semibold">Período:</span>{([[7, "Esta semana"], [14, "2 semanas"], [28, "4 semanas"]] as const).map(([n, l]) => <button key={n} type="button" onClick={() => setDias(n)} className={chip(dias === n)}>{l}</button>)}</div>
+      <p className="text-xs text-slate-600">Segue os Ajustes: a meta de feed por dia e os horários do feed. Se a meta subiu, ele puxa os posts mais à frente para encher os dias mais próximos.</p>
       <Button size="sm" className="w-fit" disabled={pedir.isPending || gerando} onClick={() => pedir.mutate()}>{gerando ? "Gerando…" : "Gerar proposta"}</Button>
       <p className="text-xs text-slate-500">Respeita funil, variedade de formato e o limite de Reels por dia. Só muda data e hora. Postado nunca muda. Nada é aplicado até você confirmar.</p>
       {gerando && <p className="flex items-center gap-2 text-sm text-blue-800"><Loader2 className="h-4 w-4 animate-spin" /> O Mac está montando a proposta (até 6 min).</p>}
@@ -2042,6 +2076,28 @@ function ReorganizarSemana({ abrirJa = false }: { abrirJa?: boolean } = {}) {
 }
 
 const SEMANA: Array<[string, string, string]> = [["Segunda", "Diagnóstico de conta", "—"], ["Terça", "Dia de gravação", "Kaue grava os reels da semana"], ["Quarta", "Erros comuns", "—"], ["Quinta", "Aula da comunidade", "14h aula: banner, chamada, começando, trechos, como foi"], ["Sexta", "Bastidor da operação", "—"], ["Sábado", "Jornada do Herói", "—"], ["Domingo", "Leve / comunidade", "—"]];
+// Melhores horários (Kaue, 07/11): sugere pelos posts do perfil; ele vê o porquê, usa ou ajusta à mão. Só grava ao salvar os Ajustes.
+type HoraScore = { hora: number; n: number; indice: number; alcanceMedio: number; salvosEnviosMil: number; confianca: "dado" | "sinal" };
+function MelhoresHorarios({ n, onUsar }: { n: number; onUsar: (hs: number[]) => void }) {
+  const [ver, setVer] = useState(false);
+  const q = useQuery<{ posts: number; de: string | null; ate: string | null; rank: HoraScore[]; sugeridos: number[] }>({ queryKey: ["central-marketing", "melhores-horarios", n], enabled: ver,
+    queryFn: () => apiRequest(`/api/central-marketing/melhores-horarios?n=${n}`, { noCache: true }) as Promise<any>, staleTime: 30 * 60_000 });
+  if (!ver) return <Button size="sm" variant="outline" className="w-fit" onClick={() => setVer(true)}><Sparkles className="mr-1.5 h-4 w-4" />Sugerir pelos melhores horários do perfil</Button>;
+  if (q.isLoading) return <p className="flex items-center gap-2 text-sm text-blue-800"><Loader2 className="h-4 w-4 animate-spin" />Lendo os posts do Instagram (até 30 s)…</p>;
+  if (q.isError || !q.data) return <p className="text-sm text-red-700">{msgErro(q.error as Error)} <button type="button" className="underline" onClick={() => q.refetch()}>Tentar de novo</button></p>;
+  const d = q.data, top = Math.max(...d.rank.map((r) => r.indice), 1);
+  return <div className="flex flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50/50 p-3">
+    <p className="text-sm"><b>Sugestão para {n} post{n === 1 ? "" : "s"} por dia: {d.sugeridos.map((h) => `${h}h`).join(", ")}</b></p>
+    <p className="text-xs text-slate-600">Base: {d.posts} posts de {d.de ? ddmm(d.de) : "—"} a {d.ate ? ddmm(d.ate) : "—"}. Índice 1,0 = alcance normal para o tipo de post (reel com reel, carrossel com carrossel); acima de 1, o horário rende mais. Pelo menos 2 h entre os horários. "Pouco dado" = menos de 4 posts naquela hora.</p>
+    <div className="flex flex-col gap-1">{[...d.rank].sort((a, b) => a.hora - b.hora).map((r) => <div key={r.hora} className="flex items-center gap-2 text-xs">
+      <b className={`w-10 ${d.sugeridos.includes(r.hora) ? "text-blue-800" : "text-slate-600"}`}>{r.hora}h</b>
+      <div className="h-3 flex-1 overflow-hidden rounded bg-white"><div className={`h-full rounded ${d.sugeridos.includes(r.hora) ? "bg-blue-600" : "bg-slate-300"}`} style={{ width: `${Math.max(3, (r.indice / top) * 100)}%` }} /></div>
+      <span className="w-48 text-slate-600">índice {String(r.indice).replace(".", ",")} · {r.n} post{r.n === 1 ? "" : "s"}{r.confianca === "sinal" ? " · pouco dado" : ""}</span></div>)}</div>
+    <div className="flex flex-wrap gap-2"><Button size="sm" className="bg-blue-700 hover:bg-blue-800" onClick={() => { onUsar(d.sugeridos); toast.success("Horários preenchidos. Confira e clique em Salvar."); }}>Usar estes horários</Button>
+      <Button size="sm" variant="ghost" onClick={() => setVer(false)}>Fechar</Button></div>
+    <p className="text-[11px] text-slate-500">Nada muda até você clicar em Salvar. Você pode trocar qualquer horário à mão depois.</p>
+  </div>;
+}
 type ConfigC = { metas: { feed: number; reels: number; stories: number; caixinhas: number }; regras: { azul_max: number; formatos_min: number; reels_hora: number; funil: string; horas_feed: number[] } };
 function ConfigView() {
   const qc = useQueryClient();
@@ -2058,7 +2114,8 @@ function ConfigView() {
     <div className="flex flex-col gap-1"><b className="text-sm">Horários do feed (um por post da meta)</b>
       <div className="flex flex-wrap gap-2">{Array.from({ length: Math.max(1, Math.min(12, f.metas.feed)) }, (_, i) => { const hs = f.regras.horas_feed || [10, 12, 18], v = hs[i] ?? "";
         return <label key={i} className="flex items-center gap-1 text-xs font-semibold text-slate-600">{i + 1}º<input type="number" min={6} max={23} value={v} onChange={(e) => { const n = [...hs]; n[i] = Math.trunc(Number(e.target.value)); setF({ ...f, regras: { ...f.regras, horas_feed: n } }); }} placeholder="auto" className="w-16 rounded-md border border-slate-300 p-1.5 text-sm font-normal" />h</label>; })}</div>
-      <span className="text-xs text-slate-500">A aba Planejar abre uma vaga em cada um desses horários, todo dia. Mudou a meta do feed? Ajuste aqui; faltando horário, o sistema completa sozinho.</span></div>
+      <span className="text-xs text-slate-500">A aba Planejar abre uma vaga em cada um desses horários, todo dia. Mudou a meta do feed? Ajuste aqui; faltando horário, o sistema completa sozinho.</span>
+      <MelhoresHorarios n={f.metas.feed} onUsar={(hs) => setF({ ...f, regras: { ...f.regras, horas_feed: hs } })} /></div>
     <b className="text-sm">Regras de "Reorganizar a semana" (você controla)</b>
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{num("Azul: referência de variedade (só avisa)", f.regras.azul_max, regra("azul_max"), 21)}{num("Formatos: mínimo na semana", f.regras.formatos_min, regra("formatos_min"), 21)}{num("Hora do Reels", f.regras.reels_hora, regra("reels_hora"), 23)}</div>
     <label className="flex flex-col gap-1 text-sm font-semibold">Regra do funil (a IA segue ao sugerir ideias)<textarea rows={3} maxLength={1500} value={f.regras.funil} onChange={(e) => setF({ ...f, regras: { ...f.regras, funil: e.target.value } })} className="rounded-md border border-slate-300 p-2 font-normal" /></label>
