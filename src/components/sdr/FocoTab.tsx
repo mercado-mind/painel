@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Component, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarPlus, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Loader2, Phone, Send, Clock } from "lucide-react";
 import { toast } from "sonner";
@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { SdrData } from "@/pages/ComercialSdr";
 import { useFicha, Ligacao, limpaNota, type FichaData } from "./LeadFicha";
-import { brDay, primeiroNome, type Item } from "./fluxo";
+import { brDay, diaCurto, horaCurta, horariosDisponiveis, primeiroNome, type Item } from "./fluxo";
 
 const LOSS = ["Lixo / não é lead", "Sem caixa", "Fora do perfil", "Sumiu", "Decisor ausente", "Escolheu concorrente"];
 const hhmm = (t: number) => new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
@@ -67,6 +67,31 @@ function proximoPasso(i: Item): { titulo: string; sub: string; tom: string } {
   return { titulo: "Está em D0 (lead novo): ligue agora.", sub: "Se não atender, mande a mensagem. Ele vai para “Em contato” e só entra no D1 se não responder até o fim do dia.", tom: "border-emerald-300 bg-emerald-50 text-emerald-900" };
 }
 
+/** Se alguma coisa quebrar nesta tela, mostra um aviso e deixa voltar, em vez de tela branca. */
+export class FocoErro extends Component<{ children: React.ReactNode }, { erro: string | null }> {
+  state = { erro: null as string | null };
+  static getDerivedStateFromError(e: Error) { return { erro: e?.message || "erro" }; }
+  componentDidCatch(e: Error) { console.error("[SDR foco]", e); }
+  render() {
+    if (!this.state.erro) return this.props.children;
+    return <div className="mx-auto max-w-xl rounded-xl border border-red-200 bg-red-50 p-5 text-center">
+      <p className="font-bold text-red-800">Algo deu errado nesta tela.</p>
+      <p className="mt-1 text-xs text-red-700">{this.state.erro}</p>
+      <Button className="mt-3" onClick={() => this.setState({ erro: null })}>Voltar para o lead</Button></div>;
+  }
+}
+
+/** Escolha de horário em um clique: o que sobra de hoje e o próximo dia útil. */
+function Slots({ hs, sel, onPick }: { hs: ReturnType<typeof horariosDisponiveis>; sel: number | null; onPick: (t: number) => void }) {
+  const Grupo = ({ titulo, lista }: { titulo: string; lista: number[] }) => <div>
+    <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">{titulo}</p>
+    <div className="flex flex-wrap gap-1.5">{lista.map((t) => <button key={t} type="button" onClick={() => onPick(t)} className={cn("h-9 min-w-[64px] rounded-lg border px-3 text-sm font-bold", sel === t ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-200 bg-white text-slate-800 hover:border-emerald-400")}>{horaCurta(t)}</button>)}</div></div>;
+  return <div className="space-y-2">
+    {hs.hoje.length > 0 ? <Grupo titulo="Hoje" lista={hs.hoje} /> : <p className="text-xs text-slate-500">Sem horários livres hoje.</p>}
+    <Grupo titulo={`Próximo dia útil · ${diaCurto(hs.proximoDia)}`} lista={hs.proximo} />
+  </div>;
+}
+
 /**
  * Modo foco: um lead por vez, do começo ao fim.
  * Ligar → (não atendeu: mensagem) ou (atendeu: anotações + perguntas + desfecho) → próximo.
@@ -116,6 +141,7 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
   const outros = form.filter((f) => !/fatura/i.test(f.label));
   const min = Math.max(0, Math.round((Date.now() - Date.parse(item.createdAt || item.chegou?.createdAt || new Date().toISOString())) / 60_000));
   const passo = proximoPasso(item);
+  const ehD0 = !/^D[1-7]/.test(item.stage); // a qualificação (10 perguntas) é só do primeiro contato; na cadência o lead já foi qualificado
   const combinada = agendadas.filter((a) => a.lead_id === item.id).sort((a, b) => a.at.localeCompare(b.at))[0];
   const todasNotas = [...(data?.notas || []).map((n) => ({ t: limpaNota(n.text), at: n.at })), ...(ficha?.notes || []).map((n) => ({ t: limpaNota(n.text), at: n.at || "" }))].filter((n) => n.t).sort((a, b) => b.at.localeCompare(a.at));
   // Quando o formulário não veio em campos, o resumo do cadastro está numa anotação do DataCrazy ("Perfil: ...").
@@ -184,7 +210,7 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
   const deixarPraDepois = () => { if (item) setDepois((p) => [...p, item.id]); setAtual(null); setSel(null); };
   // Setas: vê o lead anterior ou o próximo sem mudar nada. Se chegar lead mais importante, ele aparece no topo da fila.
   const ir = (n: number) => { const alvo = ordem[idx + n]; if (alvo) { salvarNota(); setSel(alvo.id); setAtual(null); } };
-  const chips: [string, number][] = [["Hoje, daqui 1 h", Date.now() + 3600_000], ["Amanhã 9h", diaUtil(9, 0)], ["Amanhã 11h", diaUtil(11, 0)], ["Amanhã 15h", diaUtil(15, 0)], ["Amanhã 16h", diaUtil(16, 0)]];
+  const hs = horariosDisponiveis();
 
   const feito = Math.min(total, contatadosHoje);
   return <div className="mx-auto max-w-3xl space-y-3">
@@ -264,12 +290,13 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
             <Button className="h-9" disabled={!!busy} onClick={perdido}>Confirmar perda</Button></div>}
         </div>
       </> : <div className="mt-5 space-y-4">
-        <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800"><Check className="h-4 w-4" />
+        <p className="flex flex-wrap items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800"><Check className="h-4 w-4" />
           {fechado === "reuniao" ? "Reunião marcada e registrada. O lead sai da fila."
             : fechado === "perdido" ? "Lead perdido e registrado. Ele sai da fila."
             : fechado === "contato" ? "Anotado. Ele fica em “Em contato” para você retomar."
             : resultado === "naoatendeu" ? "Não atendeu · registrado. Agora mande a mensagem: ele vai para “Em contato”."
-            : "Atendeu · registrado. Anote a conversa e responda as perguntas abaixo."}</p>
+            : ehD0 ? "Atendeu · registrado. Anote a conversa e responda as perguntas abaixo." : "Atendeu · registrado. Anote a conversa e escolha o que ficou combinado."}
+          {<button type="button" className="ml-auto rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-100" onClick={() => { setAtual({ item }); setDesfecho(null); setPerda(false); setFechado(null); }}>Errei · corrigir resultado</button>}</p>
 
         {resultado === "naoatendeu" && <div>
           <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">3 · Avise que tentou ligar</p>
@@ -283,7 +310,7 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
         </div>}
 
         {resultado === "atendeu" && !fechado && <>
-          {data ? <Ligacao leadId={item.id} d={data} foco /> : <Loader2 className="mx-auto h-5 w-5 animate-spin text-blue-600" />}
+          {ehD0 && (data ? <Ligacao leadId={item.id} d={data} foco /> : <Loader2 className="mx-auto h-5 w-5 animate-spin text-blue-600" />)}
           <div className="rounded-xl border-2 border-indigo-200 bg-indigo-50/50 p-3">
             <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">E agora, o que ficou combinado?</p>
             <div className="grid gap-2 sm:grid-cols-3">
@@ -296,19 +323,18 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
               <Button className="h-9" disabled={!!busy} onClick={perdido}>Confirmar perda</Button></div>}
             {desfecho === "reuniao" && <div className="mt-3 space-y-2">
               <p className="text-sm text-slate-700">Escolha o dia e a hora da reunião. Abro o Google Agenda já preenchido (nome, respostas do formulário e da qualificação) com o Kaue como convidado.</p>
-              <div className="flex flex-wrap gap-1.5">{chips.map(([t, at]) => <Button key={t} size="sm" variant="outline" className="h-8 bg-white" onClick={() => setQuandoReu(toLocalInput(at))}>{t}</Button>)}</div>
+              <Slots hs={hs} sel={quandoReu ? fromLocalInput(quandoReu) : null} onPick={(t) => setQuandoReu(toLocalInput(t))} />
               <div className="flex flex-wrap items-center gap-2">
-                <input type="datetime-local" aria-label="Data e hora da reunião" value={quandoReu} min={toLocalInput(Date.now())} onChange={(e) => setQuandoReu(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm" />
-                <Button className="h-10 bg-emerald-600 font-bold hover:bg-emerald-700" disabled={!quandoReu || !!busy} onClick={confirmarReuniao}>{busy === "reuniao" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Confirmar reunião{quandoReu ? ` · ${quando(fromLocalInput(quandoReu))}` : ""}</Button></div>
-              <p className="text-[11px] text-slate-500">Os horários livres do Kaue ainda não aparecem aqui: falta ligar o Google Agenda ao painel. Confira a disponibilidade na janela do Google Agenda antes de salvar.</p>
+                <Button className="h-10 bg-emerald-600 font-bold hover:bg-emerald-700" disabled={!quandoReu || !!busy} onClick={confirmarReuniao}>{busy === "reuniao" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Confirmar reunião{quandoReu ? ` · ${quando(fromLocalInput(quandoReu))}` : ""}</Button>
+                <Button variant="ghost" className="h-10 text-slate-500" onClick={() => { setDesfecho(null); setQuandoReu(""); }}>Cancelar</Button></div>
             </div>}
             {desfecho === "contato" && <div className="mt-3 space-y-2">
-              <p className="text-sm text-slate-700">Quer marcar uma nova ligação? (Opcional: sem horário ele só fica em “Em contato”.)</p>
-              <div className="flex flex-wrap gap-1.5">{chips.map(([t, at]) => <Button key={t} size="sm" variant="outline" className="h-8 bg-white" disabled={!!busy} onClick={() => confirmarContato(at)}>{t}</Button>)}</div>
+              <p className="text-sm text-slate-700">Quando ligar de novo? (Opcional: sem horário ele só fica em “Em contato”.)</p>
+              <Slots hs={hs} sel={quandoRet ? fromLocalInput(quandoRet) : null} onPick={(t) => setQuandoRet(toLocalInput(t))} />
               <div className="flex flex-wrap items-center gap-2">
-                <input type="datetime-local" aria-label="Data e hora do retorno" value={quandoRet} min={toLocalInput(Date.now())} onChange={(e) => setQuandoRet(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm" />
-                <Button className="h-9" disabled={!quandoRet || !!busy} onClick={() => confirmarContato(fromLocalInput(quandoRet))}>Marcar ligação</Button>
-                <Button variant="outline" className="h-9" disabled={!!busy} onClick={() => confirmarContato()}>Só deixar em contato</Button></div>
+                <Button className="h-10 font-bold" disabled={!quandoRet || !!busy} onClick={() => confirmarContato(fromLocalInput(quandoRet))}>Marcar ligação{quandoRet ? ` · ${quando(fromLocalInput(quandoRet))}` : ""}</Button>
+                <Button variant="outline" className="h-10" disabled={!!busy} onClick={() => confirmarContato()}>Só deixar em contato</Button>
+                <Button variant="ghost" className="h-10 text-slate-500" onClick={() => { setDesfecho(null); setQuandoRet(""); }}>Cancelar</Button></div>
             </div>}
           </div>
         </>}

@@ -10,7 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { cn } from "@/lib/utils";
 import { FichaProvider, LeadFicha, useFicha } from "@/components/sdr/LeadFicha";
 import { AgendaTab } from "@/components/sdr/AgendaTab";
-import { FocoView } from "@/components/sdr/FocoTab";
+import { FocoView , FocoErro } from "@/components/sdr/FocoTab";
 import { MudancasTab } from "@/components/sdr/MudancasTab";
 import { AvisoLigacao } from "@/components/sdr/AvisoLigacao";
 import { montarFluxo, relogioDesde } from "@/components/sdr/fluxo";
@@ -448,7 +448,7 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
         className={cn("rounded-md px-3.5 py-1.5 text-sm font-bold", modo === k ? "bg-slate-900 text-white" : "text-slate-500 hover:text-slate-800")}>{t}</button>)}</div>
     <span className="text-xs text-slate-500">{fluxo.primeiro.length} sem contato · {fluxo.aguardando.length + fluxo.respondeu.length} em contato</span>
   </div>;
-  if (modo === "foco") return <div className="space-y-4">{seletor}<FocoView fila={fluxo.primeiro} contatadosHoje={fluxo.aguardando.length + fluxo.respondeu.length} total={fluxo.primeiro.length + fluxo.aguardando.length + fluxo.respondeu.length} d={d} /></div>;
+  if (modo === "foco") return <div className="space-y-4">{seletor}<FocoErro><FocoView fila={fluxo.primeiro} contatadosHoje={fluxo.aguardando.length + fluxo.respondeu.length} total={fluxo.primeiro.length + fluxo.aguardando.length + fluxo.respondeu.length} d={d} /></FocoErro></div>;
 
   return <div className="space-y-4">
     {seletor}
