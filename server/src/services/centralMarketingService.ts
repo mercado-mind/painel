@@ -479,6 +479,51 @@ const tipoDe = (m: any): PostMetrica["tipo"] => m.media_product_type === "REELS"
 const porMil = (n: number, base: number) => base ? Math.round((n / base) * 10000) / 10 : 0;
 
 let metCache: { until: number; data: Metricas } | null = null;
+// ---- Melhores horários (Kaue, 07/11): pelos posts do perfil nos últimos 90 dias ----
+// O Instagram devolve vazio o "seguidores online" desta conta (testado em 07/11). Então a régua é o próprio histórico:
+// alcance de cada post dividido pela mediana do mesmo tipo (reel puxa mais que carrossel), média por hora de publicação.
+export type HoraScore = { hora: number; n: number; indice: number; alcanceMedio: number; salvosEnviosMil: number; confianca: "dado" | "sinal" };
+export const MIN_HORA = 4;
+export function rankHorarios(posts: Array<{ data: string; tipo: string; alcance: number; salvos: number; compart: number }>): HoraScore[] {
+  const med = (xs: number[]) => { const o = [...xs].sort((a, b) => a - b); return o.length ? (o.length % 2 ? o[(o.length - 1) / 2] : (o[o.length / 2 - 1] + o[o.length / 2]) / 2) : 0; };
+  const porTipo = new Map<string, number>();
+  for (const t of new Set(posts.map((x) => x.tipo))) porTipo.set(t, med(posts.filter((x) => x.tipo === t).map((x) => x.alcance)) || 1);
+  const grupos = new Map<number, typeof posts>();
+  for (const x of posts) { const h = new Date(Date.parse(x.data) + TZ_OFFSET).getUTCHours(); grupos.set(h, [...(grupos.get(h) || []), x]); }
+  return [...grupos.entries()].map(([hora, xs]) => {
+    const alc = xs.reduce((s, x) => s + x.alcance, 0);
+    return { hora, n: xs.length, indice: Math.round((xs.reduce((s, x) => s + x.alcance / (porTipo.get(x.tipo) || 1), 0) / xs.length) * 100) / 100,
+      alcanceMedio: Math.round(alc / xs.length), salvosEnviosMil: alc ? Math.round(((xs.reduce((s, x) => s + x.salvos + x.compart, 0)) / alc) * 10000) / 10 : 0, confianca: (xs.length >= MIN_HORA ? "dado" : "sinal") as HoraScore["confianca"] };
+  }).sort((a, b) => b.indice - a.indice || b.n - a.n);
+}
+/** Os n melhores, com pelo menos 2 h entre eles e só horário com amostra mínima; faltando, completa com os de pouca amostra (marcados). */
+export function escolherHorarios(rank: HoraScore[], n: number) {
+  const ok = (h: number, xs: number[]) => h >= 6 && h <= 23 && xs.every((y) => Math.abs(y - h) >= 2);
+  const out: number[] = [];
+  for (const pass of ["dado", "sinal"] as const) for (const r of rank) if (out.length < n && r.confianca === pass && ok(r.hora, out)) out.push(r.hora);
+  for (const h of [...GRADE_HORAS, ...HORAS_EXTRA_FEED]) if (out.length < n && ok(h, out)) out.push(h);
+  for (const h of [...GRADE_HORAS, ...HORAS_EXTRA_FEED]) if (out.length < n && !out.includes(h)) out.push(h); // meta alta: aceita menos de 2 h
+  return out.sort((a, b) => a - b);
+}
+let horCache: { until: number; data: any } | null = null;
+export async function melhoresHorarios(n: unknown, g = graph) {
+  const alvo = Math.max(1, Math.min(12, Number(n) || METAS.feed));
+  if (!horCache || horCache.until < Date.now()) {
+    if (!igToken() || !igAccount()) throw new Error("Instagram não configurado no servidor.");
+    const desde = Math.floor(Date.now() / 1000) - 90 * 86400;
+    const media = await g(`${igAccount()}/media`, { fields: "id,media_type,media_product_type,timestamp", since: String(desde), limit: "100" });
+    const lista = (media.data || []).slice(0, 100), posts: Array<{ data: string; tipo: string; alcance: number; salvos: number; compart: number }> = [];
+    for (let i = 0; i < lista.length; i += 8) posts.push(...await Promise.all(lista.slice(i, i + 8).map(async (m: any) => {
+      const ins = await g(`${m.id}/insights`, { metric: "reach,saved,shares" }).catch(() => ({ data: [] }));
+      const v = Object.fromEntries((ins.data || []).map((x: any) => [x.name, x.values?.[0]?.value || 0]));
+      return { data: m.timestamp, tipo: tipoDe(m), alcance: v.reach || 0, salvos: v.saved || 0, compart: v.shares || 0 };
+    })));
+    const datas = posts.map((x) => Date.parse(x.data)).filter(Number.isFinite);
+    horCache = { until: Date.now() + 6 * 3600_000, data: { posts: posts.length, de: datas.length ? localDay(Math.min(...datas)) : null, ate: datas.length ? localDay(Math.max(...datas)) : null, rank: rankHorarios(posts.filter((x) => x.alcance > 0)) } };
+  }
+  return { ...horCache.data, sugeridos: escolherHorarios(horCache.data.rank, alvo), alvo };
+}
+
 export async function metricas(g = graph): Promise<Metricas> {
   if (metCache && metCache.until > Date.now()) return metCache.data;
   const out: Metricas = { seguidores: null, alcanceDia: [], alcance28: 0, posts: [], erro: null, alcanceFonte: "conta" };
@@ -1838,12 +1883,12 @@ export async function ultimaReorganizacao(fetcher = clickup) {
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=reorganizar`);
   return (r?.tasks || []).filter((t: any) => NOME_REORG.test(t.name)).map(toReorg).sort((a: any, b: any) => b.criado - a.criado)[0] || null;
 }
-export async function pedirReorganizacao(instrucao: unknown, incluirAprovados: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+export async function pedirReorganizacao(instrucao: unknown, incluirAprovados: unknown, quem: string, fetcher = clickup, now = Date.now(), dias: unknown = 7) {
   const txt = String(instrucao ?? "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 500);
   const ult = await ultimaReorganizacao(fetcher);
   if (ult && ["pedido", "andamento"].includes(ult.estado) && now - ult.criado < 15 * 60_000) return { reorganizacao: ult, nova: false };
   const de = localDay(now);
-  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Reorganizar] ${de}`, description: JSON.stringify({ instrucao: txt, incluirAprovados: incluirAprovados === true, quem }), tags: ["reorganizar", "reorganizar-pedido"] }) });
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Reorganizar] ${de}`, description: JSON.stringify({ instrucao: txt, incluirAprovados: incluirAprovados === true, quem, dias: [7, 14, 28].includes(Number(dias)) ? Number(dias) : 7 }), tags: ["reorganizar", "reorganizar-pedido"] }) });
   return { reorganizacao: toReorg({ ...t, name: `[Reorganizar] ${de}`, description: JSON.stringify({ instrucao: txt }), tags: [{ name: "reorganizar-pedido" }] }), nova: true };
 }
 // Grade do Mac (central_reorganizar.GRADE) mais a hora do Reels configurada.
@@ -1962,8 +2007,20 @@ export async function aplicarReorganizacao(id: string, confirmaAprovados: boolea
 // ---- Produção do plano aprovado (aba Planejar): pedido [GerarPauta] ao vigia do Mac; cards nascem em revisão ----
 const NOME_PAUTA = /^\[GerarPauta\] \d{4}-\d{2}-\d{2}$/;
 // Roteiro (Kaue, 07/11): primeiro o texto e a legenda; ele revisa e aprova, e só então a arte é feita (sem IA).
-export type Roteiro = { dia: string; hora: number; formato: string; tema: string; funil: string; pilar: string; intencao: string; slides: string[]; pagina: string; legenda: string; confirmar: string; fontes: string };
-const roteiroDe = (x: any): Roteiro => ({ dia: String(x?.dia || ""), hora: Number(x?.hora), formato: String(x?.formato || ""), tema: String(x?.tema || ""), funil: String(x?.funil || ""), pilar: String(x?.pilar || ""), intencao: String(x?.intencao || ""),
+// Diretor visual (Kaue, 07/11): o Mac devolve com o roteiro o formato e a imagem de cada slide, olhando os posts em volta.
+export type Visual = { estilo: string; resumo: string; slides: Array<{ formato: string; imagem: string }> };
+const FORMATOS_VISUAL = ["impacto", "capa_video", "tweet_escuro", "cinema", "caixinha", "tarja", "noticia_story"];
+const visualDe = (v: any): Visual | undefined => {
+  if (!v || typeof v !== "object") return undefined;
+  const resumo = String(v.resumo || "").replace(/[\u0000-\u001f]/g, " ").slice(0, 300);
+  if (v.estilo === "carrossel_azul") return { estilo: "carrossel_azul", resumo, slides: [] };
+  const slides = (Array.isArray(v.slides) ? v.slides : []).slice(0, 10)
+    .filter((s: any) => FORMATOS_VISUAL.includes(String(s?.formato)) && /^(tela:[A-Z0-9-]{2,20}|quadro:[\w.-]{3,60}|equipe|)$/.test(String(s?.imagem ?? "")))
+    .map((s: any) => ({ formato: String(s.formato), imagem: String(s.imagem ?? "") }));
+  return slides.length ? { estilo: "formatos", resumo, slides } : undefined;
+};
+export type Roteiro = { dia: string; hora: number; formato: string; tema: string; funil: string; pilar: string; intencao: string; slides: string[]; pagina: string; legenda: string; confirmar: string; fontes: string; visual?: Visual };
+const roteiroDe = (x: any): Roteiro => ({ ...(visualDe(x?.visual) ? { visual: visualDe(x?.visual) } : {}), dia: String(x?.dia || ""), hora: Number(x?.hora), formato: String(x?.formato || ""), tema: String(x?.tema || ""), funil: String(x?.funil || ""), pilar: String(x?.pilar || ""), intencao: String(x?.intencao || ""),
   slides: (Array.isArray(x?.slides) ? x.slides : []).map(String).slice(0, 10), pagina: String(x?.pagina || ""), legenda: String(x?.legenda || ""), confirmar: String(x?.confirmar || ""), fontes: String(x?.fontes || "") });
 function toPauta(t: any, now = Date.now()) {
   const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
@@ -2404,7 +2461,7 @@ export function conferirRoteiro(r: Roteiro) {
   // Mesmas regras do Mac e do publicador: nota interna (**, "Fontes:", "confirmar com"…) ou chave no texto derrubariam o post sem aviso.
   if ([leg, r.pagina, ...r.slides].some((x) => SEGREDO.test(x))) throw new Error("O texto parece ter uma chave ou senha. Tire antes de aprovar.");
   if (INTERNO.test(leg)) throw new Error("A legenda tem nota interna (**, \"Fontes:\", \"confirmar com\"…). Tire antes de aprovar.");
-  const i = r.slides.findIndex((x) => INTERNO.test(x));
+  const i = r.slides.findIndex((x) => INTERNO.test(x.replace(/\*\*/g, ""))); // ** nos slides é o grifo da arte (central_arte faz igual)
   if (i >= 0) throw new Error(`O slide ${i + 1} tem nota interna (**, \"Fontes:\", \"confirmar com\"…). Tire antes de aprovar.`);
 }
 async function tarefaRoteiro(id: string, fetcher: typeof clickup, now: number) {
