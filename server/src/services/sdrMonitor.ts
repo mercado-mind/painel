@@ -7,7 +7,7 @@
  */
 import { supabase } from "../config/supabase";
 import { DEVELOPMENT_SUPABASE_REF } from "../config/supabaseProject";
-import { dcGet, listOf } from "./comercialSync";
+import { dcGet, listOf, isAutoOutboundMessage } from "./comercialSync";
 import { loadComercialData, readCfg, sdrConfig, writeCfg } from "./comercialData";
 import { SDR_KEYS, brDay, buildFila, groupOf, itemsForLeads, waitingMap, type FilaSnapshot } from "./comercialSdr";
 import { fillTranscripts } from "./sdrTranscribe";
@@ -80,14 +80,15 @@ export function leadDataText(lead: any, stage: string, notes: any[], messages: a
   return hideName(`Etapa atual: ${stage}\nGrupo: ${groupOf(lead)}\n\nFormulário:\n${fields || "- sem campos"}\n\nNotas do CRM:\n${ns || "- sem notas"}\n\nConversa no WhatsApp:\n${msgs || "- sem mensagens"}`, lead?.name);
 }
 
-export type MsgCache = Record<string, { at: string; items: { at: string; from: "lead" | "nos"; text: string }[] }>;
+export type MsgCache = Record<string, { at: string; items: { at: string; from: "lead" | "nos"; text: string; auto?: boolean }[] }>;
 /** Guarda as últimas mensagens de um lead para o Kaue revisar na tela (até 80 leads, 3 dias). */
 export async function cacheMessages(leadId: string, messages: any[]) {
   const all = await readCfg<MsgCache>(SDR_KEYS.msgs, {});
   all[leadId] = { at: new Date().toISOString(), items: [...messages].reverse().slice(-40).map((m: any) => {
     const isAudio = (m?.attachments || []).some((a: any) => /audio/i.test(String(a?.type || a?.mimeType || "")));
     const text = String(m?.body || "").slice(0, 600) + (isAudio ? (m.__transcript ? ` 🎙 ${String(m.__transcript).slice(0, 600)}` : " 🎙 [áudio]") : "");
-    return { at: String(m?.createdAt || ""), from: m?.received ? "lead" as const : "nos" as const, text: text.trim() || "[anexo]" };
+    const auto = !m?.received && isAutoOutboundMessage(String(m?.body ?? m?.text ?? ""));
+    return { at: String(m?.createdAt || ""), from: m?.received ? "lead" as const : "nos" as const, text: text.trim() || "[anexo]", ...(auto ? { auto: true } : {}) };
   }) };
   const cutoff = new Date(Date.now() - 3 * 86_400_000).toISOString();
   const keep = Object.entries(all).filter(([, v]) => v.at >= cutoff).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 80);

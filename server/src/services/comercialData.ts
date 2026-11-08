@@ -16,13 +16,21 @@ export async function readAll(table: string, columns: string, apply?: (q: any) =
     }
     return rows;
 }
+/** Cache curto em memória (10 s) com uma leitura por vez: a tela do SDR chama isso várias vezes por segundo e cada leitura varre o espelho inteiro (3 a 7 s). */
+let cached: { at: number; data: Awaited<ReturnType<typeof loadComercialDataFresh>> } | null = null;
+let inflight: Promise<Awaited<ReturnType<typeof loadComercialDataFresh>>> | null = null;
 export const loadComercialData = async () => {
+    if (cached && Date.now() - cached.at < 10_000) return cached.data;
+    if (!inflight) inflight = loadComercialDataFresh().then((data) => { cached = { at: Date.now(), data }; return data; }).finally(() => { inflight = null; });
+    return inflight;
+};
+export const loadComercialDataFresh = async () => {
     assertMarketingDevelopment();
     const [leads, businesses, events, messages] = await Promise.all([
         readAll("crm_leads", "id, name, created_at, campaign, ad, revenue, phone_key, tags, commercial, source"),
         readAll("crm_businesses", "id, lead_id, lead_name, pipeline_name, stage_name, status, total, attendant_name, loss_reason, last_moved_at"),
         readAll("crm_stage_events", "business_id, lead_id, from_stage, to_stage, to_status, observed_at"),
-        readAll("crm_messages", "lead_id, created_at, inbound, auto_site"),
+        readAll("crm_messages", "lead_id, created_at, inbound, auto_site, auto_msg"),
     ]);
     // Só leads reais do CRM: tira conversas sem lead ligado (clientes, número errado) e números internos (Pedro, time).
     const internal = await internalPhoneKeys();

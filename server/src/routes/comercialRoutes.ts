@@ -136,7 +136,7 @@ function approvalsFor(items: { leadId: string; businessId: string; stage: string
     for (const m of d.messages as any[]) {
         if (!m.lead_id) continue;
         if (m.inbound && !m.auto_site) inbound.set(m.lead_id, [...(inbound.get(m.lead_id) || []), m.created_at]);
-        else if (!m.inbound && brDay(Date.parse(m.created_at)) === today) outToday.add(m.lead_id);
+        else if (!m.inbound && !m.auto_msg && brDay(Date.parse(m.created_at)) === today) outToday.add(m.lead_id);
     }
     return new Map(items.map((f) => {
         const b = bizById.get(String(f.businessId));
@@ -176,7 +176,7 @@ router.get("/sdr", async (req, res) => {
         const cheg = await readCfg<ChegandoState>(SDR_KEYS.chegando, { at: "", items: [] });
         const dayResults = results[brDay()] || {};
         const firstOutMirror = new Map<string, string>();
-        for (const m of d.messages as any[]) if (!m.inbound && m.lead_id && (!firstOutMirror.get(m.lead_id) || m.created_at < firstOutMirror.get(m.lead_id)!)) firstOutMirror.set(m.lead_id, m.created_at);
+        for (const m of d.messages as any[]) if (!m.inbound && !m.auto_msg && m.lead_id && (!firstOutMirror.get(m.lead_id) || m.created_at < firstOutMirror.get(m.lead_id)!)) firstOutMirror.set(m.lead_id, m.created_at);
         const minIso = (...v: (string | null | undefined)[]) => v.filter((x): x is string => !!x).sort()[0] || null;
         const chegando = cheg.items.filter((i) => Date.now() - Date.parse(i.createdAt) < NEW_WINDOW_H * 3600_000).map((i) => {
             const mirror = firstOutMirror.get(i.leadId), call = dayResults[i.leadId]?.at;
@@ -296,7 +296,11 @@ router.post("/sdr/aprovar", async (req, res) => {
     for (const x of Array.isArray(req.body?.items) ? req.body.items : []) if (CRM_UUID.test(String(x?.leadId || ""))) seen.set(String(x.leadId), x?.to == null ? null : String(x.to));
     const ids = [...seen.keys()].slice(0, 40);
     if (!ids.length) return res.status(400).json({ error: "Lead inválido." });
-    try {
+    try { const out = await aprovarLeads(req, seen, ids); return res.status(202).json({ results: out }); }
+    catch { return res.status(503).json({ error: "Não foi possível aprovar agora." }); }
+});
+/** Núcleo da aprovação: o clique do Henrique e o fechamento automático do dia usam a mesma regra e os mesmos limites. */
+export async function aprovarLeads(req: any, seen: Map<string, string | null>, ids: string[]) {
         assertMarketingDevelopment();
         const [d, results, snap, activities, context] = await Promise.all([loadAll(), readCfg<SdrResultsByDay>(SDR_KEYS.results, {}), readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null), readCfg<any>(SDR_KEYS.activities, null), readCfg<Record<string, any>>(SDR_KEYS.context, {})]);
         const cfg = await sdrConfig();
@@ -324,9 +328,28 @@ router.post("/sdr/aprovar", async (req, res) => {
                 out.push({ leadId: id, status: w ? w.status : "repetido" });
             } catch (e: any) { out.push({ leadId: id, status: "erro", error: e?.limit ? "Limite do dia atingido." : "Não foi possível pedir." }); }
         }
-        return res.status(202).json({ results: out });
-    } catch { return res.status(503).json({ error: "Não foi possível aprovar agora." }); }
-});
+        return out;
+}
+/** Fim do dia (worker): quem foi contatado e não respondeu avança uma etapa (D0→D1, D1→D2...). Quem respondeu, ou ainda não foi contatado, fica. */
+export async function fecharODiaAutomatico(): Promise<string> {
+    assertMarketingDevelopment();
+    const [d, results, snap, activities, context] = await Promise.all([loadAll(), readCfg<SdrResultsByDay>(SDR_KEYS.results, {}), readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null), readCfg<any>(SDR_KEYS.activities, null), readCfg<Record<string, any>>(SDR_KEYS.context, {})]);
+    const cfg = await sdrConfig();
+    const items = filaForToday(snap, d.leads as any, d.businesses as any, d.events as any, cfg).items;
+    const crm = crmStatusByLead(d.businesses as any);
+    const aprov = approvalsFor(items.map((f) => ({ ...f, crm: crm.get(f.leadId) || null })), d, results[brDay()] || {}, activities?.day === brDay() ? activities.ligar : [], context);
+    const seen = new Map<string, string | null>(); let semProposta = 0;
+    for (const f of items) {
+        const a: any = aprov.get(f.leadId);
+        if (!a || a.missing || !a.to || ["Reunião agendada", "Perdido"].includes(a.to) || a.done || (a.tags || []).includes("Respondeu")) { semProposta++; continue; }
+        seen.set(f.leadId, a.to);
+    }
+    const ids = [...seen.keys()].slice(0, 40);
+    if (!ids.length) return `fecha-dia: nada para avançar (${semProposta} ficam onde estão)`;
+    const out = await aprovarLeads({ user: { email: "automacao-fim-do-dia" } }, seen, ids);
+    const ok = out.filter((o) => o.status !== "erro").length;
+    return `fecha-dia: ${ok} avançaram, ${out.length - ok} não (${out.filter((o) => o.error).map((o) => o.error).slice(0, 3).join(" | ")}), ${semProposta} ficam`;
+}
 /** Aplicar no CRM a proposta da IA (feita a partir da nota do Henrique): só a nota com cenário e próxima ação. */
 router.post("/sdr/crm/aplicar", async (req, res) => {
     const leadId = String(req.body?.leadId || "");
@@ -594,7 +617,7 @@ router.get("/sdr/lead/:leadId", async (req, res) => {
         const writes = (await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, [])).filter((w) => w.leadId === leadId && ["mensagem", "nota", "aprovacao", "tags"].includes(w.kind)).slice(-12).reverse()
             .map((w) => ({ id: w.id, at: w.at, by: w.by, kind: w.kind, status: w.status, mode: w.mode, error: w.error || null, note: w.note || null }));
         const agenda = await supabase.from("sdr_agenda").select("id, at, status, source, note, remind30_at, remind5_at, calling_at, remind_error").eq("lead_id", leadId).order("at", { ascending: false }).limit(10);
-        const fresh = !!ficha && Date.now() - Date.parse(ficha.at) < FICHA_FRESH_MS;
+        const fresh = !!ficha && ((ficha.form?.length || 0) > 0 || !(Array.isArray((lead.data as any)?.commercial) && (lead.data as any).commercial.length)) && Date.now() - Date.parse(ficha.at) < FICHA_FRESH_MS; // ficha sem o perfil preenchido pelo lead não vale: relê
         return res.json({
             ficha, fresh, questions: QUALIF_QUESTIONS, writes, agenda: agenda.data || [],
             qualificacao: q.data ? { answers: q.data.answers || {}, by: q.data.updated_by, at: q.data.updated_at } : { answers: {}, by: null, at: null },
@@ -703,14 +726,56 @@ router.get("/sdr/revisao", async (_req, res) => {
     } catch { return res.status(503).json({ error: "Não foi possível ler a lista de revisão." }); }
 });
 /** Agenda de ligações: atrasadas, hoje e próximos dias. */
+type AgendaHist = { at: string; by: string; action: string; from?: string | null; to?: string | null; note?: string | null };
+const addHist = (row: any, e: Omit<AgendaHist, "at">): AgendaHist[] => [...(Array.isArray(row?.history) ? row.history : []), { at: new Date().toISOString(), ...e }].slice(-30);
 router.get("/sdr/agenda", async (_req, res) => {
     try {
         assertMarketingDevelopment();
         const from = new Date(Date.now() - 3 * 86_400_000).toISOString(), to = new Date(Date.now() + 8 * 86_400_000).toISOString();
         const { data, error } = await supabase.from("sdr_agenda").select("*").gte("at", from).lte("at", to).order("at", { ascending: true }).limit(300);
         if (error) throw error;
-        return res.json({ items: data || [], now: new Date().toISOString() });
+        const items = data || [];
+        // Quem é quem: dados do cadastro de cada lead e aviso quando a mesma pessoa tem dois cadastros com ligação aberta.
+        const ids = [...new Set(items.map((i: any) => String(i.lead_id)))];
+        const { data: leads } = ids.length ? await supabase.from("crm_leads").select("id, name, created_at, phone_masked, phone_key, revenue, commercial").in("id", ids) : { data: [] as any[] };
+        const byId = new Map((leads || []).map((l: any) => [String(l.id), l]));
+        const openByPhone = new Map<string, Set<string>>();
+        for (const i of items as any[]) { const k = byId.get(String(i.lead_id))?.phone_key; if (k && i.status === "agendada") openByPhone.set(k, (openByPhone.get(k) || new Set()).add(String(i.lead_id))); }
+        // Conversa de cada lead: quem falou por último e a última frase do lead (para o aviso "respondeu e está esperando").
+        const { data: convs } = ids.length ? await supabase.from("crm_conversations").select("lead_id, last_message_at, last_message_direction, last_inbound_at, last_outbound_at").in("lead_id", ids) : { data: [] as any[] };
+        const convBy = new Map<string, any>();
+        for (const c of (convs || []) as any[]) { const k = String(c.lead_id), o = convBy.get(k); if (!o || String(c.last_message_at || "") > String(o.last_message_at || "")) convBy.set(k, c); }
+        const cache = await readCfg<Record<string, { items?: { at: string; from: string; text: string; auto?: boolean }[] }>>(SDR_KEYS.msgs, {}).catch(() => ({} as Record<string, any>));
+        const vistos = await readCfg<Record<string, string>>("sdr_vistos", {}).catch(() => ({} as Record<string, string>));
+        // Últimas frases (do lead e nossa, sem as automáticas) de cada lead com conversa guardada: o aviso global usa para separar "ok/obrigado" do que precisa de resposta.
+        const textos: Record<string, { lastIn: string | null; lastInAt: string | null; lastOut: string | null }> = {};
+        for (const [id, v] of Object.entries(cache as Record<string, any>)) {
+            const its = [...(v?.items || [])].sort((a: any, b: any) => b.at.localeCompare(a.at));
+            const li = its.find((m: any) => m.from === "lead"), lo = its.find((m: any) => m.from === "nos" && !m.auto);
+            textos[id] = { lastIn: li ? String(li.text || "").slice(0, 160) : null, lastInAt: li?.at ?? null, lastOut: lo ? String(lo.text || "").slice(0, 160) : null };
+        }
+        const conversaDe = (leadId: string) => {
+            const c = convBy.get(leadId); if (!c) return null;
+            const lastIn = [...(cache[leadId]?.items || [])].filter((m) => m.from === "lead").sort((a, b) => b.at.localeCompare(a.at))[0];
+            const lastOut = [...(cache[leadId]?.items || [])].filter((m) => m.from === "nos" && !m.auto).sort((a, b) => b.at.localeCompare(a.at))[0];
+            return { direction: c.last_message_direction ?? null, lastInboundAt: c.last_inbound_at ?? null, lastOutboundAt: c.last_outbound_at ?? null, lastText: lastIn ? String(lastIn.text || "").slice(0, 160) : null, lastOutText: lastOut ? String(lastOut.text || "").slice(0, 160) : null, janelaAberta: !!c.last_inbound_at && Date.now() - Date.parse(c.last_inbound_at) < 24 * 3600_000 - 60_000 };
+        };
+        return res.json({ items: items.map((i: any) => { const l: any = byId.get(String(i.lead_id)); return { ...i, lead: l ? { name: l.name, createdAt: l.created_at, phone: l.phone_masked, revenue: l.revenue, perfil: (Array.isArray(l.commercial) ? l.commercial : []).filter((f: any) => f?.label && f?.value && !/^(an[uú]ncio|campanha)/i.test(String(f.label))).slice(0, 6).map((f: any) => ({ label: String(f.label), value: String(f.value).replace(/_/g, " ") })) } : null, duplicado: !!(l?.phone_key && (openByPhone.get(l.phone_key)?.size || 0) > 1), conversa: conversaDe(String(i.lead_id)) }; }), vistos, textos, now: new Date().toISOString() });
     } catch { return res.status(503).json({ error: "Não foi possível ler a agenda." }); }
+});
+/** "Já vi": tira o lead da lista "esperando resposta" sem mandar mensagem. Volta sozinho se o lead escrever de novo. */
+router.post("/sdr/visto", async (req, res) => {
+    const ids = (Array.isArray(req.body?.leadIds) ? req.body.leadIds : [req.body?.leadId]).map((x: unknown) => String(x || "")).filter((x: string) => CRM_UUID.test(x)).slice(0, 100);
+    if (!ids.length) return res.status(400).json({ error: "Informe o lead." });
+    try {
+        assertMarketingDevelopment();
+        const all = await readCfg<Record<string, string>>("sdr_vistos", {}), now = new Date().toISOString();
+        if (req.body?.desfazer) for (const id of ids) delete all[id]; else for (const id of ids) all[id] = now;
+        const keep = Object.entries(all).sort((a, b) => b[1].localeCompare(a[1])).slice(0, 300);
+        await writeCfg("sdr_vistos", Object.fromEntries(keep));
+        await bumpPulse("agenda");
+        return res.json({ ok: true, vistos: Object.fromEntries(keep) });
+    } catch { return res.status(503).json({ error: "Não foi possível marcar como visto." }); }
 });
 router.post("/sdr/agenda", async (req, res) => {
     const leadId = String(req.body?.leadId || ""), at = Date.parse(String(req.body?.at || "")), name = String(req.body?.name || "").slice(0, 120);
@@ -718,9 +783,14 @@ router.post("/sdr/agenda", async (req, res) => {
     if (at < Date.now() - 5 * 60_000 || at > Date.now() + 60 * 86_400_000) return res.status(400).json({ error: "Horário fora do intervalo (de agora até 60 dias)." });
     try {
         assertMarketingDevelopment();
-        // Uma ligação aberta por lead: marcar de novo remarca a anterior.
-        await supabase.from("sdr_agenda").update({ status: "remarcada", updated_at: new Date().toISOString() }).eq("lead_id", leadId).eq("status", "agendada");
-        const { data, error } = await supabase.from("sdr_agenda").insert({ lead_id: leadId, lead_name: name || null, at: new Date(at).toISOString(), source: "henrique", note: String(req.body?.note || "").slice(0, 300) || null, created_by: who(req) }).select("*").single();
+        const by = who(req), novo = new Date(at).toISOString();
+        // Uma ligação aberta por PESSOA: marcar de novo remarca a anterior, inclusive quando a mesma pessoa tem outro cadastro (mesmo telefone).
+        const { data: me } = await supabase.from("crm_leads").select("phone_key").eq("id", leadId).maybeSingle();
+        let mesmos = [leadId];
+        if (me?.phone_key) { const { data: gemeos } = await supabase.from("crm_leads").select("id").eq("phone_key", me.phone_key); mesmos = [...new Set([leadId, ...(gemeos || []).map((g: any) => String(g.id))])]; }
+        const { data: abertas } = await supabase.from("sdr_agenda").select("id, lead_id, at, history").in("lead_id", mesmos).eq("status", "agendada");
+        for (const o of (abertas || []) as any[]) await supabase.from("sdr_agenda").update({ status: "remarcada", updated_at: new Date().toISOString(), history: addHist(o, { by, action: "substituída", from: o.at, to: novo, note: o.lead_id !== leadId ? "mesma pessoa, outro cadastro" : null }) }).eq("id", o.id);
+        const { data, error } = await supabase.from("sdr_agenda").insert({ lead_id: leadId, lead_name: name || null, at: novo, source: "henrique", note: String(req.body?.note || "").slice(0, 300) || null, created_by: by, history: [{ at: new Date().toISOString(), by, action: "criada", to: novo }] }).select("*").single();
         if (error) throw error;
         await bumpPulse("agenda");
         return res.status(201).json({ item: data });
@@ -729,11 +799,27 @@ router.post("/sdr/agenda", async (req, res) => {
 router.patch("/sdr/agenda/:id", async (req, res) => {
     const id = Number(req.params.id), status = req.body?.status ? String(req.body.status) : null;
     if (!Number.isInteger(id) || (status && !["agendada", "feita", "nao_atendeu", "cancelada"].includes(status))) return res.status(400).json({ error: "Pedido inválido." });
-    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (status) patch.status = status;
-    if (req.body?.at) { const t = Date.parse(String(req.body.at)); if (!Number.isFinite(t)) return res.status(400).json({ error: "Horário inválido." }); patch.at = new Date(t).toISOString(); patch.remind30_at = null; patch.remind5_at = null; patch.calling_at = null; patch.remind_error = null; patch.status = "agendada"; }
+    const newAt = req.body?.at ? Date.parse(String(req.body.at)) : null;
+    if (req.body?.at && (!Number.isFinite(newAt) || newAt! < Date.now() - 5 * 60_000 || newAt! > Date.now() + 60 * 86_400_000)) return res.status(400).json({ error: "Horário inválido (de agora até 60 dias)." });
     try {
         assertMarketingDevelopment();
+        const { data: cur } = await supabase.from("sdr_agenda").select("*").eq("id", id).maybeSingle();
+        if (!cur) return res.status(404).json({ error: "Essa ligação não existe mais. Atualize a tela." });
+        const by = who(req);
+        const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+        let h = cur.history;
+        if (newAt != null) {
+            // Remarcar: zera os lembretes e reabre a ligação (mesmo que estivesse como não atendeu ou cancelada).
+            patch.at = new Date(newAt).toISOString(); patch.remind30_at = null; patch.remind5_at = null; patch.calling_at = null; patch.remind_error = null; patch.status = "agendada"; patch.approx = false;
+            h = addHist({ history: h }, { by, action: "remarcada", from: cur.at, to: patch.at as string });
+            // A pessoa só tem uma ligação aberta: fecha as outras abertas dela.
+            await supabase.from("sdr_agenda").update({ status: "remarcada", updated_at: patch.updated_at }).eq("lead_id", cur.lead_id).eq("status", "agendada").neq("id", id);
+        } else if (req.body?.confirmar === true && cur.approx) {
+            // Confirmou o horário aproximado: vira horário exato e os lembretes automáticos passam a valer.
+            patch.approx = false; patch.remind30_at = null; patch.remind5_at = null; patch.calling_at = null;
+            h = addHist({ history: h }, { by, action: "confirmada", to: cur.at });
+        } else if (status) { patch.status = status; h = addHist({ history: h }, { by, action: status }); }
+        patch.history = h;
         const { data, error } = await supabase.from("sdr_agenda").update(patch).eq("id", id).select("*").single();
         if (error) throw error;
         await bumpPulse("agenda");

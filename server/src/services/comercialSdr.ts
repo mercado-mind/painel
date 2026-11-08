@@ -587,7 +587,7 @@ export function sdrActivity(messages: Message[], now = Date.now(), days = 7) {
   for (let i = days - 1; i >= 0; i--) {
     const day = brDay(now - i * 86_400_000);
     const ms = messages.filter((m) => m.lead_id && !m.auto_site && brDay(Date.parse(m.created_at)) === day);
-    const sentTo = new Set(ms.filter((m) => !m.inbound).map((m) => m.lead_id!));
+    const sentTo = new Set(ms.filter((m) => !m.inbound && !m.auto_msg).map((m) => m.lead_id!));
     out.push({
       day, sent: ms.filter((m) => !m.inbound).length, leadsMessaged: sentTo.size,
       newLeads: [...sentTo].filter((id) => brDay(Date.parse(firstOut.get(id)!)) === day).length,
