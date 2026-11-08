@@ -28,9 +28,11 @@ test('keeps a completed sync visible long enough for the frontend to refresh its
     assert.equal(isRecentListingSyncTerminalStatus(baseJob, reference + TERMINAL_STATUS_VISIBLE_MS - 1), true);
     assert.equal(isRecentListingSyncTerminalStatus(baseJob, reference + TERMINAL_STATUS_VISIBLE_MS), false);
 
-    const controller = readFileSync(new URL('../src/controllers/mlListingController.ts', import.meta.url), 'utf8');
+    // A regra saiu do controller para listingSyncView (usada também pelo onboarding do cliente).
+    const controller = readFileSync(new URL('../src/services/listingSyncStatus.ts', import.meta.url), 'utf8');
     const listingsCache = readFileSync(new URL('../../src/hooks/useListingsCache.tsx', import.meta.url), 'utf8');
     assert.ok(controller.includes("latestJob?.status === 'completed'"));
+    assert.ok(readFileSync(new URL('../src/controllers/mlListingController.ts', import.meta.url), 'utf8').includes('listingSyncView('));
     assert.ok(controller.includes("job_id: latestJob.id"));
     assert.ok(listingsCache.includes('syncStatus?.status !== \'completed\''));
     assert.ok(listingsCache.includes('invalidateQueries({ queryKey: ["listings", ownerId] })'));

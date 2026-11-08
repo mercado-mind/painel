@@ -85,6 +85,7 @@ interface OnboardingLinkStatus {
   sheets_clients_synced_at?: string | null;
   ml_connected?: boolean;
   ml_synced?: boolean;
+  ml_sync_error?: boolean;
   collaborator_invited_at?: string | null;
   collaborator_confirmed_at?: string | null;
   cost_sheet_at?: string | null;
@@ -714,6 +715,9 @@ export function Clientes() {
                               <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", link.ml_connected && link.ml_synced ? "bg-emerald-50 text-emerald-700" : link.ml_connected ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500")}>
                                 {link.ml_connected && link.ml_synced ? "✓ Mercado Livre" : link.ml_connected ? "◐ Mercado Livre: falta sincronizar" : "○ Mercado Livre"}
                               </span>
+                              {link.ml_sync_error ? (
+                                <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700">⚠ Sincronização com erro</span>
+                              ) : null}
                               <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", link.collaborator_confirmed_at ? "bg-emerald-50 text-emerald-700" : link.collaborator_invited_at ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500")}>
                                 {link.collaborator_confirmed_at ? "✓ Colaborador" : link.collaborator_invited_at ? "◐ Colaborador: convite enviado" : "○ Colaborador"}
                               </span>

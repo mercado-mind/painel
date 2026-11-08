@@ -7,7 +7,7 @@ import { MLApiClient } from "../services/mlApiClient";
 import { runOperationShadow } from "../ml/telemetry/operationShadow";
 import { getHealthRefreshQueue } from "../queues/healthQueue";
 import { ListingSyncJobService } from "../services/listingSyncJobService";
-import { isListingSyncJobStale, isRecentListingSyncTerminalStatus } from "../services/listingSyncStatus";
+import { listingSyncView } from "../services/listingSyncStatus";
 
 const HEALTH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -609,61 +609,7 @@ export class MLListingController {
             if (error) throw error;
             if (jobError) throw jobError;
 
-            const activeJob = latestJob && ['queued', 'processing'].includes(latestJob.status)
-                ? latestJob
-                : null;
-
-            if (activeJob && isListingSyncJobStale(activeJob)) {
-                return res.json({
-                    status: 'error',
-                    progress: 0,
-                    stalled: true,
-                    job_id: activeJob.id,
-                    message: 'A sincronização não iniciou no tempo esperado. Tente novamente.',
-                });
-            }
-
-            if (activeJob) {
-                return res.json({
-                    status: 'syncing',
-                    progress: Math.max(1, Number(data?.sync_progress || 0)),
-                    stalled: false,
-                    job_id: activeJob.id,
-                });
-            }
-
-            if (latestJob?.status === 'completed' && isRecentListingSyncTerminalStatus(latestJob)) {
-                return res.json({
-                    status: 'completed',
-                    progress: 100,
-                    stalled: false,
-                    job_id: latestJob.id,
-                });
-            }
-
-            if (latestJob?.status === 'failed' && isRecentListingSyncTerminalStatus(latestJob)) {
-                return res.json({
-                    status: 'error',
-                    progress: 0,
-                    stalled: false,
-                    job_id: latestJob.id,
-                    message: latestJob.error_message || 'A sincronização não pôde ser concluída.',
-                });
-            }
-
-            if (data?.sync_status === 'syncing') {
-                return res.json({
-                    status: 'error',
-                    progress: 0,
-                    stalled: true,
-                    message: 'O estado da sincronização ficou inconsistente. Inicie uma nova sincronização.',
-                });
-            }
-
-            return res.json({
-                status: data?.sync_status || 'idle',
-                progress: data?.sync_progress || 0
-            });
+            return res.json(listingSyncView(data as any, latestJob as any));
         } catch (error: any) {
             console.error("[MLListingController] Erro ao buscar status de sync:", error.message);
             return res.status(500).json({ status: 'error', progress: 0 });
