@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, MessageCircle, PhoneCall, PhoneOff, Clock, CalendarClock } from "lucide-react";
 import { toast } from "sonner";
@@ -36,6 +36,12 @@ function ConversaInline({ leadId }: { leadId: string }) {
     <Composer leadId={leadId} items={entry?.items || []} />
   </div>;
 }
+
+// Fora do componente principal: se fossem criados dentro dele, o relógio de 1 s os recriaria e fecharia a conversa aberta.
+const Box = ({ title, sub, tone, ajuda, children }: { title: string; sub?: string; tone?: string; ajuda?: React.ReactNode; children: React.ReactNode }) =>
+  <section className={cn("overflow-hidden rounded-xl border bg-white shadow-sm", tone || "border-slate-200")}><header className="border-b border-slate-100 px-4 py-2.5"><h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">{title}{ajuda && <Ajuda titulo={title.split(" · ")[0]}>{ajuda}</Ajuda>}</h2>{sub && <p className="text-xs text-slate-500">{sub}</p>}</header>{children}</section>;
+const Num = ({ n, t, tone, icon: Icon, help }: { n: number; t: string; tone: string; icon: typeof Clock; help: string }) =>
+  <div className={cn("flex items-center gap-3 rounded-2xl border px-4 py-3 shadow-sm", tone)}><Icon className="h-5 w-5 shrink-0 opacity-70" /><div className="min-w-0"><p className="text-2xl font-extrabold leading-none tabular-nums">{n}</p><p className="mt-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide opacity-80">{t}<Ajuda titulo={t}>{help}</Ajuda></p></div></div>;
 
 /** Ligação aberta de cada lead (mesma consulta da aba Agenda, então não pesa): usada para marcar "ligação marcada" em qualquer lista. */
 export function useLigacoes() {
@@ -84,7 +90,7 @@ export function AgendaTab() {
   const [historico, setHistorico] = useState<number | null>(null);
   const [aberto, setAberto] = useState<number | null>(null); // linha com a conversa aberta
   const slots = horariosDisponiveis(now);
-  const Row = ({ i }: { i: Item }) => {
+  const row = (i: Item) => {
     const ms = Date.parse(i.at) - now, late = ms < -10 * 60_000, soon = ms >= 0 && ms < 10 * 60_000, esp = esperaMs(i, now);
     return <article className={cn("space-y-3 border-b border-slate-100 px-4 py-4 text-[13px] last:border-0", late && "bg-red-50/60", soon && "bg-amber-50/60")}>
       <div className="flex items-start gap-3 sm:gap-4">
@@ -136,14 +142,10 @@ export function AgendaTab() {
       </div>
     </article>;
   };
-  const Box = ({ title, sub, tone, ajuda, children }: { title: string; sub?: string; tone?: string; ajuda?: React.ReactNode; children: React.ReactNode }) =>
-    <section className={cn("overflow-hidden rounded-xl border bg-white shadow-sm", tone || "border-slate-200")}><header className="border-b border-slate-100 px-4 py-2.5"><h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">{title}{ajuda && <Ajuda titulo={title.split(" · ")[0]}>{ajuda}</Ajuda>}</h2>{sub && <p className="text-xs text-slate-500">{sub}</p>}</header>{children}</section>;
 
   if (q.isLoading) return <div className="flex min-h-[160px] items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-blue-600" /></div>;
   const em30 = abertas.filter((i) => { const ms = Date.parse(i.at) - now; return ms >= -10 * 60_000 && ms <= 30 * 60_000; });
   const esperando = abertas.filter((i) => esperaMs(i, now) !== null);
-  const Num = ({ n, t, tone, icon: Icon, help }: { n: number; t: string; tone: string; icon: typeof Clock; help: string }) =>
-    <div className={cn("flex items-center gap-3 rounded-2xl border px-4 py-3 shadow-sm", tone)}><Icon className="h-5 w-5 shrink-0 opacity-70" /><div className="min-w-0"><p className="text-2xl font-extrabold leading-none tabular-nums">{n}</p><p className="mt-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide opacity-80">{t}<Ajuda titulo={t}>{help}</Ajuda></p></div></div>;
   return <div className="space-y-4">
     <div className="grid grid-cols-2 gap-2 lg:grid-cols-5">
       <Num n={atrasadas.length} t="Atrasadas" icon={Clock} tone={atrasadas.length ? "border-red-300 bg-red-50 text-red-900" : "border-slate-200 bg-white text-slate-700"} help="Ligações que passaram mais de 10 minutos do horário combinado e continuam abertas. Ligue, remarque ou cancele." />
@@ -157,10 +159,10 @@ export function AgendaTab() {
       <div className="text-2xl font-extrabold tabular-nums">{Date.parse(proxima.at) >= now ? `em ${count(Date.parse(proxima.at) - now)}` : `atrasada ${count(Date.parse(proxima.at) - now)}`}</div>
       <Button onClick={() => abrirFicha({ id: proxima.lead_id, name: proxima.lead_name || "Lead" })}>Abrir ficha e ligar</Button>
     </div> : <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Nenhuma ligação marcada para agora. Os horários que os leads escolhem pelos botões entram aqui sozinhos, e você também marca pela ficha do lead.</div>}
-    {atrasadas.length > 0 && <Box title={`Atrasadas · ${atrasadas.length}`} sub="Passaram do horário combinado e ainda estão abertas. Ligue ou remarque." tone="border-red-300">{atrasadas.map((i) => <Row key={i.id} i={i} />)}</Box>}
-    <Box title={`Hoje · ${deHoje.length}`} ajuda={<><p><b>Ligar</b>: abre a ficha com telefone, perfil e conversa.</p><p><b>Já liguei</b>: conversou com o lead, sai da lista.</p><p><b>Não atendeu</b>: registra a tentativa e segue a cadência.</p><p><b>Remarcar</b>: escolha outro horário em um clique. O lead recebe o aviso do novo horário.</p><p><b>Cancelar</b>: o lead desistiu.</p></>} sub={'Em ordem de horário. Lembretes de 30 min, 5 min e "já tô te ligando" saem sozinhos. Clique no nome para ver a conversa.'}>{deHoje.length ? deHoje.map((i) => <Row key={i.id} i={i} />) : <p className="p-4 text-sm text-slate-500">Sem ligações marcadas para o resto de hoje.</p>}</Box>
-    {proximas.length > 0 && <Box title={`Próximos dias · ${proximas.length}`}>{proximas.map((i, k) => <div key={i.id}>{(k === 0 || day(Date.parse(proximas[k - 1].at)) !== day(Date.parse(i.at))) && <p className="border-b border-slate-100 bg-slate-50 px-4 py-1.5 text-xs font-bold capitalize text-slate-600">{dia(i.at)} · {proximas.filter((x) => day(Date.parse(x.at)) === day(Date.parse(i.at))).length} ligação(ões)</p>}<Row i={i} /></div>)}</Box>}
-    {feitas.length > 0 && <Box title={`Já resolvidas hoje · ${feitas.length}`}>{feitas.map((i) => <Row key={i.id} i={i} />)}</Box>}
+    {atrasadas.length > 0 && <Box title={`Atrasadas · ${atrasadas.length}`} sub="Passaram do horário combinado e ainda estão abertas. Ligue ou remarque." tone="border-red-300">{atrasadas.map((i) => <Fragment key={i.id}>{row(i)}</Fragment>)}</Box>}
+    <Box title={`Hoje · ${deHoje.length}`} ajuda={<><p><b>Ligar</b>: abre a ficha com telefone, perfil e conversa.</p><p><b>Já liguei</b>: conversou com o lead, sai da lista.</p><p><b>Não atendeu</b>: registra a tentativa e segue a cadência.</p><p><b>Remarcar</b>: escolha outro horário em um clique. O lead recebe o aviso do novo horário.</p><p><b>Cancelar</b>: o lead desistiu.</p></>} sub={'Em ordem de horário. Lembretes de 30 min, 5 min e "já tô te ligando" saem sozinhos. Clique no nome para ver a conversa.'}>{deHoje.length ? deHoje.map((i) => <Fragment key={i.id}>{row(i)}</Fragment>) : <p className="p-4 text-sm text-slate-500">Sem ligações marcadas para o resto de hoje.</p>}</Box>
+    {proximas.length > 0 && <Box title={`Próximos dias · ${proximas.length}`}>{proximas.map((i, k) => <div key={i.id}>{(k === 0 || day(Date.parse(proximas[k - 1].at)) !== day(Date.parse(i.at))) && <p className="border-b border-slate-100 bg-slate-50 px-4 py-1.5 text-xs font-bold capitalize text-slate-600">{dia(i.at)} · {proximas.filter((x) => day(Date.parse(x.at)) === day(Date.parse(i.at))).length} ligação(ões)</p>}{row(i)}</div>)}</Box>}
+    {feitas.length > 0 && <Box title={`Já resolvidas hoje · ${feitas.length}`}>{feitas.map((i) => <Fragment key={i.id}>{row(i)}</Fragment>)}</Box>}
     <Box title={`Voltar para a cadência? · ${rev.data?.items.length || 0}`} sub="Leads que ficaram de molho 15 dias depois do D7. Abra a ficha e decida: entrar de novo na cadência D1–D7, manter de molho ou não contatar mais.">
       {rev.data?.items.length ? rev.data.items.map((l) => <div key={l.leadId} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5 text-[13px] last:border-0"><span><b>{l.name}</b> <span className="text-slate-500">{l.revenue || ""}</span></span><Button size="sm" variant="outline" className="h-8" onClick={() => abrirFicha({ id: l.leadId, name: l.name })}>Decidir na ficha</Button></div>)
         : <p className="p-4 text-sm text-slate-500">Ninguém esperando decisão agora.</p>}
