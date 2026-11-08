@@ -1,4 +1,5 @@
 import { BadgeLigacao } from "@/components/sdr/AgendaTab";
+import { Ajuda } from "@/components/sdr/Ajuda";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -139,10 +140,10 @@ const since = (iso: string) => mins(Math.max(0, Math.round((Date.now() - Date.pa
 function Pill({ className, children }: { className?: string; children: React.ReactNode }) {
   return <span className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold", className)}>{children}</span>;
 }
-function Box({ title, sub, right, children, className }: { title: string; sub?: string; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
+function Box({ title, sub, right, children, className, ajuda }: { title: string; sub?: string; right?: React.ReactNode; children: React.ReactNode; className?: string; ajuda?: React.ReactNode }) {
   return <Card className={cn("min-w-0 border-slate-200 shadow-sm", className)}>
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
-      <div className="min-w-0"><h2 className="text-sm font-bold text-slate-900">{title}</h2>{sub && <p className="text-xs text-slate-500">{sub}</p>}</div>
+      <div className="min-w-0"><h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">{title}{ajuda && <Ajuda titulo={title.split(" · ")[0]}>{ajuda}</Ajuda>}</h2>{sub && <p className="text-xs text-slate-500">{sub}</p>}</div>
       {right}
     </div>
     {children}
@@ -382,7 +383,7 @@ function ContatoTab({ rows, d }: { rows: Row[]; d: SdrData }) {
       return <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900"><p className="font-bold">{esp[0].name}{esp.length > 1 ? ` e mais ${esp.length - 1}` : ""} {esp.length > 1 ? "responderam e estão esperando você" : "respondeu e está esperando você"}</p>
         <div className="mt-1.5 flex flex-wrap gap-1.5">{esp.slice(0, 8).map((e) => <Button key={e.id} size="sm" variant="outline" className="h-8 border-red-200 bg-white" onClick={() => abrirFicha({ id: e.id, name: e.name })}>{e.name} · {since(e.at)}</Button>)}{esp.length > 8 && <span className="self-center text-xs">+{esp.length - 8}</span>}</div></div>;
     })()}
-    <Box title={`Em contato · ${noContato.length + novos.length}`} sub="Leads que responderam. Quem espera resposta nossa há mais tempo aparece primeiro. Abra o lead para ver a conversa, responder e aprovar a mudança que a IA sugeriu.">
+    <Box title={`Em contato · ${noContato.length + novos.length}`} ajuda={<><p>Aqui ficam os leads que <b>responderam</b> e estão em conversa. Quem espera resposta sua há mais tempo vem primeiro.</p><p>Lead que está conversando <b>nunca</b> entra na cadência D1–D7: quem manda é a conversa. Se a conversa esfriar, ele aparece como parado.</p><p>Quem ainda não respondeu fica em <b>Primeiro contato</b>. A etiqueta verde “Ligação marcada” mostra quem já agendou.</p></>} sub="Leads que responderam. Quem espera resposta nossa há mais tempo aparece primeiro. Abra o lead para ver a conversa, responder e aprovar a mudança que a IA sugeriu.">
       {!noContato.length && !novos.length ? <p className="p-4 text-sm text-slate-500">Ninguém respondeu ainda.</p> : <>
         {novos.map((c) => <div key={c.leadId} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm">
           <div className="min-w-0"><b>{c.name}</b> <BadgeLigacao leadId={c.leadId} /> <span className="text-xs text-slate-500">chegou às {hhmm(c.createdAt)} · {c.group}</span>
