@@ -64,7 +64,9 @@ export async function runSdrFicha(leadId: string): Promise<{ ok: boolean; summar
   if (!key) return { ok: false, summary: "sem chave do DataCrazy" };
   if (!/^[0-9a-f-]{36}$/i.test(leadId)) return { ok: false, summary: "lead inválido" };
   const deadline = Date.now() + 60_000;
-  const lead = await dcGet(`leads/${leadId}`, { "complete[additionalFields]": "true" }, key, deadline); // sem o "complete" o DataCrazy não devolve o que o lead preencheu
+  const rawLead = await dcGet(`leads/${leadId}`, { "complete[additionalFields]": "true" }, key, deadline);
+  const lead = rawLead?.data && typeof rawLead.data === "object" && !Array.isArray(rawLead.data) && !rawLead.name ? rawLead.data : rawLead; // com o parâmetro "complete" a resposta pode vir embrulhada em "data"
+  const { data: mirrorLead } = await supabase.from("crm_leads").select("name, phone_masked").eq("id", leadId).maybeSingle(); // sem o "complete" o DataCrazy não devolve o que o lead preencheu
   let notes: Ficha["notes"] = [];
   try {
     const list = listOf(await dcGet(`leads/${leadId}/notes`, { take: "30", skip: "0" }, key, deadline));
@@ -91,8 +93,8 @@ export async function runSdrFicha(leadId: string): Promise<{ ok: boolean; summar
     form = (Array.isArray(mirror?.commercial) ? mirror!.commercial : []).map((f: any) => ({ label: String(f?.label || ""), value: String(f?.value || "").replace(/_/g, " ").trim() })).filter((f: any) => f.label && f.value && !NOT_FORM.test(f.label));
   }
   const ficha: Ficha = {
-    leadId, at: new Date().toISOString(), name: String(lead?.name || "Sem nome").slice(0, 120),
-    phone: String(lead?.phone || (lead?.rawPhone ? `+${lead.rawPhone}` : "") || "").slice(0, 30) || null,
+    leadId, at: new Date().toISOString(), name: String(lead?.name || mirrorLead?.name || "Sem nome").slice(0, 120),
+    phone: String(lead?.phone || (lead?.rawPhone ? `+${lead.rawPhone}` : "") || "").slice(0, 30) || (mirrorLead?.phone_masked ? String(mirrorLead.phone_masked) : null),
     source: lead?.source ?? null, tags: (Array.isArray(lead?.tags) ? lead.tags : []).map((t: any) => String(t?.name || "")).filter(Boolean),
     attendant: lead?.attendant?.name ?? null, form, notes, businesses,
   };
