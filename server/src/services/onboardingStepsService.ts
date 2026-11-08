@@ -10,7 +10,7 @@ import { isShortLinkCode } from "./onboardingContractRules";
 import { KbService } from "./kbService";
 import { ListingSyncJobService } from "./listingSyncJobService";
 import { listingSyncView } from "./listingSyncStatus";
-import { DEFAULT_FIXED_STEPS, withFixedSteps } from "./kbOnboardingRules";
+import { DEFAULT_FIXED_STEPS, DEFAULT_SETTINGS, withFixedSteps } from "./kbOnboardingRules";
 import { ClientOnboardingClickUpService } from "./clientOnboardingClickupService";
 import { clientStepsOpen, onboardingProgress, ONBOARDING_STEPS_WINDOW_DAYS, costSheetFileError, COST_UPLOAD_COOLDOWN_MS } from "./onboardingStepsRules";
 
@@ -72,8 +72,8 @@ async function toClickUp(link: any, send: (taskId: string) => Promise<unknown>) 
 /** Etapas da aba Etapas (Base de Conhecimento), na ordem, sempre com as 3 fixas. */
 async function clientFlow() {
     const rows = await KbService.onboardingFlow().catch(() => [] as Awaited<ReturnType<typeof KbService.onboardingFlow>>);
-    return withFixedSteps(rows.map(({ id, kind, title, description, steps, videoEmbed }) => ({ id, kind, title, description, steps, videoEmbed })),
-        (kind) => ({ id: kind, kind, ...DEFAULT_FIXED_STEPS[kind], videoEmbed: null }));
+    return withFixedSteps(rows.map(({ id, kind, title, description, steps, videoEmbed, settings, resourceHref }) => ({ id, kind, title, description, steps, videoEmbed, settings, resourceHref })),
+        (kind) => ({ id: kind, kind, ...DEFAULT_FIXED_STEPS[kind], videoEmbed: null, settings: DEFAULT_SETTINGS[kind], resourceHref: null as string | null }));
 }
 
 export class OnboardingStepsService {
@@ -169,11 +169,16 @@ export class OnboardingStepsService {
     static async costSheet(token: string, input: { file?: { buffer: Buffer; originalname: string; mimetype: string; size: number }; url?: string; later?: boolean }) {
         const link = await linkForSteps(token);
         const now = new Date().toISOString();
+        // O que a etapa permite (aba Etapas › planilha de custo).
+        const rules = (await clientFlow()).find((f) => f.kind === "custo")?.settings || DEFAULT_SETTINGS.custo;
+        if (input.later && !rules.allowLater) throw new OnboardingStepsError("Envie a planilha para concluir esta etapa.");
         if (input.later) {
             const { error } = await supabase.from("client_onboarding_links").update({ cost_sheet_later_at: now, updated_at: now }).eq("id", link.id);
             if (error) throw error;
             return { ok: true };
         }
+        if (!input.later && input.file && !rules.allowUpload) throw new OnboardingStepsError("Envie a planilha pelo link do Google Planilhas.");
+        if (!input.later && !input.file && !rules.allowLink) throw new OnboardingStepsError("Envie a planilha como arquivo.");
         if (link.cost_sheet_at && Date.now() - new Date(link.cost_sheet_at).getTime() < COST_UPLOAD_COOLDOWN_MS) {
             throw new OnboardingStepsError("Recebemos a sua planilha agora há pouco. Aguarde alguns segundos para enviar outra.", 429);
         }

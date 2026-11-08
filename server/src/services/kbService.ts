@@ -5,7 +5,7 @@
 import crypto from "crypto";
 import { supabase } from "../config/supabase";
 import { isMissingTableError } from "./capacityRules";
-import { OnboardingStepKind, orderIsValid, sanitizeOnboardingStep } from "./kbOnboardingRules";
+import { OnboardingStepKind, orderIsValid, sanitizeOnboardingStep, STEP_FILE_MAX_BYTES, STEP_FILE_PATH, stepSettings, stepSettingsErrors } from "./kbOnboardingRules";
 import { KB_IMAGE_PATH, KbContent, KbViewerKind, parseMarkdownSop, sameContent, sanitizeContent, uniqueSlug, videoEmbedUrl, visibleTo } from "./kbRules";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -254,22 +254,41 @@ export class KbService {
 
     /** Etapas na ordem do link do cliente, com o vídeo já como player. */
     static async onboardingFlow() {
-        const { data, error } = await supabase.from("kb_onboarding_steps").select("id, kind, title, description, steps, video_url, position, updated_at, updated_by_name").order("position").order("created_at");
+        // select("*"): a coluna settings pode ainda não existir no banco (vale o padrão).
+        const { data, error } = await supabase.from("kb_onboarding_steps").select("*").order("position").order("created_at");
         if (error) { if (isMissingTableError(error)) return []; throw error; }
-        return ((data || []) as any[]).map((r) => ({
-            id: String(r.id), kind: r.kind as OnboardingStepKind, title: String(r.title), description: String(r.description || ""),
-            steps: (Array.isArray(r.steps) ? r.steps : []).map(String), videoUrl: r.video_url || null, videoEmbed: r.video_url ? videoEmbedUrl(r.video_url) : null,
-            position: Number(r.position), updatedAt: r.updated_at, updatedBy: r.updated_by_name || null,
-        }));
+        const rows = ((data || []) as any[]).map((r) => {
+            const kind = r.kind as OnboardingStepKind;
+            return {
+                id: String(r.id), kind, title: String(r.title), description: String(r.description || ""),
+                steps: (Array.isArray(r.steps) ? r.steps : []).map(String), videoUrl: r.video_url || null, videoEmbed: r.video_url ? videoEmbedUrl(r.video_url) : null,
+                position: Number(r.position), updatedAt: r.updated_at, updatedBy: r.updated_by_name || null,
+                settings: stepSettings(kind, r.settings), resourceHref: null as string | null,
+            };
+        });
+        // Arquivo do botão de apoio: link assinado (1 h) para baixar.
+        const paths = rows.map((r) => r.settings.resource.filePath).filter(Boolean) as string[];
+        if (paths.length) {
+            const { data: signed } = await supabase.storage.from(KB_BUCKET).createSignedUrls(paths, 3600, { download: true } as any);
+            const byPath = new Map((signed || []).map((s: any) => [s.path, s.signedUrl]));
+            for (const r of rows) if (r.settings.resource.filePath) r.resourceHref = byPath.get(r.settings.resource.filePath) || null;
+        }
+        for (const r of rows) if (r.settings.resource.mode === "link") r.resourceHref = r.settings.resource.url;
+        return rows;
     }
 
     static async saveOnboardingStep(viewer: Viewer, raw: any, id?: string) {
+        if (id && !UUID_RE.test(id)) return null;
+        const existing: any = id ? chk(await supabase.from("kb_onboarding_steps").select("kind").eq("id", id).maybeSingle()) : { kind: "extra" };
+        if (!existing) return null;
+        const kind = existing.kind as OnboardingStepKind;
         const { value, errors } = sanitizeOnboardingStep(raw);
+        errors.push(...stepSettingsErrors(kind, raw?.settings));
         if (errors.length) return { errors };
         const now = new Date().toISOString();
-        const row = { title: value.title, description: value.description, steps: value.steps, video_url: value.videoUrl, updated_at: now, updated_by_name: await userName(viewer.id) };
+        const row: Record<string, unknown> = { title: value.title, description: value.description, steps: value.steps, video_url: value.videoUrl, updated_at: now, updated_by_name: await userName(viewer.id) };
+        if (raw?.settings !== undefined) row.settings = stepSettings(kind, raw.settings);
         if (id) {
-            if (!UUID_RE.test(id)) return null;
             const saved: any = chk(await supabase.from("kb_onboarding_steps").update(row).eq("id", id).select("id").maybeSingle());
             return saved ? { id: saved.id } : null;
         }
@@ -279,6 +298,18 @@ export class KbService {
     }
 
     /** Excluir a etapa apaga o passo a passo dela. As 3 fixas não saem (têm botão próprio no link do cliente). */
+    /** Arquivo do botão de apoio de uma etapa (modelo de planilha, PDF, etc.). */
+    static async uploadStepFile(file: { buffer: Buffer; originalname: string; mimetype: string; size: number }) {
+        const ext = (file.originalname.match(/\.([a-z0-9]{2,5})$/i)?.[1] || "").toLowerCase();
+        const path = `kb/arquivos/${crypto.randomUUID()}.${ext}`;
+        if (!STEP_FILE_PATH.test(path)) return { errors: ["Envie PDF, Excel, CSV, ODS, Word, imagem, ZIP ou TXT."] };
+        if (file.size > STEP_FILE_MAX_BYTES) return { errors: ["O arquivo pode ter no máximo 4 MB."] };
+        if (!file.size) return { errors: ["O arquivo está vazio."] };
+        const { error } = await supabase.storage.from(KB_BUCKET).upload(path, file.buffer, { contentType: file.mimetype || "application/octet-stream", upsert: false });
+        if (error) throw error;
+        return { path, name: file.originalname.slice(0, 120) };
+    }
+
     static async deleteOnboardingStep(id: string) {
         if (!UUID_RE.test(id)) return null;
         const row: any = chk(await supabase.from("kb_onboarding_steps").select("kind").eq("id", id).maybeSingle());

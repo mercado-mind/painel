@@ -42,3 +42,67 @@ export function orderIsValid(current: string[], next: unknown): next is string[]
     const a = [...current].sort().join(","), b = [...next].map(String).sort().join(",");
     return a === b;
 }
+
+// ---------- Botões de cada etapa (editáveis na aba Etapas) ----------
+
+export type ResourceMode = "padrao" | "arquivo" | "link" | "nenhum";
+/** Botão de apoio da etapa: o modelo padrão (só na planilha de custo), um arquivo enviado, um link ou nada. */
+export interface StepResource { mode: ResourceMode; label: string; url: string | null; filePath: string | null; fileName: string | null }
+export interface StepSettings {
+    /** Texto do botão principal (Conectar, Já enviei o convite, Enviar a planilha, Já fiz esta etapa). */
+    buttonLabel: string;
+    resource: StepResource;
+    /** Só na planilha de custo: o que o cliente pode usar para enviar. */
+    allowUpload: boolean;
+    allowLink: boolean;
+    allowLater: boolean;
+}
+
+const NO_RESOURCE: StepResource = { mode: "nenhum", label: "", url: null, filePath: null, fileName: null };
+export const DEFAULT_SETTINGS: Record<OnboardingStepKind, StepSettings> = {
+    ml: { buttonLabel: "Conectar minha conta do Mercado Livre", resource: NO_RESOURCE, allowUpload: true, allowLink: true, allowLater: true },
+    colaborador: { buttonLabel: "Já enviei o convite", resource: NO_RESOURCE, allowUpload: true, allowLink: true, allowLater: true },
+    custo: { buttonLabel: "Enviar a planilha", resource: { ...NO_RESOURCE, mode: "padrao", label: "Baixar o modelo da planilha" }, allowUpload: true, allowLink: true, allowLater: true },
+    extra: { buttonLabel: "Já fiz esta etapa", resource: NO_RESOURCE, allowUpload: true, allowLink: true, allowLater: true },
+};
+
+export const STEP_FILE_PATH = /^kb\/arquivos\/[0-9a-f-]{36}\.(pdf|xlsx|xls|csv|ods|doc|docx|png|jpe?g|zip|txt)$/;
+export const STEP_FILE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** Junta o que foi salvo com o padrão da etapa; o que vier inválido volta ao padrão. */
+export function stepSettings(kind: OnboardingStepKind, raw: any): StepSettings {
+    const base = DEFAULT_SETTINGS[kind];
+    const r = raw && typeof raw === "object" ? raw : {};
+    const label = (v: unknown, fallback: string) => text(v, 60) || fallback;
+    const res = r.resource && typeof r.resource === "object" ? r.resource : null;
+    let resource: StepResource = base.resource;
+    if (res) {
+        const mode: ResourceMode = ["padrao", "arquivo", "link", "nenhum"].includes(res.mode) ? res.mode : base.resource.mode;
+        const url = text(res.url, 500);
+        const filePath = typeof res.filePath === "string" && STEP_FILE_PATH.test(res.filePath) ? res.filePath : null;
+        if (mode === "nenhum" || (mode === "padrao" && kind !== "custo")) resource = { ...NO_RESOURCE };
+        else if (mode === "padrao") resource = { ...NO_RESOURCE, mode, label: label(res.label, "Baixar o modelo da planilha") };
+        else if (mode === "link" && /^https:\/\/\S+$/.test(url)) resource = { ...NO_RESOURCE, mode, label: label(res.label, "Abrir link"), url };
+        else if (mode === "arquivo" && filePath) resource = { ...NO_RESOURCE, mode, label: label(res.label, "Baixar arquivo"), filePath, fileName: text(res.fileName, 120) || "arquivo" };
+    }
+    const flag = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
+    const out: StepSettings = {
+        buttonLabel: label(r.buttonLabel, base.buttonLabel),
+        resource,
+        allowUpload: flag(r.allowUpload, base.allowUpload),
+        allowLink: flag(r.allowLink, base.allowLink),
+        allowLater: flag(r.allowLater, base.allowLater),
+    };
+    if (kind === "custo" && !out.allowUpload && !out.allowLink) out.allowUpload = true;
+    return out;
+}
+
+/** Erros para mostrar no editor (o que stepSettings descartaria em silêncio). */
+export function stepSettingsErrors(kind: OnboardingStepKind, raw: any): string[] {
+    const errors: string[] = [];
+    const res = raw?.resource;
+    if (res?.mode === "link" && !/^https:\/\/\S+$/.test(String(res.url || "").trim())) errors.push("O link do botão de apoio precisa começar com https://.");
+    if (res?.mode === "arquivo" && !(typeof res.filePath === "string" && STEP_FILE_PATH.test(res.filePath))) errors.push("Envie o arquivo do botão de apoio.");
+    if (kind === "custo" && raw?.allowUpload === false && raw?.allowLink === false) errors.push("Deixe o cliente enviar a planilha por arquivo ou por link (pelo menos um).");
+    return errors;
+}

@@ -23,3 +23,21 @@ test("as 3 etapas fixas sempre aparecem", () => {
     const rows = withFixedSteps([{ kind: "extra" as const, title: "Flex" }, { kind: "ml" as const, title: "ML" }], (kind) => ({ kind, title: DEFAULT_FIXED_STEPS[kind].title }));
     assert.deepEqual(rows.map((r) => r.kind), ["extra", "ml", "colaborador", "custo"]);
 });
+
+test("botões da etapa: padrão, link, arquivo e regras da planilha de custo", async () => {
+    const { stepSettings, stepSettingsErrors, DEFAULT_SETTINGS } = await import("../src/services/kbOnboardingRules");
+    assert.deepEqual(stepSettings("custo", {}), DEFAULT_SETTINGS.custo);
+    assert.equal(stepSettings("custo", { resource: { mode: "nenhum" } }).resource.mode, "nenhum");
+    assert.equal(stepSettings("extra", { resource: { mode: "padrao" } }).resource.mode, "nenhum");
+    const link = stepSettings("extra", { buttonLabel: " Pronto ", resource: { mode: "link", label: "Ver tutorial", url: "https://exemplo.com/x" } });
+    assert.equal(link.buttonLabel, "Pronto");
+    assert.equal(link.resource.url, "https://exemplo.com/x");
+    assert.equal(stepSettings("extra", { resource: { mode: "link", url: "http://inseguro" } }).resource.mode, "nenhum");
+    const file = stepSettings("custo", { resource: { mode: "arquivo", filePath: "kb/arquivos/0f8fad5b-d9cb-469f-a165-70867728950e.xlsx", fileName: "modelo.xlsx" } });
+    assert.equal(file.resource.fileName, "modelo.xlsx");
+    assert.equal(stepSettings("custo", { resource: { mode: "arquivo", filePath: "../outro.xlsx" } }).resource.mode, "padrao");
+    assert.equal(stepSettings("custo", { allowUpload: false, allowLink: false }).allowUpload, true);
+    assert.equal(stepSettingsErrors("custo", { allowUpload: false, allowLink: false }).length, 1);
+    assert.equal(stepSettingsErrors("extra", { resource: { mode: "link", url: "ftp://x" } }).length, 1);
+    assert.equal(stepSettingsErrors("extra", { resource: { mode: "arquivo" } }).length, 1);
+});
