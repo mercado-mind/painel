@@ -1,6 +1,6 @@
 import { ChangeEvent, useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Check, ChevronRight, Download, FileSpreadsheet, Link2, Loader2, ShoppingBag, Upload, UserPlus } from "lucide-react";
-import { BRAND, MindMark, OnboardingGuideView, OnboardingStepView } from "./kb/kbShared";
+import { ArrowLeft, Check, ChevronRight, Download, ExternalLink, FileSpreadsheet, Link2, Loader2, ShoppingBag, Upload, UserPlus } from "lucide-react";
+import { BRAND, MindMark, OnboardingGuideView, OnboardingStepView, StepSettingsView } from "./kb/kbShared";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL_HOMOLOGACAO_2 || import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "" : "http://localhost:3000");
 export const ONB_TOKEN_KEY = "mm_onb_token";
@@ -142,6 +142,7 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
   if (open && openItem) {
     const item = openItem;
     const extra = item.step.kind === "extra" ? item.step : undefined;
+    const cfg = item.step.settings || DEFAULT_STEP_SETTINGS[item.step.kind];
     return (
       <Page>
         <button type="button" onClick={() => { setOpen(null); setNotice(null); }} className="mb-4 flex min-h-[44px] items-center gap-1.5 text-[15px] font-semibold text-[#0840A5]"><ArrowLeft className="h-4 w-4" /> Voltar para as etapas</button>
@@ -152,13 +153,19 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
           {item.step.description && <p className="mt-2 text-[15px] leading-relaxed text-[#4A5873]">{item.step.description}</p>}
           <OnboardingGuideView step={item.step} />
 
-          <div className="mt-6 border-t border-[#DCE4F3] pt-5">
+          <div className="mt-6 space-y-4 border-t border-[#DCE4F3] pt-5">
+            {/* Botão de apoio da etapa (aba Etapas): arquivo ou link. O "modelo padrão" fica na planilha de custo, abaixo. */}
+            {cfg.resource.mode !== "nenhum" && cfg.resource.mode !== "padrao" && item.step.resourceHref && (
+              <a href={item.step.resourceHref} target="_blank" rel="noopener noreferrer" className="flex min-h-[44px] items-center gap-2 rounded-lg border-[1.5px] border-[#DCE4F3] bg-white px-4 text-[15px] font-semibold">
+                {cfg.resource.mode === "link" ? <ExternalLink className="h-4 w-4" /> : <Download className="h-4 w-4" />} {cfg.resource.label}
+              </a>
+            )}
             {extra && (extra.doneAt
               ? <Done text={item.stateText} />
-              : <Primary busy={busy} onClick={() => extraDone(extra.id)}>Já fiz esta etapa</Primary>)}
+              : <Primary busy={busy} onClick={() => extraDone(extra.id)}>{cfg.buttonLabel}</Primary>)}
 
             {open === "ml" && (!(s.ml.connected ?? s.ml.done)
-              ? <Primary busy={busy} onClick={connectMl}>Conectar minha conta do Mercado Livre</Primary>
+              ? <Primary busy={busy} onClick={connectMl}>{cfg.buttonLabel}</Primary>
               : !s.ml.syncRequestedAt && !syncClicked
                 ? (
                   <div className="space-y-3">
@@ -176,26 +183,32 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
 
             {open === "colaborador" && (s.colaborador.invitedAt
               ? <Done text={item.stateText} wait={!s.colaborador.confirmedAt} />
-              : <Primary busy={busy} onClick={invited}>Já enviei o convite</Primary>)}
+              : <Primary busy={busy} onClick={invited}>{cfg.buttonLabel}</Primary>)}
 
             {open === "custo" && (
               <div className="space-y-4">
                 {s.custo.sentAt && <Done text={item.stateText} />}
-                <button type="button" onClick={downloadTemplate} className="flex min-h-[44px] items-center gap-2 rounded-lg border-[1.5px] border-[#DCE4F3] bg-white px-4 text-[15px] font-semibold"><Download className="h-4 w-4" /> Baixar o modelo da planilha</button>
+                {cfg.resource.mode === "padrao" && (
+                  <button type="button" onClick={downloadTemplate} className="flex min-h-[44px] items-center gap-2 rounded-lg border-[1.5px] border-[#DCE4F3] bg-white px-4 text-[15px] font-semibold"><Download className="h-4 w-4" /> {cfg.resource.label}</button>
+                )}
+                {cfg.allowUpload && (<>
                 <label className={`flex min-h-[52px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0840A5] px-5 text-[16px] font-bold text-white hover:bg-[#06348A] ${busy ? "pointer-events-none opacity-60" : ""}`}>
-                  {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5" />} {s.custo.sentAt ? "Enviar outra planilha" : "Enviar a planilha"}
+                  {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5" />} {s.custo.sentAt ? "Enviar outra planilha" : cfg.buttonLabel}
                   <input type="file" accept=".xlsx,.xls,.csv,.ods,.pdf" className="sr-only" onChange={onFile} disabled={busy} />
                 </label>
                 <p className="text-center text-xs text-[#4A5873]">Excel, CSV, ODS ou PDF, até 4 MB.</p>
+                </>)}
+                {cfg.allowLink && (
                 <div>
-                  <label htmlFor="sheet-url" className="text-sm font-bold">Ou cole o link do Google Planilhas</label>
+                  <label htmlFor="sheet-url" className="text-sm font-bold">{cfg.allowUpload ? "Ou cole o link do Google Planilhas" : "Cole o link do Google Planilhas"}</label>
                   <div className="mt-1.5 flex gap-2">
                     <input id="sheet-url" value={sheetUrl} onChange={(e) => setSheetUrl(e.target.value)} placeholder="https://docs.google.com/spreadsheets/…" className="h-11 min-w-0 flex-1 rounded-lg border-[1.5px] border-[#DCE4F3] px-3 text-[15px] outline-none focus:border-[#0840A5]" />
                     <button type="button" onClick={sendUrl} disabled={busy || !sheetUrl.trim()} className="flex h-11 items-center gap-1.5 rounded-lg border-[1.5px] border-[#0840A5] px-4 text-[15px] font-bold text-[#0840A5] disabled:opacity-50"><Link2 className="h-4 w-4" /> Enviar</button>
                   </div>
                   <p className="mt-1 text-xs text-[#4A5873]">Deixe o link aberto para quem tiver o link.</p>
                 </div>
-                {!s.custo.sentAt && !s.custo.laterAt && (
+                )}
+                {cfg.allowLater && !s.custo.sentAt && !s.custo.laterAt && (
                   <button type="button" onClick={later} disabled={busy} className="w-full text-center text-[15px] font-semibold text-[#4A5873] underline">Vou enviar depois</button>
                 )}
               </div>
@@ -291,6 +304,15 @@ function SyncProgress({ queued, status, progress }: { queued: boolean; status?: 
   if (status === "error") return <Done wait text="A sincronização não terminou. Nosso time já foi avisado e vai verificar." />;
   return <Done text="Anúncios sincronizados" />;
 }
+
+const NO_RESOURCE: StepSettingsView["resource"] = { mode: "nenhum", label: "", url: null, filePath: null, fileName: null };
+/** Igual ao padrão do servidor, para quando a resposta vier sem os botões (versão anterior da API). */
+const DEFAULT_STEP_SETTINGS: Record<OnboardingStepView["kind"], StepSettingsView> = {
+  ml: { buttonLabel: "Conectar minha conta do Mercado Livre", resource: NO_RESOURCE, allowUpload: true, allowLink: true, allowLater: true },
+  colaborador: { buttonLabel: "Já enviei o convite", resource: NO_RESOURCE, allowUpload: true, allowLink: true, allowLater: true },
+  custo: { buttonLabel: "Enviar a planilha", resource: { ...NO_RESOURCE, mode: "padrao", label: "Baixar o modelo da planilha" }, allowUpload: true, allowLink: true, allowLater: true },
+  extra: { buttonLabel: "Já fiz esta etapa", resource: NO_RESOURCE, allowUpload: true, allowLink: true, allowLater: true },
+};
 
 function Primary({ busy, onClick, children }: { busy: boolean; onClick: () => void; children: React.ReactNode }) {
   return (

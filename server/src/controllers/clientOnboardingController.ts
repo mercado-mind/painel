@@ -14,6 +14,7 @@ import {
 import { contractTypeOf, isShortLinkCode, parseOnboardingContract, shortLinkCode } from "../services/onboardingContractRules";
 import { ContractsService } from "../services/contractsService";
 import { OnboardingStepsService } from "../services/onboardingStepsService";
+import { CLICKUP_LIST_STATUSES } from "../services/onboardingStepsRules";
 import { clientStepsOpen } from "../services/onboardingStepsRules";
 
 const LINK_LIFETIME_MS = 24 * 60 * 60 * 1000;
@@ -122,6 +123,27 @@ async function updateLink(tokenHash: string, values: Record<string, unknown>) {
     if (error) throw error;
 }
 
+/**
+ * Status padrão da lista do cliente (Demandas Gerais / Demanda Anúncio), aplicados logo depois de criar a lista.
+ * Não trava o cadastro: se o ClickUp recusar, registra o motivo e o time ajusta à mão, como antes.
+ */
+async function ensureListStatuses(tokenHash: string, state: ProvisioningState, kind: keyof typeof CLICKUP_LIST_STATUSES, listId: string) {
+    const key = `list_statuses_${kind}`;
+    if (state[key] === true) return true;
+    try {
+        await ClientOnboardingClickUpService.setListStatuses(listId, CLICKUP_LIST_STATUSES[kind]);
+        state[key] = true;
+        await updateLink(tokenHash, { provisioning_state: state });
+        return true;
+    } catch (error: any) {
+        const reason = String(error?.response?.data?.err || error?.message || error).slice(0, 200);
+        console.warn(`[ClientOnboarding] Status da lista ${kind} (${listId}) não aplicados: ${reason}`);
+        state[key] = `erro: ${reason}`;
+        await updateLink(tokenHash, { provisioning_state: state }).catch(() => undefined);
+        return false;
+    }
+}
+
 async function ensureClickUpTasks(args: {
     listId: string; linkId: string; state: ProvisioningState; tokenHash: string;
     storeName: string; responsibleName: string; responsiblePhone: string; storeNiche: string;
@@ -159,7 +181,8 @@ async function ensureClickUpTasks(args: {
         "ACESSO AO PAINEL", `E-mail: ${args.email}`, `Senha: ${args.password}`,
     ].join("\n");
 
-    const dataTask = await ensure("task_client_data", { name: "Dados do cliente", description: clientData, assignees: [INTERNAL_ASSIGNEE] });
+    // Entra em "demanda stand by" (só quando os status da lista foram aplicados; senão fica no padrão do espaço).
+    const dataTask = await ensure("task_client_data", { name: "Dados do cliente", description: clientData, assignees: [INTERNAL_ASSIGNEE], ...(state.list_statuses_general === true ? { status: "demanda stand by" } : {}) });
     if (!state.logo_attached) {
         await ClientOnboardingClickUpService.attachLogo(dataTask.id, args.logo);
         state.logo_attached = true;
@@ -397,6 +420,7 @@ export class ClientOnboardingController {
                 advertisingListId = list.id;
                 await updateLink(tokenHash, { clickup_advertising_list_id: advertisingListId });
             }
+            await ensureListStatuses(tokenHash, state, "advertising", advertisingListId!);
             let generalListId = claimedLink.clickup_general_list_id as string | null;
             if (!generalListId) {
                 const list = await ClientOnboardingClickUpService.createList(folderId, "Demandas Gerais");
@@ -404,6 +428,7 @@ export class ClientOnboardingController {
                 generalListId = list.id;
                 await updateLink(tokenHash, { clickup_general_list_id: generalListId });
             }
+            await ensureListStatuses(tokenHash, state, "general", generalListId!);
 
             let authUserId = claimedLink.created_user_id as string | null;
             if (!authUserId) {

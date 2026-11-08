@@ -49,3 +49,25 @@ export function mlOAuthForwardUrl(state: string, code: string, base = process.en
     const api = u.origin + (u.pathname.replace(/\/+$/, "").endsWith("/api") ? u.pathname.replace(/\/+$/, "") : `${u.pathname.replace(/\/+$/, "")}/api`);
     return `${api}/auth/ml/callback?code=${encodeURIComponent(code)}&state=${state}`;
 }
+
+/** Status padrão das listas do cliente no ClickUp (iguais aos que o time ajustava à mão). */
+export const CLICKUP_LIST_STATUSES = {
+    general: [
+        { status: "demanda stand by", type: "open", color: "#87909e" },
+        { status: "iniciado", type: "custom", color: "#f57c01" },
+        { status: "em processo", type: "custom", color: "#ff5251" },
+        { status: "revisão", type: "custom", color: "#aa8d80" },
+        { status: "solicitações", type: "done", color: "#aa8d80" },
+        { status: "concluido", type: "closed", color: "#008844" },
+    ],
+    advertising: [
+        { status: "demanda stand by", type: "open", color: "#87909e" },
+        { status: "geração de imagem", type: "custom", color: "#5f55ee" },
+        { status: "revisão", type: "custom", color: "#ee5e99" },
+        { status: "criação de anúncio", type: "done", color: "#b660e0" },
+        { status: "precificação", type: "done", color: "#1090e0" },
+        { status: "promoção", type: "done", color: "#b660e0" },
+        { status: "publicidade", type: "done", color: "#a18072" },
+        { status: "concluido", type: "closed", color: "#008844" },
+    ],
+} as const;
