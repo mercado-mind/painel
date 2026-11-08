@@ -37,6 +37,21 @@ function ConversaInline({ leadId }: { leadId: string }) {
   </div>;
 }
 
+/** Ligação aberta de cada lead (mesma consulta da aba Agenda, então não pesa): usada para marcar "ligação marcada" em qualquer lista. */
+export function useLigacoes() {
+  const q = useQuery<{ items: Item[] }>({ queryKey: ["sdr-agenda"], queryFn: () => apiRequest("/api/comercial/sdr/agenda", { noCache: true }) as Promise<{ items: Item[] }>, refetchInterval: 30_000, retry: false, refetchOnWindowFocus: false });
+  const map = new Map<string, Item>();
+  for (const i of q.data?.items || []) if (i.status === "agendada" && (!map.has(i.lead_id) || i.at < map.get(i.lead_id)!.at)) map.set(i.lead_id, i);
+  return map;
+}
+/** Etiqueta "Ligação marcada hoje 15:00": mostra que o lead já agendou, em qualquer lista. */
+export function BadgeLigacao({ leadId, className }: { leadId: string; className?: string }) {
+  const i = useLigacoes().get(leadId);
+  if (!i) return null;
+  const hoje = day(Date.now()) === day(Date.parse(i.at)), late = Date.parse(i.at) < Date.now() - 10 * 60_000;
+  return <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold", late ? "bg-red-100 text-red-800" : "bg-emerald-100 text-emerald-800", className)} title={i.source === "lead_botao" ? "O próprio lead escolheu este horário" : "Marcada pelo Henrique"}><PhoneCall className="h-3 w-3" />Ligação {late ? "atrasada" : "marcada"} {hoje ? "hoje" : dia(i.at)} {hhmm(i.at)}</span>;
+}
+
 /** Agenda de ligações do Henrique: o que ligar agora, hoje e nos próximos dias, com os lembretes. */
 export function AgendaTab() {
   const qc = useQueryClient();

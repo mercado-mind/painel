@@ -1,3 +1,4 @@
+import { BadgeLigacao } from "@/components/sdr/AgendaTab";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -375,10 +376,16 @@ function ContatoTab({ rows, d }: { rows: Row[]; d: SdrData }) {
         : <div key={i.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm"><div><b>{i.name}</b> <span className="text-xs text-slate-500">{i.group} · {i.fat} · NOVO LEAD</span></div>
           <Button size="sm" variant="outline" className="h-8" onClick={() => abrirFicha({ id: i.id, name: i.name })}>Abrir ficha</Button></div>)}
     </Box>}
+    {(() => {
+      const esp = [...novos.map((c) => ({ id: c.leadId, name: c.name, at: c.lastIn!.at })), ...noContato.filter((r) => r.c2?.lastFrom === "lead" && r.c2.waitingSince).map((r) => ({ id: r.id, name: r.n, at: String(r.c2!.waitingSince) }))].sort((a, b) => a.at.localeCompare(b.at));
+      if (!esp.length) return null;
+      return <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900"><p className="font-bold">{esp[0].name}{esp.length > 1 ? ` e mais ${esp.length - 1}` : ""} {esp.length > 1 ? "responderam e estão esperando você" : "respondeu e está esperando você"}</p>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">{esp.slice(0, 8).map((e) => <Button key={e.id} size="sm" variant="outline" className="h-8 border-red-200 bg-white" onClick={() => abrirFicha({ id: e.id, name: e.name })}>{e.name} · {since(e.at)}</Button>)}{esp.length > 8 && <span className="self-center text-xs">+{esp.length - 8}</span>}</div></div>;
+    })()}
     <Box title={`Em contato · ${noContato.length + novos.length}`} sub="Leads que responderam. Quem espera resposta nossa há mais tempo aparece primeiro. Abra o lead para ver a conversa, responder e aprovar a mudança que a IA sugeriu.">
       {!noContato.length && !novos.length ? <p className="p-4 text-sm text-slate-500">Ninguém respondeu ainda.</p> : <>
         {novos.map((c) => <div key={c.leadId} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm">
-          <div className="min-w-0"><b>{c.name}</b> <span className="text-xs text-slate-500">chegou às {hhmm(c.createdAt)} · {c.group}</span>
+          <div className="min-w-0"><b>{c.name}</b> <BadgeLigacao leadId={c.leadId} /> <span className="text-xs text-slate-500">chegou às {hhmm(c.createdAt)} · {c.group}</span>
             <p className="mt-0.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs text-blue-900"><b>Respondeu às {hhmm(c.lastIn!.at)}:</b> “{c.lastIn!.text}”</p></div>
           <Button size="sm" className="h-8" onClick={() => abrirFicha({ id: c.leadId, name: c.name })}>Abrir e responder</Button></div>)}
         {noContato.map((r) => <LeadRow key={r.id} r={r} pos={noContato.indexOf(r) + 1} open={aberto === r.id} toggle={() => setAberto(aberto === r.id ? null : r.id)} onResult={resultado} onCorrect={corrigir} />)}</>}
@@ -651,7 +658,7 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
     <button type="button" onClick={toggle} aria-expanded={open}
       className="grid w-full grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 md:grid-cols-[28px_minmax(0,1.6fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_130px]">
       <span className="font-extrabold tabular-nums text-slate-400">{pos}</span>
-      <span className="min-w-0"><b className={cn("block truncate text-sm", done && "text-slate-400 line-through")}>{r.n}</b><span className="block truncate text-xs text-slate-500">{r.fat} · {r.g}</span></span>
+      <span className="min-w-0"><b className={cn("block truncate text-sm", done && "text-slate-400 line-through")}>{r.n} <BadgeLigacao leadId={r.id} className="ml-1 align-middle" /></b><span className="block truncate text-xs text-slate-500">{r.fat} · {r.g}</span></span>
       <span className="col-span-2 col-start-2 flex items-center gap-1.5 text-xs font-bold md:col-span-1 md:col-start-auto">{r.de !== r.para ? <><span className="font-semibold text-slate-400">{r.de}</span>→ <span>{r.para}</span></> : r.para}</span>
       <span className="col-span-2 col-start-2 flex flex-wrap gap-1 md:col-span-1 md:col-start-auto">
         {r.c2?.lastFrom === "lead" && r.c2.waitingSince ? <Pill className="bg-red-600 text-white">Esperando há {since(r.c2.waitingSince)}</Pill>

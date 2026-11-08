@@ -1,3 +1,4 @@
+import { BadgeLigacao } from "./AgendaTab";
 import { Component, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarPlus, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Loader2, Phone, Send, Clock } from "lucide-react";
@@ -227,7 +228,7 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
     <div className="rounded-2xl border-2 border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="truncate text-2xl font-extrabold text-slate-900">{item.name}</h2>
+          <h2 className="truncate text-2xl font-extrabold text-slate-900">{item.name}</h2><BadgeLigacao leadId={item.id} />
           <p className="mt-0.5 text-sm text-slate-500">{item.fat} · {item.novo ? `chegou há ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h`}` : "da lista do dia"} · etapa {item.stage}</p>
           {item.chegou?.templateAt && !item.chegou.firstContactAt && <p className="mt-1.5"><span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800">Template automático enviado às {new Date(item.chegou.templateAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })} · falta o seu 1º contato</span></p>}
         </div>
