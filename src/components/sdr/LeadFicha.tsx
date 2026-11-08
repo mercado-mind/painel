@@ -45,7 +45,7 @@ function useWide() {
 }
 type ConvEntry = { at: string; items: Msg[] } | null;
 /** Conversa do lead, atualizada sozinha (a cada 4 s no começo, depois a cada 15 s). */
-function useConversa(leadId: string | undefined) {
+export function useConversa(leadId: string | undefined) {
   const [entry, setEntry] = useState<ConvEntry>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -197,7 +197,7 @@ function Card({ t, v, s, tone, action }: { t: string; v: string; s?: string; ton
     <div className="flex items-center justify-between gap-2">{s && <p className="text-[11px] text-slate-500">{s}</p>}{action}</div>
   </div>;
 }
-function Bolha({ m }: { m: Msg }) {
+export function Bolha({ m }: { m: Msg }) {
   return <div className={cn("max-w-[88%] rounded-lg px-3 py-2 text-sm", m.from === "nos" ? "self-end bg-emerald-50 text-slate-800" : "self-start border border-slate-200 bg-white")}>
     <p className="whitespace-pre-wrap break-words">{m.text}</p><p className="mt-0.5 text-right text-[10px] text-slate-400">{m.from === "nos" ? "Henrique" : "Lead"} · {ddmmhh(m.at)}</p></div>;
 }

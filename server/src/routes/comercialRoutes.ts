@@ -741,7 +741,17 @@ router.get("/sdr/agenda", async (_req, res) => {
         const byId = new Map((leads || []).map((l: any) => [String(l.id), l]));
         const openByPhone = new Map<string, Set<string>>();
         for (const i of items as any[]) { const k = byId.get(String(i.lead_id))?.phone_key; if (k && i.status === "agendada") openByPhone.set(k, (openByPhone.get(k) || new Set()).add(String(i.lead_id))); }
-        return res.json({ items: items.map((i: any) => { const l: any = byId.get(String(i.lead_id)); return { ...i, lead: l ? { name: l.name, createdAt: l.created_at, phone: l.phone_masked, revenue: l.revenue } : null, duplicado: !!(l?.phone_key && (openByPhone.get(l.phone_key)?.size || 0) > 1) }; }), now: new Date().toISOString() });
+        // Conversa de cada lead: quem falou por último e a última frase do lead (para o aviso "respondeu e está esperando").
+        const { data: convs } = ids.length ? await supabase.from("crm_conversations").select("lead_id, last_message_at, last_message_direction, last_inbound_at, last_outbound_at").in("lead_id", ids) : { data: [] as any[] };
+        const convBy = new Map<string, any>();
+        for (const c of (convs || []) as any[]) { const k = String(c.lead_id), o = convBy.get(k); if (!o || String(c.last_message_at || "") > String(o.last_message_at || "")) convBy.set(k, c); }
+        const cache = await readCfg<Record<string, { items?: { at: string; from: string; text: string }[] }>>(SDR_KEYS.msgs, {}).catch(() => ({} as Record<string, any>));
+        const conversaDe = (leadId: string) => {
+            const c = convBy.get(leadId); if (!c) return null;
+            const lastIn = [...(cache[leadId]?.items || [])].filter((m) => m.from === "lead").sort((a, b) => b.at.localeCompare(a.at))[0];
+            return { direction: c.last_message_direction ?? null, lastInboundAt: c.last_inbound_at ?? null, lastOutboundAt: c.last_outbound_at ?? null, lastText: lastIn ? String(lastIn.text || "").slice(0, 160) : null };
+        };
+        return res.json({ items: items.map((i: any) => { const l: any = byId.get(String(i.lead_id)); return { ...i, lead: l ? { name: l.name, createdAt: l.created_at, phone: l.phone_masked, revenue: l.revenue } : null, duplicado: !!(l?.phone_key && (openByPhone.get(l.phone_key)?.size || 0) > 1), conversa: conversaDe(String(i.lead_id)) }; }), now: new Date().toISOString() });
     } catch { return res.status(503).json({ error: "Não foi possível ler a agenda." }); }
 });
 router.post("/sdr/agenda", async (req, res) => {
