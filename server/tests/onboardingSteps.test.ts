@@ -41,3 +41,14 @@ test("etapas extras somam ao total e ao progresso", () => {
     assert.equal(onboardingProgress({ ml: true, invited: true, cost: true, extrasDone: 2, extrasTotal: 2 }).complete, true);
     assert.equal(onboardingProgress({ ml: false, invited: false, cost: false, extrasDone: 5, extrasTotal: 1 }).done, 2);
 });
+
+test("status das listas do ClickUp: ordem do time, um 'open' e um 'closed' em cada lista", async () => {
+    const { CLICKUP_LIST_STATUSES } = await import("../src/services/onboardingStepsRules");
+    assert.deepEqual(CLICKUP_LIST_STATUSES.general.map((s) => s.status), ["demanda stand by", "iniciado", "em processo", "revisão", "solicitações", "concluido"]);
+    assert.deepEqual(CLICKUP_LIST_STATUSES.advertising.map((s) => s.status), ["demanda stand by", "geração de imagem", "revisão", "criação de anúncio", "precificação", "promoção", "publicidade", "concluido"]);
+    for (const list of Object.values(CLICKUP_LIST_STATUSES)) {
+        assert.equal(list.filter((s) => s.type === "open").length, 1);
+        assert.equal(list.filter((s) => s.type === "closed").length, 1);
+        assert.equal(list[0].type, "open");
+    }
+});
