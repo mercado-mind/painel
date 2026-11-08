@@ -66,7 +66,7 @@ export async function runSdrFicha(leadId: string): Promise<{ ok: boolean; summar
   const deadline = Date.now() + 60_000;
   const rawLead = await dcGet(`leads/${leadId}`, { "complete[additionalFields]": "true" }, key, deadline);
   const lead = rawLead?.data && typeof rawLead.data === "object" && !Array.isArray(rawLead.data) && !rawLead.name ? rawLead.data : rawLead; // com o parâmetro "complete" a resposta pode vir embrulhada em "data"
-  const { data: mirrorLead } = await supabase.from("crm_leads").select("name, phone_masked").eq("id", leadId).maybeSingle(); // sem o "complete" o DataCrazy não devolve o que o lead preencheu
+  const { data: mirrorLead } = await supabase.from("crm_leads").select("name").eq("id", leadId).maybeSingle(); // sem o "complete" o DataCrazy não devolve o que o lead preencheu
   let notes: Ficha["notes"] = [];
   try {
     const list = listOf(await dcGet(`leads/${leadId}/notes`, { take: "30", skip: "0" }, key, deadline));
@@ -94,7 +94,7 @@ export async function runSdrFicha(leadId: string): Promise<{ ok: boolean; summar
   }
   const ficha: Ficha = {
     leadId, at: new Date().toISOString(), name: String(lead?.name || mirrorLead?.name || "Sem nome").slice(0, 120),
-    phone: String(lead?.phone || (lead?.rawPhone ? `+${lead.rawPhone}` : "") || "").slice(0, 30) || (mirrorLead?.phone_masked ? String(mirrorLead.phone_masked) : null),
+    phone: String(lead?.phone || (lead?.rawPhone ? `+${lead.rawPhone}` : "") || "").slice(0, 30) || null,
     source: lead?.source ?? null, tags: (Array.isArray(lead?.tags) ? lead.tags : []).map((t: any) => String(t?.name || "")).filter(Boolean),
     attendant: lead?.attendant?.name ?? null, form, notes, businesses,
   };
