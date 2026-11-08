@@ -726,13 +726,22 @@ router.get("/sdr/revisao", async (_req, res) => {
     } catch { return res.status(503).json({ error: "Não foi possível ler a lista de revisão." }); }
 });
 /** Agenda de ligações: atrasadas, hoje e próximos dias. */
+type AgendaHist = { at: string; by: string; action: string; from?: string | null; to?: string | null; note?: string | null };
+const addHist = (row: any, e: Omit<AgendaHist, "at">): AgendaHist[] => [...(Array.isArray(row?.history) ? row.history : []), { at: new Date().toISOString(), ...e }].slice(-30);
 router.get("/sdr/agenda", async (_req, res) => {
     try {
         assertMarketingDevelopment();
         const from = new Date(Date.now() - 3 * 86_400_000).toISOString(), to = new Date(Date.now() + 8 * 86_400_000).toISOString();
         const { data, error } = await supabase.from("sdr_agenda").select("*").gte("at", from).lte("at", to).order("at", { ascending: true }).limit(300);
         if (error) throw error;
-        return res.json({ items: data || [], now: new Date().toISOString() });
+        const items = data || [];
+        // Quem é quem: dados do cadastro de cada lead e aviso quando a mesma pessoa tem dois cadastros com ligação aberta.
+        const ids = [...new Set(items.map((i: any) => String(i.lead_id)))];
+        const { data: leads } = ids.length ? await supabase.from("crm_leads").select("id, name, created_at, phone_masked, phone_key, revenue").in("id", ids) : { data: [] as any[] };
+        const byId = new Map((leads || []).map((l: any) => [String(l.id), l]));
+        const openByPhone = new Map<string, Set<string>>();
+        for (const i of items as any[]) { const k = byId.get(String(i.lead_id))?.phone_key; if (k && i.status === "agendada") openByPhone.set(k, (openByPhone.get(k) || new Set()).add(String(i.lead_id))); }
+        return res.json({ items: items.map((i: any) => { const l: any = byId.get(String(i.lead_id)); return { ...i, lead: l ? { name: l.name, createdAt: l.created_at, phone: l.phone_masked, revenue: l.revenue } : null, duplicado: !!(l?.phone_key && (openByPhone.get(l.phone_key)?.size || 0) > 1) }; }), now: new Date().toISOString() });
     } catch { return res.status(503).json({ error: "Não foi possível ler a agenda." }); }
 });
 router.post("/sdr/agenda", async (req, res) => {
@@ -741,9 +750,14 @@ router.post("/sdr/agenda", async (req, res) => {
     if (at < Date.now() - 5 * 60_000 || at > Date.now() + 60 * 86_400_000) return res.status(400).json({ error: "Horário fora do intervalo (de agora até 60 dias)." });
     try {
         assertMarketingDevelopment();
-        // Uma ligação aberta por lead: marcar de novo remarca a anterior.
-        await supabase.from("sdr_agenda").update({ status: "remarcada", updated_at: new Date().toISOString() }).eq("lead_id", leadId).eq("status", "agendada");
-        const { data, error } = await supabase.from("sdr_agenda").insert({ lead_id: leadId, lead_name: name || null, at: new Date(at).toISOString(), source: "henrique", note: String(req.body?.note || "").slice(0, 300) || null, created_by: who(req) }).select("*").single();
+        const by = who(req), novo = new Date(at).toISOString();
+        // Uma ligação aberta por PESSOA: marcar de novo remarca a anterior, inclusive quando a mesma pessoa tem outro cadastro (mesmo telefone).
+        const { data: me } = await supabase.from("crm_leads").select("phone_key").eq("id", leadId).maybeSingle();
+        let mesmos = [leadId];
+        if (me?.phone_key) { const { data: gemeos } = await supabase.from("crm_leads").select("id").eq("phone_key", me.phone_key); mesmos = [...new Set([leadId, ...(gemeos || []).map((g: any) => String(g.id))])]; }
+        const { data: abertas } = await supabase.from("sdr_agenda").select("id, lead_id, at, history").in("lead_id", mesmos).eq("status", "agendada");
+        for (const o of (abertas || []) as any[]) await supabase.from("sdr_agenda").update({ status: "remarcada", updated_at: new Date().toISOString(), history: addHist(o, { by, action: "substituída", from: o.at, to: novo, note: o.lead_id !== leadId ? "mesma pessoa, outro cadastro" : null }) }).eq("id", o.id);
+        const { data, error } = await supabase.from("sdr_agenda").insert({ lead_id: leadId, lead_name: name || null, at: novo, source: "henrique", note: String(req.body?.note || "").slice(0, 300) || null, created_by: by, history: [{ at: new Date().toISOString(), by, action: "criada", to: novo }] }).select("*").single();
         if (error) throw error;
         await bumpPulse("agenda");
         return res.status(201).json({ item: data });
@@ -752,11 +766,23 @@ router.post("/sdr/agenda", async (req, res) => {
 router.patch("/sdr/agenda/:id", async (req, res) => {
     const id = Number(req.params.id), status = req.body?.status ? String(req.body.status) : null;
     if (!Number.isInteger(id) || (status && !["agendada", "feita", "nao_atendeu", "cancelada"].includes(status))) return res.status(400).json({ error: "Pedido inválido." });
-    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (status) patch.status = status;
-    if (req.body?.at) { const t = Date.parse(String(req.body.at)); if (!Number.isFinite(t)) return res.status(400).json({ error: "Horário inválido." }); patch.at = new Date(t).toISOString(); patch.remind30_at = null; patch.remind5_at = null; patch.calling_at = null; patch.remind_error = null; patch.status = "agendada"; }
+    const newAt = req.body?.at ? Date.parse(String(req.body.at)) : null;
+    if (req.body?.at && (!Number.isFinite(newAt) || newAt! < Date.now() - 5 * 60_000 || newAt! > Date.now() + 60 * 86_400_000)) return res.status(400).json({ error: "Horário inválido (de agora até 60 dias)." });
     try {
         assertMarketingDevelopment();
+        const { data: cur } = await supabase.from("sdr_agenda").select("*").eq("id", id).maybeSingle();
+        if (!cur) return res.status(404).json({ error: "Essa ligação não existe mais. Atualize a tela." });
+        const by = who(req);
+        const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+        let h = cur.history;
+        if (newAt != null) {
+            // Remarcar: zera os lembretes e reabre a ligação (mesmo que estivesse como não atendeu ou cancelada).
+            patch.at = new Date(newAt).toISOString(); patch.remind30_at = null; patch.remind5_at = null; patch.calling_at = null; patch.remind_error = null; patch.status = "agendada";
+            h = addHist({ history: h }, { by, action: "remarcada", from: cur.at, to: patch.at as string });
+            // A pessoa só tem uma ligação aberta: fecha as outras abertas dela.
+            await supabase.from("sdr_agenda").update({ status: "remarcada", updated_at: patch.updated_at }).eq("lead_id", cur.lead_id).eq("status", "agendada").neq("id", id);
+        } else if (status) { patch.status = status; h = addHist({ history: h }, { by, action: status }); }
+        patch.history = h;
         const { data, error } = await supabase.from("sdr_agenda").update(patch).eq("id", id).select("*").single();
         if (error) throw error;
         await bumpPulse("agenda");

@@ -92,6 +92,8 @@ export async function sendLeadText(leadId: string, text: string): Promise<{ ok: 
 }
 
 type Row = { id: number; lead_id: string; lead_name: string | null; at: string; status: string; remind30_at: string | null; remind5_at: string | null; calling_at: string | null };
+/** Última resposta do lead já examinada por lead (evita reler a mesma conversa a cada minuto). */
+const lidoAte = new Map<string, string>();
 const first = (n: string | null) => (n || "").trim().split(/\s+/)[0] || "";
 
 /** Roda a cada minuto: lembretes da agenda e leitura dos horários que os leads escolheram pelos botões. */
@@ -120,14 +122,23 @@ export async function runSdrAgenda(now = Date.now()): Promise<{ ok: boolean; sum
       await supabase.from("sdr_agenda").update(patch).eq("id", r.id);
     } catch (e: any) { errors++; await supabase.from("sdr_agenda").update({ remind_error: String(e?.message || "falha").slice(0, 200), updated_at: new Date().toISOString() }).eq("id", r.id); }
   }
-  // 2) Horários escolhidos pelos botões: leads das últimas 24 h que ainda não têm ligação na agenda.
-  const cheg = await readCfg<{ items: { leadId: string; name: string; createdAt: string; convId: string | null; inCount?: number }[] }>(SDR_KEYS.chegando, { items: [] });
-  const { data: have } = await supabase.from("sdr_agenda").select("lead_id").gte("created_at", new Date(now - 36 * 3600_000).toISOString());
-  const haveSet = new Set((have || []).map((h: any) => String(h.lead_id)));
+  // 2) Horários escolhidos pelos botões: leads das últimas 24 h. Cria a ligação quando não há nenhuma; se o lead mudou de ideia
+  //    DEPOIS da última edição da ligação (dele ou do Henrique), atualiza o horário e registra no histórico. Edição mais nova do Henrique vence.
+  const cheg = await readCfg<{ items: { leadId: string; name: string; createdAt: string; convId: string | null; inCount?: number; lastIn?: { at: string; text: string } | null }[] }>(SDR_KEYS.chegando, { items: [] });
+  const { data: recent } = await supabase.from("sdr_agenda").select("id, lead_id, at, status, updated_at, history").gte("created_at", new Date(now - 36 * 3600_000).toISOString()).order("id");
+  const openBy = new Map<string, any>(), hadAny = new Set<string>();
+  for (const r of (recent || []) as any[]) { hadAny.add(String(r.lead_id)); if (r.status === "agendada") openBy.set(String(r.lead_id), r); }
   let reads = 0;
   for (const it of cheg.items) {
     if (reads >= 4) break;
-    if (!it.convId || haveSet.has(it.leadId) || it.inCount === 0) continue; // sem resposta do lead não há horário a ler
+    if (!it.convId || it.inCount === 0) continue; // sem resposta do lead não há horário a ler
+    const open = openBy.get(it.leadId);
+    if (!open && hadAny.has(it.leadId)) continue; // já teve ligação e o Henrique a fechou (feita, cancelada…): não recria sozinho
+    if (open) {
+      const novaResposta = it.lastIn ? Date.parse(it.lastIn.at) > Date.parse(open.updated_at) + 1000 : false;
+      if (!novaResposta || lidoAte.get(it.leadId) === it.lastIn!.at) continue; // nada novo desde a última edição
+      lidoAte.set(it.leadId, it.lastIn!.at);
+    }
     reads++;
     try {
       const messages = listOf(await dcGet(`conversations/${it.convId}/messages`, { take: "15", skip: "0" }, key, now + 40_000));
@@ -135,8 +146,17 @@ export async function runSdrAgenda(now = Date.now()): Promise<{ ok: boolean; sum
       if (!reply) continue;
       const slot = parseSlot(String(reply.body), Date.parse(reply.createdAt))!;
       if (slot.at < now - 30 * 60_000) continue; // horário que já passou: o Henrique decide
-      await supabase.from("sdr_agenda").insert({ lead_id: it.leadId, lead_name: it.name, at: new Date(slot.at).toISOString(), source: "lead_botao", note: `Escolhido pelo lead: ${slot.label}`, created_by: "botão do lead" });
-      haveSet.add(it.leadId); created++;
+      const novo = new Date(slot.at).toISOString();
+      if (open) {
+        if (Math.abs(Date.parse(open.at) - slot.at) < 60_000) continue; // o mesmo horário
+        await supabase.from("sdr_agenda").update({ at: novo, note: `Escolhido pelo lead: ${slot.label}`, remind30_at: null, remind5_at: null, calling_at: null, remind_error: null, updated_at: new Date().toISOString(), source_msg_id: String(reply.id || ""),
+          history: [...(Array.isArray(open.history) ? open.history : []), { at: new Date().toISOString(), by: "botão do lead", action: "remarcada", from: open.at, to: novo, note: `o lead respondeu "${String(reply.body).slice(0, 40)}"` }].slice(-30) }).eq("id", open.id);
+        created++;
+      } else {
+        await supabase.from("sdr_agenda").insert({ lead_id: it.leadId, lead_name: it.name, at: novo, source: "lead_botao", note: `Escolhido pelo lead: ${slot.label}`, created_by: "botão do lead", source_msg_id: String(reply.id || ""),
+          history: [{ at: new Date().toISOString(), by: "botão do lead", action: "criada", to: novo, note: `o lead respondeu "${String(reply.body).slice(0, 40)}"` }] });
+        hadAny.add(it.leadId); created++;
+      }
     } catch { /* tenta de novo no próximo minuto */ }
   }
   if (sent || created) await bumpPulse("agenda");
