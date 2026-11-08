@@ -3,7 +3,7 @@ type Day = string;
 export type Lead = { id: string; name: string | null; created_at: string; campaign: string | null; ad: string | null; revenue: string | null };
 export type Business = { id: string; lead_id: string | null; lead_name: string | null; pipeline_name: string | null; stage_name: string | null; status: string | null; total: number | null; attendant_name: string | null; loss_reason: string | null; last_moved_at: string | null };
 export type StageEvent = { business_id: string; lead_id: string | null; from_stage: string | null; to_stage: string | null; to_status: string | null; observed_at: string };
-export type Message = { lead_id: string | null; created_at: string; inbound: boolean; auto_site: boolean };
+export type Message = { lead_id: string | null; created_at: string; inbound: boolean; auto_site: boolean; /** Nossa mensagem automática (template do quiz): não é contato do Henrique. */ auto_msg?: boolean };
 export type Period = { since: Day; until: Day };
 
 export type ConversationState = "aguardando_lead" | "aguardando_nos" | "sem_conversa";
@@ -85,7 +85,7 @@ export function leadFacts(lead: Lead, ix: Index) {
         wonValue: wonDeal?.total ?? null,
         speedMinutes: firstOut ? Math.round((Date.parse(firstOut.created_at) - created) / 60_000) : null,
         inbound: ms.filter((m) => m.inbound && !m.auto_site).length, outbound: ms.filter((m) => !m.inbound).length,
-        state, waitingSince, lastDirection: lastMsg ? (lastMsg.inbound ? "lead" : "nos") : null, firstContactAt: ms.find((m) => !m.inbound)?.created_at ?? null,
+        state, waitingSince, lastDirection: lastMsg ? (lastMsg.inbound ? "lead" : "nos") : null, firstContactAt: ms.find((m) => !m.inbound && !m.auto_msg)?.created_at ?? null,
     };
 }
 

@@ -4,7 +4,7 @@
  * Leitura curta do DataCrazy: leads novos (1 chamada), conversas recentes (1 chamada) e as mensagens só de quem
  * ainda não recebeu contato (no máximo 8 por rodada). Grava em crm_leads (como o sync) e em crm_config › sdr_chegando.
  */
-import { dcGet, findLeadId, internalPhoneKeys, leadRow, listOf, messageRow, normalizeBusiness, phoneKey, syncRecentLeads, COEX_INSTANCE_ID } from "./comercialSync";
+import { dcGet, findLeadId, internalPhoneKeys, leadRow, listOf, messageRow, normalizeBusiness, phoneKey, syncRecentLeads, syncConversations, COEX_INSTANCE_ID } from "./comercialSync";
 import { readCfg, writeCfg } from "./comercialData";
 import { SDR_KEYS, formRevenue, groupOf, isAbandoned, isInternalLead, prettyRevenue } from "./comercialSdr";
 import { supabase } from "../config/supabase";
@@ -18,6 +18,8 @@ const MAX_MSG_READS = 8;
 export type Chegando = {
   leadId: string; name: string; createdAt: string; revenue: string; group: string; campaign: string | null; ad: string | null;
   convId: string | null; firstOutAt: string | null; firstInAt: string | null; checkedAt: string | null;
+  /** Quando o template/resposta automática saiu (não é contato do Henrique). */
+  templateAt?: string | null;
   /** Última mensagem do lead (o botão que ele tocou ou o texto) e contagens, para a lista mostrar o que cada um respondeu. */
   lastIn?: { at: string; text: string } | null; lastOut?: { at: string; text: string } | null; inCount?: number; outCount?: number;
   form: { label: string; value: string }[];
@@ -31,13 +33,16 @@ export type ChegandoState = { at: string; items: Chegando[] };
 
 /** Primeira mensagem nossa e primeira do lead depois que ele chegou (as mensagens vêm da mais nova para a mais antiga). */
 export function firstTouches(messages: any[], createdAt: string) {
-  let firstOutAt: string | null = null, firstInAt: string | null = null;
+  // firstOutAt = primeiro contato HUMANO (Henrique). O template/resposta automática do quiz vai em templateAt e não conta como contato.
+  let firstOutAt: string | null = null, firstInAt: string | null = null, templateAt: string | null = null;
   for (const raw of messages) {
     const m = messageRow(raw, "", null); // mesma regra do sync: ignora nota interna e a mensagem automática do site
     if (!m || m.created_at < createdAt || m.auto_site) continue;
-    if (m.inbound) { if (!firstInAt || m.created_at < firstInAt) firstInAt = m.created_at; } else if (!firstOutAt || m.created_at < firstOutAt) firstOutAt = m.created_at;
+    if (m.inbound) { if (!firstInAt || m.created_at < firstInAt) firstInAt = m.created_at; }
+    else if (m.auto_msg) { if (!templateAt || m.created_at < templateAt) templateAt = m.created_at; }
+    else if (!firstOutAt || m.created_at < firstOutAt) firstOutAt = m.created_at;
   }
-  return { firstOutAt, firstInAt };
+  return { firstOutAt, firstInAt, templateAt };
 }
 
 /** Última mensagem de cada lado desde que o lead chegou (as mensagens vêm da mais nova para a mais antiga). */
@@ -61,6 +66,9 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
   const prevBy = new Map(prev.items.map((i) => [i.leadId, i]));
   const internal = await internalPhoneKeys();
   const rows = await syncRecentLeads(key, since, deadline);
+  // Respostas (suas e do lead) de QUALQUER lead aparecem em até ~30 s: relê as conversas mais recentes que mudaram.
+  let convInfo = "";
+  try { const d: Record<string, unknown> = {}; const r = await syncConversations(key, d, true); convInfo = ` · conversas atualizadas ${r.conversations}`; } catch (e: any) { convInfo = ` · conversas: erro ${String(e?.message || e).slice(0, 80)}`; }
   const limit = new Date(now - NEW_WINDOW_H * 3600_000).toISOString();
   // Quem já era lead e preencheu o quiz de novo ganha um negócio novo em NOVO LEAD: conta como chegada (hora = a do negócio).
   let repeatInfo = "";
@@ -104,7 +112,7 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
     return {
       leadId: String(l.id), name: String(l.name || "Sem nome").slice(0, 80), createdAt: l.created_at, revenue: rev ? prettyRevenue(rev) : l.revenue || "Não informado",
       group: groupOf(l), campaign: l.campaign ?? null, ad: l.ad ?? null,
-      convId: p?.convId ?? null, firstOutAt: p?.firstOutAt ?? null, firstInAt: p?.firstInAt ?? null, checkedAt: p?.checkedAt ?? null, form: cardOf(l),
+      convId: p?.convId ?? null, firstOutAt: p?.firstOutAt ?? null, firstInAt: p?.firstInAt ?? null, templateAt: p?.templateAt ?? null, checkedAt: p?.checkedAt ?? null, form: cardOf(l),
       lastIn: p?.lastIn ?? null, lastOut: p?.lastOut ?? null, inCount: p?.inCount ?? 0, outCount: p?.outCount ?? 0,
     };
   });
@@ -132,5 +140,5 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
   }
   await writeCfg(SDR_KEYS.chegando, { at: new Date(now).toISOString(), items, dropped, rowsSeen: rows.length, repeatInfo });
   await bumpPulse("novos").catch(() => undefined); // a tela confere o pulso a cada 4 s e recarrega na hora
-  return { ok: true, summary: `${items.length} chegaram em 24 h · ${items.filter((i) => !i.firstOutAt).length} sem contato · ${reads} conversas lidas` };
+  return { ok: true, summary: `${items.length} chegaram em 24 h · ${items.filter((i) => !i.firstOutAt).length} sem contato · ${reads} conversas lidas${convInfo}` };
 }

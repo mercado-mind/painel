@@ -32,3 +32,13 @@ test("respostas que ainda não fecham horário viram null", () => {
   assert.equal(parseSlot("Amanhã", ref), null);
   assert.equal(parseSlot("Oi, tudo bem?", ref), null);
 });
+
+test("horário só por período vem marcado como aproximado; hora exata não", () => {
+  const ref = Date.parse("2026-11-06T17:00:00.000Z");
+  assert.equal(parseSlot("À tarde", ref)!.approx, true);
+  assert.equal(parseSlot("Fim da manhã", ref)!.approx, true);
+  assert.equal(parseSlot("Logo cedo", ref)!.approx, true);
+  assert.equal(parseSlot("Fim da tarde", ref)!.approx, true);
+  assert.equal(parseSlot("9h", ref)!.approx, undefined);
+  assert.equal(parseSlot("Em 1 hora", ref)!.approx, undefined);
+});
