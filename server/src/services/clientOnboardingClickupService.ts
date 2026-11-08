@@ -50,7 +50,9 @@ export class ClientOnboardingClickUpService {
     static async setListStatuses(listId: string, statuses: ReadonlyArray<{ status: string; type: string; color: string }>) {
         return withRetry(async () => {
             await this.waitForMutationSlot();
-            const response = await axios.put(`https://api.clickup.com/api/v2/list/${listId}`, { override_statuses: true, statuses }, { headers: this.jsonHeaders() });
+            await axios.put(`https://api.clickup.com/api/v2/list/${listId}`, { override_statuses: true, statuses }, { headers: this.jsonHeaders() });
+            // A resposta do PUT não traz os status: confere lendo a lista.
+            const response = await axios.get(`https://api.clickup.com/api/v2/list/${listId}`, { headers: this.jsonHeaders() });
             const applied: string[] = (response.data?.statuses || []).map((s: any) => String(s.status).toLowerCase());
             const missing = statuses.filter((s) => !applied.includes(s.status.toLowerCase()));
             if (missing.length) throw new Error(`O ClickUp não aplicou os status: ${missing.map((s) => s.status).join(", ")}`);
