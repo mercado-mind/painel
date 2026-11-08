@@ -11,7 +11,7 @@ interface StepsData {
   responsibleName: string | null;
   panelEmail: string | null;
   steps: {
-    ml: { done: boolean; connected?: boolean; nickname: string | null; syncRequestedAt?: string | null; syncStatus?: string | null; syncProgress?: number | null };
+    ml: { done: boolean; connected?: boolean; nickname: string | null; syncRequestedAt?: string | null; syncStatus?: string | null; syncProgress?: number | null; syncMessage?: string | null };
     colaborador: { invitedAt: string | null; confirmedAt: string | null };
     custo: { sentAt: string | null; fileName: string | null; url: string | null; laterAt: string | null };
   };
@@ -63,6 +63,14 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
     }
     void load();
   }, [load]);
+
+  // Sincronização em andamento: atualiza sozinho a cada 4 s (mesma leitura do painel), até terminar.
+  const syncing = !!data?.steps.ml.syncRequestedAt && (data?.steps.ml.syncStatus === "syncing" || data?.steps.ml.syncStatus === "queued");
+  useEffect(() => {
+    if (!syncing) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 4000);
+    return () => window.clearInterval(timer);
+  }, [syncing, load]);
 
   const act = async (fn: () => Promise<unknown>, after?: () => void) => {
     setBusy(true); setNotice(null);
@@ -116,6 +124,8 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
     ml: <ShoppingBag className="h-5 w-5" />, colaborador: <UserPlus className="h-5 w-5" />, custo: <FileSpreadsheet className="h-5 w-5" />, extra: <Check className="h-5 w-5" />,
   };
   const status = (f: StepsData["flow"][number]): { state: "done" | "wait" | "todo"; stateText: string } => {
+    if (f.kind === "ml" && s.ml.done && s.ml.syncStatus === "syncing") return { state: "wait", stateText: `Sincronizando seus anúncios · ${Math.min(99, Math.max(1, s.ml.syncProgress || 1))}%` };
+    if (f.kind === "ml" && s.ml.done && s.ml.syncStatus === "error") return { state: "wait", stateText: "Conectado · a sincronização não terminou" };
     if (f.kind === "ml") return s.ml.done ? { state: "done", stateText: `Conectado e sincronizado${s.ml.nickname ? ` · ${s.ml.nickname}` : ""}` }
       : (s.ml.connected ?? s.ml.done) ? { state: "wait", stateText: "Conectado · falta sincronizar" } : { state: "todo", stateText: "Pendente" };
     if (f.kind === "colaborador") return s.colaborador.confirmedAt ? { state: "done", stateText: "Acesso confirmado" } : s.colaborador.invitedAt ? { state: "wait", stateText: "Convite enviado · o time vai confirmar" } : { state: "todo", stateText: "Pendente" };
@@ -160,10 +170,7 @@ export default function OnboardingSteps({ token, justSubmitted }: { token: strin
                 : (
                   <div className="space-y-2">
                     <Done text={`Conectado${s.ml.nickname ? ` · ${s.ml.nickname}` : ""}`} />
-                    <Done
-                      wait={!s.ml.syncRequestedAt || s.ml.syncStatus === "syncing" || s.ml.syncStatus === "error"}
-                      text={!s.ml.syncRequestedAt ? "Colocando seus anúncios na fila de sincronização…" : s.ml.syncStatus === "syncing" ? `Sincronizando seus anúncios${s.ml.syncProgress ? ` (${Math.min(99, s.ml.syncProgress)}%)` : ""}…`
-                        : s.ml.syncStatus === "error" ? "A sincronização não terminou. Nosso time vai verificar." : "Anúncios sincronizados"} />
+                    <SyncProgress queued={!s.ml.syncRequestedAt} status={s.ml.syncStatus} progress={s.ml.syncProgress} />
                   </div>
                 ))}
 
@@ -262,6 +269,27 @@ function Page({ children }: { children: React.ReactNode }) {
 function StateDot({ state, n }: { state: "done" | "wait" | "todo"; n: number }) {
   if (state === "done") return <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="h-5 w-5" /></span>;
   return <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-extrabold ${state === "wait" ? "bg-amber-100 text-amber-800" : "bg-[#E6EEFF] text-[#0840A5]"}`}>{n}</span>;
+}
+
+/** Andamento da sincronização, como no painel: barra de progresso enquanto roda. */
+function SyncProgress({ queued, status, progress }: { queued: boolean; status?: string | null; progress?: number | null }) {
+  if (queued || status === "syncing" || status === "queued") {
+    const pct = queued ? 0 : Math.min(99, Math.max(1, Number(progress || 1)));
+    return (
+      <div className="rounded-xl bg-[#E6EEFF] px-4 py-3 text-[#0B2A66]">
+        <div className="flex items-center justify-between text-[15px] font-semibold">
+          <span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> {queued ? "Colocando na fila…" : "Sincronizando seus anúncios…"}</span>
+          {!queued && <span>{pct}%</span>}
+        </div>
+        <div className="mt-2 h-2 overflow-hidden rounded-full bg-white" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+          <div className="h-full rounded-full bg-[#0840A5] transition-all duration-700" style={{ width: `${Math.max(4, pct)}%` }} />
+        </div>
+        <p className="mt-2 text-xs">Pode seguir para as próximas etapas: a sincronização continua sozinha.</p>
+      </div>
+    );
+  }
+  if (status === "error") return <Done wait text="A sincronização não terminou. Nosso time já foi avisado e vai verificar." />;
+  return <Done text="Anúncios sincronizados" />;
 }
 
 function Primary({ busy, onClick, children }: { busy: boolean; onClick: () => void; children: React.ReactNode }) {
