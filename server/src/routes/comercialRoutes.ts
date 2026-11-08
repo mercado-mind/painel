@@ -770,7 +770,7 @@ router.post("/sdr/visto", async (req, res) => {
     try {
         assertMarketingDevelopment();
         const all = await readCfg<Record<string, string>>("sdr_vistos", {}), now = new Date().toISOString();
-        for (const id of ids) all[id] = now;
+        if (req.body?.desfazer) for (const id of ids) delete all[id]; else for (const id of ids) all[id] = now;
         const keep = Object.entries(all).sort((a, b) => b[1].localeCompare(a[1])).slice(0, 300);
         await writeCfg("sdr_vistos", Object.fromEntries(keep));
         await bumpPulse("agenda");

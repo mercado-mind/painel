@@ -60,8 +60,12 @@ export function EmContatoPainel({ rows, d, tentei }: { rows: Row[]; d: SdrData; 
   const toggle = (id: string) => setAberto((a) => (a === id ? null : id));
 
   async function jaVi(ids: string[]) {
-    try { await apiPost("/api/comercial/sdr/visto", { leadIds: ids }); toast.success(ids.length > 1 ? "Marcados como vistos. Voltam sozinhos se escreverem de novo." : "Marcado como visto. Volta sozinho se ele escrever de novo."); qc.invalidateQueries({ queryKey: ["sdr-agenda"] }); }
-    catch (e) { toast.error((e as Error).message || "Não foi possível marcar."); }
+    try {
+      await apiPost("/api/comercial/sdr/visto", { leadIds: ids });
+      qc.invalidateQueries({ queryKey: ["sdr-agenda"] });
+      toast.success(ids.length > 1 ? `${ids.length} leads marcados como vistos.` : "Marcado como visto.", { description: "Volta sozinho se ele escrever de novo.", duration: 8000,
+        action: { label: "Desfazer", onClick: async () => { try { await apiPost("/api/comercial/sdr/visto", { leadIds: ids, desfazer: true }); qc.invalidateQueries({ queryKey: ["sdr-agenda"] }); } catch { toast.error("Não foi possível desfazer."); } } } });
+    } catch (e) { toast.error((e as Error).message || "Não foi possível marcar."); }
   }
   const dos = (e: Esp): Cartao => ({ id: e.id, name: e.name, sub: sub(e.id), texto: e.text, quando: e.at, quem: "lead", cortesia: e.cortesia && !e.importante, visto: false });
   const agora = esp.importantes.map(dos), oks = esp.cortesias.map(dos);
@@ -109,7 +113,7 @@ export function EmContatoPainel({ rows, d, tentei }: { rows: Row[]; d: SdrData; 
 
     {verOk && oks.length > 0 && <Grupo titulo={`Só um “ok” · ${oks.length}`} sub="Respostas curtas. Confira se não era resposta a algo que você perguntou."
       ajuda={<><p>“Ok”, “obrigado”, “👍” e os botões de horário. Se a sua última mensagem foi uma pergunta (“posso te ligar?”), o “ok” vai para <b>Responda agora</b>, nunca fica escondido aqui.</p></>}
-      right={<div className="flex gap-1.5"><Button size="sm" variant="ghost" className="h-8 text-slate-600" onClick={() => setMostrarOk((m) => !m)}>{mostrarOk ? "Esconder" : "Mostrar"}<ChevronDown className={cn("ml-1 h-3.5 w-3.5 transition", mostrarOk && "rotate-180")} /></Button><Button size="sm" variant="outline" className="h-8" onClick={() => jaVi(oks.map((c) => c.id))}>Já vi todos</Button></div>}>
+      right={<div className="flex gap-1.5"><Button size="sm" variant="ghost" className="h-8 text-slate-600" onClick={() => setMostrarOk((m) => !m)}>{mostrarOk ? "Esconder" : "Mostrar"}<ChevronDown className={cn("ml-1 h-3.5 w-3.5 transition", mostrarOk && "rotate-180")} /></Button><Button size="sm" variant="outline" className="h-8" onClick={() => jaVi(oks.map((c) => c.id))} title="Marca só os leads desta caixa (só “ok”). Dá para desfazer.">Já vi os {oks.length} “ok”</Button></div>}>
       {(mostrarOk || filtro === "ok") ? oks.map((c) => <Linha key={c.id} c={c} tempo={T(c)} aberto={aberto === c.id} onToggle={() => toggle(c.id)} onVisto={() => jaVi([c.id])} onFicha={() => abrirFicha({ id: c.id, name: c.name })} />)
         : <p className="px-4 py-2.5 text-xs text-slate-500">{oks.map((c) => `${c.name} “${c.texto}”`).slice(0, 4).join(" · ")}{oks.length > 4 ? ` · +${oks.length - 4}` : ""}</p>}
     </Grupo>}

@@ -227,7 +227,7 @@ export default function ComercialSdr() {
   }, [d]);
 
   const espera = useEspera(d, rows);
-  const contagem = useMemo(() => { if (!d) return { primeiro: 0, contato: 0 }; const f = montarFluxo(rows, d); return { primeiro: f.primeiro.length, contato: f.respondeu.length + f.aguardando.length }; }, [d, rows]);
+  const contagem = useMemo(() => { if (!d) return { primeiro: 0, contato: 0, sugestoes: 0 }; const f = montarFluxo(rows, d); return { primeiro: f.primeiro.length, contato: f.respondeu.length + f.aguardando.length, sugestoes: rows.filter((r) => r.ap && !r.ap.done && (r.ap.to || r.ap.tags.length || r.ap.note)).length }; }, [d, rows]);
 
   // Transcrição dos áudios: enquanto a tela está aberta e há áudio na fila, a API transcreve 2 por vez com a chave do painel.
   const audioPending = d?.audio?.pending || 0, audioReady = !!d?.audio?.ready;
@@ -256,7 +256,7 @@ export default function ComercialSdr() {
         <h1 className="text-lg font-bold text-slate-900">Comercial · Operação SDR</h1>
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <span title="A tela confere mudanças a cada 4 segundos" className={cn("inline-flex items-center gap-1 font-semibold", live === "ok" ? "text-emerald-700" : "text-red-600")}><span className={cn("h-2 w-2 rounded-full", live === "ok" ? "animate-pulse bg-emerald-500" : "bg-red-500")} />{live === "ok" ? "Ao vivo" : "Sem conexão"}</span>
-          {d?.updatedAt && <span>CRM atualizado {ddmmhh(d.updatedAt)}</span>}
+          {d?.chegandoAt && <span title="Leads novos e conversas são conferidos a cada 30 segundos">Leads e conversas checados às {new Date(d.chegandoAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>}{d?.updatedAt && <span title="Sincronização completa do cadastro (etapas, etiquetas, campos), de hora em hora" className="text-slate-400">· cadastro completo {ddmmhh(d.updatedAt)}</span>}
           {audioPending > 0 && <Pill className={audioReady ? "bg-sky-50 text-sky-800" : "bg-amber-50 text-amber-800"}>{audioReady ? <><Loader2 className="h-3 w-3 animate-spin" />transcrevendo {audioPending} áudio(s)</> : `${audioPending} áudio(s) sem chave de transcrição`}</Pill>}
           {lastRound ? <button type="button" onClick={() => setParams({ aba: "rodadas" }, { replace: true })} title="Ver o progresso da rodada"><Pill className={RST[lastRound.status][1]}>{running && <Loader2 className="h-3 w-3 animate-spin" />}Rodada {hhmm(lastRound.at)} · {RST[lastRound.status][0]}{running && <Elapsed from={lastRound.at} />}</Pill></button> : <span>Nenhuma rodada manual hoje</span>}
           <div className="relative" ref={menuRef}>
@@ -276,7 +276,9 @@ export default function ComercialSdr() {
       <nav className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist">
         {TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setParams({ aba: k }, { replace: true })}
           className={cn("whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-bold", tab === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>
-          {t}{k === "fila" && d && <span className="ml-1 text-xs font-semibold text-slate-400">{contagem.primeiro}</span>}{k === "contato" && espera.importantes.length > 0 && <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white" title="Leads esperando a sua resposta">{espera.importantes.length}</span>}{k === "agenda" && espera.pendentesAgenda > 0 && <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-bold text-white" title="Ligações marcadas para hoje e atrasadas">{espera.pendentesAgenda}</span>}</button>)}
+          {t}{d && <SeloAba n={k === "fila" ? contagem.primeiro : k === "contato" ? (espera.importantes.length || contagem.contato) : k === "agenda" ? espera.pendentesAgenda : k === "mudancas" ? contagem.sugestoes : 0}
+            tom={k === "contato" && espera.importantes.length ? "red" : k === "agenda" && espera.pendentesAgenda ? "blue" : "leve"}
+            title={k === "fila" ? "Leads ainda sem contato hoje" : k === "contato" ? (espera.importantes.length ? "Leads esperando a sua resposta" : "Leads em conversa (nenhum esperando você)") : k === "agenda" ? "Ligações marcadas para hoje, atrasadas ou com resposta esperando" : "Sugestões da IA esperando aprovação"} />}</button>)}
       </nav>
 
       {q.isLoading ? <div className="flex min-h-[220px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>
@@ -342,6 +344,12 @@ function RitmoMeta({ d }: { d: SdrData }) {
       <Kpi title="Leads chamados hoje" value={`${hoje?.leadsMessaged || 0} / ${cfg.lig}`} sub="meta de contatos por dia (Configurações)" bar={((hoje?.leadsMessaged || 0) / Math.max(1, cfg.lig)) * 100} />
     </div>
   </Box>;
+}
+
+/** Contador no rótulo da aba: colorido = precisa de você agora; cinza claro = só quantos há. Zero não aparece. */
+function SeloAba({ n, tom, title }: { n: number; tom: "red" | "blue" | "leve"; title: string }) {
+  if (!n) return null;
+  return <span title={title} className={cn("ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold", tom === "red" ? "bg-red-600 text-white" : tom === "blue" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-400")}>{n}</span>;
 }
 
 /** Quem já respondeu: sai da fila do dia e fica aqui, como a etapa "em contato" do DataCrazy. Se a IA leu um agendamento na conversa, a mudança aparece pronta para aprovar. */
