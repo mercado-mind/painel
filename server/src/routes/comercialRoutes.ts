@@ -296,7 +296,11 @@ router.post("/sdr/aprovar", async (req, res) => {
     for (const x of Array.isArray(req.body?.items) ? req.body.items : []) if (CRM_UUID.test(String(x?.leadId || ""))) seen.set(String(x.leadId), x?.to == null ? null : String(x.to));
     const ids = [...seen.keys()].slice(0, 40);
     if (!ids.length) return res.status(400).json({ error: "Lead inválido." });
-    try {
+    try { const out = await aprovarLeads(req, seen, ids); return res.status(202).json({ results: out }); }
+    catch { return res.status(503).json({ error: "Não foi possível aprovar agora." }); }
+});
+/** Núcleo da aprovação: o clique do Henrique e o fechamento automático do dia usam a mesma regra e os mesmos limites. */
+export async function aprovarLeads(req: any, seen: Map<string, string | null>, ids: string[]) {
         assertMarketingDevelopment();
         const [d, results, snap, activities, context] = await Promise.all([loadAll(), readCfg<SdrResultsByDay>(SDR_KEYS.results, {}), readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null), readCfg<any>(SDR_KEYS.activities, null), readCfg<Record<string, any>>(SDR_KEYS.context, {})]);
         const cfg = await sdrConfig();
@@ -324,9 +328,28 @@ router.post("/sdr/aprovar", async (req, res) => {
                 out.push({ leadId: id, status: w ? w.status : "repetido" });
             } catch (e: any) { out.push({ leadId: id, status: "erro", error: e?.limit ? "Limite do dia atingido." : "Não foi possível pedir." }); }
         }
-        return res.status(202).json({ results: out });
-    } catch { return res.status(503).json({ error: "Não foi possível aprovar agora." }); }
-});
+        return out;
+}
+/** Fim do dia (worker): quem foi contatado e não respondeu avança uma etapa (D0→D1, D1→D2...). Quem respondeu, ou ainda não foi contatado, fica. */
+export async function fecharODiaAutomatico(): Promise<string> {
+    assertMarketingDevelopment();
+    const [d, results, snap, activities, context] = await Promise.all([loadAll(), readCfg<SdrResultsByDay>(SDR_KEYS.results, {}), readCfg<FilaSnapshot | null>(SDR_KEYS.fila, null), readCfg<any>(SDR_KEYS.activities, null), readCfg<Record<string, any>>(SDR_KEYS.context, {})]);
+    const cfg = await sdrConfig();
+    const items = filaForToday(snap, d.leads as any, d.businesses as any, d.events as any, cfg).items;
+    const crm = crmStatusByLead(d.businesses as any);
+    const aprov = approvalsFor(items.map((f) => ({ ...f, crm: crm.get(f.leadId) || null })), d, results[brDay()] || {}, activities?.day === brDay() ? activities.ligar : [], context);
+    const seen = new Map<string, string | null>(); let semProposta = 0;
+    for (const f of items) {
+        const a: any = aprov.get(f.leadId);
+        if (!a || a.missing || !a.to || ["Reunião agendada", "Perdido"].includes(a.to) || a.done || (a.tags || []).includes("Respondeu")) { semProposta++; continue; }
+        seen.set(f.leadId, a.to);
+    }
+    const ids = [...seen.keys()].slice(0, 40);
+    if (!ids.length) return `fecha-dia: nada para avançar (${semProposta} ficam onde estão)`;
+    const out = await aprovarLeads({ user: { email: "automacao-fim-do-dia" } }, seen, ids);
+    const ok = out.filter((o) => o.status !== "erro").length;
+    return `fecha-dia: ${ok} avançaram, ${out.length - ok} não (${out.filter((o) => o.error).map((o) => o.error).slice(0, 3).join(" | ")}), ${semProposta} ficam`;
+}
 /** Aplicar no CRM a proposta da IA (feita a partir da nota do Henrique): só a nota com cenário e próxima ação. */
 router.post("/sdr/crm/aplicar", async (req, res) => {
     const leadId = String(req.body?.leadId || "");

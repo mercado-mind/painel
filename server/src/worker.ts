@@ -335,6 +335,7 @@ async function runWorker() {
                     return;
                 }
                 if (job?.name === "sdr-novos") { if (monitorEnabled()) console.log("[SDR-NOVOS]", (await runSdrNovos()).summary); return; }
+                if (job?.name === "sdr-fecha-dia") { const { fecharODiaAutomatico } = await import("./routes/comercialRoutes"); console.log("[SDR-FECHA-DIA]", await fecharODiaAutomatico()); return; }
                 if (job?.name === "sdr-agenda") { if (monitorEnabled()) console.log("[SDR-AGENDA]", (await runSdrAgenda()).summary); return; }
                 if (job?.name === "sdr-ficha") { console.log("[SDR-FICHA]", (await runSdrFicha(String(job?.data?.leadId || ""))).summary); return; }
                 if (job?.name === "sdr-learning") { console.log("[SDR-LEARNING]", (await runWeeklyLearning()).summary); return; }

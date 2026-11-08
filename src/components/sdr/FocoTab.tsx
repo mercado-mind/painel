@@ -38,7 +38,7 @@ function atBr(daysAhead: number, h: number, m: number) {
 function diaUtil(h: number, m: number, incluirHoje = false) {
   for (let d = incluirHoje ? 0 : 1; ; d++) { const t = atBr(d, h, m), dow = new Date(t - 3 * 3600_000).getUTCDay(); if (dow >= 1 && dow <= 5 && t > Date.now()) return t; }
 }
-const AGENDA_EMAIL = (import.meta.env.VITE_AGENDA_EMAIL as string | undefined) || "mercadomind@gmail.com";
+const AGENDA_EMAIL = (import.meta.env.VITE_AGENDA_EMAIL as string | undefined) || "gestaofontana@gmail.com";
 /** Link que abre o Google Agenda já preenchido (título, hora, descrição) com o Kaue como convidado. */
 function linkAgenda(nome: string, at: number, descricao: string) {
   const f = (t: number) => new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
