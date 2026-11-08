@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { baselineStatus, baselineWindow, missingBaselineDates, monthBuckets, oldestAdsDate, totals, variation } from "../src/services/clientEvolutionRules";
+import { baselineStatus, baselineWindow, contractEntry, missingBaselineDates, monthBuckets, oldestAdsDate, totals, variation } from "../src/services/clientEvolutionRules";
 
 const day = (d: string, rev: number, inv: number | null, adsRev = 0) => ({
     metric_date: d, total_revenue: rev, visits: 10, orders: 1, ads_investment: inv ?? 0, ads_revenue: adsRev, ads_collected_at: inv === null ? null : "x",
@@ -49,4 +49,17 @@ test("meses desde a entrada, o último pode estar em andamento", () => {
     assert.equal(m.length, 2);
     assert.deepEqual(m[0], { index: 1, from: "2026-10-05", to: "2026-11-03", complete: true });
     assert.equal(m[1].complete, false);
+});
+
+test("entrada pelo contrato: volta pelas renovações até o primeiro; recomeço sem vínculo vale o novo", () => {
+    const c = (id: number, status: string, start: string, prev: number | null = null) => ({ id, status, start_date: start, previous_contract_id: prev });
+    assert.deepEqual(contractEntry([c(17, "renovado", "2026-08-18"), c(30, "ativo", "2026-10-03", 17)]), { date: "2026-08-18", contractId: 17 });
+    assert.deepEqual(contractEntry([c(40, "renovado", "2026-03-01"), c(41, "renovado", "2026-06-01", 40), c(42, "ativo", "2026-09-01", 41)]), { date: "2026-03-01", contractId: 40 });
+    // cancelou e voltou com um contrato novo (sem vínculo): a entrada é o novo
+    assert.deepEqual(contractEntry([c(5, "cancelado", "2026-01-10"), c(9, "ativo", "2026-09-24")]), { date: "2026-09-24", contractId: 9 });
+    // sem ativo: o mais recente
+    assert.deepEqual(contractEntry([c(5, "cancelado", "2026-01-10"), c(6, "cancelado", "2026-05-02")]), { date: "2026-05-02", contractId: 6 });
+    assert.equal(contractEntry([]), null);
+    // ciclo não trava
+    assert.deepEqual(contractEntry([c(1, "renovado", "2026-01-01", 2), c(2, "ativo", "2026-04-01", 1)]), { date: "2026-01-01", contractId: 1 });
 });

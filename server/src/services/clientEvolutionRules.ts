@@ -115,6 +115,29 @@ export function variation(before: number | null, after: number | null, kind: "pe
     return round2(((after - before) / before) * 100);
 }
 
+export interface ContractLite { id: number; status: string | null; start_date: string | null; previous_contract_id: number | null }
+
+/**
+ * Entrada = início do relacionamento pelo contrato (não pela conexão do ML, que o cliente pode refazer).
+ * Pega o contrato atual (o ativo mais recente; sem ativo, o mais recente de qualquer status) e volta pelas
+ * renovações (previous_contract_id) até o primeiro. Um contrato "novo" sem vínculo é um recomeço.
+ */
+export function contractEntry(contracts: ContractLite[]): { date: string; contractId: number } | null {
+    const dated = contracts.filter((c) => c.start_date);
+    if (!dated.length) return null;
+    const byStart = [...dated].sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)) || b.id - a.id);
+    let current = byStart.find((c) => c.status === "ativo") || byStart[0];
+    const byId = new Map(contracts.map((c) => [Number(c.id), c]));
+    const seen = new Set<number>([Number(current.id)]);
+    while (current.previous_contract_id != null) {
+        const prev = byId.get(Number(current.previous_contract_id));
+        if (!prev?.start_date || seen.has(Number(prev.id))) break;
+        seen.add(Number(prev.id));
+        current = prev;
+    }
+    return { date: String(current.start_date).slice(0, 10), contractId: Number(current.id) };
+}
+
 /** Mês 1 = entrada até entrada+29, Mês 2 = +30 a +59…, até ontem. */
 export function monthBuckets(entryDate: string, lastDay: string) {
     const out: Array<{ index: number; from: string; to: string; complete: boolean }> = [];
