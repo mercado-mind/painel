@@ -617,7 +617,7 @@ router.get("/sdr/lead/:leadId", async (req, res) => {
         const writes = (await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, [])).filter((w) => w.leadId === leadId && ["mensagem", "nota", "aprovacao", "tags"].includes(w.kind)).slice(-12).reverse()
             .map((w) => ({ id: w.id, at: w.at, by: w.by, kind: w.kind, status: w.status, mode: w.mode, error: w.error || null, note: w.note || null }));
         const agenda = await supabase.from("sdr_agenda").select("id, at, status, source, note, remind30_at, remind5_at, calling_at, remind_error").eq("lead_id", leadId).order("at", { ascending: false }).limit(10);
-        const fresh = !!ficha && Date.now() - Date.parse(ficha.at) < FICHA_FRESH_MS;
+        const fresh = !!ficha && ((ficha.form?.length || 0) > 0 || !(Array.isArray((lead.data as any)?.commercial) && (lead.data as any).commercial.length)) && Date.now() - Date.parse(ficha.at) < FICHA_FRESH_MS; // ficha sem o perfil preenchido pelo lead não vale: relê
         return res.json({
             ficha, fresh, questions: QUALIF_QUESTIONS, writes, agenda: agenda.data || [],
             qualificacao: q.data ? { answers: q.data.answers || {}, by: q.data.updated_by, at: q.data.updated_at } : { answers: {}, by: null, at: null },
