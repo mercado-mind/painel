@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { baselineStatus, baselineWindow, missingBaselineDates, monthBuckets, oldestAdsDate, totals, variation } from "../src/services/clientEvolutionRules";
+
+const day = (d: string, rev: number, inv: number | null, adsRev = 0) => ({
+    metric_date: d, total_revenue: rev, visits: 10, orders: 1, ads_investment: inv ?? 0, ads_revenue: adsRev, ads_collected_at: inv === null ? null : "x",
+});
+
+test("janela do antes: 30 dias até a véspera da conexão", () => {
+    assert.deepEqual(baselineWindow("2026-11-05"), { from: "2026-10-06", to: "2026-11-04" });
+});
+
+test("ROAS e TACOS sobre a soma do período, não média de dias", () => {
+    const t = totals([day("2026-10-01", 1000, 100, 500), day("2026-10-02", 100, 10, 900)], "2026-10-01", "2026-10-02");
+    assert.equal(t.revenue, 1100);
+    assert.equal(t.roas, 12.73); // 1400 / 110
+    assert.equal(t.tacos, 10);   // 110 / 1100
+    assert.equal(totals([day("2026-10-01", 500, null)], "2026-10-01", "2026-10-01").roas, null);
+});
+
+test("dias que faltam: publicidade só nos últimos 90 dias e nada de hoje", () => {
+    const have = { commerce: new Set<string>(), advertising: new Set<string>() };
+    const missing = missingBaselineDates("2026-11-08", "2026-11-08", have);
+    assert.equal(missing.length, 30);
+    assert.ok(missing.every((m) => m.scopes.includes("advertising")));
+    const old = missingBaselineDates("2026-07-01", "2026-11-08", have);
+    assert.equal(oldestAdsDate("2026-11-08"), "2026-08-11");
+    assert.ok(old.every((m) => !m.scopes.includes("advertising")));
+});
+
+test("situação do antes", () => {
+    const full = totals(Array.from({ length: 30 }, (_, i) => day(`2026-10-${String(i + 1).padStart(2, "0")}`, 10, 1)), "2026-10-01", "2026-10-30");
+    assert.equal(baselineStatus(full, 0, 1), "complete");
+    const half = totals([day("2026-10-01", 10, null)], "2026-10-01", "2026-10-30");
+    assert.equal(baselineStatus(half, 5, 1), "pending");
+    assert.equal(baselineStatus(half, 5, 6), "partial");
+    assert.equal(baselineStatus(totals([], "2026-10-01", "2026-10-30"), 0, 1), "unavailable");
+});
+
+test("variação: % e pontos (TACOS); sem base, null", () => {
+    assert.equal(variation(100, 150), 50);
+    assert.equal(variation(9.8, 6.1, "points"), -3.7);
+    assert.equal(variation(null, 10), null);
+    assert.equal(variation(0, 10), null);
+});
+
+test("meses desde a entrada, o último pode estar em andamento", () => {
+    const m = monthBuckets("2026-10-05", "2026-11-07");
+    assert.equal(m.length, 2);
+    assert.deepEqual(m[0], { index: 1, from: "2026-10-05", to: "2026-11-03", complete: true });
+    assert.equal(m[1].complete, false);
+});
