@@ -10,7 +10,7 @@ import { Ajuda } from "./Ajuda";
 import { BadgeLigacao, ConversaInline, Num } from "./AgendaTab";
 import { useFicha } from "./LeadFicha";
 import { montarFluxo, type Item } from "./fluxo";
-import { useEspera, tempoUtil, minUteis, type Esp } from "./espera";
+import { useEspera, tempoUtil, quandoTxt, minUteis, type Esp } from "./espera";
 
 type Cartao = { id: string; name: string; sub: string; texto: string | null; quando: number; quem: "lead" | "nos"; cortesia: boolean; visto: boolean };
 
@@ -24,8 +24,8 @@ function Linha({ c, tempo, parado, aberto, onToggle, onVisto, onFicha }: { c: Ca
           {parado && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800" title="Passou de um dia de expediente sem resposta dele">parado</span>}
           {c.sub && <span className="text-xs text-slate-500">{c.sub}</span>}</p>
         {c.texto && <p className={cn("mt-1 rounded-md border px-2.5 py-1 text-xs", lead ? (c.cortesia ? "border-slate-200 bg-slate-50 text-slate-700" : "border-blue-200 bg-blue-50 text-blue-900") : "border-slate-200 bg-white text-slate-600")}>
-          <b>{lead ? `Ele respondeu há ${tempo}:` : `Você falou há ${tempo}:`}</b> “{c.texto.length > 140 ? `${c.texto.slice(0, 140)}…` : c.texto}”</p>}
-        {!c.texto && <p className="mt-1 text-xs text-slate-500">{lead ? `Respondeu há ${tempo}.` : `Última mensagem sua há ${tempo}.`}</p>}
+          <b>{lead ? `Ele respondeu ${quandoTxt(c.quando)}` : `Você falou ${quandoTxt(c.quando)}`}{tempo !== "agora" ? ` · há ${tempo} de expediente` : ""}:</b> “{c.texto.length > 140 ? `${c.texto.slice(0, 140)}…` : c.texto}”</p>}
+        {!c.texto && <p className="mt-1 text-xs text-slate-500">{lead ? `Respondeu ${quandoTxt(c.quando)}.` : `Última mensagem sua ${quandoTxt(c.quando)}.`}</p>}
         {c.visto && <p className="mt-1 text-[11px] font-semibold text-emerald-700">✓ Você já viu a resposta dele</p>}
       </div>
       <div className="flex flex-wrap items-center gap-1.5">

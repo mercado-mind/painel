@@ -5,7 +5,7 @@ import { apiRequest } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useFicha } from "./LeadFicha";
-import { useEspera, tempoUtil } from "./espera";
+import { useEspera, tempoUtil, quandoTxt } from "./espera";
 import { toast } from "sonner";
 import { apiPost } from "@/lib/api";
 import type { Row, SdrData } from "@/pages/ComercialSdr";
@@ -90,7 +90,7 @@ export function AvisoLigacao({ d, rows, verTodos }: { d: SdrData; rows: Row[]; v
       return <div role="alert" className={cn("flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5", soCortesia ? "border-slate-300 bg-slate-50" : "border-blue-300 bg-blue-50")}>
         <div className="flex min-w-0 items-center gap-3"><MessageCircle className={cn("h-5 w-5 shrink-0", soCortesia ? "text-slate-500" : "text-blue-700")} />
           <div className="min-w-0"><p className="truncate text-sm font-extrabold text-slate-900">{soCortesia ? `${cor.length} ${cor.length > 1 ? "leads responderam só com “ok”/“obrigado”" : "lead respondeu só com “ok”/“obrigado”"}` : `${a.name}${imp.length > 1 ? ` e mais ${imp.length - 1} esperam a sua resposta` : " espera a sua resposta"}`}</p>
-            <p className="truncate text-xs text-slate-600">{txt}há {fmtEsp(a.at)}{!soCortesia && cor.length ? ` · +${cor.length} só com “ok”` : ""}</p></div></div>
+            <p className="truncate text-xs text-slate-600">{txt}{quandoTxt(a.at, now)}{fmtEsp(a.at) !== "agora" ? ` · há ${fmtEsp(a.at)} de expediente` : ""}{!soCortesia && cor.length ? ` · +${cor.length} só com “ok”` : ""}</p></div></div>
         <div className="flex items-center gap-2">
           {perm === "default" && <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => Notification.requestPermission().then(setPerm)} title="Receber aviso mesmo com outra aba aberta"><Bell className="mr-1 h-3.5 w-3.5" />Avisar fora da aba</Button>}
           {(imp.length + cor.length) > 1 && verTodos && <Button size="sm" variant="outline" className="h-8" onClick={verTodos}>Ver todos ({imp.length + cor.length})</Button>}

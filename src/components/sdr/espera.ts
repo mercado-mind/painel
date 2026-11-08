@@ -68,3 +68,11 @@ export function fmtUtil(min: number, ini = "08:00", fim = "18:00") {
   return min < 1 ? "agora" : min < 60 ? `${min} min` : min < jornada ? `${Math.floor(min / 60)} h` : `${Math.floor(min / jornada)} d`;
 }
 export const tempoUtil = (cfg: Record<string, any>, at: number, now = Date.now()) => fmtUtil(minUteis(at, now, cfg.ini, cfg.fim, cfg.dias), cfg.ini, cfg.fim);
+/** "hoje 11:50", "ontem 09:10", "sáb. 08/11 19:20": o instante real, para não confundir quando o tempo de expediente é zero (fim de semana). */
+export function quandoTxt(at: number, now = Date.now()) {
+  const dia = (t: number) => new Date(t - 3 * 3600_000).toISOString().slice(0, 10);
+  const hh = new Date(at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+  if (dia(at) === dia(now)) return `hoje ${hh}`;
+  if (dia(at) === dia(now - 86_400_000)) return `ontem ${hh}`;
+  return `${new Date(at).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" })} ${hh}`;
+}
