@@ -156,6 +156,14 @@ export function MediaView({ m }: { m: KbContentView["steps"][number]["media"][nu
 export interface OnboardingStepView {
   id: string; kind: "ml" | "colaborador" | "custo" | "extra"; title: string; description: string; steps: string[];
   videoUrl?: string | null; videoEmbed: string | null; position?: number; updatedAt?: string; updatedBy?: string | null;
+  settings?: StepSettingsView; resourceHref?: string | null;
+}
+
+/** Botões da etapa (aba Etapas): texto do botão principal, botão de apoio e o que a planilha de custo aceita. */
+export interface StepSettingsView {
+  buttonLabel: string;
+  resource: { mode: "padrao" | "arquivo" | "link" | "nenhum"; label: string; url: string | null; filePath: string | null; fileName: string | null };
+  allowUpload: boolean; allowLink: boolean; allowLater: boolean;
 }
 
 /** Vídeo sempre na largura do conteúdo (16:9), nunca maior que o layout. */
