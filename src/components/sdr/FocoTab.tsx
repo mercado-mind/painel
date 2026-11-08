@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarPlus, Check, Copy, ExternalLink, Loader2, Phone, Send, Clock } from "lucide-react";
+import { CalendarPlus, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Loader2, Phone, Send, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { apiPost, apiRequest } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -45,6 +45,21 @@ function linkAgenda(nome: string, at: number, descricao: string) {
   const q = new URLSearchParams({ action: "TEMPLATE", text: `Reunião Mercado Mind · ${nome}`, dates: `${f(at)}/${f(at + 30 * 60_000)}`, details: descricao, add: AGENDA_EMAIL, ctz: "America/Sao_Paulo" });
   return `https://calendar.google.com/calendar/render?${q.toString()}`;
 }
+/** Resumo do cadastro vindo numa anotação ("Origem: ... Perfil: a, b, c. Objetivo: ...") quebrado em pontos curtos. */
+function pontosDoCadastro(t: string): { label: string; value: string; tom: string }[] {
+  const out: { label: string; value: string; tom: string }[] = [];
+  const re = /(Fatura\w*|Perfil|Objetivo|Origem|Marketplace|Cenário)\s*:\s*([^]*?)(?=(?:Fatura\w*|Perfil|Objetivo|Origem|Marketplace|Cenário)\s*:|$)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t))) {
+    const label = m[1], v = m[2].trim().replace(/[.\s]+$/, "");
+    if (!v || /^cen[aá]rio$/i.test(label)) continue;
+    if (/perfil/i.test(label)) v.split(/,\s*/).filter(Boolean).forEach((x) => out.push({ label: "Perfil", value: x, tom: "bg-indigo-100 text-indigo-900" }));
+    else out.push({ label, value: v, tom: /objetivo/i.test(label) ? "bg-amber-100 text-amber-900" : /origem/i.test(label) ? "bg-slate-100 text-slate-600" : "bg-emerald-100 text-emerald-900" });
+  }
+  return out;
+}
+const tomFat = (v: string) => /100|200|300|500|mil|milh/i.test(v) && !/at[eé] 10|n[aã]o fatur|sem dado/i.test(v) ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-800";
+
 /** Passo a passo do que fazer agora com este lead, em português claro. */
 function proximoPasso(i: Item): { titulo: string; sub: string; tom: string } {
   if (i.respondeu) return { titulo: "Ele respondeu: leia o que disse, ligue e responda.", sub: "Lead que respondeu nunca vai para D1.", tom: "border-blue-300 bg-blue-50 text-blue-900" };
@@ -62,6 +77,10 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
   const abrirFicha = useFicha();
   const [depois, setDepois] = useState<string[]>([]);
   const [atual, setAtual] = useState<{ item: Item; resultado?: string } | null>(null);
+  const [sel, setSel] = useState<string | null>(null);
+  const [nota, setNota] = useState("");
+  const ag = useQuery<{ items: { lead_id: string; at: string; status: string; source: string }[] }>({ queryKey: ["sdr-agenda"], queryFn: () => apiRequest("/api/comercial/sdr/agenda", { noCache: true }) as Promise<any>, refetchInterval: 30_000, retry: false, refetchOnWindowFocus: false });
+  const agendadas = (ag.data?.items || []).filter((a) => a.status === "agendada");
   const [busy, setBusy] = useState<string | null>(null);
   const [perda, setPerda] = useState(false);
   const [motivo, setMotivo] = useState(LOSS[0]);
@@ -72,11 +91,16 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
   const [quandoRet, setQuandoRet] = useState("");
   const [fechado, setFechado] = useState<string | null>(null);
 
-  const ordem = useMemo(() => [...fila.filter((i) => !depois.includes(i.id)), ...fila.filter((i) => depois.includes(i.id))], [fila, depois]);
-  const item: Item | null = atual ? (atual.resultado ? atual.item : fila.find((i) => i.id === atual.item.id) || atual.item) : ordem[0] || null;
+  // Prioridade: ligação combinada para agora (ou atrasada) → lead novo/quente (a ordem da fila) → o resto. "Deixar para depois" vai para o fim.
+  const urgente = (id: string) => agendadas.some((a) => a.lead_id === id && Date.parse(a.at) < Date.now() + 30 * 60_000);
+  const ordem = useMemo(() => {
+    const ativos = fila.filter((i) => !depois.includes(i.id));
+    return [...ativos.filter((i) => urgente(i.id)), ...ativos.filter((i) => !urgente(i.id)), ...fila.filter((i) => depois.includes(i.id))];
+  }, [fila, depois, ag.data]);
+  const item: Item | null = atual ? (atual.resultado ? atual.item : fila.find((i) => i.id === atual.item.id) || atual.item) : (sel && fila.find((i) => i.id === sel)) || ordem[0] || null;
   const idx = item ? Math.max(0, ordem.findIndex((i) => i.id === item.id)) : 0;
   const { phone, ficha, data } = useTelefone(item?.id || "");
-  useEffect(() => { setPerda(false); setMsg(item ? TENTEI(item.name) : ""); setEnviada(false); setDesfecho(null); setQuandoReu(""); setQuandoRet(""); setFechado(null); }, [item?.id]);
+  useEffect(() => { setNota(""); setPerda(false); setMsg(item ? TENTEI(item.name) : ""); setEnviada(false); setDesfecho(null); setQuandoReu(""); setQuandoRet(""); setFechado(null); }, [item?.id]);
 
   if (!item) return <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-8 text-center">
     <p className="text-2xl font-extrabold text-emerald-800">Primeiro contato zerado</p>
@@ -92,15 +116,25 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
   const outros = form.filter((f) => !/fatura/i.test(f.label));
   const min = Math.max(0, Math.round((Date.now() - Date.parse(item.createdAt || item.chegou?.createdAt || new Date().toISOString())) / 60_000));
   const passo = proximoPasso(item);
+  const combinada = agendadas.filter((a) => a.lead_id === item.id).sort((a, b) => a.at.localeCompare(b.at))[0];
   const todasNotas = [...(data?.notas || []).map((n) => ({ t: limpaNota(n.text), at: n.at })), ...(ficha?.notes || []).map((n) => ({ t: limpaNota(n.text), at: n.at || "" }))].filter((n) => n.t).sort((a, b) => b.at.localeCompare(a.at));
   // Quando o formulário não veio em campos, o resumo do cadastro está numa anotação do DataCrazy ("Perfil: ...").
   const cadastro = form.length ? null : todasNotas.find((n) => /perfil:|origem:|fatura/i.test(n.t)) || null;
   const notasRecentes = todasNotas.filter((n) => n !== cadastro).slice(0, 1);
 
+  /** Anotação do Henrique (ex.: "bloqueado", "sem dinheiro agora"): vai para a ficha e para o DataCrazy, qualquer que seja o resultado. */
+  async function salvarNota() {
+    const t = nota.trim();
+    if (!t || !item) return;
+    setNota("");
+    try { await apiPost(`/api/comercial/sdr/lead/${item.id}/nota`, { text: t }); qc.invalidateQueries({ queryKey: ["sdr-ficha", item.id] }); }
+    catch (e) { setNota(t); toast.error((e as Error).message || "Não consegui salvar a anotação."); }
+  }
   async function marcar(r: string, reason?: string) {
     if (!item) return false;
     setBusy(r);
     try {
+      await salvarNota();
       await apiPost("/api/comercial/sdr/resultado", { leadId: item.id, result: r, reason });
       setAtual({ item, resultado: r }); setPerda(false);
       qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
@@ -120,6 +154,7 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
     const at = fromLocalInput(quandoReu);
     setBusy("reuniao");
     try {
+      await salvarNota();
       await apiPost("/api/comercial/sdr/resultado", { leadId: item!.id, result: "reuniao", reason: null });
       await apiPost(`/api/comercial/sdr/lead/${item!.id}/nota`, { text: `Reunião marcada para ${quando(at)} (agendada pelo Henrique).` }).catch(() => undefined);
       window.open(linkAgenda(item!.name, at, descricaoReuniao()), "_blank", "noopener");
@@ -145,15 +180,21 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
   async function copiar() {
     try { await navigator.clipboard.writeText(msg); setEnviada(true); toast.success("Mensagem copiada. Cole no WhatsApp do lead."); } catch { toast.error("Não consegui copiar. Selecione o texto e copie."); }
   }
-  const proximo = () => { setAtual(null); };
-  const deixarPraDepois = () => { if (item) setDepois((p) => [...p, item.id]); setAtual(null); };
+  const proximo = () => { setAtual(null); setSel(null); };
+  const deixarPraDepois = () => { if (item) setDepois((p) => [...p, item.id]); setAtual(null); setSel(null); };
+  // Setas: vê o lead anterior ou o próximo sem mudar nada. Se chegar lead mais importante, ele aparece no topo da fila.
+  const ir = (n: number) => { const alvo = ordem[idx + n]; if (alvo) { salvarNota(); setSel(alvo.id); setAtual(null); } };
   const chips: [string, number][] = [["Hoje, daqui 1 h", Date.now() + 3600_000], ["Amanhã 9h", diaUtil(9, 0)], ["Amanhã 11h", diaUtil(11, 0)], ["Amanhã 15h", diaUtil(15, 0)], ["Amanhã 16h", diaUtil(16, 0)]];
 
   const feito = Math.min(total, contatadosHoje);
   return <div className="mx-auto max-w-3xl space-y-3">
     <div>
-      <div className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-500">
-        <span>Lead {Math.min(idx + 1, ordem.length)} de {ordem.length} na fila</span><span>{feito} de {total} chamados hoje</span></div>
+      <div className="mb-1 flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+        <span className="inline-flex items-center gap-1">
+          <Button variant="outline" size="icon" className="h-8 w-8" aria-label="Lead anterior" disabled={idx <= 0 || !!resultado} onClick={() => ir(-1)}><ChevronLeft className="h-4 w-4" /></Button>
+          <span className="px-1">Lead {Math.min(idx + 1, ordem.length)} de {ordem.length} na fila</span>
+          <Button variant="outline" size="icon" className="h-8 w-8" aria-label="Próximo lead" disabled={idx >= ordem.length - 1 || !!resultado} onClick={() => ir(1)}><ChevronRight className="h-4 w-4" /></Button></span>
+        <span>{feito} de {total} chamados hoje</span></div>
       <div className="h-2.5 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${total ? (feito / total) * 100 : 0}%` }} /></div>
     </div>
 
@@ -166,28 +207,37 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
         <div className="flex flex-wrap gap-1.5">
           <Tag className={item.group === "100k+" ? "bg-violet-100 text-violet-800" : item.group === "Grupo A" ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-600"}>{item.group}</Tag>
           {ctx && <Tag className={TEMP[ctx.temperatura]}>{ctx.temperatura}</Tag>}
+          {combinada && <Tag className="bg-fuchsia-100 text-fuchsia-800">{combinada.source === "lead_botao" ? "Ele pediu" : "Ligação marcada"}: {Date.parse(combinada.at) <= Date.now() + 5 * 60_000 ? "agora" : hhmm(Date.parse(combinada.at))}</Tag>}
           {janelaAberta ? <Tag className="bg-emerald-100 text-emerald-800">Pode responder grátis até {hhmm(item.janelaAte!)}</Tag> : <Tag className="bg-slate-100 text-slate-600">{item.janelaAte ? "Janela de 24 h fechada" : "Ainda não respondeu"}</Tag>}
         </div>
       </div>
 
       {!resultado && <p className={cn("mt-3 rounded-lg border px-3 py-2 text-sm", passo.tom)}><b>O que fazer agora:</b> {passo.titulo}<span className="block text-[12px] opacity-80">{passo.sub}</span></p>}
 
-      <section className="mt-3 rounded-xl bg-slate-50 p-3">
-        <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">O que ele preencheu no formulário</p>
-        {form.length ? <div className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
-          {fat && <div className="sm:col-span-2"><p className="text-[11px] text-slate-500">{fat.label}</p><p className="text-base font-bold text-slate-900">{fat.value}</p></div>}
-          {outros.map((f) => <div key={f.label}><p className="text-[11px] text-slate-500">{f.label}</p><p className="text-[13px] font-semibold text-slate-800">{f.value}</p></div>)}
-        </div> : cadastro ? <p className="whitespace-pre-wrap text-[13.5px] text-slate-800">{cadastro.t}</p>
-          : <p className="text-sm text-slate-500">{ficha ? "Este lead não tem respostas de formulário." : "Lendo o formulário no DataCrazy…"}</p>}
+      <section className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
+        <p className="mb-2 text-xs font-bold uppercase tracking-wide text-indigo-700">O que ele preencheu</p>
+        {form.length || cadastro ? <div className="flex flex-wrap items-center gap-1.5">
+          {fat && <span className={cn("rounded-lg px-3 py-1.5 text-base font-extrabold", tomFat(fat.value))}>{fat.value}</span>}
+          {item.fat && !fat && !cadastro && <span className={cn("rounded-lg px-3 py-1.5 text-base font-extrabold", tomFat(item.fat))}>{item.fat}</span>}
+          {outros.map((f) => <span key={f.label} className="rounded-lg bg-white px-2.5 py-1 text-[13px] text-slate-800 ring-1 ring-indigo-100"><span className="text-slate-500">{f.label}:</span> <b>{f.value}</b></span>)}
+          {cadastro && pontosDoCadastro(cadastro.t).map((p, i) => <span key={i} className={cn("rounded-lg px-2.5 py-1 text-[13px] font-semibold", p.tom)}>{p.label === "Perfil" ? p.value : `${p.label}: ${p.value}`}</span>)}
+        </div> : <p className="text-sm text-slate-500">{ficha ? "Este lead não tem respostas de formulário." : "Lendo o formulário no DataCrazy…"}</p>}
       </section>
 
-      {(ctx || item.chegou?.lastIn || notasRecentes.length > 0) && <section className="mt-2 space-y-1.5 rounded-xl bg-slate-50 p-3 text-[14px]">
+      {(ctx || item.chegou?.lastIn || notasRecentes.length > 0) && <section className="mt-2 space-y-1.5 rounded-xl border border-slate-200 bg-white p-3 text-[14px]">
         <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Situação atual</p>
         {ctx ? <p>{ctx.situacao || ctx.cenario}</p> : <p className="text-slate-500">Sem conversa ainda: é o primeiro contato.</p>}
-        {ctx?.abordagem && <p><b>Como abrir a ligação:</b> {ctx.abordagem}</p>}
+        {ctx?.abordagem && <p className="rounded-md bg-emerald-50 px-2.5 py-1.5 text-emerald-900"><b>Como abrir a ligação:</b> {ctx.abordagem}</p>}
         {item.chegou?.lastIn && <p className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-blue-900"><b>Ele disse:</b> “{item.chegou.lastIn.text}”</p>}
-        {notasRecentes[0] && <p className="line-clamp-3 text-[13px] text-slate-600"><b>Última anotação:</b> {notasRecentes[0].t}</p>}
+        {notasRecentes[0] && <p className="line-clamp-2 text-[13px] text-slate-500"><b>Última anotação:</b> {notasRecentes[0].t}</p>}
       </section>}
+
+      <section className="mt-2 rounded-xl border border-yellow-300 bg-yellow-50 p-3">
+        <label htmlFor="foco-nota" className="mb-1 block text-xs font-bold uppercase tracking-wide text-yellow-800">Anotação (o que aconteceu, o que ele disse)</label>
+        <textarea id="foco-nota" value={nota} onChange={(e) => setNota(e.target.value)} onBlur={salvarNota} maxLength={2000} placeholder="Ex.: me bloqueou · sem dinheiro agora, voltar em dezembro · pediu retorno quinta 15h"
+          className="min-h-[64px] w-full resize-y rounded-lg border border-yellow-200 bg-white p-2.5 text-[14px]" />
+        <p className="mt-1 text-[11px] text-yellow-800/80">Salva sozinha quando você marca o resultado e vai para a ficha e para o DataCrazy.</p>
+      </section>
 
       {!resultado ? <>
         <div className="mt-5">

@@ -1111,13 +1111,20 @@ function ConversasTab({ d }: { d: SdrData }) {
   const maxH = Math.max(1, ...cv.byHour.map((h) => Math.max(h.inbound, h.outbound)));
   return <div className="space-y-4">
     <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
-      <Kpi title="Conversas com mensagem hoje" value={String(hoje.length)} sub={`${hoje.reduce((s, c) => s + c.inToday, 0)} recebidas · ${hoje.reduce((s, c) => s + c.outToday, 0)} enviadas`} />
-      <Kpi title="Esperando a gente" value={String(all.filter((c) => c.lastFrom === "lead").length)} sub="a última mensagem foi do lead" tone={all.some((c) => c.lastFrom === "lead") ? "text-red-600" : "text-emerald-700"} />
+      <button type="button" className="text-left transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" title="Clique para filtrar a lista abaixo" onClick={() => { setF("hoje"); document.getElementById("conv-lista")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
+        <Kpi title="Conversas com mensagem hoje" value={String(hoje.length)} sub={`${hoje.reduce((s, c) => s + c.inToday, 0)} recebidas · ${hoje.reduce((s, c) => s + c.outToday, 0)} enviadas`} />
+      </button>
+      <button type="button" className="text-left transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" title="Clique para filtrar a lista abaixo" onClick={() => { setF("nos"); document.getElementById("conv-lista")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
+        <Kpi title="Esperando a gente" value={String(all.filter((c) => c.lastFrom === "lead").length)} sub="a última mensagem foi do lead" tone={all.some((c) => c.lastFrom === "lead") ? "text-red-600" : "text-emerald-700"} />
+      </button>
       <Kpi title="Responderam · 7 dias" value={`${cv.responded} / ${cv.withConversation}`} sub="leads novos com conversa" />
-      <Kpi title="Sem resposta 3+ dias" value={String(cv.awaitingLead3d)} sub="a última mensagem foi nossa" />
+      <button type="button" className="text-left transition hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" title="Clique para filtrar a lista abaixo" onClick={() => { setF("parado"); document.getElementById("conv-lista")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
+        <Kpi title="Sem resposta 3+ dias" value={String(cv.awaitingLead3d)} sub="a última mensagem foi nossa" />
+      </button>
       <Kpi title="Lidas pela IA" value={String(all.filter((c) => c.hasContext).length)} sub={`de ${all.length} conversas dos últimos 30 dias`} />
     </div>
 
+    <div id="conv-lista" />
     <Box title="Conversas" sub="Últimos 30 dias, atualizadas de hora em hora pelo CRM (os leads da lista de hoje, a cada 10 min)"
       right={<input aria-label="Buscar lead" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar lead pelo nome" className="w-56 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm" />}>
       <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-4 py-2.5">{CONV_FILTROS.map(([k, t]) => <Chip key={k} on={f === k} onClick={() => setF(k)}>{t} <span className="opacity-60">{all.filter((c) => match(k, c)).length}</span></Chip>)}</div>

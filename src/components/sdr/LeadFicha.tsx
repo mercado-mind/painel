@@ -240,7 +240,7 @@ export function Ligacao({ leadId, d, foco }: { leadId: string; d: FichaData; foc
   const respondidas = Object.values(answers).filter((v) => v?.trim()).length;
   return <div className="space-y-6">
     {!foco && <Acoes leadId={leadId} d={d} />}
-    <section>
+    {!foco && <section>
       <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Anotações da ligação</h3>
       <textarea value={nota} onChange={(e) => setNota(e.target.value)} maxLength={2000} placeholder="Anote aqui enquanto fala com o lead (ex.: pediu retorno quinta às 15h; sócio decide junto)." onBlur={() => { if (foco && nota.trim()) anotar(); }}
         className="min-h-[88px] w-full resize-y rounded-md border border-slate-200 bg-white p-2 text-sm" />
@@ -248,7 +248,7 @@ export function Ligacao({ leadId, d, foco }: { leadId: string; d: FichaData; foc
         <span className="text-xs text-slate-500">Fica aqui na ficha e vai como nota para o card no DataCrazy.</span></div>
       {d.notas.length > 0 && <ul className="mt-3 space-y-2">{d.notas.map((n) => <li key={n.id} className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[13px]">
         <p className="whitespace-pre-wrap">{n.text}</p><p className="mt-1 text-[11px] text-slate-400">{n.by?.split("@")[0] || "—"} · {ddmmhh(n.at)}</p></li>)}</ul>}
-    </section>
+    </section>}
     <section>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Qualificação do lead · {respondidas}/{d.questions.length}</h3>

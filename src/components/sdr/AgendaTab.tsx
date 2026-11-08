@@ -47,13 +47,13 @@ export function AgendaTab() {
         {remarcar?.id === i.id && <div className="mt-2 flex flex-wrap items-center gap-2"><input type="datetime-local" aria-label="Novo horário" value={remarcar.v} min={toLocalInput(now)} onChange={(e) => setRemarcar({ id: i.id, v: e.target.value })} className="rounded-md border border-slate-200 bg-white px-2 py-1 text-sm" />
           <Button size="sm" className="h-8" disabled={!remarcar.v} onClick={() => act(i, () => apiPatch(`/api/comercial/sdr/agenda/${i.id}`, { at: new Date(Date.parse(`${remarcar.v}:00-03:00`)).toISOString() }), "Ligação remarcada.").then(() => setRemarcar(null))}>Salvar</Button></div>}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button size="sm" className="h-8" onClick={() => abrirFicha({ id: i.lead_id, name: i.lead_name || "Lead" })}>Abrir ficha</Button>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button size="sm" className="h-9 bg-emerald-600 px-4 font-bold hover:bg-emerald-700" onClick={() => abrirFicha({ id: i.lead_id, name: i.lead_name || "Lead" })}>Ligar</Button>
         {i.status === "agendada" && <>
-          <Button size="sm" variant="outline" className="h-8" disabled={busy === i.id} onClick={() => act(i, () => apiPatch(`/api/comercial/sdr/agenda/${i.id}`, { status: "feita" }), "Ligação feita.")}>Feita</Button>
-          <Button size="sm" variant="outline" className="h-8" disabled={busy === i.id} onClick={() => act(i, async () => { await apiPatch(`/api/comercial/sdr/agenda/${i.id}`, { status: "nao_atendeu" }); await apiPost("/api/comercial/sdr/resultado", { leadId: i.lead_id, result: "naoatendeu", reason: null }); }, "Registrado: não atendeu.")}>Não atendeu</Button>
-          <Button size="sm" variant="ghost" className="h-8" onClick={() => setRemarcar(remarcar?.id === i.id ? null : { id: i.id, v: toLocalInput(Date.parse(i.at)) })}>Remarcar</Button>
-          <Button size="sm" variant="ghost" className="h-8 text-red-700" disabled={busy === i.id} onClick={() => act(i, () => apiPatch(`/api/comercial/sdr/agenda/${i.id}`, { status: "cancelada" }), "Ligação cancelada.")}>Cancelar</Button>
+          <Button size="sm" variant="ghost" className="h-8 px-2 font-semibold text-emerald-700" disabled={busy === i.id} onClick={() => act(i, () => apiPatch(`/api/comercial/sdr/agenda/${i.id}`, { status: "feita" }), "Ligação feita.")}>Feita</Button>
+          <Button size="sm" variant="ghost" className="h-8 px-2 font-semibold text-amber-700" disabled={busy === i.id} onClick={() => act(i, async () => { await apiPatch(`/api/comercial/sdr/agenda/${i.id}`, { status: "nao_atendeu" }); await apiPost("/api/comercial/sdr/resultado", { leadId: i.lead_id, result: "naoatendeu", reason: null }); }, "Registrado: não atendeu.")}>Não atendeu</Button>
+          <Button size="sm" variant="ghost" className="h-8 px-2 font-semibold text-slate-600" onClick={() => setRemarcar(remarcar?.id === i.id ? null : { id: i.id, v: toLocalInput(Date.parse(i.at)) })}>Remarcar</Button>
+          <Button size="sm" variant="ghost" className="h-8 px-2 text-red-700" disabled={busy === i.id} onClick={() => act(i, () => apiPatch(`/api/comercial/sdr/agenda/${i.id}`, { status: "cancelada" }), "Ligação cancelada.")}>Cancelar</Button>
         </>}
         {i.status !== "agendada" && <span className="text-xs font-semibold text-slate-500">{({ feita: "Feita", nao_atendeu: "Não atendeu", cancelada: "Cancelada", remarcada: "Remarcada" } as Record<string, string>)[i.status] || i.status}</span>}
       </div>
