@@ -64,7 +64,7 @@ export async function runSdrFicha(leadId: string): Promise<{ ok: boolean; summar
   if (!key) return { ok: false, summary: "sem chave do DataCrazy" };
   if (!/^[0-9a-f-]{36}$/i.test(leadId)) return { ok: false, summary: "lead inválido" };
   const deadline = Date.now() + 60_000;
-  const lead = await dcGet(`leads/${leadId}`, {}, key, deadline);
+  const lead = await dcGet(`leads/${leadId}`, { "complete[additionalFields]": "true" }, key, deadline); // sem o "complete" o DataCrazy não devolve o que o lead preencheu
   let notes: Ficha["notes"] = [];
   try {
     const list = listOf(await dcGet(`leads/${leadId}/notes`, { take: "30", skip: "0" }, key, deadline));
@@ -77,9 +77,19 @@ export async function runSdrFicha(leadId: string): Promise<{ ok: boolean; summar
     businesses = biz.map((b) => ({ id: b.id, pipeline: String(b.pipeline_name || ""), stage: String(b.stage_name || ""), status: String(b.status || ""), movedAt: b.last_moved_at ?? null }));
     await syncBusinessesOfLead(leadId, biz);
   } catch { /* a ficha vale mesmo sem os negócios */ }
-  const form = (Array.isArray(lead?.additionalFields) ? lead.additionalFields : [])
-    .map((f: any) => ({ label: String(f?.additionalField?.name || "").trim(), value: String(f?.value ?? "").replace(/_/g, " ").trim() }))
-    .filter((f: any) => f.label && f.value && !NOT_FORM.test(f.label)).slice(0, 30);
+  // O que o lead preencheu (quiz/formulário), na ordem do formulário; Anúncio/Campanha (rastreio) vão para o fim.
+  const SENSIVEL = /cpf|cnpj|document|telefone|celular|e.?mail|senha|password|token|endereco|\brg\b/i;
+  const fieldVal = (v: unknown) => Array.isArray(v) ? v.map((x) => String(x ?? "")).filter(Boolean).join(", ") : String(v ?? "");
+  const rank = (f: any) => Number(f?.additionalField?.groupOrder ?? 9) * 1000 + Number(f?.additionalField?.order ?? 99);
+  let form: { label: string; value: string }[] = (Array.isArray(lead?.additionalFields) ? [...lead.additionalFields] : [])
+    .filter((f: any) => !f?.additionalField?.entity || f.additionalField.entity === "lead")
+    .sort((a: any, b: any) => rank(a) - rank(b))
+    .map((f: any) => ({ label: String(f?.additionalField?.name || "").trim(), value: fieldVal(f?.value).replace(/_/g, " ").trim() }))
+    .filter((f: any) => f.label && f.value && !NOT_FORM.test(f.label) && !SENSIVEL.test(f.label)).slice(0, 30);
+  if (!form.length) { // plano B: o espelho do CRM já guarda essas respostas
+    const { data: mirror } = await supabase.from("crm_leads").select("commercial").eq("id", leadId).maybeSingle();
+    form = (Array.isArray(mirror?.commercial) ? mirror!.commercial : []).map((f: any) => ({ label: String(f?.label || ""), value: String(f?.value || "").replace(/_/g, " ").trim() })).filter((f: any) => f.label && f.value && !NOT_FORM.test(f.label));
+  }
   const ficha: Ficha = {
     leadId, at: new Date().toISOString(), name: String(lead?.name || "Sem nome").slice(0, 120),
     phone: String(lead?.phone || (lead?.rawPhone ? `+${lead.rawPhone}` : "") || "").slice(0, 30) || null,
