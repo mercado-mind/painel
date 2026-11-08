@@ -8,7 +8,7 @@ import { useFicha } from "./LeadFicha";
 import type { Row, SdrData } from "@/pages/ComercialSdr";
 import { montarFluxo, relogioDesde } from "./fluxo";
 
-type Item = { id: number; lead_id: string; lead_name: string | null; at: string; status: string };
+type Item = { id: number; lead_id: string; lead_name: string | null; at: string; status: string; conversa?: { direction: string | null; lastInboundAt: string | null } | null };
 const hhmm = (t: number) => new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 const cont = (ms: number) => { const a = Math.abs(ms) / 1000, m = Math.floor(a / 60), s = Math.floor(a % 60); return `${m}:${String(s).padStart(2, "0")}`; };
 
@@ -44,6 +44,12 @@ export function AvisoLigacao({ d, rows }: { d: SdrData; rows: Row[] }) {
     }).filter((a) => a.espera < 12 * 3600), // só resposta recente; mensagem antiga não vira alarme
   ].sort((a, b) => a.nivel - b.nivel || b.espera - a.espera);
   const top = alertas[0];
+  // TODOS que escreveram por último e ainda não foram respondidos (de qualquer idade): Em contato + ligações marcadas.
+  const esperandoMap = new Map<string, { id: string; name: string; at: number }>();
+  for (const i of fluxo.respondeu) { const at = Date.parse(i.chegou?.lastIn?.at || i.ctx?.lastAt || ""); if ((i.ctx?.lastFrom === "lead" || i.chegou?.lastIn) && at) esperandoMap.set(i.id, { id: i.id, name: i.name, at }); }
+  for (const i of q.data?.items || []) if (i.status === "agendada" && i.conversa?.direction === "lead" && i.conversa.lastInboundAt) { const at = Date.parse(i.conversa.lastInboundAt); if (!esperandoMap.has(i.lead_id)) esperandoMap.set(i.lead_id, { id: i.lead_id, name: i.lead_name || "Lead", at }); }
+  const esperandoTodos = [...esperandoMap.values()].sort((a, b) => b.at - a.at); // o mais recente primeiro
+  const fmtEsp = (at: number) => { const m = Math.max(0, Math.floor((now - at) / 60_000)); return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`; };
   const soou = useRef(new Set<string>());
   useEffect(() => {
     const novos = alertas.filter((a) => !soou.current.has(a.key));
@@ -76,13 +82,29 @@ export function AvisoLigacao({ d, rows }: { d: SdrData; rows: Row[] }) {
   useEffect(() => () => { document.title = titulo.current; }, []);
 
   if (!p) {
+    if (!top && !esperandoTodos.length) return null;
+    if (esperandoTodos.length && (!top || top.tipo === "resp")) {
+      const a = esperandoTodos[0], n = esperandoTodos.length;
+      return <div role="alert" className="rounded-xl border-2 border-blue-300 bg-blue-50 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3"><MessageCircle className="h-6 w-6 text-blue-700" />
+            <div><p className="text-base font-extrabold text-slate-900">{a.name}{n > 1 ? ` e mais ${n - 1} responderam e estão esperando` : " respondeu e está esperando"}</p>
+              <p className="text-sm text-slate-600">{n > 1 ? "Clique em um nome para abrir a conversa e responder." : `Respondeu há ${fmtEsp(a.at)}`}</p></div></div>
+          <div className="flex items-center gap-2">
+            {perm === "default" && <Button size="sm" variant="outline" className="h-9" onClick={() => Notification.requestPermission().then(setPerm)}><Bell className="mr-1 h-4 w-4" />Avisar também fora desta aba</Button>}
+            <Button size="sm" className="h-9" onClick={() => abrirFicha({ id: a.id, name: a.name })}>Abrir e responder</Button>
+          </div>
+        </div>
+        {n > 1 && <div className="mt-2 flex flex-wrap gap-1.5">{esperandoTodos.slice(0, 12).map((e) => <button key={e.id} type="button" onClick={() => abrirFicha({ id: e.id, name: e.name })} className="rounded-full border border-blue-200 bg-white px-3 py-1 text-xs font-semibold text-blue-900 hover:bg-blue-100">{e.name} · {fmtEsp(e.at)}</button>)}{n > 12 && <span className="self-center text-xs text-slate-500">+{n - 12}</span>}</div>}
+      </div>;
+    }
     if (!top) return null;
     const atraso = top.tipo === "atraso", resp = top.tipo === "resp";
     const mm = Math.floor(top.espera / 60), hh = mm >= 60 ? `${Math.floor(mm / 60)} h ${mm % 60} min` : `${mm} min`;
     return <div role="alert" className={cn("flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 px-4 py-3", atraso ? "animate-pulse border-red-400 bg-red-50" : resp ? "border-blue-300 bg-blue-50" : "border-emerald-400 bg-emerald-50")}>
       <div className="flex items-center gap-3">{resp ? <MessageCircle className="h-6 w-6 text-blue-700" /> : atraso ? <AlarmClock className="h-6 w-6 text-red-600" /> : <Phone className="h-6 w-6 text-emerald-700" />}
         <div><p className="text-base font-extrabold text-slate-900">{resp ? `${top.name} respondeu e está esperando` : atraso ? `Você se atrasou: ligue para ${top.name}` : `Novo lead: ligue para ${top.name}`}</p>
-          <p className="text-sm text-slate-600">{resp ? `Respondeu há ${hh}` : `Chegou há ${hh}`}{alertas.length > 1 ? ` · mais ${alertas.length - 1} esperando` : ""}</p></div></div>
+          <p className="text-sm text-slate-600">{resp ? `Respondeu há ${hh}` : `Chegou há ${hh}`}{alertas.length > 1 ? ` · mais ${alertas.length - 1} precisam de você` : ""}{esperandoTodos.length ? ` · ${esperandoTodos.length} esperando resposta` : ""}</p></div></div>
       <div className="flex items-center gap-2">
         {perm === "default" && <Button size="sm" variant="outline" className="h-9" onClick={() => Notification.requestPermission().then(setPerm)}><Bell className="mr-1 h-4 w-4" />Avisar também fora desta aba</Button>}
         <Button size="sm" className="h-9" onClick={() => abrirFicha({ id: top.id, name: top.name })}>{resp ? "Abrir e responder" : "Abrir e ligar"}</Button>

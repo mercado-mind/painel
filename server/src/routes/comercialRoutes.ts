@@ -737,7 +737,7 @@ router.get("/sdr/agenda", async (_req, res) => {
         const items = data || [];
         // Quem é quem: dados do cadastro de cada lead e aviso quando a mesma pessoa tem dois cadastros com ligação aberta.
         const ids = [...new Set(items.map((i: any) => String(i.lead_id)))];
-        const { data: leads } = ids.length ? await supabase.from("crm_leads").select("id, name, created_at, phone_masked, phone_key, revenue").in("id", ids) : { data: [] as any[] };
+        const { data: leads } = ids.length ? await supabase.from("crm_leads").select("id, name, created_at, phone_masked, phone_key, revenue, commercial").in("id", ids) : { data: [] as any[] };
         const byId = new Map((leads || []).map((l: any) => [String(l.id), l]));
         const openByPhone = new Map<string, Set<string>>();
         for (const i of items as any[]) { const k = byId.get(String(i.lead_id))?.phone_key; if (k && i.status === "agendada") openByPhone.set(k, (openByPhone.get(k) || new Set()).add(String(i.lead_id))); }
@@ -751,7 +751,7 @@ router.get("/sdr/agenda", async (_req, res) => {
             const lastIn = [...(cache[leadId]?.items || [])].filter((m) => m.from === "lead").sort((a, b) => b.at.localeCompare(a.at))[0];
             return { direction: c.last_message_direction ?? null, lastInboundAt: c.last_inbound_at ?? null, lastOutboundAt: c.last_outbound_at ?? null, lastText: lastIn ? String(lastIn.text || "").slice(0, 160) : null };
         };
-        return res.json({ items: items.map((i: any) => { const l: any = byId.get(String(i.lead_id)); return { ...i, lead: l ? { name: l.name, createdAt: l.created_at, phone: l.phone_masked, revenue: l.revenue } : null, duplicado: !!(l?.phone_key && (openByPhone.get(l.phone_key)?.size || 0) > 1), conversa: conversaDe(String(i.lead_id)) }; }), now: new Date().toISOString() });
+        return res.json({ items: items.map((i: any) => { const l: any = byId.get(String(i.lead_id)); return { ...i, lead: l ? { name: l.name, createdAt: l.created_at, phone: l.phone_masked, revenue: l.revenue, perfil: (Array.isArray(l.commercial) ? l.commercial : []).filter((f: any) => f?.label && f?.value && !/^(an[uú]ncio|campanha)/i.test(String(f.label))).slice(0, 6).map((f: any) => ({ label: String(f.label), value: String(f.value).replace(/_/g, " ") })) } : null, duplicado: !!(l?.phone_key && (openByPhone.get(l.phone_key)?.size || 0) > 1), conversa: conversaDe(String(i.lead_id)) }; }), now: new Date().toISOString() });
     } catch { return res.status(503).json({ error: "Não foi possível ler a agenda." }); }
 });
 router.post("/sdr/agenda", async (req, res) => {

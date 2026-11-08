@@ -377,12 +377,6 @@ function ContatoTab({ rows, d }: { rows: Row[]; d: SdrData }) {
         : <div key={i.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm"><div><b>{i.name}</b> <span className="text-xs text-slate-500">{i.group} · {i.fat} · NOVO LEAD</span></div>
           <Button size="sm" variant="outline" className="h-8" onClick={() => abrirFicha({ id: i.id, name: i.name })}>Abrir ficha</Button></div>)}
     </Box>}
-    {(() => {
-      const esp = [...novos.map((c) => ({ id: c.leadId, name: c.name, at: c.lastIn!.at })), ...noContato.filter((r) => r.c2?.lastFrom === "lead" && r.c2.waitingSince).map((r) => ({ id: r.id, name: r.n, at: String(r.c2!.waitingSince) }))].sort((a, b) => a.at.localeCompare(b.at));
-      if (!esp.length) return null;
-      return <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900"><p className="font-bold">{esp[0].name}{esp.length > 1 ? ` e mais ${esp.length - 1}` : ""} {esp.length > 1 ? "responderam e estão esperando você" : "respondeu e está esperando você"}</p>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">{esp.slice(0, 8).map((e) => <Button key={e.id} size="sm" variant="outline" className="h-8 border-red-200 bg-white" onClick={() => abrirFicha({ id: e.id, name: e.name })}>{e.name} · {since(e.at)}</Button>)}{esp.length > 8 && <span className="self-center text-xs">+{esp.length - 8}</span>}</div></div>;
-    })()}
     <Box title={`Em contato · ${noContato.length + novos.length}`} ajuda={<><p>Aqui ficam os leads que <b>responderam</b> e estão em conversa. Quem espera resposta sua há mais tempo vem primeiro.</p><p>Lead que está conversando <b>nunca</b> entra na cadência D1–D7: quem manda é a conversa. Se a conversa esfriar, ele aparece como parado.</p><p>Quem ainda não respondeu fica em <b>Primeiro contato</b>. A etiqueta verde “Ligação marcada” mostra quem já agendou.</p></>} sub="Leads que responderam. Quem espera resposta nossa há mais tempo aparece primeiro. Abra o lead para ver a conversa, responder e aprovar a mudança que a IA sugeriu.">
       {!noContato.length && !novos.length ? <p className="p-4 text-sm text-slate-500">Ninguém respondeu ainda.</p> : <>
         {novos.map((c) => <div key={c.leadId} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm">
