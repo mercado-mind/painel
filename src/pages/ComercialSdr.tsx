@@ -647,18 +647,23 @@ function LeadRow({ r, pos, open, toggle, onResult, onCorrect }: { r: Row; pos: n
   const done = DONE.includes(r.st);
   return <div className="border-b border-slate-100 last:border-0">
     <button type="button" onClick={toggle} aria-expanded={open}
-      className="grid w-full grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 md:grid-cols-[28px_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.8fr)_130px]">
+      className="grid w-full grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 md:grid-cols-[28px_minmax(0,1.6fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_130px]">
       <span className="font-extrabold tabular-nums text-slate-400">{pos}</span>
-      <span className="min-w-0"><b className={cn("block truncate text-sm", done && "text-slate-400 line-through")}>{r.n}</b><span className="block truncate text-xs text-slate-500">{r.c} · {r.fat}</span></span>
+      <span className="min-w-0"><b className={cn("block truncate text-sm", done && "text-slate-400 line-through")}>{r.n}</b><span className="block truncate text-xs text-slate-500">{r.fat} · {r.g}</span></span>
       <span className="col-span-2 col-start-2 flex items-center gap-1.5 text-xs font-bold md:col-span-1 md:col-start-auto">{r.de !== r.para ? <><span className="font-semibold text-slate-400">{r.de}</span>→ <span>{r.para}</span></> : r.para}</span>
-      <span className="col-span-2 col-start-2 truncate text-xs text-slate-500 md:col-span-1 md:col-start-auto">{TOQUE[r.para] || TOQUE[r.de] || r.q}</span>
-      <span className="hidden flex-wrap gap-1 md:flex">{r.call?.done && <Pill className={r.st === "aligar" ? "bg-amber-50 text-amber-800" : "bg-emerald-100 text-emerald-800"}>{r.call.completedAt ? `Ligou ${hhmm(r.call.completedAt)}` : "Ligou"}{r.st === "aligar" && " · falta resultado"}</Pill>}
-        {r.c2?.lastFrom === "lead" && r.c2.waitingSince && <Pill className="bg-red-50 text-red-700">Esperando há {since(r.c2.waitingSince)}</Pill>}
-        {r.c2?.ctx && <Pill className={r.c2.ctx.temperatura === "quente" ? "bg-orange-100 text-orange-800" : r.c2.ctx.temperatura === "morna" ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-700"}>{r.c2.ctx.temperatura}</Pill>}
-        {r.ap?.done ? <Pill className="bg-emerald-100 text-emerald-800">Aprovado</Pill> : r.ap && !r.ap.missing ? <Pill className="bg-violet-100 text-violet-800">Revisar e aprovar</Pill> : null}{r.g === "100k+" && <Pill className="bg-blue-50 text-blue-800">100k+</Pill>}{r.move && !r.moved && <Pill className="mr-1 bg-violet-50 text-violet-700" >Prévia: {r.move.to}</Pill>}{corPill(r)}</span>
+      <span className="col-span-2 col-start-2 flex flex-wrap gap-1 md:col-span-1 md:col-start-auto">
+        {r.c2?.lastFrom === "lead" && r.c2.waitingSince ? <Pill className="bg-red-600 text-white">Esperando há {since(r.c2.waitingSince)}</Pill>
+          : r.call?.done && r.st === "aligar" ? <Pill className="bg-amber-100 text-amber-800">Ligou · falta resultado</Pill>
+          : r.ap && !r.ap.done && !r.ap.missing ? <Pill className="bg-violet-100 text-violet-800">Revisar e aprovar</Pill> : null}
+        {r.c2?.ctx && <Pill className={r.c2.ctx.temperatura === "quente" ? "bg-orange-100 text-orange-800" : r.c2.ctx.temperatura === "morna" ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-700"}>{r.c2.ctx.temperatura}</Pill>}</span>
       <span className="col-start-3 row-start-1 flex items-center gap-1.5 justify-self-end md:col-start-auto md:row-start-auto" title={r.fromCrm ? "Situação lida do CRM" : "Marcado pelo Henrique no painel"}><Pill className={ST[r.st]?.[1]}>{ST[r.st]?.[0] || r.st}{r.fromCrm && " · CRM"}</Pill></span>
     </button>
     {open && <div className="flex flex-col gap-3 px-4 pb-4 md:pl-14">
+      <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[13px]">
+        <div className="flex flex-wrap gap-1">{r.ap?.done && <Pill className="bg-emerald-100 text-emerald-800">Aprovado</Pill>}{r.move && !r.moved && <Pill className="bg-violet-50 text-violet-700">Prévia: {r.move.to}</Pill>}{r.call?.done && <Pill className="bg-emerald-100 text-emerald-800">{r.call.completedAt ? `Ligou ${hhmm(r.call.completedAt)}` : "Ligou"}</Pill>}{r.tags.slice(0, 4).map((t) => <Pill key={t} className="bg-white text-slate-600">{t}</Pill>)}{corPill(r)}</div>
+        {r.c2?.ctx ? <><p><b>Situação:</b> {r.c2.ctx.situacao || r.c2.ctx.cenario}</p>{r.c2.ctx.abordagem && <p className="rounded-md bg-emerald-50 px-2.5 py-1.5 text-emerald-900"><b>Como abrir:</b> {r.c2.ctx.abordagem}</p>}</> : <p className="text-slate-500">Primeiro contato: ainda sem conversa lida.</p>}
+        <p className="text-xs text-slate-500">{r.c} · {TOQUE[r.para] || TOQUE[r.de] || r.q}</p>
+      </div>
       {r.ap ? <AprovarBox r={r} /> : <div className="rounded-lg border border-slate-200 bg-white p-3 text-[13px] text-slate-600">A IA ainda não sugeriu nada para este lead. Abra a ficha para ver a conversa e responder.</div>}
       <div className="flex flex-wrap items-center gap-3">
         <Button size="sm" className="h-9" onClick={() => abrirFicha({ id: r.id, name: r.n })}>Abrir ficha e conversa</Button>
