@@ -16,7 +16,15 @@ export async function readAll(table: string, columns: string, apply?: (q: any) =
     }
     return rows;
 }
+/** Cache curto em memória (10 s) com uma leitura por vez: a tela do SDR chama isso várias vezes por segundo e cada leitura varre o espelho inteiro (3 a 7 s). */
+let cached: { at: number; data: Awaited<ReturnType<typeof loadComercialDataFresh>> } | null = null;
+let inflight: Promise<Awaited<ReturnType<typeof loadComercialDataFresh>>> | null = null;
 export const loadComercialData = async () => {
+    if (cached && Date.now() - cached.at < 10_000) return cached.data;
+    if (!inflight) inflight = loadComercialDataFresh().then((data) => { cached = { at: Date.now(), data }; return data; }).finally(() => { inflight = null; });
+    return inflight;
+};
+export const loadComercialDataFresh = async () => {
     assertMarketingDevelopment();
     const [leads, businesses, events, messages] = await Promise.all([
         readAll("crm_leads", "id, name, created_at, campaign, ad, revenue, phone_key, tags, commercial, source"),
