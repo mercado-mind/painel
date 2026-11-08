@@ -1,13 +1,14 @@
 /**
- * Evolução do cliente com a Mercado Mind: os 30 dias antes da conexão do Mercado Livre ("antes", guardado uma vez)
+ * Evolução do cliente com a Mercado Mind: os 30 dias antes do início do contrato ("antes", guardado uma vez)
  * comparados com os 30 dias mais recentes ("agora"). Fonte: ml_client_commerce_daily (coleta diária do painel).
  * A coleta do "antes" roda na fila client-evolution-baseline (worker), uma tarefa por vez.
  */
 import { supabase } from '../config/supabase';
 import { runCommerceDaily } from '../commerceDaily';
 import { previousLocalDate } from '../utils/commerceDaily';
+import { enqueueClientEvolution } from '../queues/clientEvolutionQueue';
 import {
-    addDays, baselineStatus, baselineWindow, DailyMetrics, missingBaselineDates, monthBuckets, PeriodTotals, totals, variation,
+    addDays, baselineStatus, baselineWindow, ContractLite, contractEntry, DailyMetrics, missingBaselineDates, monthBuckets, PeriodTotals, totals, variation,
 } from './clientEvolutionRules';
 
 const PRODUCTION_PROJECT_REF = 'dhgvskszxuhtbjldbkel';
@@ -15,7 +16,6 @@ const DAILY_FIELDS = 'metric_date,total_revenue,visits,orders,ads_revenue,ads_in
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const today = () => addDays(previousLocalDate(), 1);
-const saoPauloDate = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 const isProduction = () => String(process.env.SUPABASE_URL || '').includes(PRODUCTION_PROJECT_REF);
 
 export class EvolutionError extends Error { constructor(message: string, public status = 400) { super(message); } }
@@ -34,6 +34,19 @@ async function dailyRows(ownerId: string, from: string, to: string) {
     return (data || []) as DailyMetrics[];
 }
 
+const CONTRACT_FIELDS = 'id, ml_token_id, status, start_date, previous_contract_id';
+
+/** Início do contrato do cliente (primeiro da cadeia de renovações do contrato atual). */
+async function contractStart(ownerId: string) {
+    const { data: tokens, error } = await supabase.from('ml_tokens').select('id').eq('owner_id', ownerId);
+    if (error) throw error;
+    const ids = (tokens || []).map((t: any) => t.id).filter(Boolean);
+    if (!ids.length) return null;
+    const { data: contracts, error: contractError } = await supabase.from('contracts').select(CONTRACT_FIELDS).in('ml_token_id', ids);
+    if (contractError) throw contractError;
+    return contractEntry((contracts || []) as ContractLite[]);
+}
+
 const coverage = (rows: DailyMetrics[]) => ({
     commerce: new Set(rows.map((r) => r.metric_date)),
     advertising: new Set(rows.filter((r) => r.ads_collected_at).map((r) => r.metric_date)),
@@ -41,19 +54,31 @@ const coverage = (rows: DailyMetrics[]) => ({
 
 export class ClientEvolutionService {
     /**
-     * Cria o registro do "antes" (uma vez). Entrada = o dia em que conectou o Mercado Livre:
-     * no retorno do OAuth é hoje; para quem já estava conectado, a data em que a conta entrou no painel.
+     * Registro do "antes". Entrada = início do contrato (o primeiro da cadeia de renovações).
+     * Sem contrato, não há evolução (null). Se a data do contrato mudar, o "antes" é refeito para a nova janela.
      */
-    static async ensureBaseline(ownerId: string, entryDate?: string) {
+    static async ensureBaseline(ownerId: string) {
+        const entry = await contractStart(ownerId);
+        if (!entry) return null;
+        const win = baselineWindow(entry.date);
         const { data: existing, error } = await supabase.from('client_evolution_baselines').select('*').eq('owner_id', ownerId).maybeSingle();
         if (error) throw error;
-        if (existing) return existing as any;
+        if (existing && String(existing.entry_date).slice(0, 10) === entry.date) return existing as any;
         const acc = await account(ownerId);
         if (!acc?.ml_user_id) throw new EvolutionError('Cliente sem Mercado Livre conectado.', 404);
-        const entry = entryDate || saoPauloDate(acc.created_at);
-        const win = baselineWindow(entry);
+        const at = new Date().toISOString();
+        if (existing) {
+            const { data: reset, error: resetError } = await supabase.from('client_evolution_baselines').update({
+                ml_user_id: acc.ml_user_id, contract_id: entry.contractId, entry_date: entry.date, window_from: win.from, window_to: win.to,
+                status: 'pending', days_with_data: 0, ads_days: 0, revenue: null, visits: null, orders: null, ads_investment: null, ads_revenue: null,
+                roas: null, tacos: null, attempts: 0, last_error: null, frozen_at: null, updated_at: at,
+            }).eq('owner_id', ownerId).eq('entry_date', existing.entry_date).select('*').maybeSingle();
+            if (resetError) throw resetError;
+            console.log(`[EVOLUCAO] ${ownerId}: início do contrato mudou de ${existing.entry_date} para ${entry.date}; "antes" refeito.`);
+            return (reset || existing) as any;
+        }
         const { data: created, error: insertError } = await supabase.from('client_evolution_baselines').upsert({
-            owner_id: ownerId, ml_user_id: acc.ml_user_id, entry_date: entry, window_from: win.from, window_to: win.to,
+            owner_id: ownerId, ml_user_id: acc.ml_user_id, contract_id: entry.contractId, entry_date: entry.date, window_from: win.from, window_to: win.to,
         }, { onConflict: 'owner_id', ignoreDuplicates: true }).select('*').maybeSingle();
         if (insertError) throw insertError;
         if (created) return created as any;
@@ -64,6 +89,7 @@ export class ClientEvolutionService {
     /** Job da fila: busca os dias do "antes" que faltam (um por vez) e guarda os totais quando não há mais o que buscar. */
     static async runBaseline(ownerId: string) {
         const row = await this.ensureBaseline(ownerId);
+        if (!row) return { status: 'sem_contrato', skipped: true };
         if (row.status !== 'pending') return { status: row.status, skipped: true };
         const acc = await account(ownerId);
         const now = today();
@@ -103,24 +129,30 @@ export class ClientEvolutionService {
 
     /** Clientes com Mercado Livre conectado e acesso ativo, para o seletor da tela. */
     static async clients() {
-        const [{ data: tokens, error: tokenError }, { data: roles, error: roleError }, { data: baselines, error: baseError }] = await Promise.all([
-            supabase.from('ml_tokens').select('owner_id, ml_user_id, client_name, plano, created_at, updated_at').not('ml_user_id', 'is', null).order('updated_at', { ascending: false }),
+        const [{ data: tokens, error: tokenError }, { data: roles, error: roleError }, { data: contracts, error: contractError }] = await Promise.all([
+            supabase.from('ml_tokens').select('id, owner_id, ml_user_id, client_name, plano, created_at, updated_at').not('ml_user_id', 'is', null).order('updated_at', { ascending: false }),
             supabase.from('user_roles').select('linked_owner_id, is_active').eq('role', 'cliente').eq('is_active', true),
-            supabase.from('client_evolution_baselines').select('owner_id, entry_date, status'),
+            supabase.from('contracts').select(CONTRACT_FIELDS).not('ml_token_id', 'is', null),
         ]);
         if (tokenError) throw tokenError;
         if (roleError) throw roleError;
-        if (baseError) throw baseError;
+        if (contractError) throw contractError;
+        const ownerByToken = new Map((tokens || []).map((t: any) => [String(t.id), String(t.owner_id)]));
+        const contractsByOwner = new Map<string, ContractLite[]>();
+        for (const c of (contracts || []) as any[]) {
+            const owner = ownerByToken.get(String(c.ml_token_id));
+            if (!owner) continue;
+            contractsByOwner.set(owner, [...(contractsByOwner.get(owner) || []), c]);
+        }
         const active = new Set((roles || []).map((r: any) => String(r.linked_owner_id)));
-        const base = new Map((baselines || []).map((b: any) => [String(b.owner_id), b]));
         const seen = new Set<string>();
-        const out: Array<{ ownerId: string; name: string; plan: string | null; entryDate: string; baselineStatus: string }> = [];
+        const out: Array<{ ownerId: string; name: string; plan: string | null; entryDate: string | null }> = [];
         for (const t of (tokens || []) as any[]) {
             const id = String(t.owner_id);
             if (seen.has(id) || !active.has(id)) continue;
             seen.add(id);
-            const b: any = base.get(id);
-            out.push({ ownerId: id, name: t.client_name || 'Cliente sem nome', plan: t.plano || null, entryDate: b?.entry_date || saoPauloDate(t.created_at), baselineStatus: b?.status || 'pending' });
+            const entry = contractEntry(contractsByOwner.get(id) || []);
+            out.push({ ownerId: id, name: t.client_name || 'Cliente sem nome', plan: t.plano || null, entryDate: entry?.date || null });
         }
         return out.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
     }
@@ -131,6 +163,11 @@ export class ClientEvolutionService {
         const acc = await account(ownerId);
         if (!acc?.ml_user_id) throw new EvolutionError('Cliente sem Mercado Livre conectado.', 404);
         const row = await this.ensureBaseline(ownerId);
+        if (!row) throw new EvolutionError('Este cliente não tem contrato cadastrado. A evolução começa na data de início do contrato: cadastre o contrato para ver a comparação.', 404);
+        // "Antes" novo (cliente sem registro ou contrato com data alterada): coloca na fila sem esperar a varredura diária.
+        if (row.status === 'pending' && !Number(row.attempts)) {
+            await enqueueClientEvolution(ownerId, 'manual').catch((error: any) => console.error(`[EVOLUCAO] Fila indisponível para ${ownerId}:`, error?.message || error));
+        }
         const lastDay = previousLocalDate();
         const rows = await dailyRows(ownerId, row.window_from, lastDay);
 
@@ -152,7 +189,7 @@ export class ClientEvolutionService {
 
         return {
             client: { ownerId, name: acc.client_name || 'Cliente sem nome', plan: acc.plano, mlUserId: acc.ml_user_id },
-            entryDate: row.entry_date,
+            entryDate: row.entry_date, contractId: row.contract_id ?? null,
             daysWithUs: Math.max(0, Math.round((Date.parse(`${lastDay}T00:00:00Z`) - Date.parse(`${row.entry_date}T00:00:00Z`)) / 86_400_000) + 1),
             baseline: { status: row.status, frozenAt: row.frozen_at, attempts: row.attempts },
             before, after,

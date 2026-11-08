@@ -1,8 +1,9 @@
--- Evolução do cliente: o "antes" (30 dias anteriores à conexão do Mercado Livre), guardado uma vez.
--- Depois de "complete" ou "partial" ele não é recalculado: o número mostrado não muda depois.
+-- Evolução do cliente: o "antes" (30 dias anteriores ao início do contrato), guardado uma vez.
+-- Depois de "complete" ou "partial" ele não é recalculado; só é refeito se a data de início do contrato mudar.
 create table if not exists public.client_evolution_baselines (
     owner_id uuid primary key,
     ml_user_id text,
+    contract_id bigint,
     entry_date date not null,
     window_from date not null,
     window_to date not null,
@@ -24,6 +25,8 @@ create table if not exists public.client_evolution_baselines (
     updated_at timestamptz not null default now()
 );
 
+alter table public.client_evolution_baselines add column if not exists contract_id bigint;
+
 create index if not exists client_evolution_baselines_status_idx on public.client_evolution_baselines (status);
 
 alter table public.client_evolution_baselines enable row level security;
@@ -31,4 +34,4 @@ revoke all on table public.client_evolution_baselines from anon, authenticated;
 grant all on table public.client_evolution_baselines to service_role;
 
 comment on table public.client_evolution_baselines is
-    'Evolução do cliente: totais dos 30 dias antes da conexão do Mercado Livre (fila client-evolution-baseline).';
+    'Evolução do cliente: totais dos 30 dias antes do início do contrato (fila client-evolution-baseline).';

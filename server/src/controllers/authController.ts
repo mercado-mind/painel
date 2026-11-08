@@ -313,11 +313,12 @@ export class AuthController {
                     backfillError?.message || backfillError);
             }
 
-            // Evolução do cliente: o dia da conexão é a "entrada"; o "antes" (30 dias) entra na fila própria
-            // 2 h depois, para o backfill inicial já ter preenchido o que der. Falha aqui não afeta o OAuth.
+            // Evolução do cliente: a "entrada" é o início do contrato (reconectar o ML não muda nada).
+            // O "antes" (30 dias) entra na fila própria 2 h depois, para o backfill inicial já ter
+            // preenchido o que der. Sem contrato ainda, a varredura diária pega depois. Falha aqui não afeta o OAuth.
             try {
-                await ClientEvolutionService.ensureBaseline(ownerId, new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()));
-                await enqueueClientEvolution(ownerId, 'ml_connected', 2 * 60 * 60_000);
+                const baseline = await ClientEvolutionService.ensureBaseline(ownerId);
+                if (baseline?.status === 'pending') await enqueueClientEvolution(ownerId, 'ml_connected', 2 * 60 * 60_000);
             } catch (evolutionError: any) {
                 console.error(`[ML OAuth] Evolução do cliente não agendada para ${ownerId}:`, evolutionError?.message || evolutionError);
             }
