@@ -240,7 +240,7 @@ export async function syncConversations(key: string, diag: Row, light = false) {
     diag.conversationsListed = all.length; diag.conversationsCoex = coex.length;
     const internal = new Set([...DEFAULT_INTERNAL_PHONES, ...(process.env.COMERCIAL_INTERNAL_PHONES || "").split(","), ...(((await supabase.from("crm_config").select("value").eq("key", "internal_phones").maybeSingle()).data?.value as string[]) || [])]
         .map((p) => phoneKey(p)).filter(Boolean));
-    const changed = coex.filter((c) => !internal.has(phoneKey(c.contactPhone ?? c.contactId ?? c.contact?.phone ?? c.contact?.contactId ?? c.contact?.id) || "")).filter((c) => light ? String(c.lastMessageDate || "") > String(savedMap.get(String(c.id))?.last_message_at || "") : (String(c.lastMessageDate || "") > watermark || !hasMsgs.has(String(c.id))));
+    const changed = coex.filter((c) => !internal.has(phoneKey(c.contactPhone ?? c.contactId ?? c.contact?.phone ?? c.contact?.contactId ?? c.contact?.id) || "")).filter((c) => light ? (Date.parse(String(c.lastMessageDate || "")) || 0) > (Date.parse(String(savedMap.get(String(c.id))?.last_message_at || "")) || 0) + 1000 : (String(c.lastMessageDate || "") > watermark || !hasMsgs.has(String(c.id))));
     let newest = watermark, messages = 0, linked = 0;
     for (const c of changed) {
         const id = String(c.id);
