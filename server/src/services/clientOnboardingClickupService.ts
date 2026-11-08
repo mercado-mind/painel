@@ -4,7 +4,7 @@ import { CLICKUP_SPACE_ID } from "./clickupService";
 import { withRetry } from "../utils/retry";
 
 interface UploadedLogo { buffer: Buffer; originalname: string; mimetype: string; }
-export interface ClickUpTaskPayload { name: string; description?: string; assignees?: number[]; parent?: string; }
+export interface ClickUpTaskPayload { name: string; description?: string; assignees?: number[]; parent?: string; status?: string; }
 export interface OnboardingClickUpTask { id: string; name?: string; description?: string; }
 
 export class ClientOnboardingClickUpService {
@@ -41,6 +41,21 @@ export class ClientOnboardingClickUpService {
             const response = await axios.post(`https://api.clickup.com/api/v2/folder/${folderId}/list`, { name }, { headers: this.jsonHeaders() });
             return response.data;
         }, { label: `ClickUp create list ${name}` });
+    }
+
+    /**
+     * Status próprios da lista (em vez de herdar os do espaço). Lista recém-criada, sem tarefas: não precisa remapear.
+     * PUT /list/{id} com override_statuses + statuses (mesmo recurso que a edição de lista do ClickUp usa).
+     */
+    static async setListStatuses(listId: string, statuses: ReadonlyArray<{ status: string; type: string; color: string }>) {
+        return withRetry(async () => {
+            await this.waitForMutationSlot();
+            const response = await axios.put(`https://api.clickup.com/api/v2/list/${listId}`, { override_statuses: true, statuses }, { headers: this.jsonHeaders() });
+            const applied: string[] = (response.data?.statuses || []).map((s: any) => String(s.status).toLowerCase());
+            const missing = statuses.filter((s) => !applied.includes(s.status.toLowerCase()));
+            if (missing.length) throw new Error(`O ClickUp não aplicou os status: ${missing.map((s) => s.status).join(", ")}`);
+            return response.data;
+        }, { label: `ClickUp list statuses ${listId}` });
     }
 
     static async folderExists(folderId: string) {
