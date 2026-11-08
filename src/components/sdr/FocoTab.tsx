@@ -92,7 +92,10 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
   const outros = form.filter((f) => !/fatura/i.test(f.label));
   const min = Math.max(0, Math.round((Date.now() - Date.parse(item.createdAt || item.chegou?.createdAt || new Date().toISOString())) / 60_000));
   const passo = proximoPasso(item);
-  const notasRecentes = [...(data?.notas || []).map((n) => ({ t: limpaNota(n.text), at: n.at })), ...(ficha?.notes || []).map((n) => ({ t: limpaNota(n.text), at: n.at || "" }))].filter((n) => n.t).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 1);
+  const todasNotas = [...(data?.notas || []).map((n) => ({ t: limpaNota(n.text), at: n.at })), ...(ficha?.notes || []).map((n) => ({ t: limpaNota(n.text), at: n.at || "" }))].filter((n) => n.t).sort((a, b) => b.at.localeCompare(a.at));
+  // Quando o formulário não veio em campos, o resumo do cadastro está numa anotação do DataCrazy ("Perfil: ...").
+  const cadastro = form.length ? null : todasNotas.find((n) => /perfil:|origem:|fatura/i.test(n.t)) || null;
+  const notasRecentes = todasNotas.filter((n) => n !== cadastro).slice(0, 1);
 
   async function marcar(r: string, reason?: string) {
     if (!item) return false;
@@ -174,7 +177,8 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
         {form.length ? <div className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
           {fat && <div className="sm:col-span-2"><p className="text-[11px] text-slate-500">{fat.label}</p><p className="text-base font-bold text-slate-900">{fat.value}</p></div>}
           {outros.map((f) => <div key={f.label}><p className="text-[11px] text-slate-500">{f.label}</p><p className="text-[13px] font-semibold text-slate-800">{f.value}</p></div>)}
-        </div> : <p className="text-sm text-slate-500">{ficha ? "Este lead não tem respostas de formulário." : "Lendo o formulário no DataCrazy…"}</p>}
+        </div> : cadastro ? <p className="whitespace-pre-wrap text-[13.5px] text-slate-800">{cadastro.t}</p>
+          : <p className="text-sm text-slate-500">{ficha ? "Este lead não tem respostas de formulário." : "Lendo o formulário no DataCrazy…"}</p>}
       </section>
 
       {(ctx || item.chegou?.lastIn || notasRecentes.length > 0) && <section className="mt-2 space-y-1.5 rounded-xl bg-slate-50 p-3 text-[14px]">
