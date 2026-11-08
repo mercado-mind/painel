@@ -64,9 +64,17 @@ export async function runSdrFicha(leadId: string): Promise<{ ok: boolean; summar
   if (!key) return { ok: false, summary: "sem chave do DataCrazy" };
   if (!/^[0-9a-f-]{36}$/i.test(leadId)) return { ok: false, summary: "lead inválido" };
   const deadline = Date.now() + 60_000;
-  const rawLead = await dcGet(`leads/${leadId}`, { "complete[additionalFields]": "true" }, key, deadline);
-  const lead = rawLead?.data && typeof rawLead.data === "object" && !Array.isArray(rawLead.data) && !rawLead.name ? rawLead.data : rawLead; // com o parâmetro "complete" a resposta pode vir embrulhada em "data"
-  const { data: mirrorLead } = await supabase.from("crm_leads").select("name").eq("id", leadId).maybeSingle(); // sem o "complete" o DataCrazy não devolve o que o lead preencheu
+  // Leitura normal: nome, telefone, etiquetas, responsável. (Com o parâmetro "complete" o DataCrazy devolve outro formato, sem telefone nem etiquetas.)
+  const lead = await dcGet(`leads/${leadId}`, {}, key, deadline);
+  // Segunda leitura só para o que o lead preencheu (campos adicionais); se falhar, o plano B é o espelho.
+  let extraFields: any[] = [];
+  try {
+    const full = await dcGet(`leads/${leadId}`, { "complete[additionalFields]": "true" }, key, deadline);
+    const f = full?.additionalFields ?? full?.data?.additionalFields;
+    if (Array.isArray(f)) extraFields = f;
+  } catch { /* segue com o espelho */ }
+  if (!Array.isArray(lead?.additionalFields) || !lead.additionalFields.length) { try { (lead as any).additionalFields = extraFields; } catch { /* objeto fechado */ } }
+  const { data: mirrorLead } = await supabase.from("crm_leads").select("name").eq("id", leadId).maybeSingle();
   let notes: Ficha["notes"] = [];
   try {
     const list = listOf(await dcGet(`leads/${leadId}/notes`, { take: "30", skip: "0" }, key, deadline));
