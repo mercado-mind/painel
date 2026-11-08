@@ -745,14 +745,37 @@ router.get("/sdr/agenda", async (_req, res) => {
         const { data: convs } = ids.length ? await supabase.from("crm_conversations").select("lead_id, last_message_at, last_message_direction, last_inbound_at, last_outbound_at").in("lead_id", ids) : { data: [] as any[] };
         const convBy = new Map<string, any>();
         for (const c of (convs || []) as any[]) { const k = String(c.lead_id), o = convBy.get(k); if (!o || String(c.last_message_at || "") > String(o.last_message_at || "")) convBy.set(k, c); }
-        const cache = await readCfg<Record<string, { items?: { at: string; from: string; text: string }[] }>>(SDR_KEYS.msgs, {}).catch(() => ({} as Record<string, any>));
+        const cache = await readCfg<Record<string, { items?: { at: string; from: string; text: string; auto?: boolean }[] }>>(SDR_KEYS.msgs, {}).catch(() => ({} as Record<string, any>));
+        const vistos = await readCfg<Record<string, string>>("sdr_vistos", {}).catch(() => ({} as Record<string, string>));
+        // Últimas frases (do lead e nossa, sem as automáticas) de cada lead com conversa guardada: o aviso global usa para separar "ok/obrigado" do que precisa de resposta.
+        const textos: Record<string, { lastIn: string | null; lastInAt: string | null; lastOut: string | null }> = {};
+        for (const [id, v] of Object.entries(cache as Record<string, any>)) {
+            const its = [...(v?.items || [])].sort((a: any, b: any) => b.at.localeCompare(a.at));
+            const li = its.find((m: any) => m.from === "lead"), lo = its.find((m: any) => m.from === "nos" && !m.auto);
+            textos[id] = { lastIn: li ? String(li.text || "").slice(0, 160) : null, lastInAt: li?.at ?? null, lastOut: lo ? String(lo.text || "").slice(0, 160) : null };
+        }
         const conversaDe = (leadId: string) => {
             const c = convBy.get(leadId); if (!c) return null;
             const lastIn = [...(cache[leadId]?.items || [])].filter((m) => m.from === "lead").sort((a, b) => b.at.localeCompare(a.at))[0];
-            return { direction: c.last_message_direction ?? null, lastInboundAt: c.last_inbound_at ?? null, lastOutboundAt: c.last_outbound_at ?? null, lastText: lastIn ? String(lastIn.text || "").slice(0, 160) : null };
+            const lastOut = [...(cache[leadId]?.items || [])].filter((m) => m.from === "nos" && !m.auto).sort((a, b) => b.at.localeCompare(a.at))[0];
+            return { direction: c.last_message_direction ?? null, lastInboundAt: c.last_inbound_at ?? null, lastOutboundAt: c.last_outbound_at ?? null, lastText: lastIn ? String(lastIn.text || "").slice(0, 160) : null, lastOutText: lastOut ? String(lastOut.text || "").slice(0, 160) : null, janelaAberta: !!c.last_inbound_at && Date.now() - Date.parse(c.last_inbound_at) < 24 * 3600_000 - 60_000 };
         };
-        return res.json({ items: items.map((i: any) => { const l: any = byId.get(String(i.lead_id)); return { ...i, lead: l ? { name: l.name, createdAt: l.created_at, phone: l.phone_masked, revenue: l.revenue, perfil: (Array.isArray(l.commercial) ? l.commercial : []).filter((f: any) => f?.label && f?.value && !/^(an[uú]ncio|campanha)/i.test(String(f.label))).slice(0, 6).map((f: any) => ({ label: String(f.label), value: String(f.value).replace(/_/g, " ") })) } : null, duplicado: !!(l?.phone_key && (openByPhone.get(l.phone_key)?.size || 0) > 1), conversa: conversaDe(String(i.lead_id)) }; }), now: new Date().toISOString() });
+        return res.json({ items: items.map((i: any) => { const l: any = byId.get(String(i.lead_id)); return { ...i, lead: l ? { name: l.name, createdAt: l.created_at, phone: l.phone_masked, revenue: l.revenue, perfil: (Array.isArray(l.commercial) ? l.commercial : []).filter((f: any) => f?.label && f?.value && !/^(an[uú]ncio|campanha)/i.test(String(f.label))).slice(0, 6).map((f: any) => ({ label: String(f.label), value: String(f.value).replace(/_/g, " ") })) } : null, duplicado: !!(l?.phone_key && (openByPhone.get(l.phone_key)?.size || 0) > 1), conversa: conversaDe(String(i.lead_id)) }; }), vistos, textos, now: new Date().toISOString() });
     } catch { return res.status(503).json({ error: "Não foi possível ler a agenda." }); }
+});
+/** "Já vi": tira o lead da lista "esperando resposta" sem mandar mensagem. Volta sozinho se o lead escrever de novo. */
+router.post("/sdr/visto", async (req, res) => {
+    const ids = (Array.isArray(req.body?.leadIds) ? req.body.leadIds : [req.body?.leadId]).map((x: unknown) => String(x || "")).filter((x: string) => CRM_UUID.test(x)).slice(0, 100);
+    if (!ids.length) return res.status(400).json({ error: "Informe o lead." });
+    try {
+        assertMarketingDevelopment();
+        const all = await readCfg<Record<string, string>>("sdr_vistos", {}), now = new Date().toISOString();
+        for (const id of ids) all[id] = now;
+        const keep = Object.entries(all).sort((a, b) => b[1].localeCompare(a[1])).slice(0, 300);
+        await writeCfg("sdr_vistos", Object.fromEntries(keep));
+        await bumpPulse("agenda");
+        return res.json({ ok: true, vistos: Object.fromEntries(keep) });
+    } catch { return res.status(503).json({ error: "Não foi possível marcar como visto." }); }
 });
 router.post("/sdr/agenda", async (req, res) => {
     const leadId = String(req.body?.leadId || ""), at = Date.parse(String(req.body?.at || "")), name = String(req.body?.name || "").slice(0, 120);

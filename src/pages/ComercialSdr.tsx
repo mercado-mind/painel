@@ -1,5 +1,6 @@
 import { BadgeLigacao } from "@/components/sdr/AgendaTab";
 import { Ajuda } from "@/components/sdr/Ajuda";
+import { useEspera } from "@/components/sdr/espera";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -224,6 +225,7 @@ export default function ComercialSdr() {
   });
   }, [d]);
 
+  const espera = useEspera(d, rows);
   const contagem = useMemo(() => { if (!d) return { primeiro: 0, contato: 0 }; const f = montarFluxo(rows, d); return { primeiro: f.primeiro.length, contato: f.respondeu.length + f.aguardando.length }; }, [d, rows]);
 
   // Transcrição dos áudios: enquanto a tela está aberta e há áudio na fila, a API transcreve 2 por vez com a chave do painel.
@@ -273,7 +275,7 @@ export default function ComercialSdr() {
       <nav className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist">
         {TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setParams({ aba: k }, { replace: true })}
           className={cn("whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-bold", tab === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>
-          {t}{k === "fila" && d && <span className="ml-1 text-xs font-semibold text-slate-400">{contagem.primeiro}</span>}{k === "contato" && d && <span className="ml-1 text-xs font-semibold text-slate-400">{contagem.contato}</span>}</button>)}
+          {t}{k === "fila" && d && <span className="ml-1 text-xs font-semibold text-slate-400">{contagem.primeiro}</span>}{k === "contato" && d && <span className="ml-1 text-xs font-semibold text-slate-400">{contagem.contato}</span>}{k === "contato" && espera.importantes.length > 0 && <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white" title="Esperando resposta sua">{espera.importantes.length}</span>}{k === "agenda" && espera.pendentesAgenda > 0 && <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-bold text-white" title="Ligações marcadas para hoje e atrasadas">{espera.pendentesAgenda}</span>}</button>)}
       </nav>
 
       {q.isLoading ? <div className="flex min-h-[220px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>
