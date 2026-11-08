@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, ExternalLink, Loader2, Phone, Send, SkipForward } from "lucide-react";
+import { CalendarPlus, Check, Copy, ExternalLink, Loader2, Phone, Send, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { apiPost, apiRequest } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { SdrData } from "@/pages/ComercialSdr";
-import { useFicha, type FichaData } from "./LeadFicha";
+import { useFicha, Ligacao, limpaNota, type FichaData } from "./LeadFicha";
 import { brDay, primeiroNome, type Item } from "./fluxo";
 
 const LOSS = ["Lixo / não é lead", "Sem caixa", "Fora do perfil", "Sumiu", "Decisor ausente", "Escolheu concorrente"];
@@ -25,51 +25,113 @@ function useTelefone(id: string) {
     queryFn: () => apiRequest(`/api/comercial/sdr/lead/${id}`, { noCache: true }) as Promise<FichaData>,
     refetchInterval: (query) => (query.state.data && !query.state.data.fresh ? 3000 : false) });
   useEffect(() => { if (q.data && !q.data.fresh) apiPost(`/api/comercial/sdr/lead/${id}/ficha`).catch(() => undefined); }, [id, q.data?.fresh]);
-  return { phone: q.data?.ficha?.phone || null, ficha: q.data?.ficha || null, carregando: q.isLoading };
+  return { phone: q.data?.ficha?.phone || null, ficha: q.data?.ficha || null, data: q.data || null, carregando: q.isLoading };
+}
+
+const toLocalInput = (t: number) => new Date(t - 3 * 3600_000).toISOString().slice(0, 16);
+const fromLocalInput = (v: string) => Date.parse(`${v}:00-03:00`);
+const quando = (t: number) => new Date(t).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+function atBr(daysAhead: number, h: number, m: number) {
+  const base = new Date(Date.now() - 3 * 3600_000); base.setUTCDate(base.getUTCDate() + daysAhead);
+  return Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate(), h, m) + 3 * 3600_000;
+}
+function diaUtil(h: number, m: number, incluirHoje = false) {
+  for (let d = incluirHoje ? 0 : 1; ; d++) { const t = atBr(d, h, m), dow = new Date(t - 3 * 3600_000).getUTCDay(); if (dow >= 1 && dow <= 5 && t > Date.now()) return t; }
+}
+const AGENDA_EMAIL = (import.meta.env.VITE_AGENDA_EMAIL as string | undefined) || "mercadomind@gmail.com";
+/** Link que abre o Google Agenda já preenchido (título, hora, descrição) com o Kaue como convidado. */
+function linkAgenda(nome: string, at: number, descricao: string) {
+  const f = (t: number) => new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const q = new URLSearchParams({ action: "TEMPLATE", text: `Reunião Mercado Mind · ${nome}`, dates: `${f(at)}/${f(at + 30 * 60_000)}`, details: descricao, add: AGENDA_EMAIL, ctz: "America/Sao_Paulo" });
+  return `https://calendar.google.com/calendar/render?${q.toString()}`;
+}
+/** Passo a passo do que fazer agora com este lead, em português claro. */
+function proximoPasso(i: Item): { titulo: string; sub: string; tom: string } {
+  if (i.respondeu) return { titulo: "Ele respondeu: leia o que disse, ligue e responda.", sub: "Lead que respondeu nunca vai para D1.", tom: "border-blue-300 bg-blue-50 text-blue-900" };
+  if (/^D\d/.test(i.stage)) return { titulo: `Está em ${i.stage}: ligue de novo e mande o contato do dia.`, sub: "Se não atender, avise por mensagem e ele segue na cadência.", tom: "border-amber-300 bg-amber-50 text-amber-900" };
+  return { titulo: "Está em D0 (lead novo): ligue agora.", sub: "Se não atender, mande a mensagem. Ele vai para “Em contato” e só entra no D1 se não responder até o fim do dia.", tom: "border-emerald-300 bg-emerald-50 text-emerald-900" };
 }
 
 /**
- * Modo foco: um lead por vez, do começo ao fim (ligar → como foi → mensagem → próximo).
- * O lead que recebe resultado sai da fila sozinho e vai para "Em contato".
+ * Modo foco: um lead por vez, do começo ao fim.
+ * Ligar → (não atendeu: mensagem) ou (atendeu: anotações + perguntas + desfecho) → próximo.
+ * O lead com resultado sai da fila e vai para "Em contato".
  */
 export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; contatadosHoje: number; total: number; d: SdrData }) {
   const qc = useQueryClient();
   const abrirFicha = useFicha();
-  const [pulados, setPulados] = useState<string[]>([]);
+  const [depois, setDepois] = useState<string[]>([]);
   const [atual, setAtual] = useState<{ item: Item; resultado?: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [perda, setPerda] = useState(false);
   const [motivo, setMotivo] = useState(LOSS[0]);
   const [msg, setMsg] = useState("");
   const [enviada, setEnviada] = useState(false);
+  const [desfecho, setDesfecho] = useState<"reuniao" | "contato" | null>(null);
+  const [quandoReu, setQuandoReu] = useState("");
+  const [quandoRet, setQuandoRet] = useState("");
+  const [fechado, setFechado] = useState<string | null>(null);
 
-  const ordem = useMemo(() => [...fila.filter((i) => !pulados.includes(i.id)), ...fila.filter((i) => pulados.includes(i.id))], [fila, pulados]);
+  const ordem = useMemo(() => [...fila.filter((i) => !depois.includes(i.id)), ...fila.filter((i) => depois.includes(i.id))], [fila, depois]);
   const item: Item | null = atual ? (atual.resultado ? atual.item : fila.find((i) => i.id === atual.item.id) || atual.item) : ordem[0] || null;
   const idx = item ? Math.max(0, ordem.findIndex((i) => i.id === item.id)) : 0;
-  const { phone } = useTelefone(item?.id || "");
-  useEffect(() => { setPerda(false); setMsg(item ? TENTEI(item.name) : ""); setEnviada(false); }, [item?.id]);
+  const { phone, ficha, data } = useTelefone(item?.id || "");
+  useEffect(() => { setPerda(false); setMsg(item ? TENTEI(item.name) : ""); setEnviada(false); setDesfecho(null); setQuandoReu(""); setQuandoRet(""); setFechado(null); }, [item?.id]);
 
   if (!item) return <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-8 text-center">
     <p className="text-2xl font-extrabold text-emerald-800">Primeiro contato zerado</p>
-    <p className="mt-1 text-sm text-emerald-900">Todos os leads de hoje já foram chamados. Os que não responderem ficam em “Em contato” até o fim do dia.</p>
+    <p className="mt-1 text-sm text-emerald-900">Todos os leads de hoje já foram chamados. Os que não responderem ficam em “Em contato” e, no fim do dia, vão para o D1.</p>
     <p className="mt-3 text-xs text-emerald-800">Chegou lead novo? Ele aparece aqui sozinho, em até 30 segundos.</p>
   </div>;
 
   const janelaAberta = !!item.janelaAte && item.janelaAte > Date.now() + 60_000;
   const resultado = atual?.resultado;
   const ctx = item.ctx?.ctx;
-  const form = item.chegou?.form || [];
+  const form = (item.chegou?.form?.length ? item.chegou.form : ficha?.form) || [];
+  const fat = form.find((f) => /fatura/i.test(f.label));
+  const outros = form.filter((f) => !/fatura/i.test(f.label));
   const min = Math.max(0, Math.round((Date.now() - Date.parse(item.createdAt || item.chegou?.createdAt || new Date().toISOString())) / 60_000));
+  const passo = proximoPasso(item);
+  const notasRecentes = [...(data?.notas || []).map((n) => ({ t: limpaNota(n.text), at: n.at })), ...(ficha?.notes || []).map((n) => ({ t: limpaNota(n.text), at: n.at || "" }))].filter((n) => n.t).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 1);
 
   async function marcar(r: string, reason?: string) {
-    if (!item) return;
+    if (!item) return false;
     setBusy(r);
     try {
       await apiPost("/api/comercial/sdr/resultado", { leadId: item.id, result: r, reason });
       setAtual({ item, resultado: r }); setPerda(false);
       qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
-      if (r !== "naoatendeu") toast.success(`${item.name}: ${({ atendeu: "atendeu", reuniao: "reunião agendada", perdido: "perdido" } as Record<string, string>)[r]}`);
-    } catch (e) { toast.error((e as Error).message || "Não foi possível salvar."); } finally { setBusy(null); }
+      return true;
+    } catch (e) { toast.error((e as Error).message || "Não foi possível salvar."); return false; } finally { setBusy(null); }
+  }
+  async function perdido() { if (await marcar("perdido", motivo)) { setFechado("perdido"); toast.success(`${item!.name}: perdido`); } }
+  function descricaoReuniao() {
+    const q = data?.qualificacao?.answers || {};
+    const linhas = [`Lead: ${item!.name}`, phone ? `Telefone: ${phone}` : "", ...form.map((f) => `${f.label}: ${f.value}`)];
+    const resp = (data?.questions || []).map((t, i) => (q[String(i + 1)]?.trim() ? `${i + 1}. ${t}\n   → ${q[String(i + 1)].trim()}` : "")).filter(Boolean);
+    const nota = (data?.notas || [])[0]?.text ? limpaNota(data!.notas[0].text) : "";
+    return [...linhas.filter(Boolean), resp.length ? `\nQualificação:\n${resp.join("\n")}` : "", nota ? `\nAnotações da ligação:\n${nota}` : "", `\nFicha: ${location.origin}/comercial/operacao-sdr`].filter(Boolean).join("\n");
+  }
+  async function confirmarReuniao() {
+    if (!quandoReu) return;
+    const at = fromLocalInput(quandoReu);
+    setBusy("reuniao");
+    try {
+      await apiPost("/api/comercial/sdr/resultado", { leadId: item!.id, result: "reuniao", reason: null });
+      await apiPost(`/api/comercial/sdr/lead/${item!.id}/nota`, { text: `Reunião marcada para ${quando(at)} (agendada pelo Henrique).` }).catch(() => undefined);
+      window.open(linkAgenda(item!.name, at, descricaoReuniao()), "_blank", "noopener");
+      setAtual({ item: item!, resultado: "reuniao" }); setFechado("reuniao");
+      qc.invalidateQueries({ queryKey: ["comercial-sdr"] });
+      toast.success(`Reunião marcada para ${quando(at)}. Confirme o convite na janela do Google Agenda.`);
+    } catch (e) { toast.error((e as Error).message || "Não foi possível salvar a reunião."); } finally { setBusy(null); }
+  }
+  async function confirmarContato(at?: number) {
+    setBusy("contato");
+    try {
+      if (at) await apiPost("/api/comercial/sdr/agenda", { leadId: item!.id, name: item!.name, at: new Date(at).toISOString() });
+      setFechado("contato"); qc.invalidateQueries({ queryKey: ["sdr-agenda"] });
+      toast.success(at ? `Ligação marcada para ${quando(at)}. Ele fica em “Em contato”.` : "Ele fica em “Em contato”.");
+    } catch (e) { toast.error((e as Error).message || "Não foi possível marcar."); } finally { setBusy(null); }
   }
   async function enviar() {
     if (!item || !msg.trim()) return;
@@ -80,7 +142,9 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
   async function copiar() {
     try { await navigator.clipboard.writeText(msg); setEnviada(true); toast.success("Mensagem copiada. Cole no WhatsApp do lead."); } catch { toast.error("Não consegui copiar. Selecione o texto e copie."); }
   }
-  const proximo = (pular = false) => { if (pular && item) setPulados((p) => [...p, item.id]); setAtual(null); };
+  const proximo = () => { setAtual(null); };
+  const deixarPraDepois = () => { if (item) setDepois((p) => [...p, item.id]); setAtual(null); };
+  const chips: [string, number][] = [["Hoje, daqui 1 h", Date.now() + 3600_000], ["Amanhã 9h", diaUtil(9, 0)], ["Amanhã 11h", diaUtil(11, 0)], ["Amanhã 15h", diaUtil(15, 0)], ["Amanhã 16h", diaUtil(16, 0)]];
 
   const feito = Math.min(total, contatadosHoje);
   return <div className="mx-auto max-w-3xl space-y-3">
@@ -103,12 +167,23 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
         </div>
       </div>
 
-      {(ctx || form.length > 0) && <div className="mt-4 space-y-2 rounded-xl bg-slate-50 p-3 text-[14px]">
-        {ctx && <p><b>Situação:</b> {ctx.situacao || ctx.cenario}</p>}
+      {!resultado && <p className={cn("mt-3 rounded-lg border px-3 py-2 text-sm", passo.tom)}><b>O que fazer agora:</b> {passo.titulo}<span className="block text-[12px] opacity-80">{passo.sub}</span></p>}
+
+      <section className="mt-3 rounded-xl bg-slate-50 p-3">
+        <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">O que ele preencheu no formulário</p>
+        {form.length ? <div className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
+          {fat && <div className="sm:col-span-2"><p className="text-[11px] text-slate-500">{fat.label}</p><p className="text-base font-bold text-slate-900">{fat.value}</p></div>}
+          {outros.map((f) => <div key={f.label}><p className="text-[11px] text-slate-500">{f.label}</p><p className="text-[13px] font-semibold text-slate-800">{f.value}</p></div>)}
+        </div> : <p className="text-sm text-slate-500">{ficha ? "Este lead não tem respostas de formulário." : "Lendo o formulário no DataCrazy…"}</p>}
+      </section>
+
+      {(ctx || item.chegou?.lastIn || notasRecentes.length > 0) && <section className="mt-2 space-y-1.5 rounded-xl bg-slate-50 p-3 text-[14px]">
+        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Situação atual</p>
+        {ctx ? <p>{ctx.situacao || ctx.cenario}</p> : <p className="text-slate-500">Sem conversa ainda: é o primeiro contato.</p>}
         {ctx?.abordagem && <p><b>Como abrir a ligação:</b> {ctx.abordagem}</p>}
-        {!ctx && form.slice(0, 4).map((f) => <p key={f.label} className="text-slate-700"><b>{f.label}:</b> {f.value}</p>)}
         {item.chegou?.lastIn && <p className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-blue-900"><b>Ele disse:</b> “{item.chegou.lastIn.text}”</p>}
-      </div>}
+        {notasRecentes[0] && <p className="line-clamp-3 text-[13px] text-slate-600"><b>Última anotação:</b> {notasRecentes[0].t}</p>}
+      </section>}
 
       {!resultado ? <>
         <div className="mt-5">
@@ -120,22 +195,28 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
           </div>
         </div>
         <div className="mt-5">
-          <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">2 · Como foi?</p>
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-            <Button className="h-14 bg-amber-500 text-base font-bold hover:bg-amber-600" disabled={!!busy} onClick={() => marcar("naoatendeu")}>{busy === "naoatendeu" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Não atendeu</Button>
-            <Button className="h-14 bg-indigo-600 text-base font-bold hover:bg-indigo-700" disabled={!!busy} onClick={() => marcar("atendeu")}>{busy === "atendeu" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Atendeu</Button>
-            <Button className="h-14 bg-emerald-600 text-base font-bold hover:bg-emerald-700" disabled={!!busy} onClick={() => marcar("reuniao")}>{busy === "reuniao" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Marcou reunião</Button>
-            <Button variant="outline" className="h-14 border-red-200 text-base font-bold text-red-700" disabled={!!busy} onClick={() => setPerda((v) => !v)}>Perdido</Button>
+          <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">2 · Como foi a ligação?</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Button className="h-16 flex-col bg-indigo-600 text-base font-bold hover:bg-indigo-700" disabled={!!busy} onClick={() => marcar("atendeu")}>{busy === "atendeu" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Atendeu<span className="text-[11px] font-normal opacity-90">vou anotar e qualificar</span></Button>
+            <Button className="h-16 flex-col bg-amber-500 text-base font-bold hover:bg-amber-600" disabled={!!busy} onClick={() => marcar("naoatendeu")}>{busy === "naoatendeu" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Não atendeu<span className="text-[11px] font-normal opacity-90">aviso por mensagem; vai para “Em contato”</span></Button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+            <button type="button" className="font-semibold text-red-700 underline-offset-2 hover:underline" onClick={() => setPerda((v) => !v)}>Lead inválido ou sem perfil (perdido)</button>
+            <button type="button" className="text-slate-500 underline-offset-2 hover:underline" onClick={deixarPraDepois} title="Nada é alterado: ele só vai para o fim desta fila">Não consigo ligar agora · deixar para depois</button>
           </div>
           {perda && <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3">
             <label className="text-sm font-semibold text-slate-700" htmlFor="foco-motivo">Motivo</label>
             <select id="foco-motivo" value={motivo} onChange={(e) => setMotivo(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm">{LOSS.map((m) => <option key={m}>{m}</option>)}</select>
-            <Button className="h-9" disabled={!!busy} onClick={() => marcar("perdido", motivo)}>Confirmar perda</Button></div>}
+            <Button className="h-9" disabled={!!busy} onClick={perdido}>Confirmar perda</Button></div>}
         </div>
-        <div className="mt-4 flex justify-end"><Button variant="ghost" className="text-slate-500" onClick={() => proximo(true)}><SkipForward className="mr-1 h-4 w-4" />Pular para o final da fila</Button></div>
-      </> : <div className="mt-5 space-y-3">
+      </> : <div className="mt-5 space-y-4">
         <p className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800"><Check className="h-4 w-4" />
-          {({ naoatendeu: "Não atendeu · salvo e anotado no DataCrazy. Ele vai para “Em contato”.", atendeu: "Atendeu · salvo. Ele vai para “Em contato”.", reuniao: "Reunião marcada · salvo.", perdido: "Perdido · salvo." } as Record<string, string>)[resultado]}</p>
+          {fechado === "reuniao" ? "Reunião marcada e registrada. O lead sai da fila."
+            : fechado === "perdido" ? "Lead perdido e registrado. Ele sai da fila."
+            : fechado === "contato" ? "Anotado. Ele fica em “Em contato” para você retomar."
+            : resultado === "naoatendeu" ? "Não atendeu · registrado. Agora mande a mensagem: ele vai para “Em contato”."
+            : "Atendeu · registrado. Anote a conversa e responda as perguntas abaixo."}</p>
+
         {resultado === "naoatendeu" && <div>
           <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">3 · Avise que tentou ligar</p>
           <textarea value={msg} onChange={(e) => setMsg(e.target.value)} maxLength={1000} className="min-h-[88px] w-full resize-y rounded-lg border border-slate-200 p-3 text-[15px]"
@@ -146,14 +227,41 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
             {!janelaAberta && <span className="text-xs text-slate-500">A janela de 24 h está fechada: cole a mensagem no WhatsApp do celular.</span>}
           </div>
         </div>}
-        {resultado === "atendeu" && <div className="flex flex-wrap gap-2 text-sm">
-          <Button variant="outline" onClick={() => abrirFicha({ id: item.id, name: item.name })}>Marcar retorno ou reunião na ficha</Button>
-          <Button variant="outline" className="border-red-200 text-red-700" onClick={() => setPerda((v) => !v)}>Perdeu o lead</Button>
-          {perda && <span className="flex items-center gap-2"><select value={motivo} onChange={(e) => setMotivo(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5">{LOSS.map((m) => <option key={m}>{m}</option>)}</select><Button className="h-9" onClick={() => marcar("perdido", motivo)}>Confirmar</Button></span>}
-        </div>}
+
+        {resultado === "atendeu" && !fechado && <>
+          {data ? <Ligacao leadId={item.id} d={data} foco /> : <Loader2 className="mx-auto h-5 w-5 animate-spin text-blue-600" />}
+          <div className="rounded-xl border-2 border-indigo-200 bg-indigo-50/50 p-3">
+            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">E agora, o que ficou combinado?</p>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <Button variant={desfecho === "reuniao" ? "default" : "outline"} className="h-12 bg-white font-bold data-[active=true]:bg-emerald-600" onClick={() => setDesfecho("reuniao")}><CalendarPlus className="mr-1 h-4 w-4" />Marcar reunião</Button>
+              <Button variant={desfecho === "contato" ? "default" : "outline"} className="h-12 font-bold" onClick={() => setDesfecho("contato")}><Clock className="mr-1 h-4 w-4" />Segue em contato</Button>
+              <Button variant="outline" className="h-12 border-red-200 font-bold text-red-700" onClick={() => setPerda((v) => !v)}>Perdido</Button>
+            </div>
+            {perda && <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3">
+              <select aria-label="Motivo da perda" value={motivo} onChange={(e) => setMotivo(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm">{LOSS.map((m) => <option key={m}>{m}</option>)}</select>
+              <Button className="h-9" disabled={!!busy} onClick={perdido}>Confirmar perda</Button></div>}
+            {desfecho === "reuniao" && <div className="mt-3 space-y-2">
+              <p className="text-sm text-slate-700">Escolha o dia e a hora da reunião. Abro o Google Agenda já preenchido (nome, respostas do formulário e da qualificação) com o Kaue como convidado.</p>
+              <div className="flex flex-wrap gap-1.5">{chips.map(([t, at]) => <Button key={t} size="sm" variant="outline" className="h-8 bg-white" onClick={() => setQuandoReu(toLocalInput(at))}>{t}</Button>)}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input type="datetime-local" aria-label="Data e hora da reunião" value={quandoReu} min={toLocalInput(Date.now())} onChange={(e) => setQuandoReu(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm" />
+                <Button className="h-10 bg-emerald-600 font-bold hover:bg-emerald-700" disabled={!quandoReu || !!busy} onClick={confirmarReuniao}>{busy === "reuniao" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Confirmar reunião{quandoReu ? ` · ${quando(fromLocalInput(quandoReu))}` : ""}</Button></div>
+              <p className="text-[11px] text-slate-500">Os horários livres do Kaue ainda não aparecem aqui: falta ligar o Google Agenda ao painel. Confira a disponibilidade na janela do Google Agenda antes de salvar.</p>
+            </div>}
+            {desfecho === "contato" && <div className="mt-3 space-y-2">
+              <p className="text-sm text-slate-700">Quer marcar uma nova ligação? (Opcional: sem horário ele só fica em “Em contato”.)</p>
+              <div className="flex flex-wrap gap-1.5">{chips.map(([t, at]) => <Button key={t} size="sm" variant="outline" className="h-8 bg-white" disabled={!!busy} onClick={() => confirmarContato(at)}>{t}</Button>)}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input type="datetime-local" aria-label="Data e hora do retorno" value={quandoRet} min={toLocalInput(Date.now())} onChange={(e) => setQuandoRet(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm" />
+                <Button className="h-9" disabled={!quandoRet || !!busy} onClick={() => confirmarContato(fromLocalInput(quandoRet))}>Marcar ligação</Button>
+                <Button variant="outline" className="h-9" disabled={!!busy} onClick={() => confirmarContato()}>Só deixar em contato</Button></div>
+            </div>}
+          </div>
+        </>}
+
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <a href={item.row?.url || `https://crm.datacrazy.io/leads/${item.id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-blue-700">DataCrazy <ExternalLink className="h-3 w-3" /></a>
-          <Button className="h-12 px-8 text-base font-bold" onClick={() => proximo(false)}>Próximo lead →</Button>
+          <Button className="h-12 px-8 text-base font-bold" onClick={proximo} disabled={resultado === "atendeu" && !fechado}>{resultado === "atendeu" && !fechado ? "Escolha o que ficou combinado" : "Próximo lead →"}</Button>
         </div>
       </div>}
     </div>

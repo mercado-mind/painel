@@ -1,69 +1,81 @@
 import { useState } from "react";
+import { ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Row, SdrData } from "@/pages/ComercialSdr";
 import { useFicha } from "./LeadFicha";
-import { montarFluxo } from "./fluxo";
+import { brDay, montarFluxo } from "./fluxo";
 
-type Linha = { label: string; ontem: number; hoje: number; nota?: string };
+type Tipo = "feito" | "previsto" | "contato" | "resp" | "igual";
+type Mud = { id: string; name: string; de: string; para: string; porque: string; tipo: Tipo };
 
-function Delta({ l }: { l: Linha }) {
-  const dif = l.hoje - l.ontem;
-  return <div className="rounded-xl border border-slate-200 bg-white p-4">
-    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{l.label}</p>
-    <div className="mt-2 flex items-end gap-3">
-      <div><p className="text-xs text-slate-400">ontem</p><p className="text-2xl font-bold tabular-nums text-slate-400">{l.ontem}</p></div>
-      <span className="pb-2 text-slate-300" aria-hidden>→</span>
-      <div><p className="text-xs text-slate-500">hoje</p><p className="text-4xl font-extrabold tabular-nums text-slate-900">{l.hoje}</p></div>
-      <span className={cn("mb-2 rounded-full px-2 py-0.5 text-xs font-bold", dif > 0 ? "bg-emerald-100 text-emerald-800" : dif < 0 ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-500")}>{dif > 0 ? `▲ ${dif}` : dif < 0 ? `▼ ${-dif}` : "igual"}</span>
-    </div>
-    {l.nota && <p className="mt-1 text-[11px] text-slate-400">{l.nota}</p>}
-  </div>;
-}
+const TOM: Record<Tipo, string> = {
+  feito: "border-emerald-300 bg-emerald-50", previsto: "border-amber-300 bg-amber-50", contato: "border-sky-200 bg-sky-50", resp: "border-blue-300 bg-blue-50", igual: "border-slate-200 bg-white",
+};
+const TITULO: Record<Tipo, [string, string]> = {
+  feito: ["Já mudaram hoje", "O lead trocou de etapa e eu explico o motivo."],
+  previsto: ["Vão mudar no fim do dia", "Se nada acontecer até lá, é isto que vai ser feito."],
+  resp: ["Responderam: não saem do lugar", "Quem respondeu nunca vai para D1; é para você atender."],
+  contato: ["Em contato, esperando resposta", "Você já tentou; se não responderem até o fim do dia, avançam para o próximo dia."],
+  igual: ["Sem mudança", "Nada mudou e nada precisa ser feito além da rotina."],
+};
 
-function Grupo({ titulo, cor, lista, vazio }: { titulo: string; cor: string; lista: { id: string; name: string; sub?: string }[]; vazio: string }) {
-  const [aberto, setAberto] = useState(false);
-  const abrirFicha = useFicha();
-  return <div className={cn("rounded-xl border-2 bg-white p-4", cor)}>
-    <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setAberto((v) => !v)} aria-expanded={aberto}>
-      <span className="text-sm font-bold text-slate-800">{titulo}</span><span className="text-3xl font-extrabold tabular-nums text-slate-900">{lista.length}</span></button>
-    {aberto && (lista.length ? <ul className="mt-2 max-h-72 space-y-1 overflow-auto text-sm">{lista.map((x) => <li key={x.id}>
-      <button type="button" className="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left hover:bg-slate-50" onClick={() => abrirFicha({ id: x.id, name: x.name })}><b className="truncate">{x.name}</b><span className="shrink-0 text-xs text-slate-500">{x.sub}</span></button></li>)}</ul>
-      : <p className="mt-2 text-sm text-slate-500">{vazio}</p>)}
-    {!aberto && <p className="mt-1 text-xs text-slate-400">toque para ver quem</p>}
-  </div>;
-}
-
-/** Ontem x hoje, bem visual: números lado a lado e quem avançou, respondeu, ficou parado ou saiu. */
-export function MudancasTab({ rows, d }: { rows: Row[]; d: SdrData }) {
-  const act = d.metrics.activity || [];
-  const hoje = act[act.length - 1], ontem = act[act.length - 2];
-  const sc = d.metrics.score;
+function montarMudancas(rows: Row[], d: SdrData): Mud[] {
+  const hoje = brDay();
   const fluxo = montarFluxo(rows, d);
-  const linhas: Linha[] = [
-    { label: "Leads novos", ontem: ontem?.newLeads || 0, hoje: hoje?.newLeads || 0 },
-    { label: "Leads chamados", ontem: ontem?.leadsMessaged || 0, hoje: hoje?.leadsMessaged || 0 },
-    { label: "Responderam", ontem: ontem?.leadsReplied || 0, hoje: hoje?.leadsReplied || 0 },
-    { label: "Ligações feitas", ontem: sc.yesterday?.calls || 0, hoje: sc.calls || 0 },
-    { label: "Atenderam", ontem: sc.yesterday?.answered || 0, hoje: sc.answered || 0 },
-    { label: "Reuniões marcadas", ontem: sc.yesterday?.meetings || 0, hoje: sc.meetings || 0 },
-  ];
-  const avancaram = rows.filter((r) => r.moved && r.de !== r.para && !["reuniao", "perdido", "venda"].includes(r.st));
-  const reunioes = rows.filter((r) => r.st === "reuniao" || r.st === "venda");
-  const perdidos = rows.filter((r) => r.st === "perdido");
-  const idsAvanco = new Set([...avancaram, ...reunioes, ...perdidos].map((r) => r.id));
-  const responderam = fluxo.respondeu;
-  const parados = rows.filter((r) => !idsAvanco.has(r.id) && !responderam.some((x) => x.id === r.id));
-  const sub = (r: Row) => `${r.de} → ${r.para}`;
-  return <div className="space-y-4">
-    <div><h2 className="text-lg font-extrabold text-slate-900">O que mudou de ontem para hoje</h2>
-      <p className="text-sm text-slate-500">O dia de hoje ainda está andando: os números sobem conforme o Henrique trabalha.</p></div>
-    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(210px,1fr))]">{linhas.map((l) => <Delta key={l.label} l={l} />)}</div>
-    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(230px,1fr))]">
-      <Grupo titulo="Avançaram de etapa" cor="border-emerald-300" lista={avancaram.map((r) => ({ id: r.id, name: r.n, sub: sub(r) }))} vazio="Ninguém mudou de etapa hoje ainda." />
-      <Grupo titulo="Responderam" cor="border-blue-300" lista={responderam.map((i) => ({ id: i.id, name: i.name, sub: i.stage }))} vazio="Ninguém respondeu ainda." />
-      <Grupo titulo="Reunião ou venda" cor="border-violet-300" lista={reunioes.map((r) => ({ id: r.id, name: r.n, sub: r.st === "venda" ? "venda" : "reunião" }))} vazio="Nenhuma reunião ainda." />
-      <Grupo titulo="Se mantiveram (parados)" cor="border-slate-300" lista={parados.map((r) => ({ id: r.id, name: r.n, sub: r.para }))} vazio="Todo mundo mexeu." />
-      <Grupo titulo="Perdidos" cor="border-red-300" lista={perdidos.map((r) => ({ id: r.id, name: r.n, sub: r.reason || "" }))} vazio="Nenhum perdido hoje." />
-    </div>
+  const resp = new Set(fluxo.respondeu.map((i) => i.id));
+  const cont = new Set(fluxo.aguardando.map((i) => i.id));
+  const out: Mud[] = [];
+  for (const r of rows) {
+    const res = d.results?.[r.id];
+    const resHoje = res && brDay(Date.parse(res.at)) === hoje ? res.result : null;
+    const base = { id: r.id, name: r.n };
+    if (r.st === "reuniao" || r.st === "venda") { out.push({ ...base, tipo: "feito", de: r.de, para: r.st === "venda" ? "Venda" : "Reunião agendada", porque: r.st === "venda" ? "A venda foi fechada." : "A reunião foi marcada (ligação atendida e reunião combinada)." }); continue; }
+    if (r.st === "perdido") { out.push({ ...base, tipo: "feito", de: r.de, para: "Perdido", porque: r.reason ? `Motivo: ${r.reason}.` : "Marcado como perdido." }); continue; }
+    if (r.ap?.done) { out.push({ ...base, tipo: "feito", de: r.ap.from, para: r.ap.to || r.para, porque: r.ap.why || r.ap.note || "Mudança aprovada." }); continue; }
+    if (r.moved && r.de !== r.para) { out.push({ ...base, tipo: "feito", de: r.de, para: r.para, porque: r.ap?.why || "A etapa mudou hoje no DataCrazy." }); continue; }
+    if (resp.has(r.id)) { out.push({ ...base, tipo: "resp", de: r.para, para: r.para, porque: `Respondeu${r.c2?.lastAt ? "" : ""} e continua em ${r.para}. Não vai para D1 enquanto estiver conversando.` }); continue; }
+    if (r.ap?.to && !r.ap.done) { out.push({ ...base, tipo: cont.has(r.id) ? "previsto" : "previsto", de: r.ap.from, para: r.ap.to, porque: r.ap.why || r.ap.note || "Segue a cadência." }); continue; }
+    if (cont.has(r.id) || resHoje === "naoatendeu") { out.push({ ...base, tipo: "contato", de: r.para, para: r.para, porque: resHoje === "naoatendeu" ? "Ligou e não atendeu; a mensagem foi enviada. Fica em contato até o fim do dia." : "Já foi contatado hoje e ainda não respondeu." }); continue; }
+    out.push({ ...base, tipo: "igual", de: r.para, para: r.para, porque: r.ap?.missing || "Ainda sem contato hoje." });
+  }
+  for (const i of fluxo.todos.filter((x) => x.novo && !x.encerrado)) {
+    if (resp.has(i.id)) out.push({ id: i.id, name: i.name, tipo: "resp", de: "Novo lead", para: "Novo lead", porque: "Chegou e já respondeu a mensagem. Ligue." });
+    else if (cont.has(i.id)) out.push({ id: i.id, name: i.name, tipo: "contato", de: "Novo lead", para: "Novo lead", porque: "Chegou e já foi contatado; aguardando resposta." });
+    else out.push({ id: i.id, name: i.name, tipo: "igual", de: "Novo lead", para: "Novo lead", porque: "Chegou agora e ainda não foi contatado." });
+  }
+  return out;
+}
+
+function Linha({ m }: { m: Mud }) {
+  const abrirFicha = useFicha();
+  const muda = m.de !== m.para;
+  return <li><button type="button" onClick={() => abrirFicha({ id: m.id, name: m.name })} className={cn("flex w-full flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg border px-3 py-2 text-left hover:brightness-95", TOM[m.tipo])}>
+    <b className="min-w-[8rem] text-sm text-slate-900">{m.name}</b>
+    {muda ? <span className="inline-flex items-center gap-1 text-[13px] font-bold text-slate-800">{m.de}<ArrowRight className="h-3.5 w-3.5 text-slate-500" />{m.para}</span> : <span className="text-[13px] font-semibold text-slate-600">{m.para}</span>}
+    <span className="basis-full text-[12.5px] text-slate-600">{m.porque}</span>
+  </button></li>;
+}
+
+/** Lead por lead: de onde saiu, para onde foi e por quê. Compacto: só o que mudou ou está para mudar fica à vista. */
+export function MudancasTab({ rows, d }: { rows: Row[]; d: SdrData }) {
+  const [verIguais, setVerIguais] = useState(false);
+  const lista = montarMudancas(rows, d);
+  const ordem: Tipo[] = ["feito", "previsto", "resp", "contato", "igual"];
+  return <div className="mx-auto max-w-3xl space-y-4">
+    <div><h2 className="text-lg font-extrabold text-slate-900">O que mudou, lead por lead</h2>
+      <p className="text-sm text-slate-500">Clique num lead para abrir a ficha. “Do quê → para quê” e o motivo, sempre.</p></div>
+    {ordem.map((t) => {
+      const g = lista.filter((m) => m.tipo === t);
+      if (t === "igual") return <section key={t}>
+        <button type="button" className="text-sm font-bold text-slate-600 underline-offset-2 hover:underline" onClick={() => setVerIguais((v) => !v)}>{verIguais ? "Esconder" : "Mostrar"} {g.length} sem mudança</button>
+        {verIguais && <ul className="mt-2 space-y-1.5">{g.map((m) => <Linha key={m.id} m={m} />)}</ul>}</section>;
+      if (!g.length) return null;
+      return <section key={t}>
+        <h3 className="text-sm font-extrabold text-slate-800">{TITULO[t][0]} · {g.length}</h3>
+        <p className="mb-1.5 text-xs text-slate-500">{TITULO[t][1]}</p>
+        <ul className="space-y-1.5">{g.map((m) => <Linha key={m.id} m={m} />)}</ul>
+      </section>;
+    })}
+    {!lista.length && <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">Nada mudou ainda hoje.</p>}
   </div>;
 }

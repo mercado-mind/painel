@@ -47,3 +47,16 @@ export function montarFluxo(rows: Row[], d: SdrData): Fluxo {
     todos,
   };
 }
+
+/** Quando o relógio começa: chegou no expediente = na hora; fora dele = no próximo início do expediente (seg a sex, se for o caso). */
+export function relogioDesde(createdAt: string, ini: string, fim: string, dias: string) {
+  const t = Date.parse(createdAt), br = new Date(t - 3 * 3600_000); // relógio de Brasília em UTC
+  const toMin = (h: string) => { const [a, b] = h.split(":").map(Number); return a * 60 + (b || 0); };
+  const m = br.getUTCHours() * 60 + br.getUTCMinutes(), iniM = toMin(ini), fimM = toMin(fim), soUteis = /sexta/i.test(dias);
+  const util = (d: Date) => !soUteis || (d.getUTCDay() >= 1 && d.getUTCDay() <= 5);
+  if (util(br) && m >= iniM && m < fimM) return { at: t, fora: false };
+  const d = new Date(br); if (m >= fimM || !util(br)) d.setUTCDate(d.getUTCDate() + 1);
+  while (!util(d)) d.setUTCDate(d.getUTCDate() + 1);
+  d.setUTCHours(Math.floor(iniM / 60), iniM % 60, 0, 0);
+  return { at: d.getTime() + 3 * 3600_000, fora: true };
+}

@@ -13,7 +13,7 @@ import { AgendaTab } from "@/components/sdr/AgendaTab";
 import { FocoView } from "@/components/sdr/FocoTab";
 import { MudancasTab } from "@/components/sdr/MudancasTab";
 import { AvisoLigacao } from "@/components/sdr/AvisoLigacao";
-import { montarFluxo } from "@/components/sdr/fluxo";
+import { montarFluxo, relogioDesde } from "@/components/sdr/fluxo";
 
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
 type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, boolean> };
@@ -267,7 +267,7 @@ export default function ComercialSdr() {
         </div>
       </div>
 
-      {d && <AvisoLigacao />}
+      {d && <AvisoLigacao d={d} rows={rows} />}
       <nav className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist">
         {TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setParams({ aba: k }, { replace: true })}
           className={cn("whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-bold", tab === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>
@@ -496,18 +496,6 @@ const msgT = (nome: string, fora: boolean) => fora
   ? `Oi ${primeiroNome(nome)}, tudo bem? Aqui é o Henrique, da Mercado Mind. Vi que você preencheu o nosso quiz sobre o seu Mercado Livre. Amanhã, a partir das 8h15, te ligo rapidinho, uns 5 minutos, pra entender sua operação. Qual horário fica melhor pra você?`
   : `Oi ${primeiroNome(nome)}, tudo bem? Aqui é o Henrique, da Mercado Mind. Acabei de ver que você preencheu o nosso quiz sobre o seu Mercado Livre e quero te ligar rapidinho, uns 5 minutos, pra entender melhor sua operação e já deixar o seu caso com prioridade aqui com a gente. Qual horário fica bom pra você?`;
 const TIER: Record<string, number> = { "100k+": 3, "Grupo A": 2, "Sem dado": 1, "Grupo B": 0 };
-/** Quando o relógio começa: chegou no expediente = na hora; fora dele = no próximo início do expediente (seg a sex, se for o caso). */
-function relogioDesde(createdAt: string, ini: string, fim: string, dias: string) {
-  const t = Date.parse(createdAt), br = new Date(t - 3 * 3600_000); // relógio de Brasília em UTC
-  const toMin = (h: string) => { const [a, b] = h.split(":").map(Number); return a * 60 + (b || 0); };
-  const m = br.getUTCHours() * 60 + br.getUTCMinutes(), iniM = toMin(ini), fimM = toMin(fim), soUteis = /sexta/i.test(dias);
-  const util = (d: Date) => !soUteis || (d.getUTCDay() >= 1 && d.getUTCDay() <= 5);
-  if (util(br) && m >= iniM && m < fimM) return { at: t, fora: false };
-  const d = new Date(br); if (m >= fimM || !util(br)) d.setUTCDate(d.getUTCDate() + 1);
-  while (!util(d)) d.setUTCDate(d.getUTCDate() + 1);
-  d.setUTCHours(Math.floor(iniM / 60), iniM % 60, 0, 0);
-  return { at: d.getTime() + 3 * 3600_000, fora: true };
-}
 const dur = (s: number) => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}`;
 
 /** Leads das últimas 24 h, fora da lista do dia, com cronômetro até o primeiro contato. Passou de 24 h, vai para a lista. */
