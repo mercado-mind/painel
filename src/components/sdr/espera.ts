@@ -40,3 +40,31 @@ export function useEspera(d: SdrData | undefined, rows: Row[]) {
   const pendentesAgenda = abertas.filter((i) => Date.parse(i.at) < now + 24 * 3600_000 && Date.parse(i.at) > now - 24 * 3600_000 * 3).length;
   return { lista, importantes: lista.filter((e) => e.importante), cortesias: lista.filter((e) => !e.importante), pendentesAgenda, agenda: q.data };
 }
+
+/**
+ * Minutos de EXPEDIENTE entre dois instantes (fim de semana e fora do horário não contam), para o Henrique não ver "atraso"
+ * de um lead que escreveu sábado à noite. `dias` vem das Configurações ("seg a sex" etc.).
+ */
+export function minUteis(de: number, ate: number, ini: string, fim: string, dias: string): number {
+  if (!(ate > de)) return 0;
+  const toMin = (h: string) => { const [a, b] = h.split(":").map(Number); return (a || 0) * 60 + (b || 0); };
+  const iniM = toMin(ini), fimM = toMin(fim), soUteis = /sexta/i.test(dias);
+  const off = 3 * 3600_000; // Brasília
+  let total = 0;
+  let dia = Math.floor((de - off) / 86_400_000);
+  const ultimo = Math.floor((ate - off) / 86_400_000);
+  for (let k = 0; dia <= ultimo && k < 90; dia++, k++) {
+    const w = new Date(dia * 86_400_000).getUTCDay();
+    if (soUteis && (w === 0 || w === 6)) continue;
+    const a = dia * 86_400_000 + off + iniM * 60_000, b = dia * 86_400_000 + off + fimM * 60_000;
+    total += Math.max(0, Math.min(ate, b) - Math.max(de, a)) / 60_000;
+  }
+  return Math.round(total);
+}
+/** "12 min", "3 h", "2 d" em tempo de expediente (um dia = uma jornada). */
+export function fmtUtil(min: number, ini = "08:00", fim = "18:00") {
+  const toMin = (h: string) => { const [a, b] = h.split(":").map(Number); return (a || 0) * 60 + (b || 0); };
+  const jornada = Math.max(60, toMin(fim) - toMin(ini));
+  return min < 1 ? "agora" : min < 60 ? `${min} min` : min < jornada ? `${Math.floor(min / 60)} h` : `${Math.floor(min / jornada)} d`;
+}
+export const tempoUtil = (cfg: Record<string, any>, at: number, now = Date.now()) => fmtUtil(minUteis(at, now, cfg.ini, cfg.fim, cfg.dias), cfg.ini, cfg.fim);

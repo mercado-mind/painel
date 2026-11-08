@@ -16,6 +16,7 @@ import { AgendaTab } from "@/components/sdr/AgendaTab";
 import { FocoView , FocoErro } from "@/components/sdr/FocoTab";
 import { MudancasTab } from "@/components/sdr/MudancasTab";
 import { AvisoLigacao } from "@/components/sdr/AvisoLigacao";
+import { EmContatoPainel } from "@/components/sdr/EmContato";
 import { montarFluxo, relogioDesde } from "@/components/sdr/fluxo";
 
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
@@ -271,11 +272,11 @@ export default function ComercialSdr() {
         </div>
       </div>
 
-      {d && <AvisoLigacao d={d} rows={rows} />}
+      {d && <AvisoLigacao d={d} rows={rows} verTodos={() => setParams({ aba: "contato" }, { replace: true })} />}
       <nav className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist">
         {TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setParams({ aba: k }, { replace: true })}
           className={cn("whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-bold", tab === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>
-          {t}{k === "fila" && d && <span className="ml-1 text-xs font-semibold text-slate-400">{contagem.primeiro}</span>}{k === "contato" && d && <span className="ml-1 text-xs font-semibold text-slate-400">{contagem.contato}</span>}{k === "contato" && espera.importantes.length > 0 && <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white" title="Esperando resposta sua">{espera.importantes.length}</span>}{k === "agenda" && espera.pendentesAgenda > 0 && <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-bold text-white" title="Ligações marcadas para hoje e atrasadas">{espera.pendentesAgenda}</span>}</button>)}
+          {t}{k === "fila" && d && <span className="ml-1 text-xs font-semibold text-slate-400">{contagem.primeiro}</span>}{k === "contato" && espera.importantes.length > 0 && <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white" title="Leads esperando a sua resposta">{espera.importantes.length}</span>}{k === "agenda" && espera.pendentesAgenda > 0 && <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-bold text-white" title="Ligações marcadas para hoje e atrasadas">{espera.pendentesAgenda}</span>}</button>)}
       </nav>
 
       {q.isLoading ? <div className="flex min-h-[220px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>
@@ -372,21 +373,18 @@ function ContatoTab({ rows, d }: { rows: Row[]; d: SdrData }) {
       toast.success(`${out.results.length - erros} leads foram para a próxima etapa${erros ? ` · ${erros} com problema` : ""}.`);
     } catch (e) { toast.error((e as Error).message); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } finally { setFechando(false); }
   }
+  const comSugestao = noContato.filter((r) => r.ap && !r.ap.done && (r.ap.to || r.ap.tags.length || r.ap.note));
   return <div className="space-y-4">
-    {aguardando.length > 0 && <Box title={`Tentei falar · aguardando resposta · ${aguardando.length}`} sub="Já recebeu ligação e mensagem hoje e ainda não respondeu. Ficam aqui até o fim do dia; sem resposta, avançam para a próxima etapa (D1, D2…). Se responder, sobem para a lista de baixo."
+    <EmContatoPainel rows={rows} d={d} tentei={aguardando.length} />
+    {aguardando.length > 0 && <div id="tentei-falar"><Box title={`Tentei falar · aguardando resposta · ${aguardando.length}`} ajuda={<><p>Leads que já receberam ligação e mensagem hoje e ainda não responderam.</p><p>Ficam aqui até o fim do dia. Sem resposta, <b>Fechar o dia</b> move todos para a próxima etapa (D1, D2…). Se responderem, sobem para a lista de cima.</p></>} sub="Já recebeu ligação e mensagem hoje e ainda não respondeu. Sem resposta até o fim do dia, avança para a próxima etapa."
       right={prontosDia.length > 0 ? <Button size="sm" className="h-8" disabled={fechando} onClick={fecharDia}>Fechar o dia · mover {prontosDia.length}</Button> : undefined}>
       {aguardando.map((i) => i.row ? <LeadRow key={i.id} r={i.row} pos={aguardando.indexOf(i) + 1} open={aberto === i.id} toggle={() => setAberto(aberto === i.id ? null : i.id)} onResult={resultado} onCorrect={corrigir} />
         : <div key={i.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm"><div><b>{i.name}</b> <span className="text-xs text-slate-500">{i.group} · {i.fat} · NOVO LEAD</span></div>
           <Button size="sm" variant="outline" className="h-8" onClick={() => abrirFicha({ id: i.id, name: i.name })}>Abrir ficha</Button></div>)}
+    </Box></div>}
+    {comSugestao.length > 0 && <Box title={`Sugestões da IA para aprovar · ${comSugestao.length}`} ajuda={<><p>A IA leu a conversa e sugere mudar a etapa, as etiquetas ou a nota do lead no CRM. Nada muda sem você aprovar.</p></>} sub="Abra o lead para ver o que a IA entendeu da conversa e aprovar a mudança.">
+      {comSugestao.map((r) => <LeadRow key={r.id} r={r} pos={comSugestao.indexOf(r) + 1} open={aberto === r.id} toggle={() => setAberto(aberto === r.id ? null : r.id)} onResult={resultado} onCorrect={corrigir} />)}
     </Box>}
-    <Box title={`Em contato · ${noContato.length + novos.length}`} ajuda={<><p>Aqui ficam os leads que <b>responderam</b> e estão em conversa. Quem espera resposta sua há mais tempo vem primeiro.</p><p>Lead que está conversando <b>nunca</b> entra na cadência D1–D7: quem manda é a conversa. Se a conversa esfriar, ele aparece como parado.</p><p>Quem ainda não respondeu fica em <b>Primeiro contato</b>. A etiqueta verde “Ligação marcada” mostra quem já agendou.</p></>} sub="Leads que responderam. Quem espera resposta nossa há mais tempo aparece primeiro. Abra o lead para ver a conversa, responder e aprovar a mudança que a IA sugeriu.">
-      {!noContato.length && !novos.length ? <p className="p-4 text-sm text-slate-500">Ninguém respondeu ainda.</p> : <>
-        {novos.map((c) => <div key={c.leadId} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm">
-          <div className="min-w-0"><b>{c.name}</b> <BadgeLigacao leadId={c.leadId} /> <span className="text-xs text-slate-500">chegou às {hhmm(c.createdAt)} · {c.group}</span>
-            <p className="mt-0.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs text-blue-900"><b>Respondeu às {hhmm(c.lastIn!.at)}:</b> “{c.lastIn!.text}”</p></div>
-          <Button size="sm" className="h-8" onClick={() => abrirFicha({ id: c.leadId, name: c.name })}>Abrir e responder</Button></div>)}
-        {noContato.map((r) => <LeadRow key={r.id} r={r} pos={noContato.indexOf(r) + 1} open={aberto === r.id} toggle={() => setAberto(aberto === r.id ? null : r.id)} onResult={resultado} onCorrect={corrigir} />)}</>}
-    </Box>
   </div>;
 }
 

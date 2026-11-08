@@ -25,7 +25,7 @@ const esperaMs = (i: Item, now: number, vistos?: Record<string, string>) => i.co
 const faz = (ms: number) => { const m = Math.max(0, Math.floor(ms / 60_000)); return m < 1 ? "agora" : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`; };
 
 /** Conversa do WhatsApp dentro da própria linha da agenda: o Henrique vê o que o lead escreveu e responde sem sair daqui. */
-function ConversaInline({ leadId }: { leadId: string }) {
+export function ConversaInline({ leadId }: { leadId: string }) {
   const { entry, loading } = useConversa(leadId);
   const ref = useRef<HTMLDivElement>(null);
   const msgs = entry ? [...entry.items].sort((a, b) => a.at.localeCompare(b.at)) : [];
@@ -40,7 +40,7 @@ function ConversaInline({ leadId }: { leadId: string }) {
 // Fora do componente principal: se fossem criados dentro dele, o relógio de 1 s os recriaria e fecharia a conversa aberta.
 const Box = ({ title, sub, tone, ajuda, children }: { title: string; sub?: string; tone?: string; ajuda?: React.ReactNode; children: React.ReactNode }) =>
   <section className={cn("overflow-hidden rounded-xl border bg-white shadow-sm", tone || "border-slate-200")}><header className="border-b border-slate-100 px-4 py-2.5"><h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">{title}{ajuda && <Ajuda titulo={title.split(" · ")[0]}>{ajuda}</Ajuda>}</h2>{sub && <p className="text-xs text-slate-500">{sub}</p>}</header>{children}</section>;
-const Num = ({ n, t, tone, icon: Icon, help, ativo, onClick }: { n: number; t: string; tone: string; icon: typeof Clock; help: string; ativo?: boolean; onClick?: () => void }) =>
+export const Num = ({ n, t, tone, icon: Icon, help, ativo, onClick }: { n: number; t: string; tone: string; icon: typeof Clock; help: string; ativo?: boolean; onClick?: () => void }) =>
   <div role="button" tabIndex={0} aria-pressed={!!ativo} onClick={onClick} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onClick?.()} className={cn("flex cursor-pointer items-center gap-3 rounded-2xl border px-4 py-3 shadow-sm transition hover:shadow-md", tone, ativo && "ring-2 ring-blue-500")}><Icon className="h-5 w-5 shrink-0 opacity-70" /><div className="min-w-0"><p className="text-2xl font-extrabold leading-none tabular-nums">{n}</p><p className="mt-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide opacity-80">{t}<Ajuda titulo={t}>{help}</Ajuda></p></div></div>;
 
 /** Ligação aberta de cada lead (mesma consulta da aba Agenda, então não pesa): usada para marcar "ligação marcada" em qualquer lista. */

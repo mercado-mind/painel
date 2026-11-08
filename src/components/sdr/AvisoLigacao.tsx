@@ -5,7 +5,7 @@ import { apiRequest } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useFicha } from "./LeadFicha";
-import { useEspera } from "./espera";
+import { useEspera, tempoUtil } from "./espera";
 import { toast } from "sonner";
 import { apiPost } from "@/lib/api";
 import type { Row, SdrData } from "@/pages/ComercialSdr";
@@ -19,7 +19,7 @@ const cont = (ms: number) => { const a = Math.abs(ms) / 1000, m = Math.floor(a /
  * Aviso no topo da tela quando uma ligação agendada está chegando (30 min antes até 15 min depois).
  * Também vira notificação do navegador e muda o título da aba, para o Henrique ver mesmo em outra janela.
  */
-export function AvisoLigacao({ d, rows }: { d: SdrData; rows: Row[] }) {
+export function AvisoLigacao({ d, rows, verTodos }: { d: SdrData; rows: Row[]; verTodos?: () => void }) {
   const abrirFicha = useFicha();
   const q = useQuery<{ items: Item[] }>({ queryKey: ["sdr-agenda"], queryFn: () => apiRequest("/api/comercial/sdr/agenda", { noCache: true }) as Promise<{ items: Item[] }>, refetchInterval: 30_000, retry: false, refetchOnWindowFocus: false });
   const [, tick] = useState(0);
@@ -49,13 +49,12 @@ export function AvisoLigacao({ d, rows }: { d: SdrData; rows: Row[] }) {
   const top = alertas[0];
   // TODOS que escreveram por último e ainda não tiveram resposta de uma pessoa (importantes primeiro; "ok/obrigado" num grupo mais leve, mas nunca escondido).
   const esp = useEspera(d, rows), esperandoTodos = esp.lista;
-  const qc = useQueryClient();
-  async function jaVi(ids: string[]) { try { await apiPost("/api/comercial/sdr/visto", { leadIds: ids }); toast.success(ids.length > 1 ? "Marcados como vistos. Voltam sozinhos se escreverem de novo." : "Marcado como visto. Volta sozinho se ele escrever de novo."); qc.invalidateQueries({ queryKey: ["sdr-agenda"] }); } catch (e) { toast.error((e as Error).message || "Não foi possível marcar."); } }
-  const fmtEsp = (at: number) => { const m = Math.max(0, Math.floor((now - at) / 60_000)); return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`; };
+  const fmtEsp = (at: number) => tempoUtil(cfg, at, now);
+  const foraExpediente = relogioDesde(new Date(now).toISOString(), cfg.ini, cfg.fim, cfg.dias).fora; // fim de semana e fora do horário: sem apito
   const soou = useRef(new Set<string>());
   useEffect(() => {
     const novos = alertas.filter((a) => !soou.current.has(a.key));
-    if (!novos.length) return;
+    if (!novos.length || foraExpediente) return;
     novos.forEach((a) => soou.current.add(a.key));
     if (soou.current.size === novos.length) return; // primeira carga: não apita pelos que já estavam lá
     try {
@@ -87,20 +86,15 @@ export function AvisoLigacao({ d, rows }: { d: SdrData; rows: Row[] }) {
     if (!top && !esperandoTodos.length) return null;
     if (esperandoTodos.length && (!top || top.tipo === "resp")) {
       const imp = esp.importantes, cor = esp.cortesias, a = imp[0] || cor[0], soCortesia = !imp.length;
-      return <div role="alert" className={cn("rounded-xl border-2 px-4 py-3", soCortesia ? "border-slate-300 bg-slate-50" : "border-blue-300 bg-blue-50")}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3"><MessageCircle className={cn("h-6 w-6", soCortesia ? "text-slate-500" : "text-blue-700")} />
-            <div><p className="text-base font-extrabold text-slate-900">{soCortesia ? `${cor.length} ${cor.length > 1 ? "leads só responderam com um “ok”/“obrigado”" : "lead só respondeu com um “ok”/“obrigado”"}` : `${a.name}${imp.length > 1 ? ` e mais ${imp.length - 1} responderam e estão esperando` : " respondeu e está esperando"}`}</p>
-              <p className="text-sm text-slate-600">{soCortesia ? "Confira se não é resposta a uma pergunta sua. Se estiver tudo certo, marque como visto." : imp.length > 1 ? "Clique em um nome para abrir a conversa e responder." : `Respondeu há ${fmtEsp(a.at)}`}{!soCortesia && cor.length ? ` · mais ${cor.length} só com “ok”/“obrigado” (confira abaixo)` : ""}</p></div></div>
-          <div className="flex items-center gap-2">
-            {perm === "default" && <Button size="sm" variant="outline" className="h-9" onClick={() => Notification.requestPermission().then(setPerm)}><Bell className="mr-1 h-4 w-4" />Avisar também fora desta aba</Button>}
-            <Button size="sm" className="h-9" onClick={() => abrirFicha({ id: a.id, name: a.name })}>{soCortesia ? "Abrir conversa" : "Abrir e responder"}</Button>
-          </div>
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          {imp.slice(0, 10).map((e) => <button key={e.id} type="button" onClick={() => abrirFicha({ id: e.id, name: e.name })} className="rounded-full border border-blue-200 bg-white px-3 py-1 text-xs font-semibold text-blue-900 hover:bg-blue-100" title={e.text ? `Última mensagem: ${e.text}` : undefined}>{e.name} · {fmtEsp(e.at)}</button>)}
-          {cor.slice(0, 10).map((e) => <button key={e.id} type="button" onClick={() => abrirFicha({ id: e.id, name: e.name })} className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs text-slate-600 hover:bg-slate-100" title={`Só respondeu: ${e.text}. Confira a conversa.`}>{e.name} · <i>“{e.text}”</i> · {fmtEsp(e.at)}</button>)}
-          {cor.length > 0 && <Button size="sm" variant="ghost" className="h-7 text-xs text-slate-600" onClick={() => jaVi(cor.map((e) => e.id))} title="Você leu e não precisa responder">Já vi os “ok”</Button>}
+      const txt = a.text ? `“${a.text.length > 70 ? `${a.text.slice(0, 70)}…` : a.text}” · ` : "";
+      return <div role="alert" className={cn("flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5", soCortesia ? "border-slate-300 bg-slate-50" : "border-blue-300 bg-blue-50")}>
+        <div className="flex min-w-0 items-center gap-3"><MessageCircle className={cn("h-5 w-5 shrink-0", soCortesia ? "text-slate-500" : "text-blue-700")} />
+          <div className="min-w-0"><p className="truncate text-sm font-extrabold text-slate-900">{soCortesia ? `${cor.length} ${cor.length > 1 ? "leads responderam só com “ok”/“obrigado”" : "lead respondeu só com “ok”/“obrigado”"}` : `${a.name}${imp.length > 1 ? ` e mais ${imp.length - 1} esperam a sua resposta` : " espera a sua resposta"}`}</p>
+            <p className="truncate text-xs text-slate-600">{txt}há {fmtEsp(a.at)}{!soCortesia && cor.length ? ` · +${cor.length} só com “ok”` : ""}</p></div></div>
+        <div className="flex items-center gap-2">
+          {perm === "default" && <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => Notification.requestPermission().then(setPerm)} title="Receber aviso mesmo com outra aba aberta"><Bell className="mr-1 h-3.5 w-3.5" />Avisar fora da aba</Button>}
+          {(imp.length + cor.length) > 1 && verTodos && <Button size="sm" variant="outline" className="h-8" onClick={verTodos}>Ver todos ({imp.length + cor.length})</Button>}
+          <Button size="sm" className="h-8" onClick={() => abrirFicha({ id: a.id, name: a.name })}>{soCortesia ? "Abrir" : "Responder"}</Button>
         </div>
       </div>;
     }
