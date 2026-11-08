@@ -20,6 +20,8 @@ import { scheduleCommentWebhookSetupOnBoot } from './services/clickupWebhookComm
 import { PROMOTION_TRANSFER_QUEUE } from './queues/promotionTransferQueue';
 import { PromotionTransferJobData } from './ml/jobs/promotionTransferJob';
 import { PromotionTransferJobService } from './services/promotionTransferJobService';
+import { CLIENT_EVOLUTION_QUEUE, ClientEvolutionJob, closeClientEvolutionQueue, enqueueClientEvolution, getClientEvolutionQueue } from './queues/clientEvolutionQueue';
+import { ClientEvolutionService } from './services/clientEvolutionService';
 
 interface PricingBatchJob {
     ownerId: string;
@@ -161,6 +163,28 @@ console.log(
     `[PROMOTION-TRANSFER] Fila ${PROMOTION_TRANSFER_QUEUE} ativa com concorrencia ${promotionTransferConcurrency}.`,
 );
 
+// Evolução do cliente: fila própria do "antes", uma tarefa por vez (não disputa com as outras filas).
+const evolutionWorker = new Worker<ClientEvolutionJob | { sweep: true }>(CLIENT_EVOLUTION_QUEUE, async job => {
+    if ('sweep' in job.data) {
+        // Varredura diária: todo cliente conectado ganha o registro do "antes"; os que ainda coletam voltam para a fila.
+        const clients = await ClientEvolutionService.clients();
+        let queued = 0;
+        for (const client of clients) {
+            const row = await ClientEvolutionService.ensureBaseline(client.ownerId).catch(() => null);
+            if (row?.status === 'pending') { await enqueueClientEvolution(client.ownerId, 'sweep'); queued += 1; }
+        }
+        console.log(`[EVOLUCAO] Varredura: ${clients.length} clientes, ${queued} na fila.`);
+        return;
+    }
+    const result = await ClientEvolutionService.runBaseline(job.data.ownerId);
+    console.log(`[EVOLUCAO] ${job.data.ownerId} (${job.data.reason}):`, result);
+}, { connection: redisConnection, concurrency: 1, lockDuration: 30 * 60_000 });
+evolutionWorker.on('failed', (job, error) => console.error(`[EVOLUCAO] ${job?.id} falhou:`, error.message));
+evolutionWorker.on('error', error => console.error('[EVOLUCAO] Infraestrutura:', error));
+void getClientEvolutionQueue().upsertJobScheduler('client-evolution-sweep-v1', { pattern: '17 6 * * *', tz: 'America/Sao_Paulo' }, { name: 'sweep', data: { sweep: true } as any })
+    .then(() => console.log(`[EVOLUCAO] Fila ${CLIENT_EVOLUTION_QUEUE} ativa; varredura diária às 06:17.`))
+    .catch(error => console.error('[EVOLUCAO] Não foi possível agendar a varredura:', error.message));
+
 async function recoverListingJobs() {
     const result = await ListingSyncJobService.recoverPendingJobs();
     if (result.recovered || result.failed) console.log('[LISTINGS-RECOVERY]', result);
@@ -184,8 +208,9 @@ async function shutdown() {
         persistenceWorker.close(),
         clickupWebhookWorker.close(),
         promotionTransferWorker.close(),
+        evolutionWorker.close(),
     ]);
-    await Promise.all([closeCommerceDailyQueue(), closeListingSyncQueue(), closeListingPersistenceQueue()]);
+    await Promise.all([closeCommerceDailyQueue(), closeListingSyncQueue(), closeListingPersistenceQueue(), closeClientEvolutionQueue()]);
     redis.disconnect();
 }
 process.once('SIGTERM', () => void shutdown());
