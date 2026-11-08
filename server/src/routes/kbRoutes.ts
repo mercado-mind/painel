@@ -44,6 +44,9 @@ router.post("/manage/questions/:id/answer", editorOnly, wrap("responder", (req) 
 router.post("/manage/categories", editorOnly, wrap("salvar a categoria", (req) => KbService.saveCategory(req.body)));
 router.put("/manage/categories/:id", editorOnly, wrap("salvar a categoria", (req) => KbService.saveCategory(req.body, String(req.params.id))));
 router.delete("/manage/categories/:id", editorOnly, wrap("excluir a categoria", (req) => KbService.deleteCategory(String(req.params.id))));
+const stepFile = (req: any, res: any, next: any) => multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 * 1024 * 1024, files: 1 } }).single("file")(req, res, (error: any) =>
+    error ? res.status(400).json({ error: error?.code === "LIMIT_FILE_SIZE" ? "O arquivo pode ter no máximo 4 MB." : "Não foi possível ler o arquivo." }) : next());
+router.post("/manage/etapas/arquivo", editorOnly, stepFile, wrap("enviar o arquivo", (req) => (req.file ? KbService.uploadStepFile(req.file) : { errors: ["Escolha um arquivo."] })));
 router.get("/manage/etapas", editorOnly, wrap("carregar as etapas", () => KbService.onboardingFlow()));
 router.post("/manage/etapas", editorOnly, wrap("criar a etapa", (req) => KbService.saveOnboardingStep(viewer(req), req.body)));
 router.put("/manage/etapas/ordem", editorOnly, wrap("salvar a ordem", (req) => KbService.reorderOnboardingSteps(req.body?.ids)));
