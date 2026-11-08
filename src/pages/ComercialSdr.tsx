@@ -489,7 +489,7 @@ function FilaTab({ rows, d, pedir }: { rows: Row[]; d: SdrData; pedir: (s: strin
   </div>;
 }
 
-export type Chegou = { leadId: string; name: string; createdAt: string; revenue: string; group: string; campaign: string | null; ad: string | null; firstContactAt: string | null; contactBy: string | null; url?: string | null; form?: { label: string; value: string }[]; lastIn?: { at: string; text: string } | null; lastOut?: { at: string; text: string } | null; inCount?: number; outCount?: number };
+export type Chegou = { leadId: string; name: string; createdAt: string; revenue: string; group: string; campaign: string | null; ad: string | null; firstContactAt: string | null; contactBy: string | null; url?: string | null; form?: { label: string; value: string }[]; lastIn?: { at: string; text: string } | null; lastOut?: { at: string; text: string } | null; inCount?: number; outCount?: number; /** Template/resposta automática já enviada (não é contato do Henrique). */ templateAt?: string | null };
 const primeiroNome = (n: string) => n.trim().split(/\s+/)[0] || "";
 /** Mensagem do 1º contato pronta para o Henrique copiar enquanto o template não é aprovado (texto do rascunho T1/T2). */
 const msgT = (nome: string, fora: boolean) => fora
@@ -521,7 +521,8 @@ function AcabouDeChegar({ d }: { d: SdrData }) {
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-1.5 font-semibold">{c.name}
               <Pill className={c.group === "100k+" ? "bg-violet-100 text-violet-800" : c.group === "Grupo A" ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-600"}>{c.group}</Pill>
-              <span className="font-normal text-slate-500">{c.revenue}</span></p>
+              <span className="font-normal text-slate-500">{c.revenue}</span>
+              {c.templateAt && !c.firstContactAt && <Pill className="bg-sky-100 text-sky-800">Template enviado · falta o 1º contato</Pill>}</p>
             <p className="text-xs text-slate-500">Chegou às {hhmm(c.createdAt)} · <b className="tabular-nums text-slate-700">há {dur(Math.max(0, Math.floor((now - Date.parse(c.createdAt)) / 1000)))}</b>{c.campaign ? ` · ${c.campaign}` : ""} · vai para a lista em {c.restaH} h</p>
             {c.group === "100k+" && <p className="mt-1 text-xs font-semibold text-violet-700">100k+: fluxo do Kaue. O Henrique entra na ligação.</p>}
             {(() => { const fecha = c.lastIn ? Date.parse(c.lastIn.at) + 86_400_000 : 0, aberta = fecha > now + 60_000;
@@ -529,7 +530,8 @@ function AcabouDeChegar({ d }: { d: SdrData }) {
                 : <p className="mt-1"><span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">{c.lastIn ? "Janela de 24 h fechada" : "Ainda não respondeu: só template ou o celular"}</span></p>; })()}
             <div className="mt-1.5 max-w-2xl text-xs">
               {c.lastIn ? <p className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-blue-900"><b>Respondeu às {hhmm(c.lastIn.at)}:</b> “{c.lastIn.text}”{(c.inCount || 0) > 1 ? ` · ${c.inCount} mensagens dele` : ""}</p>
-                : c.lastOut || (c.outCount || 0) > 0 || c.firstContactAt ? <p className="rounded-md bg-slate-50 px-2.5 py-1.5 text-slate-600">{c.lastOut ? <>Última mensagem nossa às {hhmm(c.lastOut.at)}: “{c.lastOut.text.slice(0, 120)}”. </> : "Já houve contato. "}<b>Ele ainda não respondeu.</b></p>
+                : c.lastOut || (c.outCount || 0) > 0 || c.firstContactAt ? <p className="rounded-md bg-slate-50 px-2.5 py-1.5 text-slate-600">{c.templateAt && !c.firstContactAt ? <><b className="text-sky-700">Template automático enviado às {hhmm(c.templateAt)}.</b> O Henrique ainda não ligou nem escreveu. </> : c.lastOut ? <>Última mensagem nossa às {hhmm(c.lastOut.at)}: “{c.lastOut.text.slice(0, 120)}”. </> : "Já houve contato. "}<b>Ele ainda não respondeu.</b></p>
+                : c.templateAt ? <p className="rounded-md bg-slate-50 px-2.5 py-1.5 text-slate-600"><b className="text-sky-700">Template automático enviado às {hhmm(c.templateAt)}.</b> O Henrique ainda não ligou nem escreveu.</p>
                 : Date.now() - Date.parse(c.createdAt) > 10 * 60_000 ? <p className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 font-semibold text-red-700">Nenhuma mensagem saiu para este lead (a automação de 1º contato não disparou). Use “Copiar 1ª mensagem” e mande pelo celular.</p> : null}
             </div>
           </div>

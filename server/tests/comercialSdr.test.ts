@@ -366,8 +366,11 @@ test("sdr novos: primeiro contato nosso e do lead depois da chegada, sem a mensa
     { id: "2", createdAt: "2026-11-05T12:06:00.000Z", received: false, body: "Segue" },
     { id: "1", createdAt: "2026-11-04T10:00:00.000Z", received: false, body: "antiga" },
   ];
-  assert.deepEqual(firstTouches(msgs, created), { firstOutAt: "2026-11-05T12:04:00.000Z", firstInAt: "2026-11-05T12:09:00.000Z" });
-  assert.deepEqual(firstTouches([], created), { firstOutAt: null, firstInAt: null });
+  assert.deepEqual(firstTouches(msgs, created), { firstOutAt: "2026-11-05T12:04:00.000Z", firstInAt: "2026-11-05T12:09:00.000Z", templateAt: null });
+  assert.deepEqual(firstTouches([], created), { firstOutAt: null, firstInAt: null, templateAt: null });
+  // Template automático do quiz não conta como contato do Henrique.
+  const tpl = [{ id: "t1", createdAt: "2026-11-05T12:01:00Z", received: false, body: "Oi Ana, tudo bem? Aqui é o Henrique, da Mercado Mind. Recebi o seu quiz sobre o Mercado Livre e hoje vou te ligar." }];
+  assert.deepEqual(firstTouches(tpl, created), { firstOutAt: null, firstInAt: null, templateAt: "2026-11-05T12:01:00.000Z" });
 });
 
 test("sdr: lead interno fica fora (nome com interno/briefing ou tag Interno)", async () => {

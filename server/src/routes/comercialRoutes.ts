@@ -136,7 +136,7 @@ function approvalsFor(items: { leadId: string; businessId: string; stage: string
     for (const m of d.messages as any[]) {
         if (!m.lead_id) continue;
         if (m.inbound && !m.auto_site) inbound.set(m.lead_id, [...(inbound.get(m.lead_id) || []), m.created_at]);
-        else if (!m.inbound && brDay(Date.parse(m.created_at)) === today) outToday.add(m.lead_id);
+        else if (!m.inbound && !m.auto_msg && brDay(Date.parse(m.created_at)) === today) outToday.add(m.lead_id);
     }
     return new Map(items.map((f) => {
         const b = bizById.get(String(f.businessId));
@@ -176,7 +176,7 @@ router.get("/sdr", async (req, res) => {
         const cheg = await readCfg<ChegandoState>(SDR_KEYS.chegando, { at: "", items: [] });
         const dayResults = results[brDay()] || {};
         const firstOutMirror = new Map<string, string>();
-        for (const m of d.messages as any[]) if (!m.inbound && m.lead_id && (!firstOutMirror.get(m.lead_id) || m.created_at < firstOutMirror.get(m.lead_id)!)) firstOutMirror.set(m.lead_id, m.created_at);
+        for (const m of d.messages as any[]) if (!m.inbound && !m.auto_msg && m.lead_id && (!firstOutMirror.get(m.lead_id) || m.created_at < firstOutMirror.get(m.lead_id)!)) firstOutMirror.set(m.lead_id, m.created_at);
         const minIso = (...v: (string | null | undefined)[]) => v.filter((x): x is string => !!x).sort()[0] || null;
         const chegando = cheg.items.filter((i) => Date.now() - Date.parse(i.createdAt) < NEW_WINDOW_H * 3600_000).map((i) => {
             const mirror = firstOutMirror.get(i.leadId), call = dayResults[i.leadId]?.at;

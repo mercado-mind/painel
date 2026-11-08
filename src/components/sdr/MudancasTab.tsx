@@ -49,6 +49,7 @@ function montarMudancas(rows: Row[], d: SdrData): Mud[] {
   }
   for (const i of fluxo.todos.filter((x) => x.novo && !x.encerrado)) {
     if (resp.has(i.id)) out.push({ id: i.id, name: i.name, tipo: "resp", de: "Novo lead", para: "Novo lead", porque: "Chegou e já respondeu a mensagem. Ligue." });
+    else if (i.chegou?.templateAt && !i.chegou.firstContactAt && !cont.has(i.id)) out.push({ id: i.id, name: i.name, tipo: "igual", de: "Novo lead", para: "Novo lead", porque: "Template automático já saiu; falta o 1º contato do Henrique (ligar ou escrever)." });
     else if (cont.has(i.id)) out.push({ id: i.id, name: i.name, tipo: "contato", de: "Novo lead", para: "Novo lead", porque: "Chegou e já foi contatado; aguardando resposta." });
     else out.push({ id: i.id, name: i.name, tipo: "igual", de: "Novo lead", para: "Novo lead", porque: "Chegou agora e ainda não foi contatado." });
   }

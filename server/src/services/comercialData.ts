@@ -22,7 +22,7 @@ export const loadComercialData = async () => {
         readAll("crm_leads", "id, name, created_at, campaign, ad, revenue, phone_key, tags, commercial, source"),
         readAll("crm_businesses", "id, lead_id, lead_name, pipeline_name, stage_name, status, total, attendant_name, loss_reason, last_moved_at"),
         readAll("crm_stage_events", "business_id, lead_id, from_stage, to_stage, to_status, observed_at"),
-        readAll("crm_messages", "lead_id, created_at, inbound, auto_site"),
+        readAll("crm_messages", "lead_id, created_at, inbound, auto_site, auto_msg"),
     ]);
     // Só leads reais do CRM: tira conversas sem lead ligado (clientes, número errado) e números internos (Pedro, time).
     const internal = await internalPhoneKeys();

@@ -229,6 +229,7 @@ export function FocoView({ fila, contatadosHoje, total, d }: { fila: Item[]; con
         <div className="min-w-0">
           <h2 className="truncate text-2xl font-extrabold text-slate-900">{item.name}</h2>
           <p className="mt-0.5 text-sm text-slate-500">{item.fat} · {item.novo ? `chegou há ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h`}` : "da lista do dia"} · etapa {item.stage}</p>
+          {item.chegou?.templateAt && !item.chegou.firstContactAt && <p className="mt-1.5"><span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800">Template automático enviado às {new Date(item.chegou.templateAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })} · falta o seu 1º contato</span></p>}
         </div>
         <div className="flex flex-wrap gap-1.5">
           <Tag className={item.group === "100k+" ? "bg-violet-100 text-violet-800" : item.group === "Grupo A" ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-600"}>{item.group}</Tag>
