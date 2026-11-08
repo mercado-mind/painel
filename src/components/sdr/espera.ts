@@ -3,8 +3,8 @@ import { apiRequest } from "@/lib/api";
 import { montarFluxo } from "./fluxo";
 import type { Row, SdrData } from "@/pages/ComercialSdr";
 
-/** "Ok", "obrigado", "👍": respostas curtas de cortesia. Nunca são escondidas: só ficam num grupo mais leve, porque podem ser a resposta a uma pergunta ("posso te ligar?"). */
-export const ehCortesia = (t?: string | null) => !!t && t.trim().length <= 24 && /^(ok(ay)?|oks|blz|beleza|certo|combinado|obrigad[oa]s?|valeu|show|top|perfeito|tudo bem|t[aá] bom|t[aá] certo|de nada|tmj|👍|🙏|👌|✅)[\s.!,😀-🙏👍🙏👌✅]*$/iu.test(t.trim());
+/** "Ok", "obrigado", "👍" e os botões de horário ("À tarde", "9h"): respostas curtas que o sistema já tratou ou que não pedem conversa. Nunca são escondidas: só ficam num grupo mais leve, porque podem ser a resposta a uma pergunta ("posso te ligar?"). */
+export const ehCortesia = (t?: string | null) => !!t && t.trim().length <= 24 && /^(ok(ay)?|oks|blz|beleza|certo|combinado|obrigad[oa]s?|valeu|show|top|perfeito|tudo bem|t[aá] bom|t[aá] certo|de nada|tmj|pode ser agora|em \d horas?|\d{1,2}\s*h(\d{2})?|logo cedo|fim da (manh[ãa]|tarde)|[àa] tarde|mais tarde hoje|amanh[ãa]|👍|🙏|👌|✅)[\s.!,😀-🙏👍🙏👌✅]*$/iu.test(t.trim());
 /** A nossa última mensagem pedia uma resposta? Então até um "ok" do lead é resposta de verdade. */
 export const eraPergunta = (t?: string | null) => !!t && /\?|\b(posso|podemos|pode|quer|consigo|combinado|confirma|confirmar)\b/i.test(t);
 
