@@ -787,10 +787,14 @@ router.patch("/sdr/agenda/:id", async (req, res) => {
         let h = cur.history;
         if (newAt != null) {
             // Remarcar: zera os lembretes e reabre a ligação (mesmo que estivesse como não atendeu ou cancelada).
-            patch.at = new Date(newAt).toISOString(); patch.remind30_at = null; patch.remind5_at = null; patch.calling_at = null; patch.remind_error = null; patch.status = "agendada";
+            patch.at = new Date(newAt).toISOString(); patch.remind30_at = null; patch.remind5_at = null; patch.calling_at = null; patch.remind_error = null; patch.status = "agendada"; patch.approx = false;
             h = addHist({ history: h }, { by, action: "remarcada", from: cur.at, to: patch.at as string });
             // A pessoa só tem uma ligação aberta: fecha as outras abertas dela.
             await supabase.from("sdr_agenda").update({ status: "remarcada", updated_at: patch.updated_at }).eq("lead_id", cur.lead_id).eq("status", "agendada").neq("id", id);
+        } else if (req.body?.confirmar === true && cur.approx) {
+            // Confirmou o horário aproximado: vira horário exato e os lembretes automáticos passam a valer.
+            patch.approx = false; patch.remind30_at = null; patch.remind5_at = null; patch.calling_at = null;
+            h = addHist({ history: h }, { by, action: "confirmada", to: cur.at });
         } else if (status) { patch.status = status; h = addHist({ history: h }, { by, action: status }); }
         patch.history = h;
         const { data, error } = await supabase.from("sdr_agenda").update(patch).eq("id", id).select("*").single();

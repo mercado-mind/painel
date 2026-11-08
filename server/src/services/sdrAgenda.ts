@@ -34,7 +34,7 @@ const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCa
  * Horário combinado a partir do botão que o lead tocou, contado da hora da resposta (`ref`).
  * Devolve null para respostas que ainda não fecham um horário ("Mais tarde hoje", "Amanhã").
  */
-export function parseSlot(text: string, ref: number): { at: number; label: string } | null {
+export function parseSlot(text: string, ref: number): { at: number; label: string; approx?: boolean } | null {
   const t = fold(text);
   const hoje = (h: number, mi: number) => { const p = brParts(ref); return brDate(p.y, p.m, p.d, h, mi); };
   // Respondeu antes das 8h15 de um dia útil ("hoje cedo"): o horário é hoje. Senão, o próximo dia útil.
@@ -43,11 +43,11 @@ export function parseSlot(text: string, ref: number): { at: number; label: strin
   let m: RegExpMatchArray | null;
   if (/^pode ser agora|pode ligar agora|^agora$/.test(t)) return { at: ref + 5 * 60_000, label: "agora" };
   if ((m = t.match(/^em (\d) hora/))) return { at: ref + Number(m[1]) * 3600_000, label: `em ${m[1]} h` };
-  if (/^fim da tarde/.test(t)) return { at: Math.max(hoje(16, 30), ref + 15 * 60_000), label: "fim da tarde" };
+  if (/^fim da tarde/.test(t)) return { at: Math.max(hoje(16, 30), ref + 15 * 60_000), label: "fim da tarde", approx: true };
   if ((m = t.match(/^(\d{1,2})\s*h(\d{2})?$/)) || (m = t.match(/^amanha.*?(\d{1,2})\s*h/))) return { at: util(Number(m[1]), Number(m[2] || 0)), label: `${m[1]}h` };
-  if (/^logo cedo/.test(t)) return { at: util(START_H, START_M), label: "logo cedo" };
-  if (/^fim da manha/.test(t)) return { at: util(11, 0), label: "fim da manhã" };
-  if (/^(a|à) tarde$|^a tarde$/.test(t)) return { at: util(14, 0), label: "à tarde" };
+  if (/^logo cedo/.test(t)) return { at: util(START_H, START_M), label: "logo cedo", approx: true };
+  if (/^fim da manha/.test(t)) return { at: util(11, 0), label: "fim da manhã", approx: true };
+  if (/^(a|à) tarde$|^a tarde$/.test(t)) return { at: util(14, 0), label: "à tarde", approx: true };
   return null;
 }
 
@@ -91,7 +91,7 @@ export async function sendLeadText(leadId: string, text: string): Promise<{ ok: 
   return { ok: true };
 }
 
-type Row = { id: number; lead_id: string; lead_name: string | null; at: string; status: string; remind30_at: string | null; remind5_at: string | null; calling_at: string | null };
+type Row = { id: number; lead_id: string; lead_name: string | null; at: string; status: string; remind30_at: string | null; remind5_at: string | null; calling_at: string | null; approx?: boolean };
 /** Última resposta do lead já examinada por lead (evita reler a mesma conversa a cada minuto). */
 const lidoAte = new Map<string, string>();
 const first = (n: string | null) => (n || "").trim().split(/\s+/)[0] || "";
@@ -103,8 +103,9 @@ export async function runSdrAgenda(now = Date.now()): Promise<{ ok: boolean; sum
   let sent = 0, created = 0, errors = 0;
   // 1) Lembretes.
   const from = new Date(now - 20 * 60_000).toISOString(), to = new Date(now + 31 * 60_000).toISOString();
-  const { data: rows } = await supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, status, remind30_at, remind5_at, calling_at").eq("status", "agendada").gte("at", from).lte("at", to);
+  const { data: rows } = await supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, status, remind30_at, remind5_at, calling_at, approx").eq("status", "agendada").gte("at", from).lte("at", to);
   for (const r of (rows || []) as Row[]) {
+    if (r.approx) continue; // horário só por período ("à tarde"): nenhum aviso automático até o Henrique confirmar a hora exata
     const at = Date.parse(r.at), min = (at - now) / 60_000;
     const due: [keyof Row, string][] = [];
     if (!r.remind30_at && min <= 30 && min > 6) due.push(["remind30_at", `Oi ${first(r.lead_name)}, daqui a uns 30 minutos eu te ligo, combinado? Se precisar mudar o horário, é só me avisar por aqui.`]);
@@ -149,11 +150,11 @@ export async function runSdrAgenda(now = Date.now()): Promise<{ ok: boolean; sum
       const novo = new Date(slot.at).toISOString();
       if (open) {
         if (Math.abs(Date.parse(open.at) - slot.at) < 60_000) continue; // o mesmo horário
-        await supabase.from("sdr_agenda").update({ at: novo, note: `Escolhido pelo lead: ${slot.label}`, remind30_at: null, remind5_at: null, calling_at: null, remind_error: null, updated_at: new Date().toISOString(), source_msg_id: String(reply.id || ""),
+        await supabase.from("sdr_agenda").update({ at: novo, note: `Escolhido pelo lead: ${slot.label}`, approx: !!slot.approx, remind30_at: null, remind5_at: null, calling_at: null, remind_error: null, updated_at: new Date().toISOString(), source_msg_id: String(reply.id || ""),
           history: [...(Array.isArray(open.history) ? open.history : []), { at: new Date().toISOString(), by: "botão do lead", action: "remarcada", from: open.at, to: novo, note: `o lead respondeu "${String(reply.body).slice(0, 40)}"` }].slice(-30) }).eq("id", open.id);
         created++;
       } else {
-        await supabase.from("sdr_agenda").insert({ lead_id: it.leadId, lead_name: it.name, at: novo, source: "lead_botao", note: `Escolhido pelo lead: ${slot.label}`, created_by: "botão do lead", source_msg_id: String(reply.id || ""),
+        await supabase.from("sdr_agenda").insert({ lead_id: it.leadId, lead_name: it.name, at: novo, source: "lead_botao", note: `Escolhido pelo lead: ${slot.label}`, approx: !!slot.approx, created_by: "botão do lead", source_msg_id: String(reply.id || ""),
           history: [{ at: new Date().toISOString(), by: "botão do lead", action: "criada", to: novo, note: `o lead respondeu "${String(reply.body).slice(0, 40)}"` }] });
         hadAny.add(it.leadId); created++;
       }
