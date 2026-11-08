@@ -216,19 +216,21 @@ export const DEFAULT_INTERNAL_PHONES = ["5516992253558"];
 export const COEX_SINCE = "2026-10-27T00:00:00.000Z"; // backfill: desde o início do Coex
 
 /** Conversas Coex com mensagem nova desde a última rodada, e as mensagens novas delas. */
-async function syncConversations(key: string, diag: Row) {
+export async function syncConversations(key: string, diag: Row, light = false) {
+    // light: rodada rápida (a cada 30 s): só a primeira página (as 50 conversas mais recentes), só o que mudou desde o último salvo; não mexe na marca d'água da rodada completa.
     const { data: cfg } = await supabase.from("crm_config").select("value").eq("key", "conversations_watermark").maybeSingle();
     const watermark = cfg?.value?.at ? String(cfg.value.at) : COEX_SINCE;
     const { data: leadRows } = await supabase.from("crm_leads").select("id, phone_key");
     const known = new Set((leadRows || []).map((r: Row) => String(r.id)));
     const byPhone = new Map((leadRows || []).filter((r: Row) => r.phone_key).map((r: Row) => [String(r.phone_key), String(r.id)]));
     // Conversas que já salvamos mas sem nenhuma mensagem gravada: refaz (corrige rodadas antigas).
-    const { data: savedConvs } = await supabase.from("crm_conversations").select("id, lead_id, messages_synced_until");
-    const { data: withMsgs } = await supabase.from("crm_messages").select("conversation_id");
+    const { data: savedConvs } = await supabase.from("crm_conversations").select("id, lead_id, messages_synced_until, last_message_at");
+    const { data: withMsgs } = light ? { data: [] as Row[] } : await supabase.from("crm_messages").select("conversation_id");
     const hasMsgs = new Set((withMsgs || []).map((r: Row) => String(r.conversation_id)));
+    if (light) for (const r of savedConvs || []) if (r.messages_synced_until) hasMsgs.add(String(r.id));
     const savedMap = new Map((savedConvs || []).map((r: Row) => [String(r.id), r]));
     const all: Row[] = [];
-    for (let skip = 0, page = 0; page < 20; skip += 50, page++) {
+    for (let skip = 0, page = 0; page < (light ? 1 : 20); skip += 50, page++) {
         const list = listOf(await dcGet("conversations", { take: "50", skip: String(skip), "filter[instances]": COEX_INSTANCE_ID }, key));
         if (page === 0 && list[0]) { diag.conversationKeys = Object.keys(list[0]).slice(0, 40); diag.contactKeys = list[0].contact ? Object.keys(list[0].contact).slice(0, 40) : null; }
         all.push(...list);
@@ -238,7 +240,7 @@ async function syncConversations(key: string, diag: Row) {
     diag.conversationsListed = all.length; diag.conversationsCoex = coex.length;
     const internal = new Set([...DEFAULT_INTERNAL_PHONES, ...(process.env.COMERCIAL_INTERNAL_PHONES || "").split(","), ...(((await supabase.from("crm_config").select("value").eq("key", "internal_phones").maybeSingle()).data?.value as string[]) || [])]
         .map((p) => phoneKey(p)).filter(Boolean));
-    const changed = coex.filter((c) => !internal.has(phoneKey(c.contactPhone ?? c.contactId ?? c.contact?.phone ?? c.contact?.contactId ?? c.contact?.id) || "")).filter((c) => String(c.lastMessageDate || "") > watermark || !hasMsgs.has(String(c.id)));
+    const changed = coex.filter((c) => !internal.has(phoneKey(c.contactPhone ?? c.contactId ?? c.contact?.phone ?? c.contact?.contactId ?? c.contact?.id) || "")).filter((c) => light ? String(c.lastMessageDate || "") > String(savedMap.get(String(c.id))?.last_message_at || "") : (String(c.lastMessageDate || "") > watermark || !hasMsgs.has(String(c.id))));
     let newest = watermark, messages = 0, linked = 0;
     for (const c of changed) {
         const id = String(c.id);
@@ -271,7 +273,7 @@ async function syncConversations(key: string, diag: Row) {
             messages_synced_until: pageItems ? (last ?? until) : null, synced_at: new Date().toISOString() }], "id");
         if (last && String(last) > newest) newest = String(last);
     }
-    await upsert("crm_config", [{ key: "conversations_watermark", value: { at: newest }, updated_at: new Date().toISOString() }], "key");
+    if (!light) await upsert("crm_config", [{ key: "conversations_watermark", value: { at: newest }, updated_at: new Date().toISOString() }], "key");
     return { conversations: changed.length, linkedToLead: linked, messages };
 }
 

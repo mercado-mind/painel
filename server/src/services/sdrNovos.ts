@@ -4,7 +4,7 @@
  * Leitura curta do DataCrazy: leads novos (1 chamada), conversas recentes (1 chamada) e as mensagens só de quem
  * ainda não recebeu contato (no máximo 8 por rodada). Grava em crm_leads (como o sync) e em crm_config › sdr_chegando.
  */
-import { dcGet, findLeadId, internalPhoneKeys, leadRow, listOf, messageRow, normalizeBusiness, phoneKey, syncRecentLeads, COEX_INSTANCE_ID } from "./comercialSync";
+import { dcGet, findLeadId, internalPhoneKeys, leadRow, listOf, messageRow, normalizeBusiness, phoneKey, syncRecentLeads, syncConversations, COEX_INSTANCE_ID } from "./comercialSync";
 import { readCfg, writeCfg } from "./comercialData";
 import { SDR_KEYS, formRevenue, groupOf, isAbandoned, isInternalLead, prettyRevenue } from "./comercialSdr";
 import { supabase } from "../config/supabase";
@@ -66,6 +66,9 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
   const prevBy = new Map(prev.items.map((i) => [i.leadId, i]));
   const internal = await internalPhoneKeys();
   const rows = await syncRecentLeads(key, since, deadline);
+  // Respostas (suas e do lead) de QUALQUER lead aparecem em até ~30 s: relê as conversas mais recentes que mudaram.
+  let convInfo = "";
+  try { const d: Record<string, unknown> = {}; const r = await syncConversations(key, d, true); convInfo = ` · conversas atualizadas ${r.conversations}`; } catch (e: any) { convInfo = ` · conversas: erro ${String(e?.message || e).slice(0, 80)}`; }
   const limit = new Date(now - NEW_WINDOW_H * 3600_000).toISOString();
   // Quem já era lead e preencheu o quiz de novo ganha um negócio novo em NOVO LEAD: conta como chegada (hora = a do negócio).
   let repeatInfo = "";
@@ -137,5 +140,5 @@ export async function runSdrNovos(now = Date.now()): Promise<{ ok: boolean; summ
   }
   await writeCfg(SDR_KEYS.chegando, { at: new Date(now).toISOString(), items, dropped, rowsSeen: rows.length, repeatInfo });
   await bumpPulse("novos").catch(() => undefined); // a tela confere o pulso a cada 4 s e recarrega na hora
-  return { ok: true, summary: `${items.length} chegaram em 24 h · ${items.filter((i) => !i.firstOutAt).length} sem contato · ${reads} conversas lidas` };
+  return { ok: true, summary: `${items.length} chegaram em 24 h · ${items.filter((i) => !i.firstOutAt).length} sem contato · ${reads} conversas lidas${convInfo}` };
 }
