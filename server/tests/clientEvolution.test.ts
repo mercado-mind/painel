@@ -63,3 +63,26 @@ test("entrada pelo contrato: volta pelas renovações até o primeiro; recomeço
     // ciclo não trava
     assert.deepEqual(contractEntry([c(1, "renovado", "2026-01-01", 2), c(2, "ativo", "2026-04-01", 1)]), { date: "2026-01-01", contractId: 1 });
 });
+
+test("períodos livres: valida datas, corta em ontem e limita o tamanho", async () => {
+    const { parsePeriod } = await import("../src/services/clientEvolutionRules");
+    assert.equal(parsePeriod(undefined, undefined, "2026-11-07"), null);
+    assert.deepEqual(parsePeriod("2026-10-01", "2026-12-01", "2026-11-07"), { from: "2026-10-01", to: "2026-11-07" });
+    assert.throws(() => parsePeriod("2026-11-05", "2026-11-01", "2026-11-07"));
+    assert.throws(() => parsePeriod("ontem", "2026-11-01", "2026-11-07"));
+    assert.throws(() => parsePeriod("2025-01-01", "2026-11-01", "2026-11-07"));
+});
+
+test("métricas: período escolhido compara com o anterior de mesmo tamanho", async () => {
+    const { buildDashboard, previousPeriodOf, parseMetricsPeriod } = await import("../src/services/clientCommerceMetricsService");
+    assert.deepEqual(previousPeriodOf({ from: "2026-10-01", to: "2026-10-31" }), { from: "2026-08-31", to: "2026-09-30" });
+    assert.equal(parseMetricsPeriod(undefined, undefined), null);
+    assert.throws(() => parseMetricsPeriod("2026-10-05", "2026-10-01"));
+    const row = (d: string, rev: number) => ({ metric_date: d, total_revenue: rev, visits: 10, orders: 1, ads_revenue: 0, ads_investment: 0, roas: 0, tacos: 0, ads_organic_revenue: 0, ads_collected_at: "x", ads_audit_data: null });
+    const rows = ["2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04"].map((d, i) => row(d, (i + 1) * 100));
+    const dash = buildDashboard({ owner_id: "o", ml_user_id: "1", client_name: "C", plano: "Gestão" }, rows, { from: "2026-10-03", to: "2026-10-04" })!;
+    assert.equal(dash.comparison.current.revenue, 700);
+    assert.equal(dash.comparison.previous.revenue, 300);
+    assert.equal(dash.comparison.available, true);
+    assert.deepEqual(dash.comparison.previousPeriod, { from: "2026-10-01", to: "2026-10-02" });
+});

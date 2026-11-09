@@ -23,5 +23,5 @@ const run = (label: string, fn: (req: any) => Promise<unknown>) => async (req: a
     }
 };
 router.get("/clientes", run("carregar os clientes", () => ClientEvolutionService.clients()));
-router.get("/clientes/:ownerId", run("carregar a evolução", (req) => ClientEvolutionService.view(String(req.params.ownerId))));
+router.get("/clientes/:ownerId", run("carregar a evolução", (req) => ClientEvolutionService.view(String(req.params.ownerId), { baseFrom: req.query.baseFrom, baseTo: req.query.baseTo, compareFrom: req.query.compareFrom, compareTo: req.query.compareTo })));
 export default router;
