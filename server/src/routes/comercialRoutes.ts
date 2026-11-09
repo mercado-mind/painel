@@ -12,7 +12,7 @@ import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
 import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPulse, cleanAnswers, qualificationNote, noteSafe, type Ficha } from "../services/sdrLead";
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
-import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, PASSOS, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
+import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, jobIdSeguro, PASSOS, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, cleanIaCfg, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
 import { PRICES, sdrApiKey } from "../services/sdrRobot";
@@ -277,7 +277,7 @@ async function requestCrmWrite(req: any, job: NewCrmJob, jobKey?: string): Promi
     if (job.kind !== "desfazer" && (ofToday.filter((w) => w.leadId === leadId).length >= (job.kind === "nota" ? 30 : CRM_LIMIT_LEAD_DAY) || ofToday.filter((w) => w.by === who(req)).length >= CRM_LIMIT_USER_DAY)) throw Object.assign(new Error("limite"), { limit: true });
     const entry: CrmWrite = { id, at: new Date().toISOString(), by: who(req), leadId: (job as any).leadId || "", kind: job.kind, status: "pedido", mode: "simulado", sig, ...(job.kind === "desfazer" ? { undoOf: job.undoOf } : {}) } as CrmWrite;
     await writeCfg(SDR_CRM_WRITES_KEY, [...log, entry].slice(-500));
-    try { await getSdrRoundQueue().add("sdr-write", { ...job, writeId: id }, { jobId: jobKey || id, attempts: 1, removeOnComplete: 100, removeOnFail: 100 }); }
+    try { await getSdrRoundQueue().add("sdr-write", { ...job, writeId: id }, { jobId: jobKey ? jobIdSeguro(jobKey) : id, attempts: 1, removeOnComplete: 100, removeOnFail: 100 }); }
     catch (error: any) {
         console.error("[SDR] Não foi possível enfileirar a gravação no CRM:", error?.message);
         const cur = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
