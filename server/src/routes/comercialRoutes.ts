@@ -725,6 +725,25 @@ router.get("/sdr/revisao", async (_req, res) => {
         return res.json({ items: (data || []).map((l: any) => ({ leadId: l.id, name: l.name, createdAt: l.created_at, revenue: l.revenue })) });
     } catch { return res.status(503).json({ error: "Não foi possível ler a lista de revisão." }); }
 });
+/** Cadência D1–D7: leads com a tag "Cadência D1-D7 ativa" e há quantos dias estão nela (o painel anota a 1ª vez que viu a tag). Só leitura do CRM. */
+router.get("/sdr/cadencia", async (_req, res) => {
+    try {
+        assertMarketingDevelopment();
+        const sel = "id, name, created_at, revenue, tags, phone_masked";
+        const [ativa, molho, revisar] = await Promise.all([
+            supabase.from("crm_leads").select(sel).contains("tags", ["Cadência D1-D7 ativa"]).limit(300),
+            supabase.from("crm_leads").select("id", { count: "exact", head: true }).contains("tags", ["De molho 15d"]),
+            supabase.from("crm_leads").select("id", { count: "exact", head: true }).contains("tags", ["Revisar retorno à cadência"]),
+        ]);
+        if (ativa.error) throw ativa.error;
+        const entrou = await readCfg<Record<string, string>>("sdr_cadencia", {}).catch(() => ({} as Record<string, string>));
+        const now = new Date().toISOString(), next: Record<string, string> = {};
+        for (const l of ativa.data || []) next[l.id] = entrou[l.id] || now;
+        if (JSON.stringify(Object.keys(next).sort()) !== JSON.stringify(Object.keys(entrou).sort())) await writeCfg("sdr_cadencia", next);
+        const items = (ativa.data || []).map((l: any) => ({ leadId: l.id, name: l.name, revenue: l.revenue, phone: l.phone_masked, entrouEm: next[l.id], tags: l.tags }));
+        return res.json({ items, molho: molho.count ?? 0, revisar: revisar.count ?? 0 });
+    } catch { return res.status(503).json({ error: "Não foi possível ler a cadência agora." }); }
+});
 /** Agenda de ligações: atrasadas, hoje e próximos dias. */
 type AgendaHist = { at: string; by: string; action: string; from?: string | null; to?: string | null; note?: string | null };
 const addHist = (row: any, e: Omit<AgendaHist, "at">): AgendaHist[] => [...(Array.isArray(row?.history) ? row.history : []), { at: new Date().toISOString(), ...e }].slice(-30);
