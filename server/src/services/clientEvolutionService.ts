@@ -209,9 +209,9 @@ export class ClientEvolutionService {
         if (!acc?.ml_user_id) throw new EvolutionError('Cliente sem Mercado Livre conectado.', 404);
         const row = await this.ensureBaseline(ownerId);
         if (!row) throw new EvolutionError('Este cliente não tem contrato cadastrado. A evolução começa na data de início do contrato: cadastre o contrato para ver a comparação.', 404);
-        // "Antes" novo (cliente sem registro ou contrato com data alterada): coloca na fila sem esperar a varredura diária.
-        // Não espera o Redis: a tela abre mesmo com a fila fora do ar (a varredura diária repõe).
-        if (row.status === 'pending' && !Number(row.attempts)) void enqueueClientEvolutionSoon(ownerId, 'manual');
+        // "Antes" ainda pendente: garante que está na fila (se já estiver, nada muda). Não espera o Redis:
+        // a tela abre mesmo com a fila fora do ar e tenta de novo na próxima vez que o cliente for aberto.
+        if (row.status === 'pending') void enqueueClientEvolutionSoon(ownerId, 'manual');
         const lastDay = previousLocalDate();
         let baseRange: { from: string; to: string } | null;
         let compareRange: { from: string; to: string } | null;
