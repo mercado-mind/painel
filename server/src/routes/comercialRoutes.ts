@@ -732,8 +732,10 @@ const CAD_CFG_KEY = "sdr_cadencia_cfg", CAD_LOTES_KEY = "sdr_cadencia_lotes";
 type CadLote = { chave?: string; at: string; janela: string; modo: "simulacao" | "real"; manual: boolean; candidatos: number; entraram: { id: string; name: string }[]; saidas: { id: string; name: string; motivo: string }[]; fora: Record<string, number>; aviso?: string };
 const cadCfg = async () => cleanCadenciaCfg(await readCfg<any>(CAD_CFG_KEY, {}));
 /** Quem entraria agora: negócios na etapa D1 do funil SDR (ligou e não atendeu) que passam em todas as regras. */
-async function cadCandidatos(now = Date.now()) {
-    const { data: bs } = await supabase.from("crm_businesses").select("lead_id, last_moved_at").eq("stage_id", STAGE_IDS.D1).eq("status", "in_process").order("last_moved_at", { ascending: true }).limit(600);
+async function cadCandidatos(now = Date.now(), idadeMaxDias = 7) {
+    // Mais novos primeiro (o D1 vale mais quanto mais perto da ligação) e só até `idadeMaxDias` na etapa; os mais antigos ficam para o Henrique ligar.
+    const desde = new Date(now - idadeMaxDias * 86_400_000).toISOString();
+    const { data: bs } = await supabase.from("crm_businesses").select("lead_id, last_moved_at").eq("stage_id", STAGE_IDS.D1).eq("status", "in_process").gte("last_moved_at", desde).order("last_moved_at", { ascending: false }).limit(600);
     const ids = [...new Set((bs || []).map((b: any) => b.lead_id).filter(Boolean))] as string[];
     if (!ids.length) return { aptos: [] as { id: string; name: string }[], fora: {} as Record<string, number>, total: 0 };
     const since = new Date(now - 48 * 3600_000).toISOString();
@@ -765,7 +767,7 @@ export async function rodarCadencia(opts: { manual?: boolean } = {}): Promise<st
     if (!opts.manual && lotes.some((l) => !l.manual && l.chave === chave)) return "cadência: lote desta janela já rodou";
     const real = !opts.manual && cfg.modo === "real" && crmWriteEnabled();
     const aviso = !opts.manual && cfg.modo === "real" && !crmWriteEnabled() ? "Modo real pedido, mas a gravação no CRM está desligada no servidor: o lote foi só simulado." : undefined;
-    const { aptos, fora, total } = await cadCandidatos(now);
+    const { aptos, fora, total } = await cadCandidatos(now, cfg.idadeMaxDias);
     const escolhidos = aptos.slice(0, cfg.teto);
     // Saídas: quem respondeu a uma pessoa depois de entrar, ou já virou reunião/perdido, perde a tag.
     const { data: ativos } = await supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em").is("saiu_em", null).limit(500);
@@ -849,7 +851,7 @@ router.put("/sdr/cadencia/config", async (req, res) => {
 router.get("/sdr/cadencia/previa", async (_req, res) => {
     try {
         assertMarketingDevelopment();
-        const cfg = await cadCfg(), c = await cadCandidatos();
+        const cfg = await cadCfg(), c = await cadCandidatos(Date.now(), cfg.idadeMaxDias);
         return res.json({ total: c.total, entram: c.aptos.slice(0, cfg.teto), esperam: Math.max(0, c.aptos.length - cfg.teto), fora: c.fora, teto: cfg.teto, proxima: proximaJanela(cfg, Date.now()) });
     } catch { return res.status(503).json({ error: "Não foi possível montar a pré-visualização." }); }
 });
