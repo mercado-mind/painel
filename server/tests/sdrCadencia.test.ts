@@ -1,0 +1,39 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cleanCadenciaCfg, janelaAberta, proximaJanela, motivoFora, enviosEstimados, CADENCIA_CFG_PADRAO } from "../src/services/sdrCadencia";
+
+// 2026-11-09 é segunda. 10:03 em Brasília = 13:03Z.
+const seg1003 = Date.parse("2026-11-09T13:03:00Z");
+test("config: padrão seguro e limpeza", () => {
+  assert.equal(cleanCadenciaCfg({}).modo, "simulacao");
+  assert.deepEqual(cleanCadenciaCfg({ janelas: ["25:00", "9:5", "08:30"] }).janelas, ["08:30"]);
+  assert.equal(cleanCadenciaCfg({ teto: 999 }).teto, 60);
+  assert.equal(cleanCadenciaCfg({ teto: 0 }).teto, 1);
+  assert.equal(cleanCadenciaCfg({ modo: "real" }).modo, "real");
+  assert.equal(cleanCadenciaCfg({ modo: "qualquer" }).modo, "simulacao");
+});
+test("janela: abre nos 10 min após o horário, só em dia escolhido", () => {
+  assert.equal(janelaAberta(CADENCIA_CFG_PADRAO, seg1003), "10:00");
+  assert.equal(janelaAberta(CADENCIA_CFG_PADRAO, seg1003 + 8 * 60_000), null);
+  assert.equal(janelaAberta(CADENCIA_CFG_PADRAO, Date.parse("2026-11-08T13:03:00Z")), null); // domingo
+});
+test("próxima janela pula fim de semana", () => {
+  const sex16 = Date.parse("2026-11-13T19:00:00Z"); // sexta 16:00 BRT
+  const p = proximaJanela(CADENCIA_CFG_PADRAO, sex16)!;
+  assert.equal(p.dia, "2026-11-16"); assert.equal(p.hora, "10:00");
+});
+test("elegibilidade e motivos", () => {
+  const base = { id: "a", tags: [], temTelefone: true, ultimaRespostaAt: null, jaEntrou: false, emAgenda: false };
+  assert.equal(motivoFora(base, seg1003), null);
+  assert.match(motivoFora({ ...base, tags: ["não contatar"] }, seg1003)!, /Não contatar/i);
+  assert.match(motivoFora({ ...base, jaEntrou: true }, seg1003)!, /já passou/);
+  assert.match(motivoFora({ ...base, ultimaRespostaAt: seg1003 - 3600_000 }, seg1003)!, /48 h/);
+  assert.equal(motivoFora({ ...base, ultimaRespostaAt: seg1003 - 3 * 86_400_000 }, seg1003), null);
+  assert.match(motivoFora({ ...base, temTelefone: false }, seg1003)!, /telefone/);
+});
+test("envios estimados: 1 por dia, máx 7, para na resposta", () => {
+  const t0 = Date.parse("2026-11-01T13:00:00Z");
+  assert.equal(enviosEstimados(t0, t0 + 3 * 86_400_000 + 1), 3);
+  assert.equal(enviosEstimados(t0, t0 + 30 * 86_400_000), 7);
+  assert.equal(enviosEstimados(t0, t0 + 30 * 86_400_000, t0 + 2.5 * 86_400_000), 2);
+});

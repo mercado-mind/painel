@@ -1,15 +1,23 @@
-import { useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/api";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { apiPost, apiPut, apiRequest } from "@/lib/api";
 import { Ajuda } from "@/components/sdr/Ajuda";
 import { cn } from "@/lib/utils";
 import { useFicha } from "@/components/sdr/LeadFicha";
 
 type Item = { leadId: string; name: string; revenue?: string | null; phone?: string | null; entrouEm: string; respondeu?: boolean };
-type Res = { entraram: number; responderam: number; agendaram: number; vendas: number; valor: number; respostasPorDia: number[]; leads: { leadId: string; name: string; entrouEm: string; ativo: boolean; respondeu: boolean; agendou: boolean; venda: number }[] };
+type LeadRes = { leadId: string; name: string; entrouEm: string; ativo: boolean; respondeu: boolean; respondeuEm: string | null; agendou: boolean; venda: number; lote: string | null; envios: number };
+type Res = { entraram: number; responderam: number; agendaram: number; vendas: number; valor: number; respostasPorDia: number[]; leads: LeadRes[]; envios: number; enviosMes: number; custoUnit: number; custoMes: number; orcamento: number; porLote: { lote: string; entraram: number; responderam: number; agendaram: number }[] };
+type Cfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number };
+type Lote = { chave?: string; at: string; janela: string; modo: string; manual: boolean; candidatos: number; entraram: { id: string; name: string }[]; saidas: { id: string; name: string; motivo: string }[]; fora: Record<string, number>; aviso?: string };
+type CfgResp = { cfg: Cfg; gravacaoLigada: boolean; proxima: { dia: string; hora: string; emMin: number } | null; lotes: Lote[] };
+type Previa = { total: number; entram: { id: string; name: string }[]; esperam: number; fora: Record<string, number>; teto: number; proxima: { dia: string; hora: string; emMin: number } | null };
 type Resp = { items: Item[]; molho: number; revisar: number; resultado?: Res };
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "–");
 
-/** Os 7 passos, exatamente como estão no fluxo do DataCrazy (templates aprovados pelo Meta). */
 const PASSOS: { d: number; nome: string; quando: string; tpl: string; texto: string; botoes: string; depois: string }[] = [
   { d: 1, nome: "Tentei te ligar", quando: "24 h depois de entrar na cadência", tpl: "mm_cadencia_d1_v1", texto: "“Tentei te ligar agora há pouco… qual horário fica melhor?”", botoes: "Pode ligar agora · Mais tarde hoje · Amanhã cedo", depois: "O lead escolhe o horário e o painel cria a ligação na Agenda." },
   { d: 2, nome: "Vídeo do perfil", quando: "+24 h", tpl: "mm_cadencia_d2_v1", texto: "“Saiu um vídeo novo no perfil do Kaue… dá uma olhada e me conta.”", botoes: "Já vi, gostei · Pode me ligar", depois: "Se responder “já vi”, Henrique comenta o vídeo e propõe a ligação." },
@@ -20,34 +28,67 @@ const PASSOS: { d: number; nome: string; quando: string; tpl: string; texto: str
   { d: 7, nome: "Último convite", quando: "+24 h", tpl: "mm_cadencia_d7_v2", texto: "“Não consegui falar contigo nesses dias… faço uma análise gratuita por Google Meet.”", botoes: "Quero a análise · Agora não", depois: "Sem resposta: tag “De molho 15d”; depois de 15 dias volta para o Henrique decidir." },
 ];
 
-const dia = (iso: string, now = Date.now()) => Math.max(1, Math.min(8, Math.floor((now - Date.parse(iso)) / 86_400_000) + 1));
+const dia = (iso: string, now = Date.now()) => Math.max(1, Math.floor((now - Date.parse(iso)) / 86_400_000) + 1);
+const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 2 });
+const DOW = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+const quando = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+const emTxt = (m: number) => (m < 60 ? `em ${m} min` : m < 1440 ? `em ${Math.round(m / 60)} h` : `em ${Math.round(m / 1440)} d`);
+const SUBS: [string, string][] = [["geral", "Visão geral"], ["resultados", "Resultados"], ["robo", "Robô e lotes"], ["guia", "Como usar"]];
 
-export function CadenciaTab() {
+function Kpi({ t, n, sub, tom }: { t: string; n: React.ReactNode; sub?: React.ReactNode; tom?: string }) {
+  return <div className="rounded-md bg-slate-50 p-2.5 text-center"><div className={cn("text-2xl font-extrabold tabular-nums", tom || "text-slate-900")}>{n}</div><div className="text-xs text-slate-500">{t}</div>{sub ? <div className="text-xs font-bold text-blue-700">{sub}</div> : null}</div>;
+}
+
+export function CadenciaTab({ isAdmin = false }: { isAdmin?: boolean }) {
+  const [sub, setSub] = useState("geral");
   const q = useQuery<Resp>({ queryKey: ["sdr-cadencia"], queryFn: () => apiRequest("/api/comercial/sdr/cadencia", { noCache: true }) as Promise<Resp>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
+  const c = useQuery<CfgResp>({ queryKey: ["sdr-cadencia-cfg"], queryFn: () => apiRequest("/api/comercial/sdr/cadencia/config", { noCache: true }) as Promise<CfgResp>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
+  return <div className="space-y-4">
+    <Estado cfg={c.data} q={q.data} />
+    <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-slate-200">
+      {SUBS.map(([k, t]) => <button key={k} role="tab" aria-selected={sub === k} onClick={() => setSub(k)} className={cn("whitespace-nowrap border-b-2 px-3 py-2 text-sm font-bold", sub === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>{t}</button>)}
+    </div>
+    {sub === "geral" && <Geral q={q.data} loading={q.isLoading} erro={q.isError} />}
+    {sub === "resultados" && <Resultados r={q.data?.resultado} />}
+    {sub === "robo" && <Robo c={c.data} isAdmin={isAdmin} />}
+    {sub === "guia" && <Guia />}
+  </div>;
+}
+
+/** Faixa de estado: o que está ligado e o que não está, sem o Kaue precisar adivinhar. */
+function Estado({ cfg, q }: { cfg?: CfgResp; q?: Resp }) {
+  if (!cfg) return null;
+  const real = cfg.cfg.modo === "real";
+  const prox = cfg.proxima;
+  const itens: [string, string, "ok" | "aviso" | "off"][] = [
+    ["Robô de lotes", real ? (cfg.gravacaoLigada ? "ligado (grava as tags no CRM)" : "pediu real, mas a gravação no CRM está desligada no servidor") : "em simulação (só mostra o que faria)", real && cfg.gravacaoLigada ? "ok" : "aviso"],
+    ["Mensagens automáticas", "dependem do fluxo no DataCrazy, que você liga na tela de lá", "off"],
+    ["Próximo lote", prox ? `${DOW[new Date(prox.dia + "T12:00:00Z").getUTCDay()]} ${prox.hora} (${emTxt(prox.emMin)})` : "nenhuma janela configurada", "ok"],
+  ];
+  return <div className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-3">
+    {itens.map(([t, v, st]) => <div key={t} className="flex items-start gap-2"><span className={cn("mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full", st === "ok" ? "bg-emerald-500" : st === "aviso" ? "bg-amber-500" : "bg-slate-300")} /><div><div className="text-xs font-bold text-slate-500">{t}</div><div className="text-[13px] text-slate-800">{v}</div></div></div>)}
+  </div>;
+}
+
+function Geral({ q, loading, erro }: { q?: Resp; loading: boolean; erro: boolean }) {
   const abrirFicha = useFicha();
-  const items = q.data?.items || [];
+  const items = q?.items || [];
   const porDia = (n: number) => items.filter((i) => Math.min(dia(i.entrouEm), 7) === n);
-  const hoje = items.filter((i) => dia(i.entrouEm) >= 2 && dia(i.entrouEm) <= 8);
-  return <div className="space-y-5">
+  const hoje = items.filter((i) => !i.respondeu);
+  return <div className="space-y-4">
     <div className="rounded-lg border border-slate-200 bg-white p-4">
       <div className="flex items-center gap-1.5"><h2 className="text-base font-extrabold text-slate-900">Cadência de 7 dias</h2>
         <Ajuda titulo="Como funciona">
-          <p>Quando o Henrique liga e o lead não atende, ele coloca a tag <b>Cadência D1-D7 ativa</b>. O CRM manda sozinho uma mensagem por dia, durante 7 dias.</p>
-          <p>Se o lead responde, a conversa aparece em <b>Em contato</b> e o Henrique assume. Sem resposta até o D7, o lead descansa 15 dias.</p>
+          <p>Lead que o Henrique ligou e não atendeu entra na cadência <b>em lotes, nos horários configurados</b>. O CRM manda uma mensagem por dia, durante 7 dias, sempre no mesmo horário do lote.</p>
+          <p>Se o lead responde, a conversa aparece em <b>Em contato</b> e o robô tira o lead da cadência. Sem resposta até o D7, ele descansa 15 dias.</p>
         </Ajuda></div>
-      <div className="mt-3 grid grid-cols-3 gap-3 text-center">
-        {[["Na cadência", items.length], ["De molho (15 dias)", q.data?.molho ?? 0], ["Para revisar", q.data?.revisar ?? 0]].map(([t, n]) => <div key={String(t)} className="rounded-md bg-slate-50 py-2"><div className="text-2xl font-extrabold tabular-nums text-slate-900">{q.isLoading ? "…" : n}</div><div className="text-xs text-slate-500">{t}</div></div>)}
+      <div className="mt-3 grid grid-cols-3 gap-3">
+        <Kpi t="Na cadência agora" n={loading ? "…" : items.length} />
+        <Kpi t="De molho (15 dias)" n={loading ? "…" : q?.molho ?? 0} />
+        <Kpi t="Para revisar" n={loading ? "…" : q?.revisar ?? 0} sub={q?.revisar ? "decidir se voltam" : undefined} tom={q?.revisar ? "text-amber-700" : undefined} />
       </div>
-      {q.isError && <p className="mt-2 text-xs text-red-600">Não consegui ler a cadência agora. Tente de novo em instantes.</p>}
+      {erro && <p className="mt-2 text-xs text-red-600">Não consegui ler a cadência agora. Tente de novo em instantes.</p>}
     </div>
-
-
-    <Resultados r={q.data?.resultado} />
-    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
-      <b>Estado:</b> fluxo montado no CRM e <b>ainda desligado</b>. Os 10 templates estão aprovados. Nada é enviado até você ligar o fluxo no DataCrazy.
-      <br /><b>Atenção:</b> o D5 fala “amanhã, quinta”. Como o fluxo é por dias corridos, só acerta se o D5 cair numa quarta. Sugestão: trocar para uma frase sem dia da semana antes de ligar.
-    </div>
-
     <ol className="space-y-2">
       {PASSOS.map((p) => { const n = porDia(p.d); return <li key={p.d} className="rounded-lg border border-slate-200 bg-white p-3.5">
         <div className="flex items-start gap-3">
@@ -62,34 +103,182 @@ export function CadenciaTab() {
           </div>
         </div></li>; })}
     </ol>
-
     <div className="rounded-lg border border-slate-200 bg-white p-4">
-      <h3 className="text-sm font-extrabold text-slate-900">Lista do dia do Henrique</h3>
-      {hoje.length === 0 ? <p className="mt-1 text-sm text-slate-500">Ninguém precisa de atenção hoje. A cadência manda sozinha; ele só age quando alguém responde.</p>
-        : <ul className="mt-2 divide-y divide-slate-100">{hoje.map((i) => <li key={i.leadId} className="flex items-center justify-between py-1.5 text-sm"><button onClick={() => abrirFicha({ id: i.leadId, name: i.name })} className="font-semibold text-slate-800 hover:underline">{i.name}</button><span className="text-xs text-slate-500">hoje recebe o D{Math.min(dia(i.entrouEm), 7)}</span></li>)}</ul>}
+      <div className="flex items-center gap-1.5"><h3 className="text-sm font-extrabold text-slate-900">Lista do dia do Henrique</h3>
+        <Ajuda titulo="O que é"><p>Quem está na cadência e ainda não respondeu. O sistema manda sozinho; o Henrique só olha aqui para saber quem vai receber o que hoje e agir quando alguém responder.</p></Ajuda></div>
+      {hoje.length === 0 ? <p className="mt-1 text-sm text-slate-500">Ninguém na cadência no momento. Quando o robô colocar o próximo lote, a lista aparece aqui.</p>
+        : <ul className="mt-2 divide-y divide-slate-100">{hoje.map((i) => <li key={i.leadId} className="flex items-center justify-between py-1.5 text-sm"><button onClick={() => abrirFicha({ id: i.leadId, name: i.name })} className="font-semibold text-slate-800 hover:underline">{i.name}</button><span className="text-xs text-slate-500">recebe o D{Math.min(dia(i.entrouEm), 7)} · entrou {quando(i.entrouEm)}</span></li>)}</ul>}
     </div>
   </div>;
 }
 
 function Resultados({ r }: { r?: Res }) {
+  const abrirFicha = useFicha();
   const max = Math.max(1, ...(r?.respostasPorDia || [0]));
-  return <div className="rounded-lg border border-slate-200 bg-white p-4">
-    <div className="flex items-center gap-1.5"><h3 className="text-sm font-extrabold text-slate-900">Resultado da cadência</h3>
-      <Ajuda titulo="De onde vêm esses números">
-        <p>Contamos a partir do dia em que o lead entrou na cadência. <b>Respondeu</b> = mandou qualquer mensagem depois disso (a mensagem automática do sistema não conta). <b>Agendou</b> = virou uma ligação na Agenda. <b>Venda</b> = negócio ganho depois da entrada.</p>
-        <p>Leads que já estavam na cadência antes desta tela contam a partir do primeiro dia em que o painel os viu.</p>
-      </Ajuda></div>
-    {!r || r.entraram === 0 ? <p className="mt-1 text-sm text-slate-500">Ainda sem dados: os números aparecem quando os primeiros leads entrarem na cadência.</p> : <>
+  if (!r || r.entraram === 0) return <div className="rounded-lg border border-slate-200 bg-white p-4"><h3 className="text-sm font-extrabold text-slate-900">Resultado da cadência</h3><p className="mt-1 text-sm text-slate-500">Ainda sem dados: os números aparecem quando os primeiros leads entrarem na cadência.</p></div>;
+  const usado = r.orcamento ? Math.min(100, (r.custoMes / r.orcamento) * 100) : 0;
+  return <div className="space-y-4">
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex items-center gap-1.5"><h3 className="text-sm font-extrabold text-slate-900">Funil da cadência</h3>
+        <Ajuda titulo="De onde vêm esses números">
+          <p>Contamos a partir do dia em que o lead entrou. <b>Respondeu</b> = mandou mensagem depois disso (a automática do sistema não conta). <b>Agendou</b> = virou ligação na Agenda. <b>Venda</b> = negócio ganho depois da entrada.</p>
+          <p>Leads que já estavam na cadência antes do robô contam a partir do primeiro dia em que o painel os viu.</p>
+        </Ajuda></div>
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {[["Entraram", r.entraram, ""], ["Responderam", r.responderam, pct(r.responderam, r.entraram)], ["Agendaram ligação", r.agendaram, pct(r.agendaram, r.entraram)], ["Vendas", r.vendas, r.valor ? r.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) : pct(r.vendas, r.entraram)]].map(([t, n, sub]) =>
-          <div key={String(t)} className="rounded-md bg-slate-50 p-2.5 text-center"><div className="text-2xl font-extrabold tabular-nums text-slate-900">{n}</div><div className="text-xs text-slate-500">{t}</div>{sub ? <div className="text-xs font-bold text-blue-700">{sub}</div> : null}</div>)}
+        <Kpi t="Entraram" n={r.entraram} />
+        <Kpi t="Responderam" n={r.responderam} sub={pct(r.responderam, r.entraram)} />
+        <Kpi t="Agendaram ligação" n={r.agendaram} sub={pct(r.agendaram, r.entraram)} />
+        <Kpi t="Vendas" n={r.vendas} sub={r.valor ? brl(r.valor) : pct(r.vendas, r.entraram)} />
       </div>
       <p className="mt-4 text-xs font-bold text-slate-600">Em que dia da cadência o lead respondeu</p>
       <div className="mt-1 flex items-end gap-2">{r.respostasPorDia.map((n, i) => <div key={i} className="flex flex-1 flex-col items-center gap-1">
         <span className="text-xs font-bold tabular-nums text-slate-700">{n}</span>
         <div className="w-full rounded-t bg-blue-600" style={{ height: `${Math.max(3, (n / max) * 64)}px`, opacity: n ? 1 : 0.2 }} />
         <span className="text-[11px] text-slate-500">D{i + 1}</span></div>)}</div>
-      <p className="mt-1 text-[11px] text-slate-400">Cada coluna é o dia (24 h a partir da entrada) em que a primeira resposta chegou.</p>
-    </>}
+      <p className="mt-1 text-[11px] text-slate-400">Cada coluna é o dia (24 h a partir da entrada) em que a primeira resposta chegou. Coluna alta = mensagem que funciona; coluna zerada = candidata a trocar.</p>
+    </div>
+
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex items-center gap-1.5"><h3 className="text-sm font-extrabold text-slate-900">Custo dos templates</h3>
+        <Ajuda titulo="Como estimamos"><p>Cada mensagem da cadência é um template de marketing pago pelo Meta. Contamos 1 por dia de cadência por lead, até 7, parando no dia da resposta, e multiplicamos pelo custo unitário das Configurações (ajuste ao valor da sua fatura).</p><p>É estimativa: o valor real vem na cobrança do Meta.</p></Ajuda></div>
+      <div className="mt-3 grid grid-cols-3 gap-3">
+        <Kpi t="Mensagens estimadas (mês)" n={r.enviosMes} />
+        <Kpi t="Custo estimado (mês)" n={brl(r.custoMes)} sub={`${brl(r.custoUnit)} cada`} />
+        <Kpi t="Custo por resposta" n={r.responderam ? brl((r.envios * r.custoUnit) / r.responderam) : "–"} />
+      </div>
+      <div className="mt-3"><div className="flex justify-between text-xs text-slate-500"><span>Orçamento do mês</span><span>{brl(r.custoMes)} de {brl(r.orcamento)}</span></div>
+        <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100"><div className={cn("h-full rounded-full", usado > 85 ? "bg-red-500" : usado > 60 ? "bg-amber-500" : "bg-emerald-500")} style={{ width: `${usado}%` }} /></div></div>
+    </div>
+
+    {r.porLote.length > 0 && <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex items-center gap-1.5"><h3 className="text-sm font-extrabold text-slate-900">Qual lote funciona melhor</h3><Ajuda titulo="Para que serve"><p>Compara o horário de entrada: se o lote das 10h responde mais que o das 15h, mude as janelas na aba “Robô e lotes”.</p></Ajuda></div>
+      <table className="mt-2 w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="py-1">Lote</th><th>Entraram</th><th>Responderam</th><th>Agendaram</th></tr></thead>
+        <tbody>{r.porLote.map((l) => <tr key={l.lote} className="border-t border-slate-100"><td className="py-1 font-semibold text-slate-800">{l.lote}</td><td>{l.entraram}</td><td>{l.responderam} <span className="text-xs text-slate-400">{pct(l.responderam, l.entraram)}</span></td><td>{l.agendaram} <span className="text-xs text-slate-400">{pct(l.agendaram, l.entraram)}</span></td></tr>)}</tbody></table>
+    </div>}
+
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <h3 className="text-sm font-extrabold text-slate-900">Lead por lead</h3>
+      <ul className="mt-2 divide-y divide-slate-100">{[...r.leads].sort((a, b) => b.entrouEm.localeCompare(a.entrouEm)).slice(0, 60).map((l) => <li key={l.leadId} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-1.5 text-sm">
+        <button onClick={() => abrirFicha({ id: l.leadId, name: l.name })} className="font-semibold text-slate-800 hover:underline">{l.name}</button>
+        <span className="text-xs text-slate-500">entrou {quando(l.entrouEm)} · {l.envios} msg</span>
+        <span className="ml-auto flex gap-1.5 text-[11px] font-bold">
+          {l.venda > 0 && <span className="rounded bg-emerald-600 px-1.5 text-white">venda</span>}
+          {l.agendou && <span className="rounded bg-emerald-100 px-1.5 text-emerald-800">ligação marcada</span>}
+          {l.respondeu ? <span className="rounded bg-blue-100 px-1.5 text-blue-800">respondeu</span> : <span className="rounded bg-slate-100 px-1.5 text-slate-500">{l.ativo ? "sem resposta" : "saiu"}</span>}
+        </span></li>)}</ul>
+    </div>
+  </div>;
+}
+
+const DIAS_TXT = [0, 1, 2, 3, 4, 5, 6];
+function Robo({ c, isAdmin }: { c?: CfgResp; isAdmin: boolean }) {
+  const qc = useQueryClient();
+  const [rascunho, setRascunho] = useState<Cfg | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [novaJanela, setNovaJanela] = useState("");
+  const cfg = rascunho || c?.cfg;
+  const previa = useQuery<Previa>({ queryKey: ["sdr-cadencia-previa"], queryFn: () => apiRequest("/api/comercial/sdr/cadencia/previa", { noCache: true }) as Promise<Previa>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
+  if (!c || !cfg) return <p className="text-sm text-slate-500">Carregando…</p>;
+  const mexeu = !!rascunho && JSON.stringify(rascunho) !== JSON.stringify(c.cfg);
+  const set = (p: Partial<Cfg>) => setRascunho({ ...cfg, ...p });
+  const salvar = async () => {
+    setBusy(true);
+    try { await apiPut("/api/comercial/sdr/cadencia/config", rascunho); setRascunho(null); await qc.invalidateQueries({ queryKey: ["sdr-cadencia-cfg"] }); await qc.invalidateQueries({ queryKey: ["sdr-cadencia-previa"] }); toast.success("Configuração salva."); }
+    catch (e: any) { toast.error(e?.message || "Não foi possível salvar."); } finally { setBusy(false); }
+  };
+  const simular = async () => {
+    setBusy(true);
+    try { const r: any = await apiPost("/api/comercial/sdr/cadencia/simular", {}); toast.success(r?.resumo || "Simulação feita."); await qc.invalidateQueries({ queryKey: ["sdr-cadencia-cfg"] }); }
+    catch (e: any) { toast.error(e?.message || "Não foi possível simular."); } finally { setBusy(false); }
+  };
+  const inp = "h-8 rounded border border-slate-300 px-2 text-sm";
+  return <div className="space-y-4">
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex items-center gap-1.5"><h3 className="text-sm font-extrabold text-slate-900">Configuração do robô</h3>
+        <Ajuda titulo="O que o robô faz"><p>Nos horários abaixo (dias úteis), ele pega os leads que estão na etapa <b>D1</b> do funil (o Henrique ligou e não atendeu), confere as regras de proteção e coloca a tag da cadência, até o teto do lote.</p><p>Em <b>simulação</b> ele só registra o que faria. Só vira real quando você muda o modo e o servidor tem a gravação no CRM ligada.</p></Ajuda></div>
+      {!isAdmin && <p className="mt-1 text-xs text-amber-700">Só administrador altera. Você pode ver a configuração.</p>}
+      <div className="mt-3 space-y-3 text-sm">
+        <div><div className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-600">Modo<Ajuda titulo="Simulação x real"><p><b>Simulação</b> (recomendado até testar): nada é gravado, o painel só mostra quem entraria.</p><p><b>Real</b>: coloca a tag nos leads do lote. O fluxo no DataCrazy só dispara se estiver ligado.</p></Ajuda></div>
+          <div className="inline-flex overflow-hidden rounded-md border border-slate-300">{(["simulacao", "real"] as const).map((m) => <button key={m} disabled={!isAdmin} onClick={() => set({ modo: m })} className={cn("px-3 py-1.5 text-sm font-bold", cfg.modo === m ? (m === "real" ? "bg-red-600 text-white" : "bg-blue-700 text-white") : "bg-white text-slate-600")}>{m === "simulacao" ? "Simulação" : "Real"}</button>)}</div>
+          {cfg.modo === "real" && !c.gravacaoLigada && <p className="mt-1 text-xs text-amber-700">A gravação no CRM está desligada no servidor: mesmo em “Real” o robô só simula.</p>}</div>
+        <div><div className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-600">Horários de entrada<Ajuda titulo="Janelas"><p>A cada horário o robô roda um lote. Como cada passo espera 24 h, as mensagens daquele lote sempre saem nesse mesmo horário. Escolha os horários em que seus leads mais respondem.</p></Ajuda></div>
+          <div className="flex flex-wrap items-center gap-1.5">{cfg.janelas.map((j) => <span key={j} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-sm font-semibold">{j}{isAdmin && cfg.janelas.length > 1 && <button aria-label={`Remover ${j}`} onClick={() => set({ janelas: cfg.janelas.filter((x) => x !== j) })} className="text-slate-400 hover:text-red-600">×</button>}</span>)}
+            {isAdmin && cfg.janelas.length < 4 && <><input type="time" value={novaJanela} onChange={(e) => setNovaJanela(e.target.value)} className={inp} /><Button size="sm" variant="outline" disabled={!novaJanela} onClick={() => { if (!cfg.janelas.includes(novaJanela)) set({ janelas: [...cfg.janelas, novaJanela].sort() }); setNovaJanela(""); }}>Adicionar</Button></>}</div></div>
+        <div><div className="mb-1 text-xs font-bold text-slate-600">Dias de entrada</div>
+          <div className="flex gap-1">{DIAS_TXT.map((n) => <button key={n} disabled={!isAdmin} onClick={() => set({ dias: cfg.dias.includes(n) ? cfg.dias.filter((x) => x !== n) : [...cfg.dias, n].sort() })} className={cn("h-8 w-11 rounded border text-xs font-bold", cfg.dias.includes(n) ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-500")}>{DOW[n]}</button>)}</div></div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <label className="text-xs font-bold text-slate-600"><span className="flex items-center gap-1">Teto por lote<Ajuda titulo="Por que limitar"><p>Máximo de leads que entram em cada lote. Protege a qualidade do número no Meta e o seu orçamento. Comece baixo (15) e suba se as respostas forem boas.</p></Ajuda></span><input type="number" min={1} max={60} disabled={!isAdmin} value={cfg.teto} onChange={(e) => set({ teto: Number(e.target.value) })} className={cn(inp, "mt-1 w-full")} /></label>
+          <label className="text-xs font-bold text-slate-600"><span className="flex items-center gap-1">Custo por mensagem (R$)<Ajuda titulo="Custo"><p>Valor de um template de marketing na sua fatura do Meta. Usado só para estimar o custo na aba Resultados.</p></Ajuda></span><input type="number" step="0.01" min={0} disabled={!isAdmin} value={cfg.custo} onChange={(e) => set({ custo: Number(e.target.value) })} className={cn(inp, "mt-1 w-full")} /></label>
+          <label className="text-xs font-bold text-slate-600"><span className="flex items-center gap-1">Orçamento do mês (R$)</span><input type="number" min={0} disabled={!isAdmin} value={cfg.orcamento} onChange={(e) => set({ orcamento: Number(e.target.value) })} className={cn(inp, "mt-1 w-full")} /></label>
+        </div>
+        {isAdmin && <div className="flex gap-2"><Button size="sm" disabled={!mexeu || busy} onClick={salvar}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Salvar"}</Button>{mexeu && <Button size="sm" variant="ghost" onClick={() => setRascunho(null)}>Descartar</Button>}</div>}
+      </div>
+    </div>
+
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex items-center gap-1.5"><h3 className="text-sm font-extrabold text-slate-900">Quem entraria no próximo lote</h3><Ajuda titulo="Pré-visualização"><p>Lista atual de quem passa em todas as regras. É só leitura: nada é gravado.</p></Ajuda></div>
+      {previa.isLoading ? <p className="mt-1 text-sm text-slate-500">Calculando…</p> : previa.isError ? <p className="mt-1 text-sm text-red-600">Não consegui montar a pré-visualização.</p> : previa.data && <>
+        <p className="mt-1 text-sm text-slate-700"><b>{previa.data.entram.length}</b> entram (teto {previa.data.teto}){previa.data.esperam ? <>, {previa.data.esperam} esperam o lote seguinte</> : null}. Na etapa D1 do funil há {previa.data.total}.</p>
+        {previa.data.entram.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{previa.data.entram.map((e) => <span key={e.id} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">{e.name}</span>)}</div>}
+        {Object.keys(previa.data.fora).length > 0 && <div className="mt-3"><p className="text-xs font-bold text-slate-600">Ficam de fora (e por quê)</p><ul className="mt-1 space-y-0.5 text-xs text-slate-600">{Object.entries(previa.data.fora).sort((a, b) => b[1] - a[1]).map(([k, v]) => <li key={k}><b className="tabular-nums">{v}</b> · {k}</li>)}</ul></div>}
+      </>}
+      {isAdmin && <div className="mt-3"><Button size="sm" variant="outline" disabled={busy} onClick={simular}>Simular um lote agora</Button><span className="ml-2 text-xs text-slate-500">Registra no histórico abaixo, sem gravar nada.</span></div>}
+    </div>
+
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex items-center gap-1.5"><h3 className="text-sm font-extrabold text-slate-900">Histórico de lotes</h3><Ajuda titulo="O que aparece"><p>Cada vez que o robô roda (ou você simula) fica registrado: quem entrou, quem saiu e por quê. É a prova do que foi feito.</p></Ajuda></div>
+      {c.lotes.length === 0 ? <p className="mt-1 text-sm text-slate-500">Nenhum lote ainda. O primeiro aparece na próxima janela.</p> : <ul className="mt-2 divide-y divide-slate-100">{c.lotes.map((l, i) => <li key={i} className="py-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2"><b className="text-slate-800">{quando(l.at)}</b><span className="text-xs text-slate-500">janela {l.janela}</span>
+          <span className={cn("rounded px-1.5 text-[11px] font-bold", l.modo === "real" ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-600")}>{l.modo === "real" ? "real" : l.manual ? "simulação manual" : "simulação"}</span>
+          <span className="text-xs text-slate-600">{l.entraram.length} entraram · {l.saidas.length} saíram · {l.candidatos} candidatos</span></div>
+        {l.aviso && <p className="mt-0.5 text-xs text-amber-700">{l.aviso}</p>}
+        {l.entraram.length > 0 && <p className="mt-0.5 text-xs text-slate-500">Entraram: {l.entraram.map((e) => e.name).join(", ")}</p>}
+        {l.saidas.length > 0 && <p className="mt-0.5 text-xs text-slate-500">Saíram: {l.saidas.map((e) => `${e.name} (${e.motivo})`).join(", ")}</p>}
+      </li>)}</ul>}
+    </div>
+  </div>;
+}
+
+function Guia() {
+  const Bloco = ({ t, children }: { t: string; children: React.ReactNode }) => <div className="rounded-lg border border-slate-200 bg-white p-4"><h3 className="text-sm font-extrabold text-slate-900">{t}</h3><div className="mt-1.5 space-y-1.5 text-[13px] leading-relaxed text-slate-700">{children}</div></div>;
+  return <div className="space-y-3">
+    <Bloco t="A rotina do Henrique, em 4 passos">
+      <ol className="list-decimal space-y-1 pl-5">
+        <li><b>Lead novo chega:</b> liga na hora (aba Primeiro contato).</li>
+        <li><b>Não atendeu:</b> registra “não atendeu”. No fim do dia o lead vai para a etapa D1.</li>
+        <li><b>Nos horários dos lotes</b> o robô coloca o lead na cadência e o CRM manda a mensagem do dia. O Henrique não faz nada aqui.</li>
+        <li><b>Respondeu:</b> aparece em <b>Em contato</b>. Ele responde, liga ou agenda. O robô tira o lead da cadência sozinho.</li>
+      </ol>
+    </Bloco>
+    <Bloco t="Como o lead recebe cada dia">
+      <p>D1 pergunta o melhor horário para ligar; D2 vídeo; D3 caso de cliente; D4 dica de preço e frete; D5 aula da comunidade; D6 e D7 convite para a análise gratuita. Todos usam templates aprovados pelo Meta, com botões de resposta rápida.</p>
+      <p>Cada resposta por botão já tem um caminho pronto no fluxo (agendar, ligar agora, mais tarde). Resposta escrita à mão cai em <b>Em contato</b> para o Henrique.</p>
+    </Bloco>
+    <Bloco t="Regras que protegem o número">
+      <ul className="list-disc space-y-1 pl-5">
+        <li>No máximo <b>1 mensagem por dia</b> por lead, e no máximo 7 no total.</li>
+        <li>Entra em <b>lotes com teto</b>, em dias e horários definidos por você.</li>
+        <li>Quem respondeu nas últimas 48 h, tem ligação marcada, é “Presencial 100k+” ou está como “Não contatar” <b>nunca entra</b>.</li>
+        <li>Quem passou pela cadência não entra de novo; depois do D7 sem resposta descansa 15 dias e o Henrique decide se volta.</li>
+        <li>O custo estimado aparece em Resultados, com a barra do orçamento do mês.</li>
+      </ul>
+    </Bloco>
+    <Bloco t="O que cada indicador quer dizer">
+      <ul className="list-disc space-y-1 pl-5">
+        <li><b>Responderam %</b>: de quem entrou, quantos escreveram de volta. Meta inicial para acompanhar: acima de 15%.</li>
+        <li><b>Dia da resposta</b>: mostra qual mensagem funciona. Se o D2 e o D3 não trazem ninguém, troque o conteúdo.</li>
+        <li><b>Agendaram</b>: respostas que viraram ligação marcada. É o número que mais importa para a meta de reuniões.</li>
+        <li><b>Custo por resposta</b>: quanto você gasta em templates para cada lead que volta a falar.</li>
+      </ul>
+    </Bloco>
+    <Bloco t="Como ligar de verdade (com cuidado)">
+      <ol className="list-decimal space-y-1 pl-5">
+        <li>Deixe o robô em <b>Simulação</b> alguns dias e confira o histórico de lotes: os nomes que entrariam fazem sentido?</li>
+        <li>Teste o fluxo no DataCrazy com um lead de teste.</li>
+        <li>Ligue o fluxo no DataCrazy (botão Ativar) e, só então, mude o robô para <b>Real</b>.</li>
+        <li>Acompanhe a primeira semana em Resultados e ajuste horários e teto.</li>
+      </ol>
+      <p className="text-amber-800">Para parar tudo: volte o robô para Simulação e desative o fluxo no DataCrazy.</p>
+    </Bloco>
   </div>;
 }

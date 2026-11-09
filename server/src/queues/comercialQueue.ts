@@ -31,6 +31,9 @@ export async function registerSdrMonitorSchedule() {
         { name: "sdr-fecha-dia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     await getSdrRoundQueue().upsertJobScheduler("sdr-agenda-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-agenda", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
+    // Robô da cadência D1-D7: confere a cada 5 min se há janela de entrada aberta (a regra de horário e o modo ficam nas Configurações da aba Cadência).
+    await getSdrRoundQueue().upsertJobScheduler("sdr-cadencia-v1", { pattern: "*/5 * * * 1-5", tz: "America/Sao_Paulo" },
+        { name: "sdr-cadencia", data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 20 } });
     // Aprendizado semanal desativado (fora do foco): remove o agendamento antigo.
     await getSdrRoundQueue().removeJobScheduler("sdr-learning-v1").catch(() => undefined);
 }

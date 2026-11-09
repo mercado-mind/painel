@@ -289,7 +289,7 @@ export default function ComercialSdr() {
           {tab === "contato" && <ContatoTab rows={rows} d={d} />}
           {tab === "mudancas" && <MudancasTab rows={rows} d={d} />}
           {tab === "agenda" && <AgendaTab />}
-          {tab === "cadencia" && <CadenciaTab />}
+          {tab === "cadencia" && <CadenciaTab isAdmin={!!d.isAdmin} />}
           {tab === "automacoes" && <AutomacoesTab d={d} />}
           {tab === "custos" && <CustosTab d={d} />}
           {tab === "conversas" && <ConversasTab d={d} />}
