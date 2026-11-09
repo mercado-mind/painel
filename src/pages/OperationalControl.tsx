@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import {
   AlertTriangle,
@@ -31,6 +31,8 @@ import {
   relativeTime,
   type OperationalRoutine,
 } from "@/components/operational/OperationalQueue";
+import ClientEvolution from "@/components/ClientEvolution";
+import { addDaysIso, calendarMonth, Period, PeriodPicker } from "@/components/PeriodPicker";
 import { useToast } from "@/hooks/use-toast";
 
 interface AttentionTask {
@@ -88,6 +90,7 @@ interface ClientCommerceMetricsResponse {
 }
 
 interface ClientCommerceMetricsListResponse {
+  firstDataDate?: string | null;
   clients: Array<Pick<ClientCommerceMetricsResponse, 'client' | 'coverage' | 'comparison'>>;
 }
 
@@ -436,7 +439,7 @@ function ClientAnalysisDashboard() {
 const formatDate = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString('pt-BR');
 
 function ComparisonIndicator({ value, unit = '%', previousValue, lowerIsBetter = false, available = true }: { value: number; unit?: string; previousValue: string; lowerIsBetter?: boolean; available?: boolean }) {
-  if (!available) return <span title="O comparativo exige 14 dias consecutivos." className="inline-flex rounded-full bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700">Histórico insuficiente</span>;
+  if (!available) return <span title="Faltam dias coletados no período ou no período anterior usado na comparação." className="inline-flex rounded-full bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700">Histórico insuficiente</span>;
   const up = value >= 0;
   const favorable = lowerIsBetter ? value <= 0 : value >= 0;
   const Icon = up ? ArrowUp : ArrowDown;
@@ -461,16 +464,41 @@ const clientMetricAvailable = (data: Pick<ClientCommerceMetricsResponse, 'compar
     ? data.comparison.advertisingAvailable
     : data.comparison.available;
 
+const normalizeSearch = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
 function ClientMetricsDashboard() {
   const [sorts, setSorts] = useState<ClientMetricSort[]>([]);
+  const [search, setSearch] = useState('');
+  // null = padrão: os 7 dias mais recentes de cada cliente × os 7 anteriores
+  const [period, setPeriod] = useState<Period | null>(null);
+  // Ontem no fuso de São Paulo (o mesmo que o servidor usa para fechar os dias).
+  const yesterday = useMemo(() => addDaysIso(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date()), -1), []);
+  const periodQs = period ? `?from=${period.from}&to=${period.to}` : '';
   const query = useQuery<ClientCommerceMetricsListResponse>({
-    queryKey: ['client-commerce-metrics', 'ads-v1'],
-    queryFn: () => apiGet('/api/clickup/client-commerce-metrics'),
+    queryKey: ['client-commerce-metrics', 'ads-v1', periodQs],
+    queryFn: () => apiGet(`/api/clickup/client-commerce-metrics${periodQs}`),
     staleTime: 5 * 60_000,
     gcTime: 24 * 60 * 60_000,
     refetchOnMount: 'always',
+    placeholderData: keepPreviousData,
   });
-  const clients = useMemo(() => query.data?.clients || [], [query.data?.clients]);
+  const periodPresets = useMemo(() => {
+    const last = (days: number) => ({ from: addDaysIso(yesterday, -(days - 1)), to: yesterday });
+    const thisMonth = calendarMonth(yesterday);
+    return [
+      { label: 'Últimos 7 dias', period: last(7) },
+      { label: 'Últimos 14 dias', period: last(14) },
+      { label: 'Últimos 30 dias', period: last(30) },
+      { label: 'Este mês', period: { from: thisMonth.from, to: yesterday } },
+      { label: 'Mês anterior', period: calendarMonth(yesterday, -1) },
+    ];
+  }, [yesterday]);
+  const allClients = useMemo(() => query.data?.clients || [], [query.data?.clients]);
+  const clients = useMemo(() => {
+    const term = normalizeSearch(search);
+    if (!term) return allClients;
+    return allClients.filter(({ client }) => normalizeSearch(`${client.name || ''} ${client.mlUserId || ''}`).includes(term));
+  }, [allClients, search]);
   const sortedClients = useMemo(() => [...clients].sort((left, right) => {
     for (const sort of sorts) {
       const leftAvailable = clientMetricAvailable(left, sort.key);
@@ -516,10 +544,20 @@ function ClientMetricsDashboard() {
     </button>;
   };
   if (query.isLoading) return <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>;
-  if (query.isError) return <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>;
-  if (!clients.length) return <Card className="border-slate-200 shadow-sm"><CardContent className="p-10 text-center text-sm text-slate-500">Nenhum cliente possui métricas coletadas.</CardContent></Card>;
+  const filters = <Card className="mb-4 border-slate-200 shadow-sm"><CardContent className="grid gap-3 p-4 sm:grid-cols-[1fr_minmax(260px,320px)_auto] sm:items-end">
+    <label className="space-y-1 text-[11px] font-bold uppercase tracking-widest text-slate-500">Buscar cliente
+      <Input value={search} onChange={event => setSearch(event.target.value)} placeholder="Nome do cliente ou ID do Mercado Livre" className="h-10 text-sm font-normal normal-case tracking-normal" />
+    </label>
+    <PeriodPicker label="Período" value={period || periodPresets[0].period} onChange={setPeriod} presets={periodPresets} minDate={query.data?.firstDataDate} maxDate={yesterday} />
+    <Button type="button" variant="ghost" size="sm" className="h-10" disabled={!period} onClick={() => setPeriod(null)}>Padrão</Button>
+    <p className="text-xs text-slate-500 sm:col-span-3">{period ? 'Comparado com o período anterior de mesmo tamanho.' : 'Padrão: os 7 dias mais recentes de cada cliente comparados com os 7 anteriores.'}{query.isFetching && ' Atualizando…'}</p>
+  </CardContent></Card>;
+  // Erro: mantém os filtros na tela para dar para voltar ao padrão ou escolher outro período.
+  if (query.isError) return <div>{filters}<Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card></div>;
+  if (!clients.length) return <div>{filters}<Card className="border-slate-200 shadow-sm"><CardContent className="p-10 text-center text-sm text-slate-500">{search ? 'Nenhum cliente encontrado com essa busca.' : period ? 'Nenhum cliente tem métricas coletadas neste período.' : 'Nenhum cliente possui métricas coletadas.'}</CardContent></Card></div>;
   return <div>
-    <Card className="overflow-hidden border-slate-200 shadow-sm"><CardHeader className="gap-2 sm:flex-row sm:items-start sm:justify-between"><CardTitle className="shrink-0 text-base">Desempenho dos clientes</CardTitle><div className="max-w-2xl text-xs leading-5 text-slate-500 sm:text-right"><p className="font-medium text-slate-600">{comparisonPeriodLabel}</p><p>Dados reconciliados diariamente.</p></div></CardHeader><CardContent className="p-0">
+    {filters}
+    <Card className="overflow-hidden border-slate-200 shadow-sm"><CardHeader className="gap-2 sm:flex-row sm:items-start sm:justify-between"><CardTitle className="shrink-0 text-base">Desempenho dos clientes{search && <span className="ml-2 text-xs font-normal text-slate-500">{clients.length} de {allClients.length}</span>}</CardTitle><div className="max-w-2xl text-xs leading-5 text-slate-500 sm:text-right"><p className="font-medium text-slate-600">{comparisonPeriodLabel}</p><p>Dados reconciliados diariamente.</p></div></CardHeader><CardContent className="p-0">
       <div className="max-h-[calc(100vh-12rem)] overflow-auto">
       <table className="w-full min-w-[1360px] border-separate border-spacing-0 text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-400"><tr><th className="sticky left-0 top-0 z-30 w-[200px] min-w-[200px] border-b bg-slate-50 px-6 py-4 shadow-[8px_0_12px_-12px_rgba(15,23,42,0.75)]">Cliente</th><th className="sticky top-0 z-20 min-w-[190px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Faturamento', 'revenue')}</th><th className="sticky top-0 z-20 min-w-[165px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Conversão', 'conversionRate')}</th><th className="sticky top-0 z-20 min-w-[150px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Visitas', 'visits')}</th><th className="sticky top-0 z-20 min-w-[200px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Faturamento ADS', 'adsRevenue')}</th><th className="sticky top-0 z-20 min-w-[190px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Investimento', 'adsInvestment')}</th><th className="sticky top-0 z-20 min-w-[145px] border-b bg-slate-50 px-4 py-4">{sortableHeader('ROAS', 'roas')}</th><th className="sticky top-0 z-20 min-w-[145px] border-b bg-slate-50 px-4 py-4">{sortableHeader('TACOS', 'tacos')}</th></tr></thead><tbody>{sortedClients.map(data => {
         const current = data.comparison.current;
@@ -625,13 +663,14 @@ export default function OperationalControl() {
   const isAnalysis = location.pathname.endsWith("/analise-cliente");
   const isSettings = location.pathname.endsWith("/configuracoes");
   const isClientMetrics = location.pathname.endsWith("/metricas-cliente");
+  const isEvolution = location.pathname.endsWith("/evolucao-cliente");
   return (
     <div className="flex min-h-screen w-full flex-col bg-slate-50">
       <header className="sticky top-0 z-10 flex h-16 items-center border-b bg-white px-6">
-        <h1 className="text-lg font-bold text-slate-900">{isSettings ? "Configurações" : isClientMetrics ? "Métricas do Cliente" : isAnalysis ? "Análise do cliente" : "Tarefas internas"}</h1>
+        <h1 className="text-lg font-bold text-slate-900">{isSettings ? "Configurações" : isEvolution ? "Evolução do cliente" : isClientMetrics ? "Métricas do Cliente" : isAnalysis ? "Análise do cliente" : "Tarefas internas"}</h1>
       </header>
       <div className="mx-auto w-full max-w-[1500px] space-y-6 p-4 sm:p-6 lg:p-8">
-        {isSettings ? <OperationalSettings /> : isClientMetrics ? <ClientMetricsDashboard /> : isAnalysis ? <ClientAnalysisDashboard /> : <InternalTasksDashboard />}
+        {isSettings ? <OperationalSettings /> : isEvolution ? <ClientEvolution /> : isClientMetrics ? <ClientMetricsDashboard /> : isAnalysis ? <ClientAnalysisDashboard /> : <InternalTasksDashboard />}
       </div>
     </div>
   );

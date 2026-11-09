@@ -162,6 +162,7 @@ const allItems = [
       { title: "Tarefas internas", url: "/controle-operacional/tarefas-internas", value: "internal_tasks" },
       { title: "Análise do cliente", url: "/controle-operacional/analise-cliente", value: "client_analysis" },
       { title: "Métricas do Cliente", url: "/controle-operacional/metricas-cliente", value: "client_metrics" },
+      { title: "Evolução do cliente", url: "/controle-operacional/evolucao-cliente", value: "client_evolution" },
       { title: "Configurações", url: "/controle-operacional/configuracoes", value: "operational_settings" },
     ],
   },
