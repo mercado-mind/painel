@@ -66,13 +66,14 @@ export function enviosEstimados(entrouEm: number, now: number, respondeuEm?: num
 }
 
 export const TAG_AULA_QUARTA = "Convite aula quarta";
+export const TAG_AULA_QUINTA = "Convite aula quinta";
 /** Horário do convite da aula (quarta, véspera da aula de quinta): entre os dois lotes, para não coincidir com os envios dos passos. */
 export const AULA_HORA = "12:30";
 /** Este lead recebe o convite da aula agora? Só na quarta, nos 15 min depois das 12:30, com pelo menos 1 dia de cadência e uma única vez. */
-export function conviteAulaAgora(entrouEm: number, now: number, jaConvidado: boolean, cfg: Pick<CadenciaCfg, "aula">): boolean {
+export function conviteAulaAgora(entrouEm: number, now: number, jaConvidado: boolean, cfg: Pick<CadenciaCfg, "aula">, dow = 3): boolean {
   if (!cfg.aula || jaConvidado) return false;
   const p = brParts(now);
-  if (p.dow !== 3) return false;
+  if (p.dow !== dow) return false;
   const ini = toMin(AULA_HORA);
   if (p.min < ini || p.min >= ini + 15) return false;
   return now - entrouEm >= 86_400_000;

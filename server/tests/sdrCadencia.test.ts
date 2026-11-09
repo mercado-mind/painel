@@ -47,6 +47,9 @@ test("convite da aula: só quarta 12:30, 1x, com ao menos 1 dia de cadência", (
   assert.equal(conviteAulaAgora(qua1235 - 2 * 86_400_000, qua1235 + 20 * 60_000, false, cfg), false); // fora dos 15 min
   assert.equal(conviteAulaAgora(qua1235 - 2 * 86_400_000, Date.parse("2026-11-12T15:35:00Z"), false, cfg), false); // quinta
   assert.equal(conviteAulaAgora(qua1235 - 2 * 86_400_000, qua1235, false, { aula: false }), false);
+  const qui1235 = Date.parse("2026-11-12T15:35:00Z");
+  assert.equal(conviteAulaAgora(qui1235 - 3 * 86_400_000, qui1235, false, cfg, 4), true);
+  assert.equal(conviteAulaAgora(qui1235 - 3 * 86_400_000, qui1235, false, cfg, 3), false);
   assert.equal(cleanCadenciaCfg({ aula: false }).aula, false);
   assert.equal(cleanCadenciaCfg({}).aula, true);
 });

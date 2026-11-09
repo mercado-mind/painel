@@ -12,7 +12,7 @@ import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
 import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPulse, cleanAnswers, qualificationNote, noteSafe, type Ficha } from "../services/sdrLead";
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
-import { TAG_ATIVA, TAG_AULA_QUARTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, type CadenciaCfg } from "../services/sdrCadencia";
+import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
@@ -803,14 +803,16 @@ export async function rodarCadencia(opts: { manual?: boolean } = {}): Promise<st
 
 /** Convite da aula (quarta, véspera): leads ainda na cadência, sem resposta, recebem o template da aula uma única vez. Simulação por padrão, como o robô de lotes. */
 const CAD_AULA_KEY = "sdr_cadencia_convites";
-type CadConvite = { at: string; leadId: string; name: string; modo: "simulacao" | "real" };
+type CadConvite = { tipo?: "quinta"; at: string; leadId: string; name: string; modo: "simulacao" | "real" };
 export async function rodarConviteAula(): Promise<string> {
     assertMarketingDevelopment();
     const now = Date.now(), cfg = await cadCfg();
-    if (!conviteAulaAgora(now - 2 * 86_400_000, now, false, cfg)) return "aula: fora da janela";
+    const dow = [3, 4].find((d) => conviteAulaAgora(now - 2 * 86_400_000, now, false, cfg, d));
+    if (!dow) return "aula: fora da janela";
+    const quinta = dow === 4, tipo = quinta ? ("quinta" as const) : undefined, tag = quinta ? TAG_AULA_QUINTA : TAG_AULA_QUARTA;
     const [log, { data: ativos }] = await Promise.all([readCfg<CadConvite[]>(CAD_AULA_KEY, []), supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em").is("saiu_em", null).limit(500)]);
-    const ja = new Set(log.map((c) => c.leadId));
-    const cand = (ativos || []).filter((a: any) => conviteAulaAgora(Date.parse(a.entrou_em), now, ja.has(a.lead_id), cfg));
+    const ja = new Set(log.filter((c) => (c.tipo || "") === (tipo || "")).map((c) => c.leadId));
+    const cand = (ativos || []).filter((a: any) => conviteAulaAgora(Date.parse(a.entrou_em), now, ja.has(a.lead_id), cfg, dow));
     if (!cand.length) return "aula: ninguém elegível";
     const ids = cand.map((a: any) => a.lead_id);
     const [ms, nm, lt] = await Promise.all([
@@ -823,8 +825,8 @@ export async function rodarConviteAula(): Promise<string> {
     for (const a of cand) {
         const t0 = Date.parse(a.entrou_em);
         if (nc.has(a.lead_id) || (ms.data || []).some((m: any) => m.lead_id === a.lead_id && Date.parse(m.created_at) > t0)) continue;
-        if (real) { const w = await requestCrmWrite(cadWho, { kind: "tags", leadId: a.lead_id, add: [TAG_AULA_QUARTA], remove: [], note: "Convite da aula de quinta", by: "robo-cadencia" } as any, `aula-${a.lead_id}-${new Date(now - 3 * 3600_000).toISOString().slice(0, 10)}`).catch(() => null); if (!w || w.status === "erro") continue; }
-        novos.push({ at: new Date(now).toISOString(), leadId: a.lead_id, name: nome.get(a.lead_id) || "Lead", modo: real ? "real" : "simulacao" });
+        if (real) { const w = await requestCrmWrite(cadWho, { kind: "tags", leadId: a.lead_id, add: [tag], remove: [], note: quinta ? "Aula de hoje (quinta)" : "Convite da aula de quinta", by: "robo-cadencia" } as any, `aula${quinta ? "q" : ""}-${a.lead_id}-${new Date(now - 3 * 3600_000).toISOString().slice(0, 10)}`).catch(() => null); if (!w || w.status === "erro") continue; }
+        novos.push({ ...(tipo ? { tipo } : {}), at: new Date(now).toISOString(), leadId: a.lead_id, name: nome.get(a.lead_id) || "Lead", modo: real ? "real" : "simulacao" });
     }
     if (novos.length) await writeCfg(CAD_AULA_KEY, [...log, ...novos].slice(-300));
     return `aula ${real ? "real" : "simulação"}: ${novos.length} convites`;
