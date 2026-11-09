@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { AlertTriangle, ArrowRight, Check, ChevronsUpDown, Clock, Download, FileImage, FileText, Loader2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, ChevronsUpDown, Clock, Download, FileImage, FileText, Loader2, RotateCcw } from "lucide-react";
+import { addDaysIso, calendarMonth, Period, PeriodPicker, PeriodPreset, periodLabel } from "@/components/PeriodPicker";
 import { toast } from "sonner";
 import { apiGet } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -17,11 +18,12 @@ interface Totals {
 }
 interface EvolutionView {
   client: { ownerId: string; name: string; plan: string | null; mlUserId: string };
-  entryDate: string; contractId: number | null; daysWithUs: number;
-  baseline: { status: "pending" | "complete" | "partial" | "unavailable"; frozenAt: string | null; attempts: number };
-  before: Totals; after: Totals | null;
+  entryDate: string; contractId: number | null; daysWithUs: number; lastDay: string;
+  baseline: { status: "pending" | "complete" | "partial" | "unavailable"; frozenAt: string | null; attempts: number; window: Period };
+  periods: { base: Period & { isBaseline: boolean }; compare: (Period & { isDefault: boolean }) | null };
+  before: Totals; after: Totals | null; baselineTotals: Totals;
   variation: Record<"revenue" | "visits" | "adsInvestment" | "adsRevenue" | "roas" | "tacos", number | null> | null;
-  daily: Array<{ date: string; period: "before" | "after"; revenue: number; visits: number; adsInvestment: number | null; adsRevenue: number | null }>;
+  daily: Array<{ date: string; period: "before" | "after"; zone: "base" | "compare" | null; revenue: number; visits: number; adsInvestment: number | null; adsRevenue: number | null }>;
   months: Array<{ index: number; from: string; to: string; complete: boolean; totals: Totals }>;
 }
 interface EvolutionClient { ownerId: string; name: string; plan: string | null; entryDate: string | null }
@@ -47,7 +49,7 @@ function Delta({ value, lowerIsBetter, points }: { value: number | null; lowerIs
   if (value === null) return <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-500">sem base</span>;
   const good = lowerIsBetter ? value < 0 : value > 0;
   const flat = Math.abs(value) < 0.05;
-  const text = `${value > 0 ? "▲" : value < 0 ? "▼" : ""} ${Math.abs(value).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}${points ? " p.p." : "%"}`;
+  const text = `${flat ? "" : value > 0 ? "▲" : "▼"} ${Math.abs(value).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}${points ? " p.p." : "%"}`;
   return <span className={cn("rounded-full px-2.5 py-1 text-xs font-extrabold", flat ? "bg-slate-100 text-slate-600" : good ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800")}>{text}</span>;
 }
 
@@ -72,14 +74,72 @@ const slug = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").t
 const todayIso = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 200)));
 
+function CoverageNotice({ data }: { data: EvolutionView }) {
+  const gaps = [
+    { label: "Base", t: data.before },
+    ...(data.after ? [{ label: "Comparado", t: data.after }] : []),
+  ].filter(({ t }) => t.daysWithData < t.days || t.adsDays < t.days);
+  if (!gaps.length) return null;
+  return (
+    <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+      <span>{gaps.map(({ label, t }) => `${label} (${periodLabel(t)}): ${t.daysWithData} de ${t.days} dias de vendas e ${t.adsDays} de ${t.days} de publicidade`).join(" · ")}. A comparação usa só os dias com dados.</span>
+    </div>
+  );
+}
+
 export default function ClientEvolution() {
   const [ownerId, setOwnerId] = useState("");
   const [open, setOpen] = useState(false);
   const [metric, setMetric] = useState<"revenue" | "visits" | "adsInvestment" | "adsRevenue">("revenue");
   const clients = useQuery<EvolutionClient[]>({ queryKey: ["evolucao", "clientes"], queryFn: () => apiGet("/api/evolucao/clientes") as Promise<EvolutionClient[]>, staleTime: 5 * 60_000 });
-  const view = useQuery<EvolutionView>({ queryKey: ["evolucao", ownerId], queryFn: () => apiGet(`/api/evolucao/clientes/${ownerId}`) as Promise<EvolutionView>, enabled: !!ownerId, staleTime: 5 * 60_000 });
+  // null = padrão (base: 30 dias antes do contrato · comparado: últimos 30 dias)
+  const [base, setBase] = useState<Period | null>(null);
+  const [comparePeriod, setComparePeriod] = useState<Period | null>(null);
+  const params = new URLSearchParams();
+  if (base) { params.set("baseFrom", base.from); params.set("baseTo", base.to); }
+  if (comparePeriod) { params.set("compareFrom", comparePeriod.from); params.set("compareTo", comparePeriod.to); }
+  const qs = params.toString();
+  const view = useQuery<EvolutionView>({
+    queryKey: ["evolucao", ownerId, qs],
+    queryFn: () => apiGet(`/api/evolucao/clientes/${ownerId}${qs ? `?${qs}` : ""}`) as Promise<EvolutionView>,
+    enabled: !!ownerId, staleTime: 5 * 60_000, placeholderData: keepPreviousData,
+  });
+  const chooseClient = (id: string) => { setOwnerId(id); setBase(null); setComparePeriod(null); };
   const selected = clients.data?.find((c) => c.ownerId === ownerId);
-  const data = view.data;
+  const data = view.data?.client.ownerId === ownerId ? view.data : undefined;
+  const custom = !!(base || comparePeriod);
+
+  const presets = useMemo(() => {
+    if (!data) return { base: [] as PeriodPreset[], compare: [] as PeriodPreset[] };
+    const last = data.lastDay;
+    const clip = (p: Period): Period => ({ from: p.from, to: p.to > last ? last : p.to });
+    const firstMonth = clip({ from: data.entryDate, to: addDaysIso(data.entryDate, 29) });
+    const last30 = { from: addDaysIso(last, -29), to: last };
+    const thisMonth = clip(calendarMonth(last));
+    const prevMonth = calendarMonth(last, -1);
+    const entryMonth = clip(calendarMonth(data.entryDate));
+    const valid = (list: PeriodPreset[]) => list.filter((p) => p.period.from <= p.period.to && p.period.from <= last);
+    return {
+      base: valid([
+        { label: "30 dias antes do contrato", period: data.baseline.window },
+        { label: "1º mês com a gente", period: firstMonth, hint: `30 dias a partir de ${periodLabel({ from: data.entryDate, to: data.entryDate })}` },
+        { label: "Mês em que entrou", period: entryMonth },
+        { label: "Mês anterior", period: prevMonth },
+      ]),
+      compare: valid([
+        { label: "Últimos 30 dias", period: last30 },
+        { label: "Este mês", period: thisMonth },
+        { label: "Mês anterior", period: prevMonth },
+        { label: "1º mês com a gente", period: firstMonth },
+      ]),
+    };
+  }, [data]);
+  const marks = data ? { contractStart: data.entryDate, beforeWindow: data.baseline.window } : undefined;
+  const isBaseline = data?.periods.base.isBaseline ?? true;
+  const isDefaultCompare = data?.periods.compare?.isDefault ?? true;
+  const baseTag = isBaseline ? "ANTES" : "BASE";
+  const compareTag = isDefaultCompare ? "AGORA" : "COMPARADO";
   const reportRef = useRef<HTMLDivElement>(null);
   const [exporting, setExporting] = useState<null | "pdf" | "png">(null);
 
@@ -123,7 +183,7 @@ export default function ClientEvolution() {
         <CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
             <p className="text-sm font-semibold text-slate-900">Evolução do cliente com a Mercado Mind</p>
-            <p className="mt-1 text-xs text-slate-500">Os 30 dias antes do início do contrato comparados com os últimos 30 dias. Visível só para o time.</p>
+            <p className="mt-1 text-xs text-slate-500">Por padrão, os 30 dias antes do início do contrato comparados com os últimos 30 dias. Dá para escolher quaisquer dois períodos. Visível só para o time.</p>
           </div>
           <label className="w-full space-y-1 text-xs font-medium text-slate-500 sm:w-[320px]">
             Cliente
@@ -141,7 +201,7 @@ export default function ClientEvolution() {
                     <CommandEmpty>{clients.isLoading ? "Carregando…" : "Nenhum cliente encontrado."}</CommandEmpty>
                     <CommandGroup>
                       {(clients.data || []).map((c) => (
-                        <CommandItem key={c.ownerId} value={`${c.name} ${c.ownerId}`} onSelect={() => { setOwnerId(c.ownerId); setOpen(false); }}>
+                        <CommandItem key={c.ownerId} value={`${c.name} ${c.ownerId}`} onSelect={() => { chooseClient(c.ownerId); setOpen(false); }}>
                           <Check className={cn("mr-2 h-4 w-4", ownerId === c.ownerId ? "opacity-100" : "opacity-0")} />
                           <span className="truncate">{c.name}</span>
                           <span className="ml-auto pl-2 text-[11px] text-slate-400">{c.entryDate ? dateBr(c.entryDate) : "sem contrato"}</span>
@@ -166,7 +226,7 @@ export default function ClientEvolution() {
           {exporting && (
             <div className="flex items-center justify-between gap-4 border-b border-slate-200 pb-4">
               <div className="flex items-center gap-3">
-                <img src="/logo.menu.png" alt="Mercado Mind" className="h-9 w-9 object-contain" />
+                <img src="/LOGO.128.png" alt="Mercado Mind" className="h-9 w-9 rounded-lg object-contain" />
                 <div>
                   <p className="text-base font-extrabold text-slate-950">Mercado Mind</p>
                   <p className="text-xs text-slate-500">Relatório de evolução do cliente</p>
@@ -195,11 +255,21 @@ export default function ClientEvolution() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
-              {data.after && <p className="text-xs text-slate-500">Antes: {dateBr(data.before.from)} a {dateBr(data.before.to)} · Agora: {dateBr(data.after.from)} a {dateBr(data.after.to)}{data.after.days < 30 ? ` (${data.after.days} dias)` : ""}</p>}
+              {data.after && <p className="text-xs text-slate-500">{isBaseline ? "Antes" : "Base"}: {periodLabel(data.before)} · {isDefaultCompare ? "Agora" : "Comparado"}: {periodLabel(data.after)}{data.after.days < 30 ? ` (${data.after.days} dias)` : ""}</p>}
             </div>
           </div>
 
-          <BaselineNotice data={data} />
+          <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr_auto] sm:items-end" data-export-hide="true">
+            <PeriodPicker label="Período base" value={data.periods.base} onChange={setBase} presets={presets.base} marks={marks} maxDate={data.lastDay} />
+            <ArrowRight className="mx-auto mb-3 hidden h-4 w-4 text-slate-400 sm:block" aria-hidden />
+            <PeriodPicker label="Comparar com" tone="blue" value={data.periods.compare || { from: data.lastDay, to: data.lastDay }} onChange={setComparePeriod} presets={presets.compare} marks={marks} maxDate={data.lastDay} />
+            <Button type="button" variant="ghost" size="sm" className="h-10" disabled={!custom} onClick={() => { setBase(null); setComparePeriod(null); }}>
+              <RotateCcw className="mr-2 h-4 w-4" /> Padrão
+            </Button>
+          </div>
+          {view.isFetching && <p className="text-xs text-slate-500" data-export-hide="true"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" /> Atualizando…</p>}
+
+          {isBaseline ? <BaselineNotice data={data} /> : <CoverageNotice data={data} />}
 
           {!data.after ? (
             <Card className="border-slate-200"><CardContent className="p-6 text-sm text-slate-500">O contrato começou hoje (ou ainda vai começar): o "agora" aparece a partir do dia seguinte ao início.</CardContent></Card>
@@ -217,12 +287,12 @@ export default function ClientEvolution() {
                       </div>
                       <div className="flex items-end gap-4">
                         <div>
-                          <p className="text-[11px] font-bold tracking-widest text-slate-500">ANTES</p>
+                          <p className="text-[11px] font-bold tracking-widest text-slate-500">{baseTag}</p>
                           <p className="text-lg font-semibold text-slate-500">{noBefore ? "sem dados" : m.fmt(data.before)}</p>
                         </div>
                         <ArrowRight className="mb-1.5 h-4 w-4 text-slate-400" aria-hidden />
                         <div>
-                          <p className="text-[11px] font-bold tracking-widest text-blue-700">AGORA</p>
+                          <p className="text-[11px] font-bold tracking-widest text-blue-700">{compareTag}</p>
                           <p className="text-2xl font-extrabold tracking-tight text-slate-950">{m.ads && data.after!.adsDays === 0 ? "sem ads" : m.fmt(data.after!)}</p>
                         </div>
                       </div>
@@ -239,7 +309,7 @@ export default function ClientEvolution() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-base font-extrabold text-slate-950">Por dia · {METRIC_LABEL[metric]}</p>
-                  <p className="text-xs text-slate-500">A linha marca o início do contrato. Cinza = antes, azul = com a Mercado Mind.</p>
+                  <p className="text-xs text-slate-500">A linha marca o início do contrato. Cinza = {isBaseline ? "antes" : "período base"}, azul = {isDefaultCompare ? "agora" : "período comparado"}.</p>
                 </div>
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="Indicador do gráfico" data-export-hide="true">
                   {([["revenue", "Faturamento"], ["visits", "Visitas"], ["adsInvestment", "Invest. ads"], ["adsRevenue", "Fat. ads"]] as const).map(([key, label]) => (
@@ -255,7 +325,7 @@ export default function ClientEvolution() {
                     <YAxis tick={{ fontSize: 11, fill: "#64748b" }} tickFormatter={fmtAxis} width={60} />
                     <Tooltip formatter={(v: number) => (metric === "visits" ? int(v) : brl(v))} labelFormatter={(l) => `Dia ${l}`} />
                     <ReferenceLine x={shortBr(data.entryDate)} stroke="#081226" strokeDasharray="4 4" label={{ value: "Início do contrato", position: "insideTopLeft", fontSize: 11, fill: "#081226" }} />
-                    <Bar dataKey="value" isAnimationActive={!exporting} radius={[3, 3, 0, 0]} shape={(props: any) => <rect x={props.x} y={props.y} width={props.width} height={props.height} rx={2} fill={props.payload.period === "before" ? "#B8C4D9" : "#0840A5"} />} />
+                    <Bar dataKey="value" isAnimationActive={false} radius={[3, 3, 0, 0]} shape={(props: any) => <rect x={props.x} y={props.y} width={props.width} height={props.height} rx={2} fill={props.payload.zone === "compare" ? "#0840A5" : props.payload.zone === "base" ? "#8A9BB8" : "#E2E8F0"} />} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -273,12 +343,12 @@ export default function ClientEvolution() {
                   </tr></thead>
                   <tbody>
                     <tr className="border-t bg-slate-50">
-                      <td className="px-3 py-3 font-bold">Antes (30 dias)</td>
-                      <td className="px-3 py-3">{data.before.daysWithData ? brl(data.before.revenue) : "—"}</td>
-                      <td className="px-3 py-3">{data.before.daysWithData ? int(data.before.visits) : "—"}</td>
-                      <td className="px-3 py-3">{data.before.adsDays ? brl(data.before.adsInvestment) : "—"}</td>
-                      <td className="px-3 py-3">{data.before.adsDays ? brl(data.before.adsRevenue) : "—"}</td>
-                      <td className="px-3 py-3">{x(data.before.roas)}</td><td className="px-3 py-3">{pct(data.before.tacos)}</td>
+                      <td className="px-3 py-3 font-bold">Antes do contrato (30 dias)</td>
+                      <td className="px-3 py-3">{data.baselineTotals.daysWithData ? brl(data.baselineTotals.revenue) : "—"}</td>
+                      <td className="px-3 py-3">{data.baselineTotals.daysWithData ? int(data.baselineTotals.visits) : "—"}</td>
+                      <td className="px-3 py-3">{data.baselineTotals.adsDays ? brl(data.baselineTotals.adsInvestment) : "—"}</td>
+                      <td className="px-3 py-3">{data.baselineTotals.adsDays ? brl(data.baselineTotals.adsRevenue) : "—"}</td>
+                      <td className="px-3 py-3">{x(data.baselineTotals.roas)}</td><td className="px-3 py-3">{pct(data.baselineTotals.tacos)}</td>
                     </tr>
                     {data.months.map((m) => (
                       <tr key={m.index} className="border-t">
