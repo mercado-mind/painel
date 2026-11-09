@@ -14,7 +14,8 @@ type Res = { entraram: number; responderam: number; agendaram: number; vendas: n
 type Cfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number; aula: boolean; idadeMaxDias: number };
 type Lote = { chave?: string; at: string; janela: string; modo: string; manual: boolean; candidatos: number; entraram: { id: string; name: string }[]; saidas: { id: string; name: string; motivo: string }[]; fora: Record<string, number>; aviso?: string };
 type CfgResp = { cfg: Cfg; gravacaoLigada: boolean; proxima: { dia: string; hora: string; emMin: number } | null; lotes: Lote[]; convites?: { at: string; leadId: string; name: string; modo: string }[] };
-type Previa = { total: number; entram: { id: string; name: string }[]; esperam: number; fora: Record<string, number>; teto: number; proxima: { dia: string; hora: string; emMin: number } | null };
+type HojeP = { lotes: { janela: string; rodou: boolean; qtd: number; perdeu?: boolean }[]; passos: { passo: string; total: number; enviados: number }[]; porPasso: { passo: string; leads: number }[]; ativos: number };
+type Previa = { aptos?: number; modo?: string; gravacaoLigada?: boolean; hoje?: HojeP; total: number; entram: { id: string; name: string }[]; esperam: number; fora: Record<string, number>; teto: number; proxima: { dia: string; hora: string; emMin: number } | null };
 type Resp = { items: Item[]; molho: number; revisar: number; resultado?: Res };
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "–");
 
@@ -44,6 +45,7 @@ export function CadenciaTab({ isAdmin = false }: { isAdmin?: boolean }) {
   const q = useQuery<Resp>({ queryKey: ["sdr-cadencia"], queryFn: () => apiRequest("/api/comercial/sdr/cadencia", { noCache: true }) as Promise<Resp>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
   const c = useQuery<CfgResp>({ queryKey: ["sdr-cadencia-cfg"], queryFn: () => apiRequest("/api/comercial/sdr/cadencia/config", { noCache: true }) as Promise<CfgResp>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
   return <div className="space-y-4">
+    <HojeCard />
     <Estado cfg={c.data} q={q.data} />
     <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-slate-200">
       {SUBS.map(([k, t]) => <button key={k} role="tab" aria-selected={sub === k} onClick={() => setSub(k)} className={cn("whitespace-nowrap border-b-2 px-3 py-2 text-sm font-bold", sub === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>{t}</button>)}
@@ -56,6 +58,38 @@ export function CadenciaTab({ isAdmin = false }: { isAdmin?: boolean }) {
 }
 
 /** Faixa de estado: o que está ligado e o que não está, sem o Kaue precisar adivinhar. */
+function HojeCard() {
+  const p = useQuery<Previa>({ queryKey: ["sdr-cadencia-previa"], queryFn: () => apiRequest("/api/comercial/sdr/cadencia/previa", { noCache: true }) as Promise<Previa>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
+  const d = p.data, h = d?.hoje;
+  if (!d || !h) return <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500">{p.isError ? "Não foi possível montar a visão de hoje." : "Calculando os disparos de hoje…"}</div>;
+  const d1 = h.lotes.reduce((a, l) => a + l.qtd, 0), d1Fal = h.lotes.filter((l) => !l.rodou).reduce((a, l) => a + l.qtd, 0);
+  const outros = h.passos.slice(1), outrosTot = outros.reduce((a, x) => a + x.total, 0), outrosEnv = outros.reduce((a, x) => a + x.enviados, 0);
+  const total = d1 + outrosTot, feitos = (d1 - d1Fal) + outrosEnv;
+  const real = d.modo === "real" && d.gravacaoLigada;
+  return <div className="rounded-lg border-2 border-blue-200 bg-white p-4">
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <h2 className="text-base font-extrabold text-slate-900">Disparos de hoje</h2>
+      <span className={cn("rounded-full px-2 py-0.5 text-xs font-bold", real ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800")}>{real ? "Modo real: vai mandar mesmo" : "Só simulação: não manda nada"}</span>
+    </div>
+    <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <Kpi t="Disparos hoje (total)" n={total} sub={`${feitos} já foram · ${total - feitos} faltam`} />
+      <Kpi t="Novos (D1)" n={d1} sub={`${d1Fal} ainda vão entrar`} />
+      <Kpi t="Continuação (D2 a D7)" n={outrosTot} sub={`${outrosEnv} já enviados`} />
+      <Kpi t="Aptos esperando" n={d.aptos ?? 0} sub={`teto ${d.teto} por lote`} />
+    </div>
+    <div className="mt-3 grid gap-3 lg:grid-cols-2">
+      <div><div className="mb-1 text-xs font-bold text-slate-600">Lotes de entrada hoje</div>
+        {h.lotes.length ? <ul className="space-y-1 text-sm">{h.lotes.map((l) => <li key={l.janela} className="flex justify-between rounded bg-slate-50 px-2 py-1"><span className="font-bold">{l.janela}</span><span>{l.perdeu ? "janela passou sem lote" : l.rodou ? `${l.qtd} entraram` : `${l.qtd} vão entrar`}</span></li>)}</ul> : <p className="text-sm text-slate-500">Hoje não tem lote (fora dos dias configurados).</p>}
+        {Object.keys(d.fora).length > 0 && <div className="mt-2 text-xs text-slate-500">Fora do lote: {Object.entries(d.fora).map(([k, v]) => `${v} ${k}`).join(" · ")}</div>}
+      </div>
+      <div><div className="mb-1 text-xs font-bold text-slate-600">Em cada grupo (quem está na cadência: {h.ativos})</div>
+        <div className="grid grid-cols-6 gap-1 text-center">{h.passos.map((x, i) => <div key={x.passo} className="rounded bg-slate-50 p-1.5"><div className="text-xs font-bold text-slate-500">{x.passo}</div><div className="text-lg font-extrabold tabular-nums">{h.porPasso[i].leads}</div><div className="text-[11px] text-blue-700">{i === 0 ? "" : `hoje ${x.total}`}</div></div>)}</div>
+        <div className="mt-1 text-[11px] text-slate-500">Número grande = leads naquele passo agora. “hoje” = mensagens do fluxo que saem hoje (todas, sem tirar quem responder).</div>
+      </div>
+    </div>
+  </div>;
+}
+
 function Estado({ cfg, q }: { cfg?: CfgResp; q?: Resp }) {
   if (!cfg) return null;
   const real = cfg.cfg.modo === "real";

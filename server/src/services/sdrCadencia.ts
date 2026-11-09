@@ -3,7 +3,7 @@ export type CadenciaCfg = { modo: "simulacao" | "real"; janelas: string[]; dias:
 export const CADENCIA_CFG_PADRAO: CadenciaCfg = { modo: "simulacao", janelas: ["10:00", "15:00"], dias: [1, 2, 3, 4, 5], teto: 15, custo: 0.35, orcamento: 500, aula: true, idadeMaxDias: 7 };
 export const TAG_ATIVA = "Cadência D1-D7 ativa";
 /** Tags que impedem a entrada (ou mostram que o lead já passou/está noutro caminho). */
-export const TAGS_BLOQUEIAM = [TAG_ATIVA, "De molho 15d", "Revisar retorno à cadência", "Não contatar", "Ligação agendada", "Presencial 100k+"];
+export const TAGS_BLOQUEIAM = [TAG_ATIVA, "De molho 15d", "Revisar retorno à cadência", "Não contatar", "Ligação agendada"]; // "Presencial 100k+" deixou de bloquear em 09/11 (decisão do Kaue: se não é o primeiro contato, entra)
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 export function cleanCadenciaCfg(raw: any): CadenciaCfg {
@@ -78,4 +78,19 @@ export function conviteAulaAgora(entrouEm: number, now: number, jaConvidado: boo
   const ini = toMin(AULA_HORA);
   if (p.min < ini || p.min >= ini + 15) return false;
   return now - entrouEm >= 86_400_000;
+}
+
+/** Mensagens do fluxo, em ordem: uma a cada 24 h depois da entrada (o D5 é o convite da aula, que tem fluxo próprio). */
+export const PASSOS = ["D1", "D2", "D3", "D4", "D6", "D7"];
+/** Quantos disparos do fluxo caem HOJE (Brasília) e em que passo cada lead ativo está. `entradas` = hora de entrada de cada lead ativo. */
+export function cadenciaHoje(entradas: number[], now: number) {
+  const ini = Date.parse(brParts(now).dia + "T00:00:00Z") + 3 * 3600_000, fim = ini + 86_400_000;
+  const hoje = PASSOS.map((passo) => ({ passo, total: 0, enviados: 0 }));
+  const porPasso = PASSOS.map((passo) => ({ passo, leads: 0 }));
+  for (const e of entradas) {
+    for (let k = 0; k < PASSOS.length; k++) { const t = e + k * 86_400_000; if (t >= ini && t < fim) { hoje[k].total++; if (t <= now) hoje[k].enviados++; } }
+    const idade = Math.floor((now - e) / 86_400_000);
+    if (idade >= 0) porPasso[Math.min(idade, PASSOS.length - 1)].leads++;
+  }
+  return { hoje, porPasso };
 }
