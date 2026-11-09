@@ -32,7 +32,7 @@ import {
   type OperationalRoutine,
 } from "@/components/operational/OperationalQueue";
 import ClientEvolution from "@/components/ClientEvolution";
-import { addDaysIso, calendarMonth, Period, PeriodPicker, toIso } from "@/components/PeriodPicker";
+import { addDaysIso, calendarMonth, Period, PeriodPicker } from "@/components/PeriodPicker";
 import { useToast } from "@/hooks/use-toast";
 
 interface AttentionTask {
@@ -471,7 +471,8 @@ function ClientMetricsDashboard() {
   const [search, setSearch] = useState('');
   // null = padrão: os 7 dias mais recentes de cada cliente × os 7 anteriores
   const [period, setPeriod] = useState<Period | null>(null);
-  const yesterday = useMemo(() => addDaysIso(toIso(new Date()), -1), []);
+  // Ontem no fuso de São Paulo (o mesmo que o servidor usa para fechar os dias).
+  const yesterday = useMemo(() => addDaysIso(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date()), -1), []);
   const periodQs = period ? `?from=${period.from}&to=${period.to}` : '';
   const query = useQuery<ClientCommerceMetricsListResponse>({
     queryKey: ['client-commerce-metrics', 'ads-v1', periodQs],
@@ -543,7 +544,6 @@ function ClientMetricsDashboard() {
     </button>;
   };
   if (query.isLoading) return <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>;
-  if (query.isError) return <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>;
   const filters = <Card className="mb-4 border-slate-200 shadow-sm"><CardContent className="grid gap-3 p-4 sm:grid-cols-[1fr_minmax(260px,320px)_auto] sm:items-end">
     <label className="space-y-1 text-[11px] font-bold uppercase tracking-widest text-slate-500">Buscar cliente
       <Input value={search} onChange={event => setSearch(event.target.value)} placeholder="Nome do cliente ou ID do Mercado Livre" className="h-10 text-sm font-normal normal-case tracking-normal" />
@@ -552,6 +552,8 @@ function ClientMetricsDashboard() {
     <Button type="button" variant="ghost" size="sm" className="h-10" disabled={!period} onClick={() => setPeriod(null)}>Padrão</Button>
     <p className="text-xs text-slate-500 sm:col-span-3">{period ? 'Comparado com o período anterior de mesmo tamanho.' : 'Padrão: os 7 dias mais recentes de cada cliente comparados com os 7 anteriores.'}{query.isFetching && ' Atualizando…'}</p>
   </CardContent></Card>;
+  // Erro: mantém os filtros na tela para dar para voltar ao padrão ou escolher outro período.
+  if (query.isError) return <div>{filters}<Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card></div>;
   if (!clients.length) return <div>{filters}<Card className="border-slate-200 shadow-sm"><CardContent className="p-10 text-center text-sm text-slate-500">{search ? 'Nenhum cliente encontrado com essa busca.' : period ? 'Nenhum cliente tem métricas coletadas neste período.' : 'Nenhum cliente possui métricas coletadas.'}</CardContent></Card></div>;
   return <div>
     {filters}

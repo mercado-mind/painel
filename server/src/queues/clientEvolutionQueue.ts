@@ -28,10 +28,30 @@ export async function enqueueClientEvolution(ownerId: string, reason: ClientEvol
     const existing = await getClientEvolutionQueue().getJob(id);
     if (existing) {
         const state = await existing.getState();
-        if (state === 'completed' || state === 'failed') await existing.remove();
-        else return existing;
+        if (state !== 'completed' && state !== 'failed') return existing;
+        // Outro chamador pode ter removido no mesmo instante: tudo bem, segue para criar.
+        await existing.remove().catch(() => undefined);
     }
     return getClientEvolutionQueue().add('baseline', { ownerId, reason }, { jobId: id, delay: delayMs });
+}
+
+/**
+ * Enfileira sem travar quem chamou: desiste depois de `timeoutMs` (Redis lento ou fora do ar) e só registra no log.
+ * A varredura diária coloca de volta quem ficou pendente.
+ */
+export async function enqueueClientEvolutionSoon(ownerId: string, reason: ClientEvolutionJob['reason'], delayMs = 0, timeoutMs = 3000) {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), timeoutMs); });
+    try {
+        const result = await Promise.race([enqueueClientEvolution(ownerId, reason, delayMs).then(() => 'ok' as const), timeout]);
+        if (result === 'timeout') console.error(`[EVOLUCAO] Fila sem resposta em ${timeoutMs} ms para ${ownerId}; a varredura diária repõe.`);
+        return result === 'ok';
+    } catch (error: any) {
+        console.error(`[EVOLUCAO] Fila indisponível para ${ownerId}:`, error?.message || error);
+        return false;
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
 }
 
 export async function closeClientEvolutionQueue(): Promise<void> {

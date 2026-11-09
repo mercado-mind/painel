@@ -86,3 +86,11 @@ test("métricas: período escolhido compara com o anterior de mesmo tamanho", as
     assert.equal(dash.comparison.available, true);
     assert.deepEqual(dash.comparison.previousPeriod, { from: "2026-10-01", to: "2026-10-02" });
 });
+
+test("métricas: período que termina hoje ou depois é cortado em ontem", async () => {
+    const { parseMetricsPeriod } = await import("../src/services/clientCommerceMetricsService");
+    const { previousLocalDate } = await import("../src/utils/commerceDaily");
+    const yesterday = previousLocalDate();
+    assert.deepEqual(parseMetricsPeriod("2026-01-01", "2999-01-01"), { from: "2026-01-01", to: yesterday });
+    assert.throws(() => parseMetricsPeriod("2999-01-01", "2999-01-02"));
+});

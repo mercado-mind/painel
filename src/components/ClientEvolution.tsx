@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AlertTriangle, ArrowRight, Check, ChevronsUpDown, Clock, Download, FileImage, FileText, Loader2, RotateCcw } from "lucide-react";
@@ -109,7 +109,11 @@ export default function ClientEvolution() {
   });
   const chooseClient = (id: string) => { setOwnerId(id); setChosen(null); };
   const selected = clients.data?.find((c) => c.ownerId === ownerId);
-  const data = view.data?.client.ownerId === ownerId ? view.data : undefined;
+  // Se um período escolhido der erro, continua mostrando o último resultado (com os filtros) e o aviso.
+  const [lastGood, setLastGood] = useState<EvolutionView | undefined>();
+  useEffect(() => { if (view.data && !view.isPlaceholderData) setLastGood(view.data); }, [view.data, view.isPlaceholderData]);
+  const shown = view.data ?? lastGood;
+  const data = shown?.client.ownerId === ownerId ? shown : undefined;
   const custom = !!chosen;
   const currentBase: Period | null = data ? { from: data.periods.base.from, to: data.periods.base.to } : null;
   const currentCompare: Period | null = data?.periods.compare ? { from: data.periods.compare.from, to: data.periods.compare.to } : null;
@@ -236,8 +240,8 @@ export default function ClientEvolution() {
 
       {clients.isError && <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(clients.error as Error).message}</CardContent></Card>}
       {!ownerId && !clients.isError && <Card className="border-slate-200"><CardContent className="p-10 text-center text-sm text-slate-500">Escolha um cliente para ver a evolução dele.</CardContent></Card>}
-      {ownerId && view.isLoading && <div className="flex min-h-[300px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>}
-      {ownerId && view.isError && <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(view.error as Error).message}</CardContent></Card>}
+      {ownerId && view.isLoading && !data && <div className="flex min-h-[300px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>}
+      {ownerId && view.isError && <Card data-export-hide="true" className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(view.error as Error).message}</CardContent></Card>}
 
       {data && (
         <div ref={reportRef} className={cn("space-y-5 bg-background", exporting && "p-6")}>
@@ -348,7 +352,7 @@ export default function ClientEvolution() {
                     <YAxis tick={{ fontSize: 11, fill: "#64748b" }} tickFormatter={fmtAxis} width={60} />
                     <Tooltip formatter={(v: number) => (metric === "visits" ? int(v) : brl(v))} labelFormatter={(l) => `Dia ${l}`} />
                     <ReferenceLine x={shortBr(data.entryDate)} stroke="#081226" strokeDasharray="4 4" label={{ value: "Início do contrato", position: "insideTopLeft", fontSize: 11, fill: "#081226" }} />
-                    <Bar dataKey="value" isAnimationActive={false} radius={[3, 3, 0, 0]} shape={(props: any) => <rect x={props.x} y={props.y} width={props.width} height={props.height} rx={2} fill={props.payload.zone === "compare" ? "#0840A5" : props.payload.zone === "base" ? "#8A9BB8" : "#E2E8F0"} />} />
+                    <Bar dataKey="value" isAnimationActive={false} radius={[3, 3, 0, 0]} shape={(props: { x?: number; y?: number; width?: number; height?: number; payload: { zone: string | null } }) => <rect x={props.x} y={props.y} width={props.width} height={props.height} rx={2} fill={props.payload.zone === "compare" ? "#0840A5" : props.payload.zone === "base" ? "#8A9BB8" : "#E2E8F0"} />} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
