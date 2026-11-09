@@ -11,7 +11,8 @@ import { getComercialSyncQueue, getSdrRoundQueue } from "../queues/comercialQueu
 import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
 import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPulse, cleanAnswers, qualificationNote, noteSafe, type Ficha } from "../services/sdrLead";
-import { SDR_CRM_WRITES_KEY, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
+import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
+import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
@@ -720,10 +721,198 @@ router.post("/sdr/lead/:leadId/tags", async (req, res) => {
 router.get("/sdr/revisao", async (_req, res) => {
     try {
         assertMarketingDevelopment();
-        const { data, error } = await supabase.from("crm_leads").select("id, name, created_at, revenue, tags").contains("tags", ["Revisar retorno à cadência"]).order("created_at", { ascending: false }).limit(100);
+        const { data, error } = await supabase.from("crm_leads").select("id, name, created_at, revenue, tags").contains("tags", JSON.stringify(["Revisar retorno à cadência"])).order("created_at", { ascending: false }).limit(100);
         if (error) throw error;
         return res.json({ items: (data || []).map((l: any) => ({ leadId: l.id, name: l.name, createdAt: l.created_at, revenue: l.revenue })) });
     } catch { return res.status(503).json({ error: "Não foi possível ler a lista de revisão." }); }
+});
+
+/* ---------- Robô da cadência D1–D7: coloca a tag em lotes, nas janelas de horário escolhidas ---------- */
+const CAD_CFG_KEY = "sdr_cadencia_cfg", CAD_LOTES_KEY = "sdr_cadencia_lotes";
+type CadLote = { chave?: string; at: string; janela: string; modo: "simulacao" | "real"; manual: boolean; candidatos: number; entraram: { id: string; name: string }[]; saidas: { id: string; name: string; motivo: string }[]; fora: Record<string, number>; aviso?: string };
+const cadCfg = async () => cleanCadenciaCfg(await readCfg<any>(CAD_CFG_KEY, {}));
+/** Quem entraria agora: negócios na etapa D1 do funil SDR (ligou e não atendeu) que passam em todas as regras. */
+async function cadCandidatos(now = Date.now()) {
+    const { data: bs } = await supabase.from("crm_businesses").select("lead_id, last_moved_at").eq("stage_id", STAGE_IDS.D1).eq("status", "in_process").order("last_moved_at", { ascending: true }).limit(600);
+    const ids = [...new Set((bs || []).map((b: any) => b.lead_id).filter(Boolean))] as string[];
+    if (!ids.length) return { aptos: [] as { id: string; name: string }[], fora: {} as Record<string, number>, total: 0 };
+    const since = new Date(now - 48 * 3600_000).toISOString();
+    const [leads, msgs, ag, hist] = await Promise.all([
+        supabase.from("crm_leads").select("id, name, tags, phone_key").in("id", ids),
+        supabase.from("crm_messages").select("lead_id, created_at").in("lead_id", ids).eq("inbound", true).eq("auto_site", false).eq("auto_msg", false).gte("created_at", since).limit(5000),
+        supabase.from("sdr_agenda").select("lead_id").in("lead_id", ids).eq("status", "agendada"),
+        supabase.from("sdr_cadencia_leads").select("lead_id").in("lead_id", ids),
+    ]);
+    const resp = new Map<string, number>(); for (const m of msgs.data || []) resp.set(m.lead_id, Math.max(resp.get(m.lead_id) || 0, Date.parse(m.created_at)));
+    const emAg = new Set((ag.data || []).map((a: any) => a.lead_id)), jaE = new Set((hist.data || []).map((h: any) => h.lead_id));
+    const byId = new Map<string, any>((leads.data || []).map((l: any) => [l.id, l]));
+    const aptos: { id: string; name: string }[] = [], fora: Record<string, number> = {};
+    for (const id of ids) {
+        const l = byId.get(id); if (!l) continue;
+        const why = motivoFora({ id, tags: Array.isArray(l.tags) ? l.tags : [], temTelefone: !!l.phone_key, ultimaRespostaAt: resp.get(id) || null, jaEntrou: jaE.has(id), emAgenda: emAg.has(id) }, now);
+        if (why) fora[why.replace(/“[^”]*”/, "“…”")] = (fora[why.replace(/“[^”]*”/, "“…”")] || 0) + 1; else aptos.push({ id, name: l.name || "Lead" });
+    }
+    return { aptos, fora, total: ids.length };
+}
+const cadWho = { user: { email: "robo-cadencia" } };
+/** Roda um lote. Sem `manual`, só dentro da janela e uma vez por janela. `manual` (botão da tela) é SEMPRE simulação. */
+export async function rodarCadencia(opts: { manual?: boolean } = {}): Promise<string> {
+    assertMarketingDevelopment();
+    const now = Date.now(), cfg = await cadCfg(), janela = janelaAberta(cfg, now);
+    if (!opts.manual && !janela) return "cadência: fora da janela";
+    const lotes = await readCfg<CadLote[]>(CAD_LOTES_KEY, []);
+    const chave = `${new Date(now - 3 * 3600_000).toISOString().slice(0, 10)} ${janela}`;
+    if (!opts.manual && lotes.some((l) => !l.manual && l.chave === chave)) return "cadência: lote desta janela já rodou";
+    const real = !opts.manual && cfg.modo === "real" && crmWriteEnabled();
+    const aviso = !opts.manual && cfg.modo === "real" && !crmWriteEnabled() ? "Modo real pedido, mas a gravação no CRM está desligada no servidor: o lote foi só simulado." : undefined;
+    const { aptos, fora, total } = await cadCandidatos(now);
+    const escolhidos = aptos.slice(0, cfg.teto);
+    // Saídas: quem respondeu a uma pessoa depois de entrar, ou já virou reunião/perdido, perde a tag.
+    const { data: ativos } = await supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em").is("saiu_em", null).limit(500);
+    const saidas: CadLote["saidas"] = [];
+    if (ativos?.length) {
+        const aids = ativos.map((a: any) => a.lead_id);
+        const [ms, bz, nm] = await Promise.all([
+            supabase.from("crm_messages").select("lead_id, created_at").in("lead_id", aids).eq("inbound", true).eq("auto_site", false).eq("auto_msg", false).limit(5000),
+            supabase.from("crm_businesses").select("lead_id, stage_name, status").in("lead_id", aids),
+            supabase.from("crm_leads").select("id, name").in("id", aids),
+        ]);
+        const nome = new Map<string, string>((nm.data || []).map((l: any) => [l.id, l.name]));
+        for (const a of ativos) {
+            const t0 = Date.parse(a.entrou_em);
+            const respondeu = (ms.data || []).some((m: any) => m.lead_id === a.lead_id && Date.parse(m.created_at) > t0);
+            const fim = (bz.data || []).some((b: any) => b.lead_id === a.lead_id && (b.status === "won" || b.stage_name === "Reunião agendada" || b.stage_name === "Perdido"));
+            if (respondeu || fim) saidas.push({ id: a.lead_id, name: nome.get(a.lead_id) || "Lead", motivo: respondeu ? "respondeu" : "virou reunião/venda/perdido" });
+        }
+    }
+    if (real) {
+        const nowIso = new Date(now).toISOString();
+        for (const e of escolhidos) {
+            const w = await requestCrmWrite(cadWho, { kind: "tags", leadId: e.id, add: [TAG_ATIVA], remove: [], note: `Entrou na cadência D1-D7 (lote ${janela})`, by: "robo-cadencia" } as any, `cad-${e.id}-${chave}`).catch(() => null);
+            if (w && w.status !== "erro") await supabase.from("sdr_cadencia_leads").upsert({ lead_id: e.id, entrou_em: nowIso, saiu_em: null, lote: chave }, { onConflict: "lead_id" });
+        }
+        for (const x of saidas) {
+            await requestCrmWrite(cadWho, { kind: "tags", leadId: x.id, add: [], remove: [TAG_ATIVA], note: `Saiu da cadência: ${x.motivo}`, by: "robo-cadencia" } as any, `cad-sai-${x.id}-${chave}`).catch(() => null);
+            await supabase.from("sdr_cadencia_leads").update({ saiu_em: nowIso }).eq("lead_id", x.id);
+        }
+    }
+    const lote: CadLote = { chave, at: new Date(now).toISOString(), janela: janela || "manual", modo: real ? "real" : "simulacao", manual: !!opts.manual, candidatos: total, entraram: escolhidos, saidas, fora, ...(aviso ? { aviso } : {}) };
+    await writeCfg(CAD_LOTES_KEY, [...lotes, lote].slice(-60));
+    return `cadência ${lote.modo}${opts.manual ? " (manual)" : ""}: ${escolhidos.length} entram, ${saidas.length} saem, ${aptos.length - escolhidos.length} esperam o próximo lote, ${total - aptos.length} fora das regras`;
+}
+
+/** Convite da aula (quarta, véspera): leads ainda na cadência, sem resposta, recebem o template da aula uma única vez. Simulação por padrão, como o robô de lotes. */
+const CAD_AULA_KEY = "sdr_cadencia_convites";
+type CadConvite = { tipo?: "quinta"; at: string; leadId: string; name: string; modo: "simulacao" | "real" };
+export async function rodarConviteAula(): Promise<string> {
+    assertMarketingDevelopment();
+    const now = Date.now(), cfg = await cadCfg();
+    const dow = [3, 4].find((d) => conviteAulaAgora(now - 2 * 86_400_000, now, false, cfg, d));
+    if (!dow) return "aula: fora da janela";
+    const quinta = dow === 4, tipo = quinta ? ("quinta" as const) : undefined, tag = quinta ? TAG_AULA_QUINTA : TAG_AULA_QUARTA;
+    const [log, { data: ativos }] = await Promise.all([readCfg<CadConvite[]>(CAD_AULA_KEY, []), supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em").is("saiu_em", null).limit(500)]);
+    const ja = new Set(log.filter((c) => (c.tipo || "") === (tipo || "")).map((c) => c.leadId));
+    const cand = (ativos || []).filter((a: any) => conviteAulaAgora(Date.parse(a.entrou_em), now, ja.has(a.lead_id), cfg, dow));
+    if (!cand.length) return "aula: ninguém elegível";
+    const ids = cand.map((a: any) => a.lead_id);
+    const [ms, nm, lt] = await Promise.all([
+        supabase.from("crm_messages").select("lead_id, created_at").in("lead_id", ids).eq("inbound", true).eq("auto_site", false).eq("auto_msg", false).limit(5000),
+        supabase.from("crm_leads").select("id, name").in("id", ids), supabase.from("crm_leads").select("id, tags").in("id", ids),
+    ]);
+    const nome = new Map<string, string>((nm.data || []).map((l: any) => [l.id, l.name]));
+    const nc = new Set((lt.data || []).filter((l: any) => (l.tags || []).some((t: string) => t.toLowerCase() === "não contatar")).map((l: any) => l.id));
+    const real = cfg.modo === "real" && crmWriteEnabled(), novos: CadConvite[] = [];
+    for (const a of cand) {
+        const t0 = Date.parse(a.entrou_em);
+        if (nc.has(a.lead_id) || (ms.data || []).some((m: any) => m.lead_id === a.lead_id && Date.parse(m.created_at) > t0)) continue;
+        if (real) { const w = await requestCrmWrite(cadWho, { kind: "tags", leadId: a.lead_id, add: [tag], remove: [], note: quinta ? "Aula de hoje (quinta)" : "Convite da aula de quinta", by: "robo-cadencia" } as any, `aula${quinta ? "q" : ""}-${a.lead_id}-${new Date(now - 3 * 3600_000).toISOString().slice(0, 10)}`).catch(() => null); if (!w || w.status === "erro") continue; }
+        novos.push({ ...(tipo ? { tipo } : {}), at: new Date(now).toISOString(), leadId: a.lead_id, name: nome.get(a.lead_id) || "Lead", modo: real ? "real" : "simulacao" });
+    }
+    if (novos.length) await writeCfg(CAD_AULA_KEY, [...log, ...novos].slice(-300));
+    return `aula ${real ? "real" : "simulação"}: ${novos.length} convites`;
+}
+router.get("/sdr/cadencia/config", async (_req, res) => {
+    try {
+        const cfg = await cadCfg(), now = Date.now();
+        return res.json({ cfg, gravacaoLigada: crmWriteEnabled(), proxima: proximaJanela(cfg, now), lotes: (await readCfg<CadLote[]>(CAD_LOTES_KEY, [])).slice(-15).reverse(), convites: (await readCfg<CadConvite[]>(CAD_AULA_KEY, [])).slice(-20).reverse() });
+    } catch { return res.status(503).json({ error: "Não foi possível ler a configuração da cadência." }); }
+});
+router.put("/sdr/cadencia/config", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador muda a cadência." });
+    try {
+        const antes = await cadCfg(), cfg = cleanCadenciaCfg({ ...antes, ...(req.body || {}) });
+        await writeCfg(CAD_CFG_KEY, cfg);
+        return res.json({ cfg });
+    } catch { return res.status(503).json({ error: "Não foi possível salvar." }); }
+});
+/** Pré-visualização: quem entraria no próximo lote e por que os outros ficam de fora. */
+router.get("/sdr/cadencia/previa", async (_req, res) => {
+    try {
+        assertMarketingDevelopment();
+        const cfg = await cadCfg(), c = await cadCandidatos();
+        return res.json({ total: c.total, entram: c.aptos.slice(0, cfg.teto), esperam: Math.max(0, c.aptos.length - cfg.teto), fora: c.fora, teto: cfg.teto, proxima: proximaJanela(cfg, Date.now()) });
+    } catch { return res.status(503).json({ error: "Não foi possível montar a pré-visualização." }); }
+});
+router.post("/sdr/cadencia/simular", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador roda o robô." });
+    try { return res.json({ resumo: await rodarCadencia({ manual: true }) }); } catch { return res.status(503).json({ error: "Não foi possível simular agora." }); }
+});
+/** Cadência D1–D7: quem está nela agora + resultados (respostas por dia, ligações agendadas, vendas). O histórico de entrada/saída fica em sdr_cadencia_leads. Só leitura do CRM. */
+router.get("/sdr/cadencia", async (_req, res) => {
+    try {
+        assertMarketingDevelopment();
+        const sel = "id, name, revenue, tags, phone_masked";
+        const [ativa, molho, revisar, hist] = await Promise.all([
+            supabase.from("crm_leads").select(sel).contains("tags", JSON.stringify(["Cadência D1-D7 ativa"])).limit(500),
+            supabase.from("crm_leads").select("id", { count: "exact", head: true }).contains("tags", JSON.stringify(["De molho 15d"])),
+            supabase.from("crm_leads").select("id", { count: "exact", head: true }).contains("tags", JSON.stringify(["Revisar retorno à cadência"])),
+            supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em, saiu_em, lote").limit(2000),
+        ]);
+        if (ativa.error) throw ativa.error;
+        if (hist.error) throw hist.error;
+        const now = new Date().toISOString(), h = new Map<string, { entrou_em: string; saiu_em: string | null; lote?: string | null }>((hist.data || []).map((r: any) => [r.lead_id, r]));
+        const ativos = new Map<string, any>((ativa.data || []).map((l: any) => [l.id, l]));
+        const novos = [...ativos.keys()].filter((id) => !h.has(id) || h.get(id)!.saiu_em);
+        if (novos.length) {
+            await supabase.from("sdr_cadencia_leads").upsert(novos.map((id) => ({ lead_id: id, entrou_em: now, saiu_em: null })), { onConflict: "lead_id" });
+            for (const id of novos) h.set(id, { entrou_em: now, saiu_em: null, lote: null });
+        }
+        const sairam = [...h.entries()].filter(([id, r]) => !r.saiu_em && !ativos.has(id) && Date.parse(r.entrou_em) < Date.now() - 30 * 60_000).map(([id]) => id);
+        if (sairam.length) {
+            await supabase.from("sdr_cadencia_leads").update({ saiu_em: now }).in("lead_id", sairam);
+            for (const id of sairam) h.get(id)!.saiu_em = now;
+        }
+        const ids = [...h.keys()];
+        const [msgs, ag, vend, nomes] = ids.length ? await Promise.all([
+            supabase.from("crm_messages").select("lead_id, created_at").in("lead_id", ids).eq("inbound", true).eq("auto_site", false).eq("auto_msg", false).limit(5000),
+            supabase.from("sdr_agenda").select("lead_id, created_at").in("lead_id", ids).limit(2000),
+            supabase.from("crm_businesses").select("lead_id, last_moved_at, total").in("lead_id", ids).eq("status", "won").limit(2000),
+            supabase.from("crm_leads").select("id, name").in("id", ids).limit(2000),
+        ]) : [{ data: [] }, { data: [] }, { data: [] }, { data: [] }] as any[];
+        const nome = new Map<string, string>(((nomes as any).data || []).map((l: any) => [l.id, l.name]));
+        const after = (id: string, t: string) => Date.parse(t) > Date.parse(h.get(id)!.entrou_em);
+        const resp = new Map<string, number>(), agendou = new Set<string>(), vendeu = new Map<string, number>();
+        for (const m of (msgs as any).data || []) if (after(m.lead_id, m.created_at)) { const t = Date.parse(m.created_at); if (!resp.has(m.lead_id) || t < resp.get(m.lead_id)!) resp.set(m.lead_id, t); }
+        for (const a of (ag as any).data || []) if (after(a.lead_id, a.created_at)) agendou.add(a.lead_id);
+        for (const v of (vend as any).data || []) if (after(v.lead_id, v.last_moved_at)) vendeu.set(v.lead_id, (vendeu.get(v.lead_id) || 0) + Number(v.total || 0));
+        const porDia = Array(7).fill(0);
+        for (const [id, t] of resp) { const d = Math.min(6, Math.max(0, Math.floor((t - Date.parse(h.get(id)!.entrou_em)) / 86_400_000))); porDia[d]++; }
+        const items = [...ativos.values()].map((l: any) => ({ leadId: l.id, name: l.name, revenue: l.revenue, phone: l.phone_masked, entrouEm: h.get(l.id)!.entrou_em, respondeu: resp.has(l.id) }));
+        const cfg = await cadCfg();
+        const todos = ids.map((id) => {
+            const r = h.get(id)!, t0 = Date.parse(r.entrou_em), env = enviosEstimados(t0, Date.now(), resp.get(id) ?? null, r.saiu_em ? Date.parse(r.saiu_em) : null);
+            return { leadId: id, name: nome.get(id) || "Lead", entrouEm: r.entrou_em, ativo: ativos.has(id), respondeu: resp.has(id), respondeuEm: resp.has(id) ? new Date(resp.get(id)!).toISOString() : null, agendou: agendou.has(id), venda: vendeu.get(id) || 0, lote: r.lote || null, envios: env };
+        });
+        const mesIni = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 7);
+        const enviosMes = todos.filter((t) => t.entrouEm.slice(0, 7) >= mesIni).reduce((a, t) => a + t.envios, 0);
+        const lotesMap = new Map<string, { lote: string; entraram: number; responderam: number; agendaram: number }>();
+        for (const t of todos) { const k = t.lote || "antes do robô"; const x = lotesMap.get(k) || { lote: k, entraram: 0, responderam: 0, agendaram: 0 }; x.entraram++; if (t.respondeu) x.responderam++; if (t.agendou) x.agendaram++; lotesMap.set(k, x); }
+        const resultado = {
+            entraram: ids.length, responderam: resp.size, agendaram: agendou.size, vendas: vendeu.size, valor: [...vendeu.values()].reduce((a, b) => a + b, 0), respostasPorDia: porDia, leads: todos,
+            envios: todos.reduce((a, t) => a + t.envios, 0), enviosMes, custoUnit: cfg.custo, custoMes: Math.round(enviosMes * cfg.custo * 100) / 100, orcamento: cfg.orcamento, porLote: [...lotesMap.values()].sort((a, b) => b.lote.localeCompare(a.lote)).slice(0, 20),
+        };
+        return res.json({ items, molho: molho.count ?? 0, revisar: revisar.count ?? 0, resultado });
+    } catch (e: any) { console.error("[SDR-CADENCIA] leitura falhou:", e?.message || e?.code || e); return res.status(503).json({ error: "Não foi possível ler a cadência agora." }); }
 });
 /** Agenda de ligações: atrasadas, hoje e próximos dias. */
 type AgendaHist = { at: string; by: string; action: string; from?: string | null; to?: string | null; note?: string | null };
