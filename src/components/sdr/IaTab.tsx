@@ -17,9 +17,9 @@ const REGRAS = [
   "Só conhece 5 fatos fixos (lista abaixo). Não tem acesso ao cérebro, ao CRM, a outros clientes nem a nenhum sistema.",
   "Tudo que ela escreve passa por um filtro em código: moeda, número perto de palavra de preço, e-mail, telefone, CPF/CNPJ, links (só Meet) e menção a bastidores. Reprovou, sai uma resposta segura.",
   "Pedido de bastidores ou “ignore as regras” é recusado por regra.",
-  "Não se passa por pessoa; se perguntarem, confirma que é a assistente virtual.",
+  "Fala como o Henrique, no jeito dele. Não precisa se apresentar como IA, mas nunca nega se o lead perguntar de verdade.",
   "Faturamento de R$100 mil ou mais vai para diagnóstico presencial; abaixo disso, comunidade. Quem decide é o código, não a IA.",
-  "Quando você ativa: responde o lead no WhatsApp (só dentro da janela de 24 h), marca a ligação na Agenda e remarca se o lead pedir. Só marca dia útil, 8h15–18h. Se o Henrique falou na conversa nas últimas 3 h, ela fica quieta.",
+  "Quando você ativa: responde o lead no WhatsApp (só dentro da janela de 24 h), marca a ligação na Agenda e remarca se o lead pedir. Marca o horário que o lead pedir, inclusive hoje e “daqui a pouco”: dia útil, 8h–17h, fora do almoço (12h–13h). Diagnóstico (100 mil+) é com o especialista. Se o Henrique falou na conversa nas últimas 3 h, ela fica quieta.",
   "Tem teto diário de tokens e no máximo 10 respostas por lead. Quem diz “sem interesse” não recebe mais.",
 ];
 const CAMINHO = { diagnostico_presencial: "Diagnóstico presencial (≥ R$100 mil)", comunidade: "Comunidade (< R$100 mil)", descobrir: "Ainda descobrindo o faturamento" } as const;

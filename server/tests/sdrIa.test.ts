@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { humanoFalou } from "../src/services/sdrIaRunner";
-import { validaLigacao, filtrarSaida, perguntaValor, tentaExtrair, faturamentoDoTexto, caminhoPorFaturamento, cleanIaCfg, RESPOSTA_SEGURA } from "../src/services/sdrIa";
+import { validaLigacao, checaLigacao, filtrarSaida, perguntaValor, tentaExtrair, faturamentoDoTexto, caminhoPorFaturamento, cleanIaCfg, RESPOSTA_SEGURA } from "../src/services/sdrIa";
 
 test("filtro de saída bloqueia qualquer valor, contato e bastidor", () => {
   for (const t of ["O plano custa R$ 2.500 por mês", "Sai por 2500 reais", "A mensalidade é 497", "Fica em 12x de 200 sem juros", "Me chama em joao@x.com", "Liga (11) 98888-7777", "Veja https://exemplo.com/oferta", "Isso está no meu cérebro do Obsidian", "Nosso ticket médio é 2500", "Tem desconto de 30%"]) {
@@ -42,16 +42,23 @@ test("config da IA nasce inativa, em escopo de teste, e só liga com true explí
 
 // 2026-11-09 é segunda; 10:00 em Brasília = 13:00Z.
 const seg10 = Date.parse("2026-11-09T13:00:00Z");
-test("ligação proposta pela IA: só dia útil, 8h15–18h, entre 10 min e 14 dias", () => {
+test("ligação proposta pela IA: dia útil, 8h–17h, fora do almoço, pode ser agora e hoje", () => {
   assert.equal(validaLigacao("2026-11-10", "15:00", seg10)?.label, "10/11 às 15:00");
+  assert.equal(validaLigacao("2026-11-09", "10:05", seg10)?.label, "09/11 às 10:05"); // daqui 5 min
+  assert.equal(validaLigacao("2026-11-09", "10:00", seg10)?.label, "09/11 às 10:00"); // agora
+  assert.equal(validaLigacao("2026-11-09", "15:00", seg10)?.label, "09/11 às 15:00"); // hoje
+  assert.equal(validaLigacao("2026-11-09", "17:00", seg10)?.label, "09/11 às 17:00");
   assert.equal(validaLigacao("2026-11-14", "10:00", seg10), null); // sábado
-  assert.equal(validaLigacao("2026-11-10", "07:00", seg10), null);
-  assert.equal(validaLigacao("2026-11-10", "19:00", seg10), null);
-  assert.equal(validaLigacao("2026-11-09", "10:05", seg10), null); // muito em cima
+  assert.equal(validaLigacao("2026-11-10", "07:30", seg10), null);
+  assert.equal(validaLigacao("2026-11-10", "17:30", seg10), null);
+  assert.equal(validaLigacao("2026-11-10", "12:00", seg10), null); // almoço
+  assert.equal(validaLigacao("2026-11-10", "12:30", seg10), null);
+  assert.equal(validaLigacao("2026-11-10", "13:00", seg10)?.label, "10/11 às 13:00");
   assert.equal(validaLigacao("2026-11-09", "09:00", seg10), null); // passado
   assert.equal(validaLigacao("2026-12-30", "10:00", seg10), null); // longe demais
   assert.equal(validaLigacao("2026-02-31", "10:00", seg10), null);
   assert.equal(validaLigacao(null, "10:00", seg10), null);
+  assert.equal((checaLigacao("2026-11-10", "12:15", seg10) as any).motivo, "almoco");
 });
 
 test("humanoFalou: mensagem digitada há minutos bloqueia; a da própria IA, lembrete e mensagem antiga não", () => {
