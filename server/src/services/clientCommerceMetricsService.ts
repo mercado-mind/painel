@@ -116,6 +116,21 @@ async function rowsInRange(from: string, to: string, ownerId?: string) {
     return out;
 }
 
+/** Primeiro dia com dados coletados (de qualquer cliente, ou de um só). */
+async function firstDataDate(ownerId?: string) {
+    let query = supabase.from('ml_client_commerce_daily').select('metric_date');
+    if (ownerId) query = query.eq('owner_id', ownerId);
+    const { data, error } = await query.order('metric_date', { ascending: true }).limit(1).maybeSingle();
+    if (error) throw error;
+    return (data?.metric_date as string | undefined) || null;
+}
+
+const blockBeforeData = (period: MetricsPeriod | null, first: string | null) => {
+    if (period && (!first || period.from < first)) {
+        throw Object.assign(new Error(first ? `Não temos dados antes de ${first.split('-').reverse().join('/')}. Escolha um período a partir dessa data.` : 'Ainda não temos dados coletados.'), { status: 400 });
+    }
+};
+
 export class ClientCommerceMetricsService {
     static async dashboard(mlUserId: string, period: MetricsPeriod | null = null) {
         const { data: account, error: accountError } = await supabase.from('ml_tokens').select('owner_id,ml_user_id,client_name,plano')
@@ -128,6 +143,7 @@ export class ClientCommerceMetricsService {
         if (roleError) throw roleError;
         if (!role?.is_active) throw Object.assign(new Error('Cliente inativo.'), { status: 404 });
         let data: any[] = [];
+        blockBeforeData(period, await firstDataDate(account.owner_id));
         if (period) {
             data = await rowsInRange(previousPeriodOf(period).from, period.to, account.owner_id);
         } else {
@@ -142,6 +158,8 @@ export class ClientCommerceMetricsService {
     }
 
     static async dashboards(period: MetricsPeriod | null = null) {
+        const first = await firstDataDate();
+        blockBeforeData(period, first);
         let metricRows: any[];
         if (period) {
             metricRows = await rowsInRange(previousPeriodOf(period).from, period.to);
@@ -152,7 +170,7 @@ export class ClientCommerceMetricsService {
             metricRows = data || [];
         }
         const ownerIds = [...new Set((metricRows || []).map(row => String(row.owner_id)))];
-        if (!ownerIds.length) return { clients: [] };
+        if (!ownerIds.length) return { period, firstDataDate: first, clients: [] };
         const [{ data: accounts, error: accountsError }, { data: roles, error: rolesError }] = await Promise.all([
             supabase.from('ml_tokens').select('owner_id,ml_user_id,client_name,plano,updated_at').in('owner_id', ownerIds).order('updated_at', { ascending: false }),
             supabase.from('user_roles').select('linked_owner_id,is_active').in('linked_owner_id', ownerIds).eq('role', 'cliente'),
@@ -176,7 +194,7 @@ export class ClientCommerceMetricsService {
             .filter((dashboard): dashboard is NonNullable<typeof dashboard> => Boolean(dashboard))
             .sort((a, b) => String(a.client.name || '').localeCompare(String(b.client.name || ''), 'pt-BR'));
         return {
-            period,
+            period, firstDataDate: first,
             clients: clients.map(({ client, coverage, comparison }) => ({ client, coverage, comparison })),
         };
     }

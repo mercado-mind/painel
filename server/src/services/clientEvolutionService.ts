@@ -8,7 +8,7 @@ import { runCommerceDaily } from '../commerceDaily';
 import { previousLocalDate } from '../utils/commerceDaily';
 import { enqueueClientEvolution } from '../queues/clientEvolutionQueue';
 import {
-    addDays, baselineStatus, baselineWindow, ContractLite, contractEntry, DailyMetrics, missingBaselineDates, monthBuckets, parsePeriod, PeriodTotals, totals, variation,
+    addDays, baselineStatus, baselineWindow, ContractLite, contractEntry, DailyMetrics, datesBetween, missingBaselineDates, monthBuckets, parsePeriod, PeriodTotals, totals, variation,
 } from './clientEvolutionRules';
 
 const PRODUCTION_PROJECT_REF = 'dhgvskszxuhtbjldbkel';
@@ -45,6 +45,14 @@ async function contractStart(ownerId: string) {
     const { data: contracts, error: contractError } = await supabase.from('contracts').select(CONTRACT_FIELDS).in('ml_token_id', ids);
     if (contractError) throw contractError;
     return contractEntry((contracts || []) as ContractLite[]);
+}
+
+/** Primeiro dia com dados coletados do cliente (antes dele, a tela bloqueia as datas). */
+async function firstDataDate(ownerId: string) {
+    const { data, error } = await supabase.from('ml_client_commerce_daily').select('metric_date')
+        .eq('owner_id', ownerId).order('metric_date', { ascending: true }).limit(1).maybeSingle();
+    if (error) throw error;
+    return (data?.metric_date as string | undefined) || null;
 }
 
 const coverage = (rows: DailyMetrics[]) => ({
@@ -182,11 +190,21 @@ export class ClientEvolutionService {
         }
         const window = { from: String(row.window_from).slice(0, 10), to: String(row.window_to).slice(0, 10) };
         const entry = String(row.entry_date).slice(0, 10);
+        const firstData = await firstDataDate(ownerId);
+        // Períodos escolhidos: só dentro dos dias que temos, e os dois com o mesmo número de dias.
+        for (const [name, r] of [['base', baseRange], ['comparado', compareRange]] as const) {
+            if (r && (!firstData || r.from < firstData)) {
+                throw new EvolutionError(firstData ? `Não temos dados deste cliente antes de ${firstData.split('-').reverse().join('/')}. Escolha o período ${name} a partir dessa data.` : 'Ainda não temos dados coletados deste cliente.', 400);
+            }
+        }
         const isBaseline = !baseRange || (baseRange.from === window.from && baseRange.to === window.to);
         const base = baseRange || window;
-        // "Agora" padrão: os 30 dias fechados mais recentes, sem entrar antes do contrato.
-        const defaultCompareFrom = [addDays(lastDay, -29), entry].sort().pop()!;
-        const compareWin = compareRange || (defaultCompareFrom <= lastDay ? { from: defaultCompareFrom, to: lastDay } : null);
+        const baseDays = datesBetween(base.from, base.to).length;
+        if (compareRange && datesBetween(compareRange.from, compareRange.to).length !== baseDays) {
+            throw new EvolutionError(`Os dois períodos precisam ter o mesmo número de dias (base: ${baseDays}).`, 400);
+        }
+        // Comparado padrão: os últimos dias fechados, com o mesmo tamanho da base.
+        const compareWin = compareRange || { from: addDays(lastDay, -(baseDays - 1)), to: lastDay };
 
         const fetchFrom = [window.from, base.from, compareWin?.from || window.from].sort()[0];
         const rows = await dailyRows(ownerId, fetchFrom, lastDay);
@@ -210,7 +228,7 @@ export class ClientEvolutionService {
 
         return {
             client: { ownerId, name: acc.client_name || 'Cliente sem nome', plan: acc.plano, mlUserId: acc.ml_user_id },
-            entryDate: entry, contractId: row.contract_id ?? null, lastDay,
+            entryDate: entry, contractId: row.contract_id ?? null, lastDay, firstDataDate: firstData,
             daysWithUs: Math.max(0, Math.round((Date.parse(`${lastDay}T00:00:00Z`) - Date.parse(`${entry}T00:00:00Z`)) / 86_400_000) + 1),
             baseline: { status: row.status, frozenAt: row.frozen_at, attempts: row.attempts, window },
             periods: { base: { ...base, isBaseline }, compare: compareWin ? { ...compareWin, isDefault: !compareRange } : null },

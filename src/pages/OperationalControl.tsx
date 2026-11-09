@@ -90,6 +90,7 @@ interface ClientCommerceMetricsResponse {
 }
 
 interface ClientCommerceMetricsListResponse {
+  firstDataDate?: string | null;
   clients: Array<Pick<ClientCommerceMetricsResponse, 'client' | 'coverage' | 'comparison'>>;
 }
 
@@ -547,7 +548,7 @@ function ClientMetricsDashboard() {
     <label className="space-y-1 text-[11px] font-bold uppercase tracking-widest text-slate-500">Buscar cliente
       <Input value={search} onChange={event => setSearch(event.target.value)} placeholder="Nome do cliente ou ID do Mercado Livre" className="h-10 text-sm font-normal normal-case tracking-normal" />
     </label>
-    <PeriodPicker label="Período" value={period || periodPresets[0].period} onChange={setPeriod} presets={periodPresets} maxDate={yesterday} />
+    <PeriodPicker label="Período" value={period || periodPresets[0].period} onChange={setPeriod} presets={periodPresets} minDate={query.data?.firstDataDate} maxDate={yesterday} />
     <Button type="button" variant="ghost" size="sm" className="h-10" disabled={!period} onClick={() => setPeriod(null)}>Padrão</Button>
     <p className="text-xs text-slate-500 sm:col-span-3">{period ? 'Comparado com o período anterior de mesmo tamanho.' : 'Padrão: os 7 dias mais recentes de cada cliente comparados com os 7 anteriores.'}{query.isFetching && ' Atualizando…'}</p>
   </CardContent></Card>;
