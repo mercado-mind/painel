@@ -1,6 +1,6 @@
 /** Regras puras da cadência D1–D7 (sem banco): janelas de entrada, elegibilidade, custo. O robô e a tela usam as mesmas. */
-export type CadenciaCfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number; aula: boolean };
-export const CADENCIA_CFG_PADRAO: CadenciaCfg = { modo: "simulacao", janelas: ["10:00", "15:00"], dias: [1, 2, 3, 4, 5], teto: 15, custo: 0.35, orcamento: 500, aula: true };
+export type CadenciaCfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number; aula: boolean; idadeMaxDias: number };
+export const CADENCIA_CFG_PADRAO: CadenciaCfg = { modo: "simulacao", janelas: ["10:00", "15:00"], dias: [1, 2, 3, 4, 5], teto: 15, custo: 0.35, orcamento: 500, aula: true, idadeMaxDias: 7 };
 export const TAG_ATIVA = "Cadência D1-D7 ativa";
 /** Tags que impedem a entrada (ou mostram que o lead já passou/está noutro caminho). */
 export const TAGS_BLOQUEIAM = [TAG_ATIVA, "De molho 15d", "Revisar retorno à cadência", "Não contatar", "Ligação agendada", "Presencial 100k+"];
@@ -19,6 +19,7 @@ export function cleanCadenciaCfg(raw: any): CadenciaCfg {
     custo: num(raw?.custo, 0, 5, d.custo),
     orcamento: num(raw?.orcamento, 0, 100000, d.orcamento),
     aula: raw?.aula === false ? false : true,
+    idadeMaxDias: Math.round(num(raw?.idadeMaxDias, 1, 60, d.idadeMaxDias)),
   };
 }
 
