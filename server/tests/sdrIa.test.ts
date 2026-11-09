@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { humanoFalou } from "../src/services/sdrIaRunner";
 import { validaLigacao, filtrarSaida, perguntaValor, tentaExtrair, faturamentoDoTexto, caminhoPorFaturamento, cleanIaCfg, RESPOSTA_SEGURA } from "../src/services/sdrIa";
 
 test("filtro de saída bloqueia qualquer valor, contato e bastidor", () => {
@@ -51,4 +52,14 @@ test("ligação proposta pela IA: só dia útil, 8h15–18h, entre 10 min e 14 d
   assert.equal(validaLigacao("2026-12-30", "10:00", seg10), null); // longe demais
   assert.equal(validaLigacao("2026-02-31", "10:00", seg10), null);
   assert.equal(validaLigacao(null, "10:00", seg10), null);
+});
+
+test("humanoFalou: mensagem digitada há minutos bloqueia; a da própria IA, lembrete e mensagem antiga não", () => {
+  const agora = Date.parse("2026-11-09T14:08:00Z");
+  const m = (body: string, iso: string, auto = false) => ({ m: { body }, r: { inbound: false, auto_msg: auto, created_at: iso } });
+  assert.equal(humanoFalou([m("oi, tudo bem?", "2026-11-09T13:59:46Z")], [], agora), true); // caso real do teste do Kaue
+  assert.equal(humanoFalou([m("Oi, tudo bem? Posso ver um horário?", "2026-11-09T14:00:00Z")], ["Oi, tudo bem? Posso ver um horário?"], agora), false);
+  assert.equal(humanoFalou([m("Daqui a pouco eu te ligo, ok?", "2026-11-09T14:00:00Z")], [], agora), false);
+  assert.equal(humanoFalou([m("Combinado, Kaue!", "2026-11-08T03:20:12Z")], [], agora), false);
+  assert.equal(humanoFalou([m("template", "2026-11-09T14:00:00Z", true)], [], agora), false);
 });
