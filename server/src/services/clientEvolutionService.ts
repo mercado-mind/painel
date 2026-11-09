@@ -1,18 +1,23 @@
 /**
- * Evolução do cliente com a Mercado Mind: os 30 dias antes do início do contrato ("antes", guardado uma vez)
- * comparados com os 30 dias mais recentes ("agora"). Fonte: ml_client_commerce_daily, preenchida pela coleta
- * inicial da conexão (últimos 30 dias) e pela coleta diária. A evolução só lê esses dados: não tem fila nem
- * busca nada no Mercado Livre. O "antes" é calculado quando o cliente é aberto e guardado assim que fica pronto.
+ * Evolução do cliente com a Mercado Mind: os 30 dias antes do início do contrato ("antes") comparados com os
+ * 30 dias mais recentes ("agora"), ou com quaisquer dois períodos do mesmo tamanho.
+ * Fonte única: ml_client_commerce_daily, a mesma tabela das Métricas do cliente (coleta inicial da conexão e
+ * coleta diária). Sem tabela própria: tudo é somado na hora. Dia que falta nos períodos abertos vai para a mesma
+ * fila de coleta (dispatchCommerceDates), e a tela se atualiza quando ele chega.
  */
 import { supabase } from '../config/supabase';
 import { previousLocalDate } from '../utils/commerceDaily';
+import { dispatchCommerceDates } from '../commerceDailyDispatcher';
 import {
-    addDays, baselineWindow, ContractLite, contractEntry, DailyMetrics, datesBetween, INITIAL_BACKFILL_HOURS, monthBuckets, parsePeriod, PeriodTotals, settleBaseline, totals, variation,
+    addDays, baselineState, baselineWindow, ContractLite, contractEntry, DailyMetrics, datesBetween, daysToFetch, MAX_DAYS_PER_REQUEST, monthBuckets, parsePeriod, totals, variation,
 } from './clientEvolutionRules';
 
 const DAILY_FIELDS = 'metric_date,total_revenue,visits,orders,ads_revenue,ads_investment,ads_collected_at';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+
+/** Tempo máximo que a tela espera para colocar os dias na fila (Redis lento não trava a resposta). */
+const DISPATCH_TIMEOUT_MS = 8000;
 
 export class EvolutionError extends Error { constructor(message: string, public status = 400) { super(message); } }
 
@@ -77,6 +82,38 @@ function withPredecessors(list: ContractLite[], byId: Map<number, ContractLite>)
     return out;
 }
 
+/** Pedidos de coleta em andamento ou que falharam, para os dias que faltam. */
+async function jobStatus(ownerId: string, dates: string[]) {
+    if (!dates.length) return { fetching: 0, failed: 0 };
+    const rows = await fetchAll<any>((a, b) => supabase.from('ml_commerce_daily_jobs').select('metric_date,status')
+        .eq('owner_id', ownerId).in('metric_date', dates).order('metric_date').range(a, b) as any);
+    return {
+        fetching: rows.filter((r) => ['queued', 'processing', 'retry'].includes(String(r.status))).length,
+        failed: rows.filter((r) => r.status === 'failed').length,
+    };
+}
+
+/** A coleta só grava no banco de produção; fora dele (homologação/DEV) a tela não pede dias. */
+const PRODUCTION_PROJECT_REF = 'dhgvskszxuhtbjldbkel';
+const collectsHere = () => String(process.env.SUPABASE_URL || '').includes(PRODUCTION_PROJECT_REF);
+
+/** Coloca os dias na fila de coleta existente, sem deixar um Redis lento travar a tela. */
+async function requestDays(ownerId: string, days: ReturnType<typeof daysToFetch>) {
+    if (!collectsHere()) return null;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), DISPATCH_TIMEOUT_MS); });
+    try {
+        const result = await Promise.race([dispatchCommerceDates(ownerId, days), timeout]);
+        if (!result) console.error(`[EVOLUCAO] Fila de coleta sem resposta em ${DISPATCH_TIMEOUT_MS} ms para ${ownerId}.`);
+        return result;
+    } catch (error: any) {
+        console.error(`[EVOLUCAO] Não foi possível pedir os dias de ${ownerId}:`, error?.message || error);
+        return null;
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
 /** Primeiro dia com dados coletados do cliente (antes dele, a tela bloqueia as datas). */
 async function firstDataDate(ownerId: string) {
     const { data, error } = await supabase.from('ml_client_commerce_daily').select('metric_date')
@@ -86,39 +123,6 @@ async function firstDataDate(ownerId: string) {
 }
 
 export class ClientEvolutionService {
-    /**
-     * Registro do "antes". Entrada = início do contrato (o primeiro da cadeia de renovações).
-     * Sem contrato, não há evolução (null). Se a data do contrato mudar, o "antes" é refeito para a nova janela.
-     */
-    static async ensureBaseline(ownerId: string) {
-        const entry = await contractStart(ownerId);
-        if (!entry) return null;
-        const win = baselineWindow(entry.date);
-        const { data: existing, error } = await supabase.from('client_evolution_baselines').select('*').eq('owner_id', ownerId).maybeSingle();
-        if (error) throw error;
-        if (existing && String(existing.entry_date).slice(0, 10) === entry.date) return existing as any;
-        const acc = await account(ownerId);
-        if (!acc?.ml_user_id) throw new EvolutionError('Cliente sem Mercado Livre conectado.', 404);
-        const at = new Date().toISOString();
-        if (existing) {
-            const { data: reset, error: resetError } = await supabase.from('client_evolution_baselines').update({
-                ml_user_id: acc.ml_user_id, contract_id: entry.contractId, entry_date: entry.date, window_from: win.from, window_to: win.to,
-                status: 'pending', days_with_data: 0, ads_days: 0, revenue: null, visits: null, orders: null, ads_investment: null, ads_revenue: null,
-                roas: null, tacos: null, frozen_at: null, updated_at: at,
-            }).eq('owner_id', ownerId).eq('entry_date', existing.entry_date).select('*').maybeSingle();
-            if (resetError) throw resetError;
-            console.log(`[EVOLUCAO] ${ownerId}: início do contrato mudou de ${existing.entry_date} para ${entry.date}; "antes" refeito.`);
-            return (reset || existing) as any;
-        }
-        const { data: created, error: insertError } = await supabase.from('client_evolution_baselines').upsert({
-            owner_id: ownerId, ml_user_id: acc.ml_user_id, contract_id: entry.contractId, entry_date: entry.date, window_from: win.from, window_to: win.to,
-        }, { onConflict: 'owner_id', ignoreDuplicates: true }).select('*').maybeSingle();
-        if (insertError) throw insertError;
-        if (created) return created as any;
-        const { data: again } = await supabase.from('client_evolution_baselines').select('*').eq('owner_id', ownerId).maybeSingle();
-        return again as any;
-    }
-
     /** Clientes com Mercado Livre conectado e acesso ativo, para o seletor da tela. */
     static async clients() {
         const [tokens, roles, contracts] = await Promise.all([
@@ -150,15 +154,17 @@ export class ClientEvolutionService {
     }
 
     /**
-     * Tela "Evolução do cliente". Sem períodos: base = 30 dias antes do contrato (o guardado) e comparação = últimos
-     * 30 dias. Com períodos (de/até), compara quaisquer dois intervalos; a base só usa o guardado se for a mesma janela.
+     * Tela "Evolução do cliente". Sem períodos: base = 30 dias antes do início do contrato e comparação = os
+     * últimos dias fechados, com o mesmo tamanho. Com períodos (de/até), compara quaisquer dois intervalos iguais.
      */
     static async view(ownerId: string, periods: { baseFrom?: unknown; baseTo?: unknown; compareFrom?: unknown; compareTo?: unknown } = {}) {
         if (!UUID_RE.test(ownerId)) throw new EvolutionError('Cliente inválido.', 404);
         const acc = await account(ownerId);
         if (!acc?.ml_user_id) throw new EvolutionError('Cliente sem Mercado Livre conectado.', 404);
-        const row = await this.ensureBaseline(ownerId);
-        if (!row) throw new EvolutionError('Este cliente não tem contrato cadastrado. A evolução começa na data de início do contrato: cadastre o contrato para ver a comparação.', 404);
+        const contract = await contractStart(ownerId);
+        if (!contract) throw new EvolutionError('Este cliente não tem contrato cadastrado. A evolução começa na data de início do contrato: cadastre o contrato para ver a comparação.', 404);
+        const entry = contract.date;
+        const window = baselineWindow(entry);
         const lastDay = previousLocalDate();
         let baseRange: { from: string; to: string } | null;
         let compareRange: { from: string; to: string } | null;
@@ -168,78 +174,64 @@ export class ClientEvolutionService {
         } catch (error: any) {
             throw new EvolutionError(error.message, error.status || 400);
         }
-        const window = { from: String(row.window_from).slice(0, 10), to: String(row.window_to).slice(0, 10) };
-        const entry = String(row.entry_date).slice(0, 10);
         const firstData = await firstDataDate(ownerId);
-        // Períodos escolhidos: só dentro dos dias que temos, e os dois com o mesmo número de dias.
-        const baseIsWindow = !!baseRange && baseRange.from === window.from && baseRange.to === window.to;
-        for (const [name, r] of [['base', baseIsWindow ? null : baseRange], ['comparado', compareRange]] as const) {
+        // Períodos escolhidos: só a partir do primeiro dia com dados (a base padrão, 30 dias antes do contrato,
+        // pode ser anterior: esses dias são pedidos à coleta) e os dois com o mesmo número de dias.
+        const isBaseline = !baseRange || (baseRange.from === window.from && baseRange.to === window.to);
+        for (const [name, r] of [['base', isBaseline ? null : baseRange], ['comparado', compareRange]] as const) {
             if (r && (!firstData || r.from < firstData)) {
                 throw new EvolutionError(firstData ? `Não temos dados deste cliente antes de ${firstData.split('-').reverse().join('/')}. Escolha o período ${name} a partir dessa data.` : 'Ainda não temos dados coletados deste cliente.', 400);
             }
         }
-        const isBaseline = !baseRange || (baseRange.from === window.from && baseRange.to === window.to);
         const base = baseRange || window;
         const baseDays = datesBetween(base.from, base.to).length;
         if (compareRange && datesBetween(compareRange.from, compareRange.to).length !== baseDays) {
             throw new EvolutionError(`Os dois períodos precisam ter o mesmo número de dias (base: ${baseDays}).`, 400);
         }
-        // Comparado padrão: os últimos dias fechados, com o mesmo tamanho da base.
         const compareWin = compareRange || { from: addDays(lastDay, -(baseDays - 1)), to: lastDay };
 
-        const fetchFrom = [window.from, base.from, compareWin?.from || window.from].sort()[0];
+        const fetchFrom = [window.from, base.from, compareWin.from].sort()[0];
         const rows = await dailyRows(ownerId, fetchFrom, lastDay);
 
-        // Base = 30 dias antes do contrato. Pendente: calcula com o que o painel já tem e guarda quando não
-        // pode chegar mais nada (a janela terminou e a coleta inicial da conexão já teve tempo de rodar).
-        const windowLive = totals(rows, window.from, window.to);
-        if (row.status === 'pending') {
-            const connectedHours = (Date.now() - Date.parse(acc.created_at)) / 3_600_000;
-            const stillArriving = window.to >= lastDay || !(connectedHours >= INITIAL_BACKFILL_HOURS);
-            const status = settleBaseline(windowLive, stillArriving);
-            if (status !== 'pending') {
-                const at = new Date().toISOString();
-                const frozen = {
-                    status, days_with_data: windowLive.daysWithData, ads_days: windowLive.adsDays, revenue: windowLive.revenue,
-                    visits: windowLive.visits, orders: windowLive.orders, ads_investment: windowLive.adsInvestment,
-                    ads_revenue: windowLive.adsRevenue, roas: windowLive.roas, tacos: windowLive.tacos, frozen_at: at, updated_at: at,
-                };
-                const { error: freezeError } = await supabase.from('client_evolution_baselines').update(frozen)
-                    .eq('owner_id', ownerId).eq('status', 'pending').eq('entry_date', row.entry_date);
-                if (freezeError) console.error(`[EVOLUCAO] Não foi possível guardar o "antes" de ${ownerId}:`, freezeError.message);
-                else Object.assign(row, frozen);
-            }
-        }
-        const baselineTotals: PeriodTotals = row.status === 'pending' ? windowLive : {
-            ...windowLive,
-            daysWithData: Number(row.days_with_data), adsDays: Number(row.ads_days),
-            revenue: Number(row.revenue || 0), visits: Number(row.visits || 0), orders: Number(row.orders || 0),
-            adsInvestment: Number(row.ads_investment || 0), adsRevenue: Number(row.ads_revenue || 0),
-            roas: row.roas === null ? null : Number(row.roas), tacos: row.tacos === null ? null : Number(row.tacos),
+        // Dias que faltam nos períodos abertos: pede à coleta (mesma fila das Métricas), no máximo um lote por abertura.
+        const have = {
+            commerce: new Set(rows.map((r) => r.metric_date)),
+            advertising: new Set(rows.filter((r) => r.ads_collected_at).map((r) => r.metric_date)),
         };
-        const before: PeriodTotals = isBaseline ? baselineTotals : totals(rows, base.from, base.to);
-        const after = compareWin ? totals(rows, compareWin.from, compareWin.to) : null;
+        const missing = daysToFetch([base, compareWin], have, lastDay);
+        const requested = missing.length ? await requestDays(ownerId, missing.slice(0, MAX_DAYS_PER_REQUEST)) : null;
+        const jobs = await jobStatus(ownerId, missing.map((m) => m.date));
+        const windowTotals = totals(rows, window.from, window.to);
+        const windowMissing = daysToFetch([window], have, lastDay).map((m) => m.date);
+        const windowJobs = await jobStatus(ownerId, windowMissing);
+
+        const before = totals(rows, base.from, base.to);
+        const after = totals(rows, compareWin.from, compareWin.to);
         const hasBeforeAds = before.adsDays > 0;
-        const compare = (b: number | null, a: number | null, kind: 'percent' | 'points' = 'percent') => (after ? variation(b, a, kind) : null);
-        const chartFrom = [base.from, compareWin?.from || base.from].sort()[0];
-        const chartTo = [base.to, compareWin?.to || base.to].sort().pop()!;
-        const zone = (d: string) => (compareWin && d >= compareWin.from && d <= compareWin.to ? 'compare' : d >= base.from && d <= base.to ? 'base' : null);
+        const compare = (b: number | null, a: number | null, kind: 'percent' | 'points' = 'percent') => variation(b, a, kind);
+        const chartFrom = [base.from, compareWin.from].sort()[0];
+        const chartTo = [base.to, compareWin.to].sort().pop()!;
+        const zone = (d: string) => (d >= compareWin.from && d <= compareWin.to ? 'compare' : d >= base.from && d <= base.to ? 'base' : null);
 
         return {
             client: { ownerId, name: acc.client_name || 'Cliente sem nome', plan: acc.plano, mlUserId: acc.ml_user_id },
-            entryDate: entry, contractId: row.contract_id ?? null, lastDay, firstDataDate: firstData,
+            entryDate: entry, contractId: contract.contractId, lastDay, firstDataDate: firstData,
             daysWithUs: Math.max(0, Math.round((Date.parse(`${lastDay}T00:00:00Z`) - Date.parse(`${entry}T00:00:00Z`)) / 86_400_000) + 1),
-            baseline: { status: row.status, frozenAt: row.frozen_at, window },
-            periods: { base: { ...base, isBaseline }, compare: compareWin ? { ...compareWin, isDefault: !compareRange } : null },
-            before, after, baselineTotals,
-            variation: after ? {
+            baseline: { status: baselineState(windowTotals, windowJobs.fetching), window },
+            collection: {
+                missingDays: missing.length, fetching: jobs.fetching, failed: jobs.failed,
+                eligible: requested ? requested.eligible : null, queuedNow: requested?.queued ?? 0,
+            },
+            periods: { base: { ...base, isBaseline }, compare: { ...compareWin, isDefault: !compareRange } },
+            before, after, baselineTotals: windowTotals,
+            variation: {
                 revenue: compare(before.daysWithData ? before.revenue : null, after.daysWithData ? after.revenue : null),
                 visits: compare(before.daysWithData ? before.visits : null, after.daysWithData ? after.visits : null),
                 adsInvestment: compare(hasBeforeAds ? before.adsInvestment : null, after.adsDays ? after.adsInvestment : null),
                 adsRevenue: compare(hasBeforeAds ? before.adsRevenue : null, after.adsDays ? after.adsRevenue : null),
                 roas: compare(before.roas, after.roas),
                 tacos: compare(before.tacos, after.tacos, 'points'),
-            } : null,
+            },
             daily: rows.filter((r) => r.metric_date >= chartFrom && r.metric_date <= chartTo).map((r) => ({
                 date: r.metric_date, period: r.metric_date < entry ? 'before' : 'after', zone: zone(r.metric_date),
                 revenue: Number(r.total_revenue || 0), visits: Number(r.visits || 0),

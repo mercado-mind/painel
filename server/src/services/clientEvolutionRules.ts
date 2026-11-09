@@ -2,8 +2,10 @@
 
 /** "Antes" = os 30 dias anteriores ao dia em que o cliente conectou o Mercado Livre. */
 export const BASELINE_DAYS = 30;
-/** Horas depois da conexão do ML para a coleta inicial (últimos 30 dias) ter terminado. */
-export const INITIAL_BACKFILL_HOURS = 24;
+/** O Mercado Livre só devolve publicidade dos últimos 90 dias. */
+export const ADS_HISTORY_DAYS = 90;
+/** Quantos dias, no máximo, uma abertura de tela coloca na fila (o resto entra nas próximas aberturas). */
+export const MAX_DAYS_PER_REQUEST = 62;
 
 export interface DailyMetrics {
     metric_date: string;
@@ -74,14 +76,27 @@ export function totals(rows: DailyMetrics[], from: string, to: string): PeriodTo
 }
 
 /**
- * Situação do "antes", calculada com os dados que o painel já tem (a coleta inicial da conexão traz os
- * últimos 30 dias; a evolução não busca nada no Mercado Livre):
- * complete = 30 dias de vendas e de publicidade; pending = ainda pode chegar dado (a janela não terminou ou a
- * conexão é recente); partial = tem dados mas faltam dias; unavailable = nenhum dia.
+ * Dias dos períodos abertos na tela que ainda não estão na tabela diária e que o Mercado Livre ainda devolve
+ * (publicidade só nos últimos 90 dias; nada de hoje). Mais recentes primeiro.
  */
-export function settleBaseline(t: PeriodTotals, stillArriving: boolean): "complete" | "partial" | "unavailable" | "pending" {
+export function daysToFetch(periods: Array<{ from: string; to: string }>, have: { commerce: Set<string>; advertising: Set<string> }, lastDay: string) {
+    const adsFloor = addDays(lastDay, -(ADS_HISTORY_DAYS - 1));
+    const wanted = new Set<string>();
+    for (const p of periods) for (const d of datesBetween(p.from, p.to)) if (d <= lastDay) wanted.add(d);
+    const out: Array<{ date: string; scopes: Array<"commerce" | "advertising"> }> = [];
+    for (const date of [...wanted].sort().reverse()) {
+        const scopes: Array<"commerce" | "advertising"> = [];
+        if (!have.commerce.has(date)) scopes.push("commerce");
+        if (!have.advertising.has(date) && date >= adsFloor) scopes.push("advertising");
+        if (scopes.length) out.push({ date, scopes });
+    }
+    return out;
+}
+
+/** Situação do "antes" (30 dias antes do contrato) com o que a tabela diária tem e o que está na fila. */
+export function baselineState(t: PeriodTotals, fetching: number): "complete" | "collecting" | "partial" | "unavailable" {
     if (t.daysWithData === t.days && t.adsDays === t.days) return "complete";
-    if (stillArriving) return "pending";
+    if (fetching > 0) return "collecting";
     return t.daysWithData === 0 ? "unavailable" : "partial";
 }
 

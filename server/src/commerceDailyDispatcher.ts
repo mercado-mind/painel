@@ -107,6 +107,37 @@ export async function dispatchCommerceInitialBackfill(
     return count;
 }
 
+/**
+ * Dias específicos de um cliente (ex.: tela Evolução do cliente pedindo os dias que faltam do período aberto).
+ * Mesmo caminho da coleta inicial e da diária: mesma fila, mesmo registro em ml_commerce_daily_jobs e mesmo id
+ * por cliente+dia (não duplica). Dia que já falhou não é refeito aqui: a coleta diária cuida dos últimos 30 dias.
+ * Só para quem está na coleta (plano Gestão, robô ativo, acesso ativo).
+ */
+export async function dispatchCommerceDates(
+    ownerId: string,
+    days: Array<{ date: string; scopes: CommerceDailyJob['scopes'] }>,
+): Promise<{ eligible: boolean; queued: number }> {
+    const accounts = await eligibleAccounts(ownerId);
+    if (accounts.length !== 1) return { eligible: false, queued: 0 };
+    const account = accounts[0];
+    let queued = 0;
+    for (const day of days) {
+        if (!day.scopes.length) continue;
+        const job: CommerceDailyJob = {
+            ownerId: String(account.owner_id),
+            mlUserId: String(account.ml_user_id),
+            clientName: String(account.client_name || account.ml_user_id),
+            metricDate: day.date,
+            scopes: day.scopes,
+            commerceReconciliationDays: 1,
+            adsReconciliationDays: 1,
+        };
+        if (await enqueueJob(job, false)) queued += 1;
+    }
+    if (queued) console.log(`[COMMERCE-DATES-DISPATCH] ${queued} dia(s) enfileirados para ${ownerId}.`);
+    return { eligible: true, queued };
+}
+
 export async function dispatchCommerceDaily(metricDate = process.env.COMMERCE_TARGET_DATE || previousLocalDate()) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(metricDate)) throw new Error('Data deve usar YYYY-MM-DD.');
     const accounts = await eligibleAccounts();
