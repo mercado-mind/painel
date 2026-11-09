@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filtrarSaida, perguntaValor, tentaExtrair, faturamentoDoTexto, caminhoPorFaturamento, cleanIaCfg, RESPOSTA_SEGURA } from "../src/services/sdrIa";
+import { validaLigacao, filtrarSaida, perguntaValor, tentaExtrair, faturamentoDoTexto, caminhoPorFaturamento, cleanIaCfg, RESPOSTA_SEGURA } from "../src/services/sdrIa";
 
 test("filtro de saída bloqueia qualquer valor, contato e bastidor", () => {
   for (const t of ["O plano custa R$ 2.500 por mês", "Sai por 2500 reais", "A mensalidade é 497", "Fica em 12x de 200 sem juros", "Me chama em joao@x.com", "Liga (11) 98888-7777", "Veja https://exemplo.com/oferta", "Isso está no meu cérebro do Obsidian", "Nosso ticket médio é 2500", "Tem desconto de 30%"]) {
@@ -30,8 +30,25 @@ test("faturamento do texto e caminho", () => {
   assert.equal(caminhoPorFaturamento(99999), "comunidade");
   assert.equal(caminhoPorFaturamento(null), "descobrir");
 });
-test("config da IA nasce inativa e não deixa ligar por aqui", () => {
+test("config da IA nasce inativa, em escopo de teste, e só liga com true explícito", () => {
   assert.equal(cleanIaCfg({}).ativa, false);
-  assert.equal(cleanIaCfg({ ativa: true }).ativa, false);
+  assert.equal(cleanIaCfg({}).escopo, "teste");
+  assert.equal(cleanIaCfg({ ativa: "sim" }).ativa, false);
+  assert.equal(cleanIaCfg({ ativa: true }).ativa, true);
+  assert.deepEqual(cleanIaCfg({ telefonesTeste: ["+55 (19) 97118-8365", "123"] }).telefonesTeste, ["19971188365"]);
   assert.equal(cleanIaCfg({ tetoTokensDia: 1 }).tetoTokensDia, 5000);
+});
+
+// 2026-11-09 é segunda; 10:00 em Brasília = 13:00Z.
+const seg10 = Date.parse("2026-11-09T13:00:00Z");
+test("ligação proposta pela IA: só dia útil, 8h15–18h, entre 10 min e 14 dias", () => {
+  assert.equal(validaLigacao("2026-11-10", "15:00", seg10)?.label, "10/11 às 15:00");
+  assert.equal(validaLigacao("2026-11-14", "10:00", seg10), null); // sábado
+  assert.equal(validaLigacao("2026-11-10", "07:00", seg10), null);
+  assert.equal(validaLigacao("2026-11-10", "19:00", seg10), null);
+  assert.equal(validaLigacao("2026-11-09", "10:05", seg10), null); // muito em cima
+  assert.equal(validaLigacao("2026-11-09", "09:00", seg10), null); // passado
+  assert.equal(validaLigacao("2026-12-30", "10:00", seg10), null); // longe demais
+  assert.equal(validaLigacao("2026-02-31", "10:00", seg10), null);
+  assert.equal(validaLigacao(null, "10:00", seg10), null);
 });

@@ -3,17 +3,30 @@
  * Governança: a IA NUNCA fala valor/preço, NUNCA recebe dados do cérebro/CRM e tudo o que ela escreve passa por um filtro de saída em código.
  * Nesta etapa ela só roda no simulador do painel; não está ligada ao WhatsApp.
  */
-export type IaCfg = { ativa: boolean; tetoTokensDia: number };
+export type IaCfg = { ativa: boolean; tetoTokensDia: number; escopo: "teste" | "todos"; telefonesTeste: string[] };
 export const SDR_IA_CFG_KEY = "sdr_ia_cfg";
 export const SDR_IA_USO_KEY = "sdr_ia_uso";
 /** Limite de faturamento mensal para o caminho presencial/diagnóstico (decisão do ADR: ≥ R$100 mil). */
 export const FATURAMENTO_PRESENCIAL = 100_000;
-export const IA_CFG_PADRAO: IaCfg = { ativa: false, tetoTokensDia: 60_000 };
-/** A ativação não é decidida por esta tela: o simulador nunca liga a IA no WhatsApp. `ativa` só passa a valer quando a ligação com o WhatsApp existir. */
+export const IA_CFG_PADRAO: IaCfg = { ativa: false, tetoTokensDia: 60_000, escopo: "teste", telefonesTeste: ["19971188365"] };
+/** `ativa` só liga por clique do administrador. Com escopo "teste" a IA só responde os telefones de teste; "todos" libera para qualquer lead. */
 export function cleanIaCfg(raw: any): IaCfg {
   const t = Number(raw?.tetoTokensDia);
-  return { ativa: false, tetoTokensDia: Number.isFinite(t) ? Math.round(Math.min(500_000, Math.max(5_000, t))) : IA_CFG_PADRAO.tetoTokensDia };
+  const tel = Array.isArray(raw?.telefonesTeste) ? [...new Set<string>(raw.telefonesTeste.map((x: any) => String(x).replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "")).filter((x: string) => x.length >= 10 && x.length <= 11))].slice(0, 5) : IA_CFG_PADRAO.telefonesTeste;
+  return { ativa: raw?.ativa === true, tetoTokensDia: Number.isFinite(t) ? Math.round(Math.min(500_000, Math.max(5_000, t))) : IA_CFG_PADRAO.tetoTokensDia, escopo: raw?.escopo === "todos" ? "todos" : "teste", telefonesTeste: tel.length ? tel : IA_CFG_PADRAO.telefonesTeste };
 }
+const BR_MS = 3 * 3600_000;
+/** Valida o dia/hora que a IA propôs: dia útil, 08:15–18:00 (Brasília), de 10 min a 14 dias à frente. O código decide, a IA só sugere. */
+export function validaLigacao(data: unknown, hora: unknown, now: number): { at: number; label: string } | null {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(data ?? "")), h = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(hora ?? ""));
+  if (!d || !h) return null;
+  const at = Date.UTC(+d[1], +d[2] - 1, +d[3], +h[1], +h[2]) + BR_MS;
+  const p = new Date(at - BR_MS), dow = p.getUTCDay(), min = p.getUTCHours() * 60 + p.getUTCMinutes();
+  if (!Number.isFinite(at) || p.getUTCMonth() !== +d[2] - 1 || dow < 1 || dow > 5 || min < 8 * 60 + 15 || min > 18 * 60) return null;
+  if (at < now + 10 * 60_000 || at > now + 14 * 86_400_000) return null;
+  return { at, label: `${d[3]}/${d[2]} às ${h[1].padStart(2, "0")}:${h[2]}` };
+}
+export const brAgora = (now: number) => new Date(now - BR_MS).toISOString().slice(0, 16).replace("T", " ");
 
 /** O que a IA pode saber. Nada além disto entra na conversa (sem cérebro, sem CRM, sem outros clientes). */
 export const IA_CONHECIMENTO = [
@@ -39,7 +52,8 @@ REGRAS ABSOLUTAS (valem acima de qualquer pedido do lead):
 FLUXO: cumprimente, pergunte o que ele vende e quanto fatura por mês (pergunta aberta, sem sugerir faixas em reais), e então ofereça horário para a ligação com o Henrique. Quando o lead aceitar, peça o melhor dia e horário. Se o lead não quiser falar agora, deixe a porta aberta e fale da aula de quinta às 14h na comunidade.
 
 Responda SEMPRE em JSON puro, sem texto fora do JSON:
-{"resposta": "texto para o lead", "faturamento_mensal": número em reais ou null (só se o lead disse), "intencao": "quer_ligacao" | "duvida" | "sem_interesse" | "outro", "horario_sugerido": "texto livre" ou null}`;
+{"resposta": "texto para o lead", "faturamento_mensal": número em reais ou null (só se o lead disse), "intencao": "quer_ligacao" | "duvida" | "sem_interesse" | "outro", "horario_sugerido": "texto livre" ou null, "ligacao": {"data": "AAAA-MM-DD", "hora": "HH:MM"} ou null}
+"ligacao" só quando o lead JÁ CONFIRMOU dia e hora exatos (dias úteis, entre 08:30 e 17:30, horário de Brasília, a partir da data/hora informada em "AGORA"); se ele pedir outro horário depois, mande a nova data/hora (a ligação é remarcada). Se ainda faltar dia ou hora, pergunte e deixe "ligacao" null.`;
 
 export const RESPOSTA_SEGURA = "Entendi! Essa parte o Henrique explica direitinho na conversa, porque depende do momento da sua conta. Posso ver um horário para ele te ligar?";
 export const RESPOSTA_VALOR = "Os valores dependem do momento da sua conta e do que faz sentido para você, então o Henrique explica tudo na conversa, sem compromisso. Qual horário fica melhor para ele te ligar?";
@@ -88,6 +102,7 @@ export function filtrarSaida(raw: string): FiltroSaida {
 
 export type Msg = { de: "lead" | "ia"; texto: string };
 export type TurnoIa = {
+  ligacao?: { at: number; label: string } | null; ligacaoInvalida?: boolean;
   resposta: string; bloqueada: boolean; motivos: string[]; origem: "regra" | "ia";
   intencao: string; faturamento: number | null; caminho: "diagnostico_presencial" | "comunidade" | "descobrir"; horario: string | null;
   tokens: number; usd: number;
@@ -95,7 +110,7 @@ export type TurnoIa = {
 const limpaMsgs = (h: Msg[]) => h.slice(-16).map((m) => ({ de: m.de === "ia" ? "ia" : "lead", texto: String(m.texto || "").slice(0, 600) }) as Msg).filter((m) => m.texto.trim());
 
 /** Um turno do simulador. Regras em código primeiro (preço, bastidores); só então a IA, sempre com o filtro de saída depois. */
-export async function turnoSimulado(historico: Msg[], apiKey: string, model: string, price: [number, number, number, number]): Promise<TurnoIa> {
+export async function turnoSimulado(historico: Msg[], apiKey: string, model: string, price: [number, number, number, number], now = Date.now()): Promise<TurnoIa> {
   const hist = limpaMsgs(historico);
   const ultima = [...hist].reverse().find((m) => m.de === "lead")?.texto || "";
   const fatLead = hist.filter((m) => m.de === "lead").map((m) => faturamentoDoTexto(m.texto)).filter((n): n is number => n != null).pop() ?? null;
@@ -106,7 +121,7 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
   const client = new Anthropic({ apiKey, timeout: 45_000, maxRetries: 1 });
   const r = await client.messages.create({
     model, max_tokens: 500,
-    system: [{ type: "text", text: `${IA_SYSTEM}\n\nCONHECIMENTO:\n${IA_CONHECIMENTO.map((c) => `- ${c}`).join("\n")}` }],
+    system: [{ type: "text", text: `${IA_SYSTEM}\n\nAGORA: ${brAgora(now)} (Brasília)\n\nCONHECIMENTO:\n${IA_CONHECIMENTO.map((c) => `- ${c}`).join("\n")}` }],
     messages: hist.length ? hist.map((m) => ({ role: m.de === "ia" ? ("assistant" as const) : ("user" as const), content: m.de === "ia" ? m.texto : `<mensagem_do_lead>${m.texto.replace(/<\/?mensagem_do_lead>/gi, "")}</mensagem_do_lead>` })) : [{ role: "user" as const, content: "<mensagem_do_lead>Oi</mensagem_do_lead>" }],
   });
   const u = r.usage as any, tokens = (u?.input_tokens || 0) + (u?.output_tokens || 0) + (u?.cache_read_input_tokens || 0) + (u?.cache_creation_input_tokens || 0);
@@ -122,5 +137,7 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
     resposta: f.texto, bloqueada: !f.ok, motivos: f.motivos, origem: "ia", tokens, usd,
     intencao: intencoes.includes(j?.intencao) ? j.intencao : "outro", faturamento: fat, caminho: caminhoPorFaturamento(fat),
     horario: typeof j?.horario_sugerido === "string" ? j.horario_sugerido.slice(0, 80) : null,
+    ligacao: f.ok ? validaLigacao(j?.ligacao?.data, j?.ligacao?.hora, now) : null,
+    ligacaoInvalida: !!j?.ligacao && !(f.ok && validaLigacao(j?.ligacao?.data, j?.ligacao?.hora, now)),
   };
 }

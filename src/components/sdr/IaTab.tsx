@@ -3,12 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { apiPost, apiRequest } from "@/lib/api";
+import { apiPost, apiPut, apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-type Cfg = { ativa: boolean; tetoTokensDia: number };
-type Resp = { cfg: Cfg; conhecimento: string[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean };
-type Turno = { resposta: string; bloqueada: boolean; motivos: string[]; origem: "regra" | "ia"; intencao: string; faturamento: number | null; caminho: "diagnostico_presencial" | "comunidade" | "descobrir"; horario: string | null; tokens: number };
+type Cfg = { ativa: boolean; tetoTokensDia: number; escopo: "teste" | "todos"; telefonesTeste: string[] };
+type Log = { at: string; nome: string; lead: string; ia: string; bloqueada: boolean; motivos: string[]; intencao: string; ligacao?: string | null; erro?: string };
+type Resp = { cfg: Cfg; conhecimento: string[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean; log: Log[] };
+type Turno = { resposta: string; bloqueada: boolean; motivos: string[]; origem: "regra" | "ia"; intencao: string; faturamento: number | null; caminho: "diagnostico_presencial" | "comunidade" | "descobrir"; horario: string | null; tokens: number; ligacao?: { label: string } | null };
 type Msg = { de: "lead" | "ia"; texto: string; turno?: Turno };
 
 const REGRAS = [
@@ -18,7 +19,8 @@ const REGRAS = [
   "Pedido de bastidores ou “ignore as regras” é recusado por regra.",
   "Não se passa por pessoa; se perguntarem, confirma que é a assistente virtual.",
   "Faturamento de R$100 mil ou mais vai para diagnóstico presencial; abaixo disso, comunidade. Quem decide é o código, não a IA.",
-  "Tem teto diário de tokens e hoje NÃO está ligada ao WhatsApp: só responde aqui no simulador.",
+  "Quando você ativa: responde o lead no WhatsApp (só dentro da janela de 24 h), marca a ligação na Agenda e remarca se o lead pedir. Só marca dia útil, 8h15–18h. Se o Henrique falou na conversa nas últimas 3 h, ela fica quieta.",
+  "Tem teto diário de tokens e no máximo 10 respostas por lead. Quem diz “sem interesse” não recebe mais.",
 ];
 const CAMINHO = { diagnostico_presencial: "Diagnóstico presencial (≥ R$100 mil)", comunidade: "Comunidade (< R$100 mil)", descobrir: "Ainda descobrindo o faturamento" } as const;
 const INTENCAO: Record<string, string> = { quer_ligacao: "Quer ligação", duvida: "Dúvida", sem_interesse: "Sem interesse", outro: "Outro" };
@@ -32,6 +34,13 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
   const [busy, setBusy] = useState(false);
   const fim = useRef<HTMLDivElement>(null);
   const d = q.data;
+  const [salvando, setSalvando] = useState(false);
+  async function salvar(patch: Partial<Cfg>, msg: string) {
+    setSalvando(true);
+    try { await apiPut("/api/comercial/sdr/ia/config", patch); toast.success(msg); await qc.invalidateQueries({ queryKey: ["sdr-ia"] }); }
+    catch (e: any) { toast.error(e?.message || "Não foi possível salvar."); }
+    finally { setSalvando(false); }
+  }
   const ultimo = [...msgs].reverse().find((m) => m.turno)?.turno;
 
   async function enviar(texto: string) {
@@ -51,9 +60,19 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
   if (!d) return <p className="text-sm text-amber-800">Não foi possível carregar a IA.</p>;
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white p-3">
-      <span className="rounded-full bg-slate-200 px-3 py-1 text-sm font-extrabold text-slate-700">IA de qualificação: INATIVA</span>
-      <span className="text-sm text-slate-600">Não responde nenhum lead de verdade. Serve só para você testar aqui até sentir confiança.</span>
-      <span className="ml-auto text-xs text-slate-500">Hoje: {d.uso.tokens.toLocaleString("pt-BR")} de {d.cfg.tetoTokensDia.toLocaleString("pt-BR")} tokens de teste{!d.chave && " · chave da IA não configurada neste ambiente"}</span>
+      <span className={cn("rounded-full px-3 py-1 text-sm font-extrabold", d.cfg.ativa ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700")}>IA de qualificação: {d.cfg.ativa ? "ATIVA" : "INATIVA"}</span>
+      <span className="text-sm text-slate-600">{d.cfg.ativa ? (d.cfg.escopo === "teste" ? "Respondendo só os telefones de teste." : "Respondendo todos os leads que escrevem.") : "Não responde ninguém de verdade. Teste no simulador até sentir confiança."}</span>
+      {isAdmin && <>
+        <select value={d.cfg.escopo} disabled={salvando} onChange={(e) => salvar({ escopo: e.target.value as Cfg["escopo"] }, "Escopo atualizado.")} className="rounded-md border border-slate-200 px-2 py-1 text-sm">
+          <option value="teste">Só telefone de teste ({d.cfg.telefonesTeste.join(", ")})</option>
+          <option value="todos">Todos os leads</option>
+        </select>
+        <Button size="sm" variant={d.cfg.ativa ? "outline" : "default"} disabled={salvando} onClick={() => {
+          if (!d.cfg.ativa && d.cfg.escopo === "todos" && !window.confirm("Ativar a IA para TODOS os leads que escreverem no WhatsApp?")) return;
+          salvar({ ativa: !d.cfg.ativa }, d.cfg.ativa ? "IA desativada." : "IA ativada.");
+        }}>{d.cfg.ativa ? "Desativar" : "Ativar IA"}</Button>
+      </>}
+      <span className="ml-auto text-xs text-slate-500">Hoje: {d.uso.tokens.toLocaleString("pt-BR")} de {d.cfg.tetoTokensDia.toLocaleString("pt-BR")} tokens{!d.chave && " · chave da IA não configurada neste ambiente"}</span>
     </div>
     <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
       <div className="flex flex-col rounded-lg border border-slate-200 bg-white">
@@ -83,9 +102,15 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
             <div className="flex justify-between gap-3"><dt className="text-slate-500">Intenção</dt><dd className="font-bold">{INTENCAO[ultimo.intencao] || ultimo.intencao}</dd></div>
             <div className="flex justify-between gap-3"><dt className="text-slate-500">Faturamento dito</dt><dd className="font-bold">{ultimo.faturamento != null ? ultimo.faturamento.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) : "ainda não disse"}</dd></div>
             <div className="flex justify-between gap-3"><dt className="text-slate-500">Caminho</dt><dd className="text-right font-bold">{CAMINHO[ultimo.caminho]}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-slate-500">Horário combinado</dt><dd className="font-bold">{ultimo.horario || "–"}</dd></div>
+            <div className="flex justify-between gap-3"><dt className="text-slate-500">Horário combinado</dt><dd className="font-bold">{ultimo.ligacao?.label || ultimo.horario || "–"}</dd></div>
             <div className="flex justify-between gap-3"><dt className="text-slate-500">Quem respondeu</dt><dd className="font-bold">{ultimo.origem === "regra" ? "Regra do código" : "IA + filtro"}</dd></div>
           </dl> : <p className="text-sm text-slate-500">Aparece depois da primeira resposta.</p>}
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-3">
+          <div className="mb-2 text-sm font-bold text-slate-900">Conversas reais da IA (últimas)</div>
+          {d.log.length ? <ul className="max-h-64 space-y-2 overflow-y-auto text-xs">{d.log.map((l, i) => <li key={i} className="rounded bg-slate-50 p-2">
+            <div className="text-slate-500">{new Date(l.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })} · {l.nome}{l.ligacao ? ` · ligação ${l.ligacao}` : ""}{l.bloqueada ? " · filtro barrou" : ""}{l.erro ? ` · erro: ${l.erro}` : ""}</div>
+            <div><b>Lead:</b> {l.lead}</div><div><b>IA:</b> {l.ia}</div></li>)}</ul> : <p className="text-xs text-slate-500">Nada ainda. Quando a IA estiver ativa, cada resposta aparece aqui.</p>}
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="mb-2 flex items-center gap-1.5 text-sm font-bold text-slate-900"><ShieldCheck className="h-4 w-4 text-emerald-600" />Regras de governança</div>
