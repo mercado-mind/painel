@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { baselineWindow, contractEntry, monthBuckets, settleBaseline, totals, variation } from "../src/services/clientEvolutionRules";
+import { baselineState, baselineWindow, contractEntry, daysToFetch, monthBuckets, totals, variation } from "../src/services/clientEvolutionRules";
 
 const day = (d: string, rev: number, inv: number | null, adsRev = 0) => ({
     metric_date: d, total_revenue: rev, visits: 10, orders: 1, ads_investment: inv ?? 0, ads_revenue: adsRev, ads_collected_at: inv === null ? null : "x",
@@ -18,13 +18,28 @@ test("ROAS e TACOS sobre a soma do período, não média de dias", () => {
     assert.equal(totals([day("2026-10-01", 500, null)], "2026-10-01", "2026-10-01").roas, null);
 });
 
-test("situação do antes", () => {
+test("situação do antes: completo, buscando, parcial ou sem dados", () => {
     const full = totals(Array.from({ length: 30 }, (_, i) => day(`2026-10-${String(i + 1).padStart(2, "0")}`, 10, 1)), "2026-10-01", "2026-10-30");
-    assert.equal(settleBaseline(full, true), "complete"); // completo fecha mesmo com dado ainda chegando
+    assert.equal(baselineState(full, 0), "complete");
     const half = totals([day("2026-10-01", 10, null)], "2026-10-01", "2026-10-30");
-    assert.equal(settleBaseline(half, true), "pending"); // conexão recente: espera a coleta inicial
-    assert.equal(settleBaseline(half, false), "partial");
-    assert.equal(settleBaseline(totals([], "2026-10-01", "2026-10-30"), false), "unavailable");
+    assert.equal(baselineState(half, 3), "collecting");
+    assert.equal(baselineState(half, 0), "partial");
+    assert.equal(baselineState(totals([], "2026-10-01", "2026-10-30"), 0), "unavailable");
+});
+
+test("dias para buscar: só os que faltam, publicidade só nos últimos 90 dias, nada depois de ontem", () => {
+    const have = { commerce: new Set(["2026-11-05"]), advertising: new Set(["2026-11-05", "2026-11-06"]) };
+    const days = daysToFetch([{ from: "2026-11-05", to: "2026-11-09" }], have, "2026-11-07");
+    assert.deepEqual(days, [
+        { date: "2026-11-07", scopes: ["commerce", "advertising"] },
+        { date: "2026-11-06", scopes: ["commerce"] },
+    ]);
+    // dia antigo: só vendas/visitas (o Mercado Livre não devolve publicidade com mais de 90 dias)
+    const old = daysToFetch([{ from: "2026-06-01", to: "2026-06-01" }], { commerce: new Set(), advertising: new Set() }, "2026-11-07");
+    assert.deepEqual(old, [{ date: "2026-06-01", scopes: ["commerce"] }]);
+    // períodos que se sobrepõem não repetem dia
+    const both = daysToFetch([{ from: "2026-11-01", to: "2026-11-03" }, { from: "2026-11-02", to: "2026-11-04" }], { commerce: new Set(), advertising: new Set() }, "2026-11-07");
+    assert.equal(both.length, 4);
 });
 
 test("variação: % e pontos (TACOS); sem base, null", () => {
@@ -83,4 +98,16 @@ test("métricas: período que termina hoje ou depois é cortado em ontem", async
     const yesterday = previousLocalDate();
     assert.deepEqual(parseMetricsPeriod("2026-01-01", "2999-01-01"), { from: "2026-01-01", to: yesterday });
     assert.throws(() => parseMetricsPeriod("2999-01-01", "2999-01-02"));
+});
+
+test("evolução pede os dias pela mesma fila da coleta (sem fila própria)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const dispatcher = readFileSync(new URL("../src/commerceDailyDispatcher.ts", import.meta.url), "utf8");
+    const service = readFileSync(new URL("../src/services/clientEvolutionService.ts", import.meta.url), "utf8");
+    assert.ok(dispatcher.includes("export async function dispatchCommerceDates("));
+    assert.ok(dispatcher.includes("if (await enqueueJob(job, false)) queued += 1;"));
+    assert.ok(dispatcher.includes("const accounts = await eligibleAccounts(ownerId);"));
+    assert.ok(service.includes("dispatchCommerceDates(ownerId, days)"));
+    assert.ok(!service.includes("client_evolution_baselines"));
+    assert.ok(!service.includes("bullmq"));
 });

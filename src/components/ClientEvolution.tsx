@@ -19,7 +19,8 @@ interface Totals {
 interface EvolutionView {
   client: { ownerId: string; name: string; plan: string | null; mlUserId: string };
   entryDate: string; contractId: number | null; daysWithUs: number; lastDay: string; firstDataDate: string | null;
-  baseline: { status: "pending" | "complete" | "partial" | "unavailable"; frozenAt: string | null; window: Period };
+  baseline: { status: "collecting" | "complete" | "partial" | "unavailable"; window: Period };
+  collection: { missingDays: number; fetching: number; failed: number; eligible: boolean | null; queuedNow: number };
   periods: { base: Period & { isBaseline: boolean }; compare: (Period & { isDefault: boolean }) | null };
   before: Totals; after: Totals | null; baselineTotals: Totals;
   variation: Record<"revenue" | "visits" | "adsInvestment" | "adsRevenue" | "roas" | "tacos", number | null> | null;
@@ -60,19 +61,35 @@ function BaselineNotice({ data }: { data: EvolutionView }) {
   if (status === "complete") {
     return <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><Check className="mt-0.5 h-4 w-4 shrink-0" /> Base "antes" completa: 30 de 30 dias ({range}).</div>;
   }
-  if (status === "pending") {
-    return <div className="flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"><Clock className="mt-0.5 h-4 w-4 shrink-0" /> Aguardando a coleta inicial do Mercado Livre para fechar o "antes" ({range}): {b.daysWithData} de 30 dias de vendas e {b.adsDays} de 30 de publicidade até agora. Os números ainda podem mudar.</div>;
+  if (status === "collecting") {
+    return <div className="flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"><Clock className="mt-0.5 h-4 w-4 shrink-0" /> Buscando no Mercado Livre os dias que faltam do "antes" ({range}): {b.daysWithData} de 30 dias de vendas e {b.adsDays} de 30 de publicidade até agora. A tela se atualiza sozinha.</div>;
   }
   if (status === "unavailable") {
-    return <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> Sem dados do "antes" ({range}): o contrato começou antes de o painel ter dados deste cliente. A comparação não está disponível.</div>;
+    return <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> Sem dados do "antes" ({range}): o Mercado Livre não devolveu esses dias{data.collection.eligible === false ? " (cliente fora da coleta diária: plano Gestão e robô ativo)" : ""}. A comparação não está disponível.</div>;
   }
-  return <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> Base "antes" parcial ({range}): {b.daysWithData} de 30 dias de vendas e {b.adsDays} de 30 de publicidade. A comparação usa só esses dias: o painel não tem dados de todos os dias antes do início do contrato.</div>;
+  return <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> Base "antes" parcial ({range}): {b.daysWithData} de 30 dias de vendas e {b.adsDays} de 30 de publicidade. A comparação usa só esses dias{data.collection.eligible === false ? " (cliente fora da coleta diária: plano Gestão e robô ativo, então os dias que faltam não são buscados)" : "; publicidade com mais de 90 dias o Mercado Livre não devolve"}.</div>;
 }
 
 const METRIC_LABEL = { revenue: "Faturamento", visits: "Visitas", adsInvestment: "Investimento em ads", adsRevenue: "Faturamento ads" } as const;
 const slug = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "cliente";
 const todayIso = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 200)));
+
+/** Dias dos períodos abertos sendo buscados na coleta (a mesma das Métricas do cliente). */
+function CollectionNotice({ data }: { data: EvolutionView }) {
+  const { fetching, failed } = data.collection;
+  if (!fetching && !failed) return null;
+  return (
+    <div className="flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900" data-export-hide="true">
+      {fetching ? <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}
+      <span>
+        {fetching > 0 && `Buscando ${fetching} ${fetching === 1 ? "dia" : "dias"} no Mercado Livre para os períodos escolhidos. A tela se atualiza sozinha.`}
+        {fetching > 0 && failed > 0 && " "}
+        {failed > 0 && `${failed} ${failed === 1 ? "dia não pôde ser buscado" : "dias não puderam ser buscados"} (a coleta diária tenta de novo os últimos 30 dias).`}
+      </span>
+    </div>
+  );
+}
 
 function CoverageNotice({ data }: { data: EvolutionView }) {
   const gaps = [
@@ -106,6 +123,8 @@ export default function ClientEvolution() {
     queryKey: ["evolucao", ownerId, qs],
     queryFn: () => apiGet(`/api/evolucao/clientes/${ownerId}${qs ? `?${qs}` : ""}`) as Promise<EvolutionView>,
     enabled: !!ownerId, staleTime: 5 * 60_000, placeholderData: keepPreviousData,
+    // Enquanto a coleta busca dias que faltam, atualiza a cada 20 s.
+    refetchInterval: (query) => (query.state.data?.collection?.fetching ? 20_000 : false),
   });
   const chooseClient = (id: string) => { setOwnerId(id); setChosen(null); };
   const selected = clients.data?.find((c) => c.ownerId === ownerId);
@@ -292,6 +311,7 @@ export default function ClientEvolution() {
           {view.isFetching && <p className="text-xs text-slate-500" data-export-hide="true"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" /> Atualizando…</p>}
 
           {isBaseline ? <BaselineNotice data={data} /> : <CoverageNotice data={data} />}
+          {!(isBaseline && data.baseline.status === "collecting" && !data.collection.failed) && <CollectionNotice data={data} />}
           {data.after && data.after.from < data.entryDate && data.after.to >= data.entryDate && (
             <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
               <Clock className="mt-0.5 h-4 w-4 shrink-0" /> O período comparado começa antes do início do contrato ({dateBr(data.entryDate)}): o cliente está há {data.daysWithUs} dia(s) com a gente.
@@ -388,7 +408,7 @@ export default function ClientEvolution() {
                   </tbody>
                 </table>
               </div>
-              <p className="text-xs text-slate-500">Dados do Mercado Livre coletados diariamente pelo painel. O "antes" são os 30 dias anteriores ao início do contrato, guardados uma vez.</p>
+              <p className="text-xs text-slate-500">Dados do Mercado Livre coletados diariamente pelo painel. O "antes" são os 30 dias anteriores ao início do contrato.</p>
             </CardContent>
           </Card>
         </div>
