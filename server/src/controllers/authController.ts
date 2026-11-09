@@ -315,7 +315,7 @@ export class AuthController {
 
             // Evolução do cliente: a "entrada" é o início do contrato (reconectar o ML não muda nada).
             // O "antes" (30 dias) entra na fila própria 2 h depois, para o backfill inicial já ter
-            // preenchido o que der. Sem contrato ainda, a varredura diária pega depois. Falha aqui não afeta o OAuth.
+            // preenchido o que der. Sem contrato ainda, entra quando o cliente for aberto na tela. Falha aqui não afeta o OAuth.
             try {
                 const baseline = await ClientEvolutionService.ensureBaseline(ownerId);
                 if (baseline?.status === 'pending') await enqueueClientEvolutionSoon(ownerId, 'ml_connected', 2 * 60 * 60_000);

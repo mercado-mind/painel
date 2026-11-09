@@ -37,14 +37,14 @@ export async function enqueueClientEvolution(ownerId: string, reason: ClientEvol
 
 /**
  * Enfileira sem travar quem chamou: desiste depois de `timeoutMs` (Redis lento ou fora do ar) e só registra no log.
- * A varredura diária coloca de volta quem ficou pendente.
+ * Quem ficou pendente volta para a fila na próxima vez que o cliente for aberto na tela.
  */
 export async function enqueueClientEvolutionSoon(ownerId: string, reason: ClientEvolutionJob['reason'], delayMs = 0, timeoutMs = 3000) {
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), timeoutMs); });
     try {
         const result = await Promise.race([enqueueClientEvolution(ownerId, reason, delayMs).then(() => 'ok' as const), timeout]);
-        if (result === 'timeout') console.error(`[EVOLUCAO] Fila sem resposta em ${timeoutMs} ms para ${ownerId}; a varredura diária repõe.`);
+        if (result === 'timeout') console.error(`[EVOLUCAO] Fila sem resposta em ${timeoutMs} ms para ${ownerId}; entra de novo quando o cliente for aberto na tela.`);
         return result === 'ok';
     } catch (error: any) {
         console.error(`[EVOLUCAO] Fila indisponível para ${ownerId}:`, error?.message || error);
