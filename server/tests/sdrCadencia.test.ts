@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { conviteAulaAgora, cleanCadenciaCfg, janelaAberta, proximaJanela, motivoFora, enviosEstimados, cadenciaHoje, CADENCIA_CFG_PADRAO } from "../src/services/sdrCadencia";
+import { conviteAulaAgora, cleanCadenciaCfg, janelaAberta, proximaJanela, motivoFora, enviosEstimados, cadenciaHoje, jobIdSeguro, CADENCIA_CFG_PADRAO } from "../src/services/sdrCadencia";
 
 // 2026-11-09 é segunda. 10:03 em Brasília = 13:03Z.
 const seg1003 = Date.parse("2026-11-09T13:03:00Z");
@@ -65,4 +65,10 @@ test("cadenciaHoje: disparos do dia e passo de cada lead", () => {
 });
 test("Presencial 100k+ não bloqueia mais a entrada", () => {
   assert.equal(motivoFora({ id: "x", tags: ["Presencial 100k+"], temTelefone: true, ultimaRespostaAt: null, jaEntrou: false, emAgenda: false }, seg1003), null);
+});
+
+test("jobId do BullMQ não pode ter dois-pontos (foi o que derrubou o lote das 10h de 09/11)", () => {
+  assert.equal(jobIdSeguro("cad-abc-2026-11-09 10:00"), "cad-abc-2026-11-0910-00".replace("10-00", "1000"));
+  assert.equal(jobIdSeguro("aula-x-2026-11-11"), "aula-x-2026-11-11");
+  assert.equal(jobIdSeguro("a:b c").includes(":"), false);
 });

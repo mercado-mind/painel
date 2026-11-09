@@ -94,3 +94,6 @@ export function cadenciaHoje(entradas: number[], now: number) {
   }
   return { hoje, porPasso };
 }
+
+/** O BullMQ recusa ":" (e qualquer caractere fora de letras, números, "_" e "-") no jobId; o lote usa chaves como "2026-11-09 10:00". */
+export const jobIdSeguro = (k: string) => String(k).replace(/[^A-Za-z0-9_-]+/g, "");
