@@ -11,9 +11,9 @@ import { useFicha } from "@/components/sdr/LeadFicha";
 type Item = { leadId: string; name: string; revenue?: string | null; phone?: string | null; entrouEm: string; respondeu?: boolean };
 type LeadRes = { leadId: string; name: string; entrouEm: string; ativo: boolean; respondeu: boolean; respondeuEm: string | null; agendou: boolean; venda: number; lote: string | null; envios: number };
 type Res = { entraram: number; responderam: number; agendaram: number; vendas: number; valor: number; respostasPorDia: number[]; leads: LeadRes[]; envios: number; enviosMes: number; custoUnit: number; custoMes: number; orcamento: number; porLote: { lote: string; entraram: number; responderam: number; agendaram: number }[] };
-type Cfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number };
+type Cfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number; aula: boolean };
 type Lote = { chave?: string; at: string; janela: string; modo: string; manual: boolean; candidatos: number; entraram: { id: string; name: string }[]; saidas: { id: string; name: string; motivo: string }[]; fora: Record<string, number>; aviso?: string };
-type CfgResp = { cfg: Cfg; gravacaoLigada: boolean; proxima: { dia: string; hora: string; emMin: number } | null; lotes: Lote[] };
+type CfgResp = { cfg: Cfg; gravacaoLigada: boolean; proxima: { dia: string; hora: string; emMin: number } | null; lotes: Lote[]; convites?: { at: string; leadId: string; name: string; modo: string }[] };
 type Previa = { total: number; entram: { id: string; name: string }[]; esperam: number; fora: Record<string, number>; teto: number; proxima: { dia: string; hora: string; emMin: number } | null };
 type Resp = { items: Item[]; molho: number; revisar: number; resultado?: Res };
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "–");
@@ -23,7 +23,7 @@ const PASSOS: { d: number; nome: string; quando: string; tpl: string; texto: str
   { d: 2, nome: "Vídeo do perfil", quando: "+24 h", tpl: "mm_cadencia_d2_v1", texto: "“Saiu um vídeo novo no perfil do Kaue… dá uma olhada e me conta.”", botoes: "Já vi, gostei · Pode me ligar", depois: "Se responder “já vi”, Henrique comenta o vídeo e propõe a ligação." },
   { d: 3, nome: "Caso de cliente", quando: "+24 h", tpl: "mm_cadencia_d3_v1", texto: "“Separei um caso de cliente que lembra o seu momento… quer que eu explique?”", botoes: "Quero saber · Pode me ligar", depois: "Quem pede o caso recebe a explicação e o convite para ligar." },
   { d: 4, nome: "Dica de preço e frete", quando: "+24 h", tpl: "mm_cadencia_d4_v1", texto: "“Antes de investir em anúncios, confira preço e frete… posso olhar na sua conta, sem custo.”", botoes: "Quero a análise gratuita · Pode ligar", depois: "“Análise” leva ao agendamento da reunião por Google Meet." },
-  { d: 5, nome: "Dia sem mensagem", quando: "+24 h (silêncio)", tpl: "—", texto: "A aula da comunidade é fixa na quinta, então o convite não entra neste dia: ele sai em um envio semanal separado (quarta: “amanhã tem aula”; quinta: “hoje tem aula”).", botoes: "—", depois: "O lead descansa um dia e o D6 segue no horário normal." },
+  { d: 5, nome: "Dia sem mensagem do fluxo", quando: "+24 h (silêncio)", tpl: "—", texto: "A aula da comunidade é fixa na quinta, então o convite não entra neste dia. Ele sai uma vez por lead, na quarta às 12:30 (“amanhã, quinta às 14h, tem aula”), se o lead ainda estiver na cadência e não tiver respondido.", botoes: "Quero o acesso · Pode me ligar", depois: "O robô marca a tag “Convite aula quarta” e o fluxo próprio manda o template. O link da aula de quinta ainda precisa ser definido." },
   { d: 6, nome: "Análise gratuita", quando: "+24 h", tpl: "mm_cadencia_d6_v1", texto: "“A análise gratuita da sua conta continua disponível… reservo um horário?”", botoes: "Quero a análise · Agora não", depois: "“Quero a análise” pergunta o período e agenda." },
   { d: 7, nome: "Último convite", quando: "+24 h", tpl: "mm_cadencia_d7_v2", texto: "“Não consegui falar contigo nesses dias… faço uma análise gratuita por Google Meet.”", botoes: "Quero a análise · Agora não", depois: "Sem resposta: tag “De molho 15d”; depois de 15 dias volta para o Henrique decidir." },
 ];
@@ -94,7 +94,7 @@ function Geral({ q, loading, erro }: { q?: Resp; loading: boolean; erro: boolean
         <div className="flex items-start gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-extrabold text-white">D{p.d}</div>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><span className="font-bold text-slate-900">{p.nome}</span><span className="text-xs text-slate-500">{p.quando}</span>{p.d === 5 ? <span className="rounded bg-slate-100 px-1.5 text-[11px] font-semibold text-slate-600">sem envio</span> : <span className="rounded bg-emerald-50 px-1.5 text-[11px] font-semibold text-emerald-700">aprovado</span>}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><span className="font-bold text-slate-900">{p.nome}</span><span className="text-xs text-slate-500">{p.quando}</span>{p.d === 5 ? <span className="rounded bg-slate-100 px-1.5 text-[11px] font-semibold text-slate-600">convite na quarta</span> : <span className="rounded bg-emerald-50 px-1.5 text-[11px] font-semibold text-emerald-700">aprovado</span>}
               <span className={cn("ml-auto rounded-full px-2 py-0.5 text-xs font-bold", n.length ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-400")}>{n.length} lead{n.length === 1 ? "" : "s"}</span></div>
             <p className="mt-1 text-[13px] text-slate-700">{p.texto}</p>
             <p className="mt-0.5 text-xs text-slate-500">Botões: {p.botoes}</p>
@@ -206,6 +206,8 @@ function Robo({ c, isAdmin }: { c?: CfgResp; isAdmin: boolean }) {
             {isAdmin && cfg.janelas.length < 4 && <><input type="time" value={novaJanela} onChange={(e) => setNovaJanela(e.target.value)} className={inp} /><Button size="sm" variant="outline" disabled={!novaJanela} onClick={() => { if (!cfg.janelas.includes(novaJanela)) set({ janelas: [...cfg.janelas, novaJanela].sort() }); setNovaJanela(""); }}>Adicionar</Button></>}</div></div>
         <div><div className="mb-1 text-xs font-bold text-slate-600">Dias de entrada</div>
           <div className="flex gap-1">{DIAS_TXT.map((n) => <button key={n} disabled={!isAdmin} onClick={() => set({ dias: cfg.dias.includes(n) ? cfg.dias.filter((x) => x !== n) : [...cfg.dias, n].sort() })} className={cn("h-8 w-11 rounded border text-xs font-bold", cfg.dias.includes(n) ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-500")}>{DOW[n]}</button>)}</div></div>
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={!isAdmin} checked={cfg.aula} onChange={(e) => set({ aula: e.target.checked })} className="mt-1" />
+          <span><b className="text-slate-800">Convite da aula de quinta (quarta às 12:30)</b><Ajuda titulo="Convite da aula"><p>Uma vez por lead, na quarta às 12:30, quem está na cadência e ainda não respondeu recebe o convite da aula de quinta. Esse é o único dia em que um lead pode receber duas mensagens (o passo da cadência e o convite). Desmarque se quiser manter uma só por dia.</p></Ajuda></span></label>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="text-xs font-bold text-slate-600"><span className="flex items-center gap-1">Teto por lote<Ajuda titulo="Por que limitar"><p>Máximo de leads que entram em cada lote. Protege a qualidade do número no Meta e o seu orçamento. Comece baixo (15) e suba se as respostas forem boas.</p></Ajuda></span><input type="number" min={1} max={60} disabled={!isAdmin} value={cfg.teto} onChange={(e) => set({ teto: Number(e.target.value) })} className={cn(inp, "mt-1 w-full")} /></label>
           <label className="text-xs font-bold text-slate-600"><span className="flex items-center gap-1">Custo por mensagem (R$)<Ajuda titulo="Custo"><p>Valor de um template de marketing na sua fatura do Meta. Usado só para estimar o custo na aba Resultados.</p></Ajuda></span><input type="number" step="0.01" min={0} disabled={!isAdmin} value={cfg.custo} onChange={(e) => set({ custo: Number(e.target.value) })} className={cn(inp, "mt-1 w-full")} /></label>
@@ -236,6 +238,11 @@ function Robo({ c, isAdmin }: { c?: CfgResp; isAdmin: boolean }) {
         {l.saidas.length > 0 && <p className="mt-0.5 text-xs text-slate-500">Saíram: {l.saidas.map((e) => `${e.name} (${e.motivo})`).join(", ")}</p>}
       </li>)}</ul>}
     </div>
+
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex items-center gap-1.5"><h3 className="text-sm font-extrabold text-slate-900">Convites da aula</h3><Ajuda titulo="O que aparece"><p>Quem recebeu (ou receberia, em simulação) o convite da aula de quinta. Cada lead só uma vez.</p></Ajuda></div>
+      {!c.convites?.length ? <p className="mt-1 text-sm text-slate-500">Nenhum convite ainda. O primeiro sai na próxima quarta às 12:30.</p> : <ul className="mt-2 divide-y divide-slate-100 text-sm">{c.convites.map((v, i) => <li key={i} className="flex items-center justify-between py-1.5"><span className="font-semibold text-slate-800">{v.name}</span><span className="text-xs text-slate-500">{quando(v.at)} · {v.modo === "real" ? "real" : "simulação"}</span></li>)}</ul>}
+    </div>
   </div>;
 }
 
@@ -251,7 +258,7 @@ function Guia() {
       </ol>
     </Bloco>
     <Bloco t="Como o lead recebe cada dia">
-      <p>D1 pergunta o melhor horário para ligar; D2 vídeo; D3 caso de cliente; D4 dica de preço e frete; D5 sem envio (a aula da quinta tem convite semanal próprio); D6 e D7 convite para a análise gratuita. Todos usam templates aprovados pelo Meta, com botões de resposta rápida.</p>
+      <p>D1 pergunta o melhor horário para ligar; D2 vídeo; D3 caso de cliente; D4 dica de preço e frete; D5 sem envio no fluxo (o convite da aula sai na quarta às 12:30, uma vez por lead); D6 e D7 convite para a análise gratuita. Todos usam templates aprovados pelo Meta, com botões de resposta rápida.</p>
       <p>Cada resposta por botão já tem um caminho pronto no fluxo (agendar, ligar agora, mais tarde). Resposta escrita à mão cai em <b>Em contato</b> para o Henrique.</p>
     </Bloco>
     <Bloco t="Regras que protegem o número">

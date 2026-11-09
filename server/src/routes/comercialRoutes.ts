@@ -12,7 +12,7 @@ import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
 import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPulse, cleanAnswers, qualificationNote, noteSafe, type Ficha } from "../services/sdrLead";
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
-import { TAG_ATIVA, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, type CadenciaCfg } from "../services/sdrCadencia";
+import { TAG_ATIVA, TAG_AULA_QUARTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
@@ -800,10 +800,39 @@ export async function rodarCadencia(opts: { manual?: boolean } = {}): Promise<st
     await writeCfg(CAD_LOTES_KEY, [...lotes, lote].slice(-60));
     return `cadência ${lote.modo}${opts.manual ? " (manual)" : ""}: ${escolhidos.length} entram, ${saidas.length} saem, ${aptos.length - escolhidos.length} esperam o próximo lote, ${total - aptos.length} fora das regras`;
 }
+
+/** Convite da aula (quarta, véspera): leads ainda na cadência, sem resposta, recebem o template da aula uma única vez. Simulação por padrão, como o robô de lotes. */
+const CAD_AULA_KEY = "sdr_cadencia_convites";
+type CadConvite = { at: string; leadId: string; name: string; modo: "simulacao" | "real" };
+export async function rodarConviteAula(): Promise<string> {
+    assertMarketingDevelopment();
+    const now = Date.now(), cfg = await cadCfg();
+    if (!conviteAulaAgora(now - 2 * 86_400_000, now, false, cfg)) return "aula: fora da janela";
+    const [log, { data: ativos }] = await Promise.all([readCfg<CadConvite[]>(CAD_AULA_KEY, []), supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em").is("saiu_em", null).limit(500)]);
+    const ja = new Set(log.map((c) => c.leadId));
+    const cand = (ativos || []).filter((a: any) => conviteAulaAgora(Date.parse(a.entrou_em), now, ja.has(a.lead_id), cfg));
+    if (!cand.length) return "aula: ninguém elegível";
+    const ids = cand.map((a: any) => a.lead_id);
+    const [ms, nm, lt] = await Promise.all([
+        supabase.from("crm_messages").select("lead_id, created_at").in("lead_id", ids).eq("inbound", true).eq("auto_site", false).eq("auto_msg", false).limit(5000),
+        supabase.from("crm_leads").select("id, name").in("id", ids), supabase.from("crm_leads").select("id, tags").in("id", ids),
+    ]);
+    const nome = new Map<string, string>((nm.data || []).map((l: any) => [l.id, l.name]));
+    const nc = new Set((lt.data || []).filter((l: any) => (l.tags || []).some((t: string) => t.toLowerCase() === "não contatar")).map((l: any) => l.id));
+    const real = cfg.modo === "real" && crmWriteEnabled(), novos: CadConvite[] = [];
+    for (const a of cand) {
+        const t0 = Date.parse(a.entrou_em);
+        if (nc.has(a.lead_id) || (ms.data || []).some((m: any) => m.lead_id === a.lead_id && Date.parse(m.created_at) > t0)) continue;
+        if (real) { const w = await requestCrmWrite(cadWho, { kind: "tags", leadId: a.lead_id, add: [TAG_AULA_QUARTA], remove: [], note: "Convite da aula de quinta", by: "robo-cadencia" } as any, `aula-${a.lead_id}-${new Date(now - 3 * 3600_000).toISOString().slice(0, 10)}`).catch(() => null); if (!w || w.status === "erro") continue; }
+        novos.push({ at: new Date(now).toISOString(), leadId: a.lead_id, name: nome.get(a.lead_id) || "Lead", modo: real ? "real" : "simulacao" });
+    }
+    if (novos.length) await writeCfg(CAD_AULA_KEY, [...log, ...novos].slice(-300));
+    return `aula ${real ? "real" : "simulação"}: ${novos.length} convites`;
+}
 router.get("/sdr/cadencia/config", async (_req, res) => {
     try {
         const cfg = await cadCfg(), now = Date.now();
-        return res.json({ cfg, gravacaoLigada: crmWriteEnabled(), proxima: proximaJanela(cfg, now), lotes: (await readCfg<CadLote[]>(CAD_LOTES_KEY, [])).slice(-15).reverse() });
+        return res.json({ cfg, gravacaoLigada: crmWriteEnabled(), proxima: proximaJanela(cfg, now), lotes: (await readCfg<CadLote[]>(CAD_LOTES_KEY, [])).slice(-15).reverse(), convites: (await readCfg<CadConvite[]>(CAD_AULA_KEY, [])).slice(-20).reverse() });
     } catch { return res.status(503).json({ error: "Não foi possível ler a configuração da cadência." }); }
 });
 router.put("/sdr/cadencia/config", async (req, res) => {

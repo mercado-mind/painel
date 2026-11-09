@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanCadenciaCfg, janelaAberta, proximaJanela, motivoFora, enviosEstimados, CADENCIA_CFG_PADRAO } from "../src/services/sdrCadencia";
+import { conviteAulaAgora, cleanCadenciaCfg, janelaAberta, proximaJanela, motivoFora, enviosEstimados, CADENCIA_CFG_PADRAO } from "../src/services/sdrCadencia";
 
 // 2026-11-09 é segunda. 10:03 em Brasília = 13:03Z.
 const seg1003 = Date.parse("2026-11-09T13:03:00Z");
@@ -36,4 +36,17 @@ test("envios estimados: 1 por dia, máx 7, para na resposta", () => {
   assert.equal(enviosEstimados(t0, t0 + 3 * 86_400_000 + 1), 3);
   assert.equal(enviosEstimados(t0, t0 + 30 * 86_400_000), 7);
   assert.equal(enviosEstimados(t0, t0 + 30 * 86_400_000, t0 + 2.5 * 86_400_000), 2);
+});
+
+test("convite da aula: só quarta 12:30, 1x, com ao menos 1 dia de cadência", () => {
+  const qua1235 = Date.parse("2026-11-11T15:35:00Z"); // quarta 12:35 BRT
+  const cfg = { aula: true };
+  assert.equal(conviteAulaAgora(qua1235 - 2 * 86_400_000, qua1235, false, cfg), true);
+  assert.equal(conviteAulaAgora(qua1235 - 3600_000, qua1235, false, cfg), false); // entrou há 1 h
+  assert.equal(conviteAulaAgora(qua1235 - 2 * 86_400_000, qua1235, true, cfg), false); // já convidado
+  assert.equal(conviteAulaAgora(qua1235 - 2 * 86_400_000, qua1235 + 20 * 60_000, false, cfg), false); // fora dos 15 min
+  assert.equal(conviteAulaAgora(qua1235 - 2 * 86_400_000, Date.parse("2026-11-12T15:35:00Z"), false, cfg), false); // quinta
+  assert.equal(conviteAulaAgora(qua1235 - 2 * 86_400_000, qua1235, false, { aula: false }), false);
+  assert.equal(cleanCadenciaCfg({ aula: false }).aula, false);
+  assert.equal(cleanCadenciaCfg({}).aula, true);
 });

@@ -1,6 +1,6 @@
 /** Regras puras da cadência D1–D7 (sem banco): janelas de entrada, elegibilidade, custo. O robô e a tela usam as mesmas. */
-export type CadenciaCfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number };
-export const CADENCIA_CFG_PADRAO: CadenciaCfg = { modo: "simulacao", janelas: ["10:00", "15:00"], dias: [1, 2, 3, 4, 5], teto: 15, custo: 0.35, orcamento: 500 };
+export type CadenciaCfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number; aula: boolean };
+export const CADENCIA_CFG_PADRAO: CadenciaCfg = { modo: "simulacao", janelas: ["10:00", "15:00"], dias: [1, 2, 3, 4, 5], teto: 15, custo: 0.35, orcamento: 500, aula: true };
 export const TAG_ATIVA = "Cadência D1-D7 ativa";
 /** Tags que impedem a entrada (ou mostram que o lead já passou/está noutro caminho). */
 export const TAGS_BLOQUEIAM = [TAG_ATIVA, "De molho 15d", "Revisar retorno à cadência", "Não contatar", "Ligação agendada", "Presencial 100k+"];
@@ -18,6 +18,7 @@ export function cleanCadenciaCfg(raw: any): CadenciaCfg {
     teto: Math.round(num(raw?.teto, 1, 60, d.teto)),
     custo: num(raw?.custo, 0, 5, d.custo),
     orcamento: num(raw?.orcamento, 0, 100000, d.orcamento),
+    aula: raw?.aula === false ? false : true,
   };
 }
 
@@ -62,4 +63,17 @@ export function motivoFora(l: LeadCand, now: number): string | null {
 export function enviosEstimados(entrouEm: number, now: number, respondeuEm?: number | null, saiuEm?: number | null): number {
   const fim = Math.min(now, respondeuEm ?? Infinity, saiuEm ?? Infinity);
   return Math.max(0, Math.min(7, Math.floor((fim - entrouEm) / 86_400_000)));
+}
+
+export const TAG_AULA_QUARTA = "Convite aula quarta";
+/** Horário do convite da aula (quarta, véspera da aula de quinta): entre os dois lotes, para não coincidir com os envios dos passos. */
+export const AULA_HORA = "12:30";
+/** Este lead recebe o convite da aula agora? Só na quarta, nos 15 min depois das 12:30, com pelo menos 1 dia de cadência e uma única vez. */
+export function conviteAulaAgora(entrouEm: number, now: number, jaConvidado: boolean, cfg: Pick<CadenciaCfg, "aula">): boolean {
+  if (!cfg.aula || jaConvidado) return false;
+  const p = brParts(now);
+  if (p.dow !== 3) return false;
+  const ini = toMin(AULA_HORA);
+  if (p.min < ini || p.min >= ini + 15) return false;
+  return now - entrouEm >= 86_400_000;
 }
