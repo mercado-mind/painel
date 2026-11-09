@@ -348,7 +348,7 @@ export default function ClientEvolution() {
                     <YAxis tick={{ fontSize: 11, fill: "#64748b" }} tickFormatter={fmtAxis} width={60} />
                     <Tooltip formatter={(v: number) => (metric === "visits" ? int(v) : brl(v))} labelFormatter={(l) => `Dia ${l}`} />
                     <ReferenceLine x={shortBr(data.entryDate)} stroke="#081226" strokeDasharray="4 4" label={{ value: "Início do contrato", position: "insideTopLeft", fontSize: 11, fill: "#081226" }} />
-                    <Bar dataKey="value" isAnimationActive={false} radius={[3, 3, 0, 0]} shape={(props: any) => <rect x={props.x} y={props.y} width={props.width} height={props.height} rx={2} fill={props.payload.zone === "compare" ? "#0840A5" : props.payload.zone === "base" ? "#8A9BB8" : "#E2E8F0"} />} />
+                    <Bar dataKey="value" isAnimationActive={false} radius={[3, 3, 0, 0]} shape={(props: { x?: number; y?: number; width?: number; height?: number; payload: { zone: string | null } }) => <rect x={props.x} y={props.y} width={props.width} height={props.height} rx={2} fill={props.payload.zone === "compare" ? "#0840A5" : props.payload.zone === "base" ? "#8A9BB8" : "#E2E8F0"} />} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
