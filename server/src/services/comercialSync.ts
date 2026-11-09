@@ -293,8 +293,14 @@ export async function runComercialSync(trigger: "cron" | "refresh") {
     const diag: Row = {};
     // No botão Atualizar (função do Vercel) a rodada tem até ~4 min; o que faltar segue na próxima. No worker, sem pressa.
     deadline = Date.now() + 45 * 60_000; // roda só no worker do Railway (sem limite de tempo do Vercel)
-    for (const [name, step] of [["leads", syncLeads], ["businesses", syncBusinesses], ["conversations", (k: string) => syncConversations(k, diag)]] as const) {
-        try { result[name] = await step(key); } catch (e: any) { errors.push(`${name}: ${e?.message || "falha"}`); }
+    try {
+        for (const [name, step] of [["leads", syncLeads], ["businesses", syncBusinesses], ["conversations", (k: string) => syncConversations(k, diag)]] as const) {
+            try { result[name] = await step(key); } catch (e: any) { errors.push(`${name}: ${e?.message || "falha"}`); }
+        }
+    } finally {
+        // O prazo é só desta sincronização. Sem zerar, 45 min depois ele vencia e toda leitura do DataCrazy sem prazo próprio
+        // (gravação de etiquetas do SDR, por exemplo) falhava com "tempo da rodada esgotado" até a próxima sincronização.
+        deadline = Infinity;
     }
     result.shape = diag; // só nomes de campos (sem dados), para diagnosticar a API
     const ok = errors.length === 0;
