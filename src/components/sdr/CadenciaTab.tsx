@@ -13,9 +13,10 @@ type LeadRes = { leadId: string; name: string; entrouEm: string; ativo: boolean;
 type Res = { entraram: number; responderam: number; agendaram: number; vendas: number; valor: number; respostasPorDia: number[]; leads: LeadRes[]; envios: number; enviosMes: number; custoUnit: number; custoMes: number; orcamento: number; porLote: { lote: string; entraram: number; responderam: number; agendaram: number }[] };
 type Cfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number; aula: boolean; idadeMaxDias: number };
 type Lote = { chave?: string; at: string; janela: string; modo: string; manual: boolean; candidatos: number; entraram: { id: string; name: string }[]; saidas: { id: string; name: string; motivo: string }[]; fora: Record<string, number>; aviso?: string };
-type CfgResp = { cfg: Cfg; gravacaoLigada: boolean; proxima: { dia: string; hora: string; emMin: number } | null; lotes: Lote[]; convites?: { at: string; leadId: string; name: string; modo: string }[] };
-type HojeP = { lotes: { janela: string; rodou: boolean; qtd: number; perdeu?: boolean }[]; passos: { passo: string; total: number; enviados: number }[]; porPasso: { passo: string; leads: number }[]; ativos: number };
-type Previa = { aptos?: number; modo?: string; gravacaoLigada?: boolean; hoje?: HojeP; total: number; entram: { id: string; name: string }[]; esperam: number; fora: Record<string, number>; teto: number; proxima: { dia: string; hora: string; emMin: number } | null };
+type Robo = { at: string | null; modo: string | null; gravacao: boolean; idadeMin: number | null; vivo: boolean };
+type CfgResp = { robo?: Robo; cfg: Cfg; gravacaoLigada: boolean; proxima: { dia: string; hora: string; emMin: number } | null; lotes: Lote[]; convites?: { at: string; leadId: string; name: string; modo: string }[] };
+type HojeP = { lotes: { janela: string; rodou: boolean; qtd: number; perdeu?: boolean }[]; passos: { passo: string; total: number; enviados: number }[]; porPasso: { passo: string; leads: number }[]; ativos: number; lista?: { id: string; name: string; passo: string; proximo: string | null; proximoEm: string | null }[]; novos?: { id: string; name: string; janela: string }[] };
+type Previa = { robo?: Robo; custo?: number; aptos?: number; modo?: string; gravacaoLigada?: boolean; hoje?: HojeP; total: number; entram: { id: string; name: string }[]; esperam: number; fora: Record<string, number>; teto: number; proxima: { dia: string; hora: string; emMin: number } | null };
 type Resp = { items: Item[]; molho: number; revisar: number; resultado?: Res };
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "–");
 
@@ -65,12 +66,16 @@ function HojeCard() {
   const d1 = h.lotes.reduce((a, l) => a + l.qtd, 0), d1Fal = h.lotes.filter((l) => !l.rodou).reduce((a, l) => a + l.qtd, 0);
   const outros = h.passos.slice(1), outrosTot = outros.reduce((a, x) => a + x.total, 0), outrosEnv = outros.reduce((a, x) => a + x.enviados, 0);
   const total = d1 + outrosTot, feitos = (d1 - d1Fal) + outrosEnv;
-  const real = d.modo === "real" && d.gravacaoLigada;
+  const r = d.robo;
+  // Estado de verdade = o que o robô de fundo informou nos últimos 12 min (a API não enxerga as variáveis do robô).
+  const estado: "real" | "sim" | "sem_sinal" = !r?.vivo ? "sem_sinal" : r.modo === "real" && r.gravacao ? "real" : "sim";
+  const custoHoje = (d.custo ?? 0) * total;
   return <div className="rounded-lg border-2 border-blue-200 bg-white p-4">
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h2 className="text-base font-extrabold text-slate-900">Disparos de hoje</h2>
-      <span className={cn("rounded-full px-2 py-0.5 text-xs font-bold", real ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800")}>{real ? "Modo real: vai mandar mesmo" : "Só simulação: não manda nada"}</span>
+      <span className={cn("rounded-full px-2 py-0.5 text-xs font-bold", estado === "real" ? "bg-emerald-100 text-emerald-800" : estado === "sim" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-800")}>{estado === "real" ? "REAL: os disparos saem de verdade" : estado === "sim" ? "SIMULAÇÃO: o robô não grava nada" : "Sem confirmação do robô"}</span>
     </div>
+    <p className="mt-1 text-xs text-slate-600">{estado === "real" ? `O robô confirmou às ${r!.at ? hm(r!.at) : "?"} que está em modo real e gravando no CRM. Cada lead que entra recebe a mensagem do fluxo no DataCrazy e é contado aqui. Custo estimado de hoje: ${custoHoje.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}.` : estado === "sim" ? "O robô respondeu, mas está em simulação (modo ou gravação desligados no servidor dele): nenhum lead entra e nada é enviado." : `O robô de fundo não deu sinal ${r?.idadeMin != null ? `há ${r.idadeMin} min` : "ainda"}. Enquanto não der, não dá para garantir que o lote das 10:00 vai rodar. Os números abaixo são a previsão, não uma garantia.`}</p>
     <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
       <Kpi t="Disparos hoje (total)" n={total} sub={`${feitos} já foram · ${total - feitos} faltam`} />
       <Kpi t="Novos (D1)" n={d1} sub={`${d1Fal} ainda vão entrar`} />
@@ -87,6 +92,31 @@ function HojeCard() {
         <div className="mt-1 text-[11px] text-slate-500">Número grande = leads naquele passo agora. “hoje” = mensagens do fluxo que saem hoje (todas, sem tirar quem responder).</div>
       </div>
     </div>
+    <ListaPorGrupo h={h} />
+  </div>;
+}
+const hm = (iso: string) => new Date(iso).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+const diaTxt = (iso: string) => { const t = new Date(iso).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }), h = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }); return t === h ? "hoje" : new Date(iso).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" }); };
+/** Quem está em cada grupo (D1 a D7) e a que horas sai o próximo disparo de cada lead. */
+function ListaPorGrupo({ h }: { h: HojeP }) {
+  const abrirFicha = useFicha();
+  const lista = h.lista || [], novos = h.novos || [];
+  const grupos: { k: string; titulo: string; linhas: { id: string; name: string; txt: string }[] }[] = [];
+  if (novos.length) {
+    const porJ = new Map<string, typeof novos>(); for (const n of novos) porJ.set(n.janela, [...(porJ.get(n.janela) || []), n]);
+    for (const [j, ns] of porJ) grupos.push({ k: `novo${j}`, titulo: `Entram hoje às ${j} (D1)`, linhas: ns.map((n) => ({ id: n.id, name: n.name, txt: `D1 sai hoje ~${j}` })) });
+  }
+  for (const passo of ["D1", "D2", "D3", "D4", "D6", "D7"]) {
+    const ls = lista.filter((l) => l.passo === passo);
+    if (ls.length) grupos.push({ k: passo, titulo: `Já estão no ${passo}`, linhas: ls.map((l) => ({ id: l.id, name: l.name, txt: l.proximo && l.proximoEm ? `${l.proximo} sai ${diaTxt(l.proximoEm)} ${hm(l.proximoEm)}` : "fim da cadência (sem mais disparos)" })) });
+  }
+  if (!grupos.length) return null;
+  return <div className="mt-4 space-y-1">
+    <div className="text-xs font-bold text-slate-600">Quem está em cada grupo e quando sai o próximo disparo</div>
+    {grupos.map((g) => <details key={g.k} className="rounded border border-slate-200 bg-slate-50">
+      <summary className="cursor-pointer px-2 py-1.5 text-sm font-bold text-slate-800">{g.titulo} <span className="font-normal text-slate-500">· {g.linhas.length}</span></summary>
+      <ul className="max-h-60 divide-y divide-slate-200 overflow-y-auto bg-white text-sm">{g.linhas.map((l) => <li key={l.id} className="flex items-center justify-between gap-2 px-2 py-1"><button type="button" onClick={() => abrirFicha(l.id, l.name)} className="truncate text-left font-semibold text-blue-700 hover:underline">{l.name}</button><span className="shrink-0 text-xs text-slate-600">{l.txt}</span></li>)}</ul>
+    </details>)}
   </div>;
 }
 
@@ -95,8 +125,8 @@ function Estado({ cfg, q }: { cfg?: CfgResp; q?: Resp }) {
   const real = cfg.cfg.modo === "real";
   const prox = cfg.proxima;
   const itens: [string, string, "ok" | "aviso" | "off"][] = [
-    ["Robô de lotes", real ? (cfg.gravacaoLigada ? "ligado (grava as tags no CRM)" : "pediu real, mas a gravação no CRM está desligada no servidor") : "em simulação (só mostra o que faria)", real && cfg.gravacaoLigada ? "ok" : "aviso"],
-    ["Mensagens automáticas", "dependem do fluxo no DataCrazy, que você liga na tela de lá", "off"],
+    ["Robô de lotes", !cfg.robo?.vivo ? `sem sinal ${cfg.robo?.idadeMin != null ? `há ${cfg.robo.idadeMin} min` : "do robô ainda"}` : real && cfg.robo.gravacao ? "ligado e gravando no CRM (confirmado pelo robô)" : "o robô está em simulação", cfg.robo?.vivo && real && cfg.robo.gravacao ? "ok" : "aviso"],
+    ["Mensagens automáticas", "saem pelos fluxos D1–D7 do DataCrazy (ativos desde 08/11); o painel não consegue ler se estão ligados agora", "off"],
     ["Próximo lote", prox ? `${DOW[new Date(prox.dia + "T12:00:00Z").getUTCDay()]} ${prox.hora} (${emTxt(prox.emMin)})` : "nenhuma janela configurada", "ok"],
   ];
   return <div className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-3">
@@ -234,7 +264,7 @@ function Robo({ c, isAdmin }: { c?: CfgResp; isAdmin: boolean }) {
       <div className="mt-3 space-y-3 text-sm">
         <div><div className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-600">Modo<Ajuda titulo="Simulação x real"><p><b>Simulação</b> (recomendado até testar): nada é gravado, o painel só mostra quem entraria.</p><p><b>Real</b>: coloca a tag nos leads do lote. O fluxo no DataCrazy só dispara se estiver ligado.</p></Ajuda></div>
           <div className="inline-flex overflow-hidden rounded-md border border-slate-300">{(["simulacao", "real"] as const).map((m) => <button key={m} disabled={!isAdmin} onClick={() => set({ modo: m })} className={cn("px-3 py-1.5 text-sm font-bold", cfg.modo === m ? (m === "real" ? "bg-red-600 text-white" : "bg-blue-700 text-white") : "bg-white text-slate-600")}>{m === "simulacao" ? "Simulação" : "Real"}</button>)}</div>
-          {cfg.modo === "real" && !c.gravacaoLigada && <p className="mt-1 text-xs text-amber-700">A gravação no CRM está desligada no servidor: mesmo em “Real” o robô só simula.</p>}</div>
+          {cfg.modo === "real" && !c.robo?.gravacao && <p className="mt-1 text-xs text-amber-700">A gravação no CRM está desligada no servidor: mesmo em “Real” o robô só simula.</p>}</div>
         <div><div className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-600">Horários de entrada<Ajuda titulo="Janelas"><p>A cada horário o robô roda um lote. Como cada passo espera 24 h, as mensagens daquele lote sempre saem nesse mesmo horário. Escolha os horários em que seus leads mais respondem.</p></Ajuda></div>
           <div className="flex flex-wrap items-center gap-1.5">{cfg.janelas.map((j) => <span key={j} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-sm font-semibold">{j}{isAdmin && cfg.janelas.length > 1 && <button aria-label={`Remover ${j}`} onClick={() => set({ janelas: cfg.janelas.filter((x) => x !== j) })} className="text-slate-400 hover:text-red-600">×</button>}</span>)}
             {isAdmin && cfg.janelas.length < 4 && <><input type="time" value={novaJanela} onChange={(e) => setNovaJanela(e.target.value)} className={inp} /><Button size="sm" variant="outline" disabled={!novaJanela} onClick={() => { if (!cfg.janelas.includes(novaJanela)) set({ janelas: [...cfg.janelas, novaJanela].sort() }); setNovaJanela(""); }}>Adicionar</Button></>}</div></div>

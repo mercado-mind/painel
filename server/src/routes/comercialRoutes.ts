@@ -12,7 +12,7 @@ import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
 import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPulse, cleanAnswers, qualificationNote, noteSafe, type Ficha } from "../services/sdrLead";
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
-import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
+import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, PASSOS, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, cleanIaCfg, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
 import { PRICES, sdrApiKey } from "../services/sdrRobot";
@@ -731,7 +731,13 @@ router.get("/sdr/revisao", async (_req, res) => {
 });
 
 /* ---------- Robô da cadência D1–D7: coloca a tag em lotes, nas janelas de horário escolhidas ---------- */
-const CAD_CFG_KEY = "sdr_cadencia_cfg", CAD_LOTES_KEY = "sdr_cadencia_lotes";
+const CAD_CFG_KEY = "sdr_cadencia_cfg", CAD_LOTES_KEY = "sdr_cadencia_lotes", CAD_STATUS_KEY = "sdr_cadencia_status";
+/** Sinal do robô de fundo (worker): a API da Vercel não enxerga as variáveis do worker, então quem diz se está gravando de verdade é o próprio robô, a cada 5 min. */
+const roboStatus = async () => {
+    const r = await readCfg<{ at?: string; modo?: string; gravacao?: boolean } | null>(CAD_STATUS_KEY, null);
+    const idadeMin = r?.at ? Math.round((Date.now() - Date.parse(r.at)) / 60_000) : null;
+    return { at: r?.at || null, modo: r?.modo || null, gravacao: !!r?.gravacao, idadeMin, vivo: idadeMin != null && idadeMin <= 12 };
+};
 type CadLote = { chave?: string; at: string; janela: string; modo: "simulacao" | "real"; manual: boolean; candidatos: number; entraram: { id: string; name: string }[]; saidas: { id: string; name: string; motivo: string }[]; fora: Record<string, number>; aviso?: string };
 const cadCfg = async () => cleanCadenciaCfg(await readCfg<any>(CAD_CFG_KEY, {}));
 /** Quem entraria agora: negócios na etapa D1 do funil SDR (ligou e não atendeu) que passam em todas as regras. */
@@ -764,6 +770,7 @@ const cadWho = { user: { email: "robo-cadencia" } };
 export async function rodarCadencia(opts: { manual?: boolean } = {}): Promise<string> {
     assertMarketingDevelopment();
     const now = Date.now(), cfg = await cadCfg(), janela = janelaAberta(cfg, now);
+    if (!opts.manual) await writeCfg(CAD_STATUS_KEY, { at: new Date(now).toISOString(), modo: cfg.modo, gravacao: crmWriteEnabled() }).catch(() => undefined); // sinal de vida do robô (só o worker escreve)
     if (!opts.manual && !janela) return "cadência: fora da janela";
     const lotes = await readCfg<CadLote[]>(CAD_LOTES_KEY, []);
     const chave = `${new Date(now - 3 * 3600_000).toISOString().slice(0, 10)} ${janela}`;
@@ -839,7 +846,7 @@ export async function rodarConviteAula(): Promise<string> {
 router.get("/sdr/cadencia/config", async (_req, res) => {
     try {
         const cfg = await cadCfg(), now = Date.now();
-        return res.json({ cfg, gravacaoLigada: crmWriteEnabled(), proxima: proximaJanela(cfg, now), lotes: (await readCfg<CadLote[]>(CAD_LOTES_KEY, [])).slice(-15).reverse(), convites: (await readCfg<CadConvite[]>(CAD_AULA_KEY, [])).slice(-20).reverse() });
+        return res.json({ cfg, robo: await roboStatus(), gravacaoLigada: crmWriteEnabled(), proxima: proximaJanela(cfg, now), lotes: (await readCfg<CadLote[]>(CAD_LOTES_KEY, [])).slice(-15).reverse(), convites: (await readCfg<CadConvite[]>(CAD_AULA_KEY, [])).slice(-20).reverse() });
     } catch { return res.status(503).json({ error: "Não foi possível ler a configuração da cadência." }); }
 });
 router.put("/sdr/cadencia/config", async (req, res) => {
@@ -856,7 +863,7 @@ router.get("/sdr/cadencia/previa", async (_req, res) => {
         assertMarketingDevelopment();
         const cfg = await cadCfg(), c = await cadCandidatos(Date.now(), cfg.idadeMaxDias);
         const now = Date.now(), p = cadBrParts(now), hojeDia = p.dia;
-        const [{ data: ativos }, lotes] = await Promise.all([supabase.from("sdr_cadencia_leads").select("entrou_em").is("saiu_em", null).limit(1000), readCfg<CadLote[]>(CAD_LOTES_KEY, [])]);
+        const [{ data: ativos }, lotes] = await Promise.all([supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em").is("saiu_em", null).limit(1000), readCfg<CadLote[]>(CAD_LOTES_KEY, [])]);
         const ch = cadenciaHoje((ativos || []).map((a: any) => Date.parse(a.entrou_em)).filter(Number.isFinite), now);
         // Lotes de hoje: o que já rodou (entraram) e o que ainda vai rodar (estimativa: aptos agora, até o teto, repartidos pelas janelas que faltam).
         let sobra = c.aptos.length;
@@ -867,7 +874,18 @@ router.get("/sdr/cadencia/previa", async (_req, res) => {
             if (passou) return { janela: j, rodou: true, qtd: 0, perdeu: true };
             const qtd = Math.min(cfg.teto, sobra); sobra -= qtd; return { janela: j, rodou: false, qtd };
         }) : [];
-        return res.json({ total: c.total, entram: c.aptos.slice(0, cfg.teto), esperam: Math.max(0, c.aptos.length - cfg.teto), fora: c.fora, teto: cfg.teto, aptos: c.aptos.length, modo: cfg.modo, gravacaoLigada: crmWriteEnabled(), proxima: proximaJanela(cfg, now), hoje: { lotes: lotesHoje, passos: ch.hoje, porPasso: ch.porPasso, ativos: (ativos || []).length } });
+        // Quem está em cada passo e a que horas sai o próximo disparo (uma mensagem a cada 24 h da entrada; o D5 é o convite da aula, fora do fluxo).
+        const idsAt = (ativos || []).map((a: any) => a.lead_id);
+        const { data: nomes } = idsAt.length ? await supabase.from("crm_leads").select("id, name").in("id", idsAt) : { data: [] as any[] };
+        const nm = new Map<string, string>((nomes || []).map((n: any) => [n.id, n.name || "Lead"]));
+        const lista = (ativos || []).map((a: any) => {
+            const e = Date.parse(a.entrou_em), idade = Math.floor((now - e) / 86_400_000), k = Math.min(idade, 5);
+            const prox = idade < 5 ? e + (idade + 1) * 86_400_000 : null; // depois do D7 não sai mais nada
+            return { id: a.lead_id, name: nm.get(a.lead_id) || "Lead", passo: PASSOS[k], proximo: prox ? PASSOS[idade + 1] : null, proximoEm: prox ? new Date(prox).toISOString() : null };
+        }).sort((x: any, y: any) => String(x.proximoEm || "z").localeCompare(String(y.proximoEm || "z")));
+        const pend = lotesHoje.filter((l: any) => !l.rodou), novos: { id: string; name: string; janela: string }[] = []; let ix = 0;
+        for (const l of pend) for (let n = 0; n < l.qtd && ix < c.aptos.length; n++, ix++) novos.push({ id: c.aptos[ix].id, name: c.aptos[ix].name, janela: l.janela });
+        return res.json({ total: c.total, entram: c.aptos.slice(0, cfg.teto), esperam: Math.max(0, c.aptos.length - cfg.teto), fora: c.fora, teto: cfg.teto, aptos: c.aptos.length, modo: cfg.modo, gravacaoLigada: crmWriteEnabled(), robo: await roboStatus(), custo: cfg.custo, proxima: proximaJanela(cfg, now), hoje: { lista, novos, lotes: lotesHoje, passos: ch.hoje, porPasso: ch.porPasso, ativos: (ativos || []).length } });
     } catch { return res.status(503).json({ error: "Não foi possível montar a pré-visualização." }); }
 });
 router.post("/sdr/cadencia/simular", async (req, res) => {
