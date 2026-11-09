@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 
 type Cfg = { ativa: boolean; tetoTokensDia: number; escopo: "teste" | "todos"; telefonesTeste: string[] };
 type Log = { at: string; nome: string; lead: string; ia: string; bloqueada: boolean; motivos: string[]; intencao: string; ligacao?: string | null; erro?: string };
-type Resp = { cfg: Cfg; conhecimento: string[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean; log: Log[] };
+type Resp = { cfg: Cfg; conhecimento: string[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean; log: Log[]; diag?: { at: string; lidas: number; respondidas: number; motivos: string[] } | null };
 type Turno = { resposta: string; bloqueada: boolean; motivos: string[]; origem: "regra" | "ia"; intencao: string; faturamento: number | null; caminho: "diagnostico_presencial" | "comunidade" | "descobrir"; horario: string | null; tokens: number; ligacao?: { label: string } | null };
 type Msg = { de: "lead" | "ia"; texto: string; turno?: Turno };
 
@@ -28,7 +28,7 @@ const SUGESTOES = ["Oi, vi o perfil do Kaue", "Quanto custa?", "Fico em uns 60 m
 
 export function IaTab({ isAdmin }: { isAdmin: boolean }) {
   const qc = useQueryClient();
-  const q = useQuery<Resp>({ queryKey: ["sdr-ia"], queryFn: () => apiRequest("/api/comercial/sdr/ia/config", { noCache: true }) as Promise<Resp>, retry: false, refetchOnWindowFocus: false });
+  const q = useQuery<Resp>({ queryKey: ["sdr-ia"], queryFn: () => apiRequest("/api/comercial/sdr/ia/config", { noCache: true }) as Promise<Resp>, retry: false, refetchOnWindowFocus: false, refetchInterval: 5_000 });
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [txt, setTxt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -108,6 +108,7 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="mb-2 text-sm font-bold text-slate-900">Conversas reais da IA (últimas)</div>
+          {d.cfg.ativa && <div className="mb-2 rounded bg-slate-50 p-2 text-xs text-slate-600">{d.diag ? <>Última leitura do robô: {new Date(d.diag.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "America/Sao_Paulo" })} · {d.diag.lidas} conversa(s) lida(s) · {d.diag.respondidas} respondida(s){d.diag.motivos.length > 0 && <ul className="mt-1 list-disc pl-4">{d.diag.motivos.map((m, i) => <li key={i}>{m}</li>)}</ul>}</> : "O robô ainda não fez nenhuma leitura."}</div>}
           {d.log.length ? <ul className="max-h-64 space-y-2 overflow-y-auto text-xs">{d.log.map((l, i) => <li key={i} className="rounded bg-slate-50 p-2">
             <div className="text-slate-500">{new Date(l.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })} · {l.nome}{l.ligacao ? ` · ligação ${l.ligacao}` : ""}{l.bloqueada ? " · filtro barrou" : ""}{l.erro ? ` · erro: ${l.erro}` : ""}</div>
             <div><b>Lead:</b> {l.lead}</div><div><b>IA:</b> {l.ia}</div></li>)}</ul> : <p className="text-xs text-slate-500">Nada ainda. Quando a IA estiver ativa, cada resposta aparece aqui.</p>}
