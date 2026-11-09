@@ -20,7 +20,6 @@ import { scheduleCommentWebhookSetupOnBoot } from './services/clickupWebhookComm
 import { PROMOTION_TRANSFER_QUEUE } from './queues/promotionTransferQueue';
 import { PromotionTransferJobData } from './ml/jobs/promotionTransferJob';
 import { PromotionTransferJobService } from './services/promotionTransferJobService';
-import { startClientEvolutionWorker } from './clientEvolutionWorker';
 
 interface PricingBatchJob {
     ownerId: string;
@@ -162,9 +161,6 @@ console.log(
     `[PROMOTION-TRANSFER] Fila ${PROMOTION_TRANSFER_QUEUE} ativa com concorrencia ${promotionTransferConcurrency}.`,
 );
 
-// Evolução do cliente: fila própria do "antes", uma tarefa por vez (não disputa com as outras filas).
-const evolution = startClientEvolutionWorker();
-
 async function recoverListingJobs() {
     const result = await ListingSyncJobService.recoverPendingJobs();
     if (result.recovered || result.failed) console.log('[LISTINGS-RECOVERY]', result);
@@ -188,7 +184,6 @@ async function shutdown() {
         persistenceWorker.close(),
         clickupWebhookWorker.close(),
         promotionTransferWorker.close(),
-        evolution.close(),
     ]);
     await Promise.all([closeCommerceDailyQueue(), closeListingSyncQueue(), closeListingPersistenceQueue()]);
     redis.disconnect();

@@ -16,8 +16,6 @@ async function extraAccessOf(userId: string): Promise<string[]> {
 }
 import { MLApiClient } from "../services/mlApiClient";
 import { dispatchCommerceInitialBackfill } from "../commerceDailyDispatcher";
-import { ClientEvolutionService } from "../services/clientEvolutionService";
-import { enqueueClientEvolutionSoon } from "../queues/clientEvolutionQueue";
 import { mlOAuthForwardUrl } from "../services/onboardingStepsRules";
 
 const AUTH_PROVIDER_TIMEOUT_MS = 30_000;
@@ -311,16 +309,6 @@ export class AuthController {
             } catch (backfillError: any) {
                 console.error(`[ML OAuth] Não foi possível enfileirar o backfill inicial de ${ownerId}:`,
                     backfillError?.message || backfillError);
-            }
-
-            // Evolução do cliente: a "entrada" é o início do contrato (reconectar o ML não muda nada).
-            // O "antes" (30 dias) entra na fila própria 2 h depois, para o backfill inicial já ter
-            // preenchido o que der. Sem contrato ainda, entra quando o cliente for aberto na tela. Falha aqui não afeta o OAuth.
-            try {
-                const baseline = await ClientEvolutionService.ensureBaseline(ownerId);
-                if (baseline?.status === 'pending') await enqueueClientEvolutionSoon(ownerId, 'ml_connected', 2 * 60 * 60_000);
-            } catch (evolutionError: any) {
-                console.error(`[ML OAuth] Evolução do cliente não agendada para ${ownerId}:`, evolutionError?.message || evolutionError);
             }
 
             logSystemEvent('info', `ML Auth vinculado com sucesso para user ${ownerId}`);

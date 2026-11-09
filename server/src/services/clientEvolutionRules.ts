@@ -2,10 +2,8 @@
 
 /** "Antes" = os 30 dias anteriores ao dia em que o cliente conectou o Mercado Livre. */
 export const BASELINE_DAYS = 30;
-/** O Mercado Livre só devolve métricas de publicidade dos últimos 90 dias. */
-export const ADS_HISTORY_DAYS = 90;
-/** Depois de tantas tentativas sem conseguir os dias que faltam, o "antes" fica parcial (com o que tem). */
-export const BASELINE_MAX_ATTEMPTS = 6;
+/** Horas depois da conexão do ML para a coleta inicial (últimos 30 dias) ter terminado. */
+export const INITIAL_BACKFILL_HOURS = 24;
 
 export interface DailyMetrics {
     metric_date: string;
@@ -54,11 +52,6 @@ export function baselineWindow(entryDate: string) {
     return { from: addDays(entryDate, -BASELINE_DAYS), to: addDays(entryDate, -1) };
 }
 
-/** Primeiro dia que o Mercado Livre ainda devolve de publicidade, a partir de hoje (data local). */
-export function oldestAdsDate(today: string) {
-    return addDays(today, -(ADS_HISTORY_DAYS - 1));
-}
-
 export function totals(rows: DailyMetrics[], from: string, to: string): PeriodTotals {
     const inRange = rows.filter((r) => r.metric_date >= from && r.metric_date <= to);
     const ads = inRange.filter((r) => r.ads_collected_at);
@@ -80,30 +73,15 @@ export function totals(rows: DailyMetrics[], from: string, to: string): PeriodTo
     };
 }
 
-/** Dias da janela do "antes" que ainda faltam coletar, separados por escopo (publicidade só nos últimos 90 dias). */
-export function missingBaselineDates(entryDate: string, today: string, have: { commerce: Set<string>; advertising: Set<string> }) {
-    const { from, to } = baselineWindow(entryDate);
-    const adsFloor = oldestAdsDate(today);
-    const lastClosedDay = addDays(today, -1);
-    const out: Array<{ date: string; scopes: Array<"commerce" | "advertising"> }> = [];
-    for (const date of datesBetween(from, to)) {
-        if (date > lastClosedDay) continue;
-        const scopes: Array<"commerce" | "advertising"> = [];
-        if (!have.commerce.has(date)) scopes.push("commerce");
-        if (!have.advertising.has(date) && date >= adsFloor) scopes.push("advertising");
-        if (scopes.length) out.push({ date, scopes });
-    }
-    return out;
-}
-
 /**
- * Situação do "antes":
- * complete = 30 dias de vendas e de publicidade; partial = tem dados mas faltam dias que não dá mais para buscar
- * (ou acabaram as tentativas); unavailable = nenhum dia; pending = ainda dá para buscar o que falta.
+ * Situação do "antes", calculada com os dados que o painel já tem (a coleta inicial da conexão traz os
+ * últimos 30 dias; a evolução não busca nada no Mercado Livre):
+ * complete = 30 dias de vendas e de publicidade; pending = ainda pode chegar dado (a janela não terminou ou a
+ * conexão é recente); partial = tem dados mas faltam dias; unavailable = nenhum dia.
  */
-export function baselineStatus(t: PeriodTotals, stillCollectable: number, attempts: number): "complete" | "partial" | "unavailable" | "pending" {
+export function settleBaseline(t: PeriodTotals, stillArriving: boolean): "complete" | "partial" | "unavailable" | "pending" {
     if (t.daysWithData === t.days && t.adsDays === t.days) return "complete";
-    if (stillCollectable > 0 && attempts < BASELINE_MAX_ATTEMPTS) return "pending";
+    if (stillArriving) return "pending";
     return t.daysWithData === 0 ? "unavailable" : "partial";
 }
 

@@ -19,7 +19,7 @@ interface Totals {
 interface EvolutionView {
   client: { ownerId: string; name: string; plan: string | null; mlUserId: string };
   entryDate: string; contractId: number | null; daysWithUs: number; lastDay: string; firstDataDate: string | null;
-  baseline: { status: "pending" | "complete" | "partial" | "unavailable"; frozenAt: string | null; attempts: number; window: Period };
+  baseline: { status: "pending" | "complete" | "partial" | "unavailable"; frozenAt: string | null; window: Period };
   periods: { base: Period & { isBaseline: boolean }; compare: (Period & { isDefault: boolean }) | null };
   before: Totals; after: Totals | null; baselineTotals: Totals;
   variation: Record<"revenue" | "visits" | "adsInvestment" | "adsRevenue" | "roas" | "tacos", number | null> | null;
@@ -61,12 +61,12 @@ function BaselineNotice({ data }: { data: EvolutionView }) {
     return <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><Check className="mt-0.5 h-4 w-4 shrink-0" /> Base "antes" completa: 30 de 30 dias ({range}).</div>;
   }
   if (status === "pending") {
-    return <div className="flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"><Clock className="mt-0.5 h-4 w-4 shrink-0" /> Coletando o "antes" ({range}): {b.daysWithData} de 30 dias de vendas e {b.adsDays} de 30 de publicidade até agora. Os números ainda podem mudar.</div>;
+    return <div className="flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"><Clock className="mt-0.5 h-4 w-4 shrink-0" /> Aguardando a coleta inicial do Mercado Livre para fechar o "antes" ({range}): {b.daysWithData} de 30 dias de vendas e {b.adsDays} de 30 de publicidade até agora. Os números ainda podem mudar.</div>;
   }
   if (status === "unavailable") {
     return <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> Sem dados do "antes" ({range}): o contrato começou antes de o painel ter dados deste cliente. A comparação não está disponível.</div>;
   }
-  return <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> Base "antes" parcial ({range}): {b.daysWithData} de 30 dias de vendas e {b.adsDays} de 30 de publicidade. A comparação usa só esses dias; o Mercado Livre não devolve publicidade com mais de 90 dias.</div>;
+  return <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> Base "antes" parcial ({range}): {b.daysWithData} de 30 dias de vendas e {b.adsDays} de 30 de publicidade. A comparação usa só esses dias: o painel não tem dados de todos os dias antes do início do contrato.</div>;
 }
 
 const METRIC_LABEL = { revenue: "Faturamento", visits: "Visitas", adsInvestment: "Investimento em ads", adsRevenue: "Faturamento ads" } as const;

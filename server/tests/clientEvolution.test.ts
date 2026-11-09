@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { baselineStatus, baselineWindow, contractEntry, missingBaselineDates, monthBuckets, oldestAdsDate, totals, variation } from "../src/services/clientEvolutionRules";
+import { baselineWindow, contractEntry, monthBuckets, settleBaseline, totals, variation } from "../src/services/clientEvolutionRules";
 
 const day = (d: string, rev: number, inv: number | null, adsRev = 0) => ({
     metric_date: d, total_revenue: rev, visits: 10, orders: 1, ads_investment: inv ?? 0, ads_revenue: adsRev, ads_collected_at: inv === null ? null : "x",
@@ -18,23 +18,13 @@ test("ROAS e TACOS sobre a soma do período, não média de dias", () => {
     assert.equal(totals([day("2026-10-01", 500, null)], "2026-10-01", "2026-10-01").roas, null);
 });
 
-test("dias que faltam: publicidade só nos últimos 90 dias e nada de hoje", () => {
-    const have = { commerce: new Set<string>(), advertising: new Set<string>() };
-    const missing = missingBaselineDates("2026-11-08", "2026-11-08", have);
-    assert.equal(missing.length, 30);
-    assert.ok(missing.every((m) => m.scopes.includes("advertising")));
-    const old = missingBaselineDates("2026-07-01", "2026-11-08", have);
-    assert.equal(oldestAdsDate("2026-11-08"), "2026-08-11");
-    assert.ok(old.every((m) => !m.scopes.includes("advertising")));
-});
-
 test("situação do antes", () => {
     const full = totals(Array.from({ length: 30 }, (_, i) => day(`2026-10-${String(i + 1).padStart(2, "0")}`, 10, 1)), "2026-10-01", "2026-10-30");
-    assert.equal(baselineStatus(full, 0, 1), "complete");
+    assert.equal(settleBaseline(full, true), "complete"); // completo fecha mesmo com dado ainda chegando
     const half = totals([day("2026-10-01", 10, null)], "2026-10-01", "2026-10-30");
-    assert.equal(baselineStatus(half, 5, 1), "pending");
-    assert.equal(baselineStatus(half, 5, 6), "partial");
-    assert.equal(baselineStatus(totals([], "2026-10-01", "2026-10-30"), 0, 1), "unavailable");
+    assert.equal(settleBaseline(half, true), "pending"); // conexão recente: espera a coleta inicial
+    assert.equal(settleBaseline(half, false), "partial");
+    assert.equal(settleBaseline(totals([], "2026-10-01", "2026-10-30"), false), "unavailable");
 });
 
 test("variação: % e pontos (TACOS); sem base, null", () => {
