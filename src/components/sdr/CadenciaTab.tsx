@@ -23,7 +23,7 @@ const PASSOS: { d: number; nome: string; quando: string; tpl: string; texto: str
   { d: 2, nome: "Vídeo do perfil", quando: "+24 h", tpl: "mm_cadencia_d2_v1", texto: "“Saiu um vídeo novo no perfil do Kaue… dá uma olhada e me conta.”", botoes: "Já vi, gostei · Pode me ligar", depois: "Se responder “já vi”, Henrique comenta o vídeo e propõe a ligação." },
   { d: 3, nome: "Caso de cliente", quando: "+24 h", tpl: "mm_cadencia_d3_v1", texto: "“Separei um caso de cliente que lembra o seu momento… quer que eu explique?”", botoes: "Quero saber · Pode me ligar", depois: "Quem pede o caso recebe a explicação e o convite para ligar." },
   { d: 4, nome: "Dica de preço e frete", quando: "+24 h", tpl: "mm_cadencia_d4_v1", texto: "“Antes de investir em anúncios, confira preço e frete… posso olhar na sua conta, sem custo.”", botoes: "Quero a análise gratuita · Pode ligar", depois: "“Análise” leva ao agendamento da reunião por Google Meet." },
-  { d: 5, nome: "Aula da comunidade", quando: "+24 h", tpl: "mm_cadencia_d5_vespera_v2", texto: "“Amanhã, quinta às 14h, tem aula aberta na comunidade… quer o acesso?”", botoes: "Quero o acesso · Pode me ligar", depois: "Entra no funil da comunidade (o texto fala de quinta: ver aviso abaixo)." },
+  { d: 5, nome: "Dia sem mensagem", quando: "+24 h (silêncio)", tpl: "—", texto: "A aula da comunidade é fixa na quinta, então o convite não entra neste dia: ele sai em um envio semanal separado (quarta: “amanhã tem aula”; quinta: “hoje tem aula”).", botoes: "—", depois: "O lead descansa um dia e o D6 segue no horário normal." },
   { d: 6, nome: "Análise gratuita", quando: "+24 h", tpl: "mm_cadencia_d6_v1", texto: "“A análise gratuita da sua conta continua disponível… reservo um horário?”", botoes: "Quero a análise · Agora não", depois: "“Quero a análise” pergunta o período e agenda." },
   { d: 7, nome: "Último convite", quando: "+24 h", tpl: "mm_cadencia_d7_v2", texto: "“Não consegui falar contigo nesses dias… faço uma análise gratuita por Google Meet.”", botoes: "Quero a análise · Agora não", depois: "Sem resposta: tag “De molho 15d”; depois de 15 dias volta para o Henrique decidir." },
 ];
@@ -94,7 +94,7 @@ function Geral({ q, loading, erro }: { q?: Resp; loading: boolean; erro: boolean
         <div className="flex items-start gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-extrabold text-white">D{p.d}</div>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><span className="font-bold text-slate-900">{p.nome}</span><span className="text-xs text-slate-500">{p.quando}</span><span className="rounded bg-emerald-50 px-1.5 text-[11px] font-semibold text-emerald-700">aprovado</span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><span className="font-bold text-slate-900">{p.nome}</span><span className="text-xs text-slate-500">{p.quando}</span>{p.d === 5 ? <span className="rounded bg-slate-100 px-1.5 text-[11px] font-semibold text-slate-600">sem envio</span> : <span className="rounded bg-emerald-50 px-1.5 text-[11px] font-semibold text-emerald-700">aprovado</span>}
               <span className={cn("ml-auto rounded-full px-2 py-0.5 text-xs font-bold", n.length ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-400")}>{n.length} lead{n.length === 1 ? "" : "s"}</span></div>
             <p className="mt-1 text-[13px] text-slate-700">{p.texto}</p>
             <p className="mt-0.5 text-xs text-slate-500">Botões: {p.botoes}</p>
@@ -251,7 +251,7 @@ function Guia() {
       </ol>
     </Bloco>
     <Bloco t="Como o lead recebe cada dia">
-      <p>D1 pergunta o melhor horário para ligar; D2 vídeo; D3 caso de cliente; D4 dica de preço e frete; D5 aula da comunidade; D6 e D7 convite para a análise gratuita. Todos usam templates aprovados pelo Meta, com botões de resposta rápida.</p>
+      <p>D1 pergunta o melhor horário para ligar; D2 vídeo; D3 caso de cliente; D4 dica de preço e frete; D5 sem envio (a aula da quinta tem convite semanal próprio); D6 e D7 convite para a análise gratuita. Todos usam templates aprovados pelo Meta, com botões de resposta rápida.</p>
       <p>Cada resposta por botão já tem um caminho pronto no fluxo (agendar, ligar agora, mais tarde). Resposta escrita à mão cai em <b>Em contato</b> para o Henrique.</p>
     </Bloco>
     <Bloco t="Regras que protegem o número">
