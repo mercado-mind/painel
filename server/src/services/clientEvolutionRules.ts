@@ -138,6 +138,22 @@ export function contractEntry(contracts: ContractLite[]): { date: string; contra
     return { date: String(current.start_date).slice(0, 10), contractId: Number(current.id) };
 }
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+export const MAX_PERIOD_DAYS = 400;
+
+/** Período escolhido na tela (de/até). Corta no último dia fechado; null quando não veio nada. */
+export function parsePeriod(from: unknown, to: unknown, lastDay: string): { from: string; to: string } | null {
+    if (from == null && to == null) return null;
+    const a = String(from || ""), b = String(to || "");
+    if (!ISO_DATE.test(a) || !ISO_DATE.test(b) || Number.isNaN(Date.parse(`${a}T00:00:00Z`)) || Number.isNaN(Date.parse(`${b}T00:00:00Z`))) {
+        throw Object.assign(new Error("Período inválido."), { status: 400 });
+    }
+    const end = b > lastDay ? lastDay : b;
+    if (a > end) throw Object.assign(new Error("A data inicial precisa ser antes da final (e até ontem)."), { status: 400 });
+    if (datesBetween(a, end).length > MAX_PERIOD_DAYS) throw Object.assign(new Error(`Escolha no máximo ${MAX_PERIOD_DAYS} dias por período.`), { status: 400 });
+    return { from: a, to: end };
+}
+
 /** Mês 1 = entrada até entrada+29, Mês 2 = +30 a +59…, até ontem. */
 export function monthBuckets(entryDate: string, lastDay: string) {
     const out: Array<{ index: number; from: string; to: string; complete: boolean }> = [];

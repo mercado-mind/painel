@@ -8,7 +8,7 @@ import { runCommerceDaily } from '../commerceDaily';
 import { previousLocalDate } from '../utils/commerceDaily';
 import { enqueueClientEvolution } from '../queues/clientEvolutionQueue';
 import {
-    addDays, baselineStatus, baselineWindow, ContractLite, contractEntry, DailyMetrics, missingBaselineDates, monthBuckets, PeriodTotals, totals, variation,
+    addDays, baselineStatus, baselineWindow, ContractLite, contractEntry, DailyMetrics, missingBaselineDates, monthBuckets, parsePeriod, PeriodTotals, totals, variation,
 } from './clientEvolutionRules';
 
 const PRODUCTION_PROJECT_REF = 'dhgvskszxuhtbjldbkel';
@@ -157,8 +157,11 @@ export class ClientEvolutionService {
         return out.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
     }
 
-    /** Tela "Evolução do cliente". */
-    static async view(ownerId: string) {
+    /**
+     * Tela "Evolução do cliente". Sem períodos: base = 30 dias antes do contrato (o guardado) e comparação = últimos
+     * 30 dias. Com períodos (de/até), compara quaisquer dois intervalos; a base só usa o guardado se for a mesma janela.
+     */
+    static async view(ownerId: string, periods: { baseFrom?: unknown; baseTo?: unknown; compareFrom?: unknown; compareTo?: unknown } = {}) {
         if (!UUID_RE.test(ownerId)) throw new EvolutionError('Cliente inválido.', 404);
         const acc = await account(ownerId);
         if (!acc?.ml_user_id) throw new EvolutionError('Cliente sem Mercado Livre conectado.', 404);
@@ -169,45 +172,64 @@ export class ClientEvolutionService {
             await enqueueClientEvolution(ownerId, 'manual').catch((error: any) => console.error(`[EVOLUCAO] Fila indisponível para ${ownerId}:`, error?.message || error));
         }
         const lastDay = previousLocalDate();
-        const rows = await dailyRows(ownerId, row.window_from, lastDay);
+        let baseRange: { from: string; to: string } | null;
+        let compareRange: { from: string; to: string } | null;
+        try {
+            baseRange = parsePeriod(periods.baseFrom, periods.baseTo, lastDay);
+            compareRange = parsePeriod(periods.compareFrom, periods.compareTo, lastDay);
+        } catch (error: any) {
+            throw new EvolutionError(error.message, error.status || 400);
+        }
+        const window = { from: String(row.window_from).slice(0, 10), to: String(row.window_to).slice(0, 10) };
+        const entry = String(row.entry_date).slice(0, 10);
+        const isBaseline = !baseRange || (baseRange.from === window.from && baseRange.to === window.to);
+        const base = baseRange || window;
+        // "Agora" padrão: os 30 dias fechados mais recentes, sem entrar antes do contrato.
+        const defaultCompareFrom = [addDays(lastDay, -29), entry].sort().pop()!;
+        const compareWin = compareRange || (defaultCompareFrom <= lastDay ? { from: defaultCompareFrom, to: lastDay } : null);
 
-        // "Antes": o guardado; enquanto ainda coleta, a prévia com o que já existe.
-        const live = totals(rows, row.window_from, row.window_to);
-        const before: PeriodTotals = row.status === 'pending' ? live : {
-            ...live,
+        const fetchFrom = [window.from, base.from, compareWin?.from || window.from].sort()[0];
+        const rows = await dailyRows(ownerId, fetchFrom, lastDay);
+
+        // Base = 30 dias antes do contrato: o guardado (enquanto ainda coleta, a prévia com o que já existe).
+        const windowLive = totals(rows, window.from, window.to);
+        const baselineTotals: PeriodTotals = row.status === 'pending' ? windowLive : {
+            ...windowLive,
             daysWithData: Number(row.days_with_data), adsDays: Number(row.ads_days),
             revenue: Number(row.revenue || 0), visits: Number(row.visits || 0), orders: Number(row.orders || 0),
             adsInvestment: Number(row.ads_investment || 0), adsRevenue: Number(row.ads_revenue || 0),
             roas: row.roas === null ? null : Number(row.roas), tacos: row.tacos === null ? null : Number(row.tacos),
         };
-
-        // "Agora": os 30 dias fechados mais recentes, sem entrar antes da conexão.
-        const nowFrom = [addDays(lastDay, -29), row.entry_date].sort().pop()!;
-        const after = nowFrom <= lastDay ? totals(rows, nowFrom, lastDay) : null;
+        const before: PeriodTotals = isBaseline ? baselineTotals : totals(rows, base.from, base.to);
+        const after = compareWin ? totals(rows, compareWin.from, compareWin.to) : null;
         const hasBeforeAds = before.adsDays > 0;
         const compare = (b: number | null, a: number | null, kind: 'percent' | 'points' = 'percent') => (after ? variation(b, a, kind) : null);
+        const chartFrom = [base.from, compareWin?.from || base.from].sort()[0];
+        const chartTo = [base.to, compareWin?.to || base.to].sort().pop()!;
+        const zone = (d: string) => (compareWin && d >= compareWin.from && d <= compareWin.to ? 'compare' : d >= base.from && d <= base.to ? 'base' : null);
 
         return {
             client: { ownerId, name: acc.client_name || 'Cliente sem nome', plan: acc.plano, mlUserId: acc.ml_user_id },
-            entryDate: row.entry_date, contractId: row.contract_id ?? null,
-            daysWithUs: Math.max(0, Math.round((Date.parse(`${lastDay}T00:00:00Z`) - Date.parse(`${row.entry_date}T00:00:00Z`)) / 86_400_000) + 1),
-            baseline: { status: row.status, frozenAt: row.frozen_at, attempts: row.attempts },
-            before, after,
+            entryDate: entry, contractId: row.contract_id ?? null, lastDay,
+            daysWithUs: Math.max(0, Math.round((Date.parse(`${lastDay}T00:00:00Z`) - Date.parse(`${entry}T00:00:00Z`)) / 86_400_000) + 1),
+            baseline: { status: row.status, frozenAt: row.frozen_at, attempts: row.attempts, window },
+            periods: { base: { ...base, isBaseline }, compare: compareWin ? { ...compareWin, isDefault: !compareRange } : null },
+            before, after, baselineTotals,
             variation: after ? {
-                revenue: compare(before.daysWithData ? before.revenue : null, after.revenue),
-                visits: compare(before.daysWithData ? before.visits : null, after.visits),
+                revenue: compare(before.daysWithData ? before.revenue : null, after.daysWithData ? after.revenue : null),
+                visits: compare(before.daysWithData ? before.visits : null, after.daysWithData ? after.visits : null),
                 adsInvestment: compare(hasBeforeAds ? before.adsInvestment : null, after.adsDays ? after.adsInvestment : null),
                 adsRevenue: compare(hasBeforeAds ? before.adsRevenue : null, after.adsDays ? after.adsRevenue : null),
                 roas: compare(before.roas, after.roas),
                 tacos: compare(before.tacos, after.tacos, 'points'),
             } : null,
-            daily: rows.map((r) => ({
-                date: r.metric_date, period: r.metric_date < row.entry_date ? 'before' : 'after',
+            daily: rows.filter((r) => r.metric_date >= chartFrom && r.metric_date <= chartTo).map((r) => ({
+                date: r.metric_date, period: r.metric_date < entry ? 'before' : 'after', zone: zone(r.metric_date),
                 revenue: Number(r.total_revenue || 0), visits: Number(r.visits || 0),
                 adsInvestment: r.ads_collected_at ? Number(r.ads_investment || 0) : null,
                 adsRevenue: r.ads_collected_at ? Number(r.ads_revenue || 0) : null,
             })),
-            months: monthBuckets(row.entry_date, lastDay).map((m) => ({ ...m, totals: totals(rows, m.from, m.to) })),
+            months: monthBuckets(entry, lastDay).map((m) => ({ ...m, totals: totals(rows, m.from, m.to) })),
         };
     }
 }
