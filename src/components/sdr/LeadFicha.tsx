@@ -23,7 +23,9 @@ export type FichaData = {
   notas: { id: number; text: string; by: string | null; at: string }[];
   lead: { id: string; name: string; createdAt: string; campaign: string | null; ad: string | null; revenue: string | null; marketplace: string | null } | null;
 };
-export type Msg = { at: string; from: "lead" | "nos"; text: string };
+/** Tira marcações internas ([[AUTO]]...) e espaços das anotações para o Henrique ler só o que importa. */
+export const limpaNota = (t: string) => t.replace(/\[\[AUTO[^\]]*\]\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
+export type Msg = { at: string; from: "lead" | "nos"; text: string; auto?: boolean };
 
 const Ctx = createContext<(lead: { id: string; name: string }) => void>(() => undefined);
 /** Abre a ficha de um lead de qualquer lista da tela. */
@@ -43,7 +45,7 @@ function useWide() {
 }
 type ConvEntry = { at: string; items: Msg[] } | null;
 /** Conversa do lead, atualizada sozinha (a cada 4 s no começo, depois a cada 15 s). */
-function useConversa(leadId: string | undefined) {
+export function useConversa(leadId: string | undefined) {
   const [entry, setEntry] = useState<ConvEntry>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -183,7 +185,7 @@ function Resumo({ d, conv, wide, goConversa, goLigacao }: { d: FichaData; conv: 
 
     {(d.notas.length > 0 || (f?.notes.length || 0) > 0) && <section>
       <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Anotações recentes</h3>
-      <ul className="space-y-1.5">{[...d.notas.map((n) => ({ text: n.text, by: n.by?.split("@")[0] || "painel", at: n.at })), ...(f?.notes || []).map((n) => ({ text: n.text, by: n.by || "DataCrazy", at: n.at || "" }))].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3).map((n, i) =>
+      <ul className="space-y-1.5">{[...d.notas.map((n) => ({ text: limpaNota(n.text), by: n.by?.split("@")[0] || "painel", at: n.at })), ...(f?.notes || []).map((n) => ({ text: limpaNota(n.text), by: n.by || "DataCrazy", at: n.at || "" }))].filter((n) => n.text).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3).map((n, i) =>
         <li key={i} className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[13px]"><p className="line-clamp-4 whitespace-pre-wrap">{n.text}</p><p className="mt-0.5 text-[11px] text-slate-400">{n.by}{n.at ? ` · ${ddmmhh(n.at)}` : ""}</p></li>)}</ul>
     </section>}
   </div>;
@@ -195,13 +197,13 @@ function Card({ t, v, s, tone, action }: { t: string; v: string; s?: string; ton
     <div className="flex items-center justify-between gap-2">{s && <p className="text-[11px] text-slate-500">{s}</p>}{action}</div>
   </div>;
 }
-function Bolha({ m }: { m: Msg }) {
+export function Bolha({ m }: { m: Msg }) {
   return <div className={cn("max-w-[88%] rounded-lg px-3 py-2 text-sm", m.from === "nos" ? "self-end bg-emerald-50 text-slate-800" : "self-start border border-slate-200 bg-white")}>
-    <p className="whitespace-pre-wrap break-words">{m.text}</p><p className="mt-0.5 text-right text-[10px] text-slate-400">{m.from === "nos" ? "Henrique" : "Lead"} · {ddmmhh(m.at)}</p></div>;
+    <p className="whitespace-pre-wrap break-words">{m.text}</p><p className="mt-0.5 text-right text-[10px] text-slate-400">{m.from === "nos" ? (m.auto ? "Automático (template)" : "Henrique") : "Lead"} · {ddmmhh(m.at)}</p></div>;
 }
 
 /* ---------- Ligação: anotações + qualificação (10 perguntas) ---------- */
-function Ligacao({ leadId, d }: { leadId: string; d: FichaData }) {
+export function Ligacao({ leadId, d, foco }: { leadId: string; d: FichaData; foco?: boolean }) {
   const qc = useQueryClient();
   const [answers, setAnswers] = useState<Record<string, string>>(d.qualificacao.answers || {});
   const [dirty, setDirty] = useState(false);
@@ -237,16 +239,16 @@ function Ligacao({ leadId, d }: { leadId: string; d: FichaData }) {
   }
   const respondidas = Object.values(answers).filter((v) => v?.trim()).length;
   return <div className="space-y-6">
-    <Acoes leadId={leadId} d={d} />
-    <section>
+    {!foco && <Acoes leadId={leadId} d={d} />}
+    {!foco && <section>
       <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Anotações da ligação</h3>
-      <textarea value={nota} onChange={(e) => setNota(e.target.value)} maxLength={2000} placeholder="Anote aqui enquanto fala com o lead (ex.: pediu retorno quinta às 15h; sócio decide junto)."
+      <textarea value={nota} onChange={(e) => setNota(e.target.value)} maxLength={2000} placeholder="Anote aqui enquanto fala com o lead (ex.: pediu retorno quinta às 15h; sócio decide junto)." onBlur={() => { if (foco && nota.trim()) anotar(); }}
         className="min-h-[88px] w-full resize-y rounded-md border border-slate-200 bg-white p-2 text-sm" />
       <div className="mt-1.5 flex items-center gap-2"><Button size="sm" className="h-8" disabled={busyNota || !nota.trim()} onClick={anotar}>{busyNota && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}Salvar anotação</Button>
         <span className="text-xs text-slate-500">Fica aqui na ficha e vai como nota para o card no DataCrazy.</span></div>
       {d.notas.length > 0 && <ul className="mt-3 space-y-2">{d.notas.map((n) => <li key={n.id} className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[13px]">
         <p className="whitespace-pre-wrap">{n.text}</p><p className="mt-1 text-[11px] text-slate-400">{n.by?.split("@")[0] || "—"} · {ddmmhh(n.at)}</p></li>)}</ul>}
-    </section>
+    </section>}
     <section>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Qualificação do lead · {respondidas}/{d.questions.length}</h3>

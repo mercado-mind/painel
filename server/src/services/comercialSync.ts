@@ -37,6 +37,11 @@ export const STAGES: Record<string, { name: string; pipeline: string }> = {
 
 /** Mensagem automática do formulário do site: não conta como resposta. */
 export const isSiteAutoMessage = (body: unknown) => /^\s*ol[aá][\s,!.]*vim atrav[eé]s do site/i.test(String(body || ""));
+/** Mensagem NOSSA enviada pela automação (template de 1º contato do quiz e a resposta automática "Fechado… eu te ligo"): não é contato do Henrique. */
+export const isAutoOutboundMessage = (body: unknown) => {
+    const t = String(body || "");
+    return /recebi (o )?seu quiz sobre o mercado livre/i.test(t) || /^\s*fechado,[^!\n]{1,40}!.*\bte ligo\b/is.test(t);
+};
 const fold = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 /** Normaliza um negócio da API (aceita campos planos ou objetos aninhados). */
@@ -137,7 +142,7 @@ export function messageRow(m: Row, conversationId: string, leadId: string | null
     const createdAt = m?.createdAt ?? m?.timestamp ?? m?.date;
     if (!id || !createdAt || m.isInternal || m.deleted) return null;
     const inbound = typeof m.received === "boolean" ? m.received : typeof m.fromMe === "boolean" ? !m.fromMe : m.direction === "inbound";
-    return { id: String(id), conversation_id: conversationId, lead_id: leadId, created_at: new Date(createdAt).toISOString(), inbound, auto_site: inbound && isSiteAutoMessage(m.body ?? m.text) };
+    return { id: String(id), conversation_id: conversationId, lead_id: leadId, created_at: new Date(createdAt).toISOString(), inbound, auto_site: inbound && isSiteAutoMessage(m.body ?? m.text), auto_msg: !inbound && isAutoOutboundMessage(m.body ?? m.text) };
 }
 const check = (error: unknown) => { if (error) throw new Error("Não foi possível gravar os dados do Comercial."); };
 async function upsert(table: string, rows: Row[], onConflict: string) {
@@ -211,19 +216,21 @@ export const DEFAULT_INTERNAL_PHONES = ["5516992253558"];
 export const COEX_SINCE = "2026-10-27T00:00:00.000Z"; // backfill: desde o início do Coex
 
 /** Conversas Coex com mensagem nova desde a última rodada, e as mensagens novas delas. */
-async function syncConversations(key: string, diag: Row) {
+export async function syncConversations(key: string, diag: Row, light = false) {
+    // light: rodada rápida (a cada 30 s): só a primeira página (as 50 conversas mais recentes), só o que mudou desde o último salvo; não mexe na marca d'água da rodada completa.
     const { data: cfg } = await supabase.from("crm_config").select("value").eq("key", "conversations_watermark").maybeSingle();
     const watermark = cfg?.value?.at ? String(cfg.value.at) : COEX_SINCE;
     const { data: leadRows } = await supabase.from("crm_leads").select("id, phone_key");
     const known = new Set((leadRows || []).map((r: Row) => String(r.id)));
     const byPhone = new Map((leadRows || []).filter((r: Row) => r.phone_key).map((r: Row) => [String(r.phone_key), String(r.id)]));
     // Conversas que já salvamos mas sem nenhuma mensagem gravada: refaz (corrige rodadas antigas).
-    const { data: savedConvs } = await supabase.from("crm_conversations").select("id, lead_id, messages_synced_until");
-    const { data: withMsgs } = await supabase.from("crm_messages").select("conversation_id");
+    const { data: savedConvs } = await supabase.from("crm_conversations").select("id, lead_id, messages_synced_until, last_message_at");
+    const { data: withMsgs } = light ? { data: [] as Row[] } : await supabase.from("crm_messages").select("conversation_id");
     const hasMsgs = new Set((withMsgs || []).map((r: Row) => String(r.conversation_id)));
+    if (light) for (const r of savedConvs || []) if (r.messages_synced_until) hasMsgs.add(String(r.id));
     const savedMap = new Map((savedConvs || []).map((r: Row) => [String(r.id), r]));
     const all: Row[] = [];
-    for (let skip = 0, page = 0; page < 20; skip += 50, page++) {
+    for (let skip = 0, page = 0; page < (light ? 1 : 20); skip += 50, page++) {
         const list = listOf(await dcGet("conversations", { take: "50", skip: String(skip), "filter[instances]": COEX_INSTANCE_ID }, key));
         if (page === 0 && list[0]) { diag.conversationKeys = Object.keys(list[0]).slice(0, 40); diag.contactKeys = list[0].contact ? Object.keys(list[0].contact).slice(0, 40) : null; }
         all.push(...list);
@@ -233,7 +240,7 @@ async function syncConversations(key: string, diag: Row) {
     diag.conversationsListed = all.length; diag.conversationsCoex = coex.length;
     const internal = new Set([...DEFAULT_INTERNAL_PHONES, ...(process.env.COMERCIAL_INTERNAL_PHONES || "").split(","), ...(((await supabase.from("crm_config").select("value").eq("key", "internal_phones").maybeSingle()).data?.value as string[]) || [])]
         .map((p) => phoneKey(p)).filter(Boolean));
-    const changed = coex.filter((c) => !internal.has(phoneKey(c.contactPhone ?? c.contactId ?? c.contact?.phone ?? c.contact?.contactId ?? c.contact?.id) || "")).filter((c) => String(c.lastMessageDate || "") > watermark || !hasMsgs.has(String(c.id)));
+    const changed = coex.filter((c) => !internal.has(phoneKey(c.contactPhone ?? c.contactId ?? c.contact?.phone ?? c.contact?.contactId ?? c.contact?.id) || "")).filter((c) => light ? (Date.parse(String(c.lastMessageDate || "")) || 0) > (Date.parse(String(savedMap.get(String(c.id))?.last_message_at || "")) || 0) + 1000 : (String(c.lastMessageDate || "") > watermark || !hasMsgs.has(String(c.id))));
     let newest = watermark, messages = 0, linked = 0;
     for (const c of changed) {
         const id = String(c.id);
@@ -259,14 +266,14 @@ async function syncConversations(key: string, diag: Row) {
         messages += rows.length;
         const last = c.lastMessageDate ?? null;
         const { data: lastIn } = await supabase.from("crm_messages").select("created_at").eq("conversation_id", id).eq("inbound", true).eq("auto_site", false).order("created_at", { ascending: false }).limit(1);
-        const { data: lastOut } = await supabase.from("crm_messages").select("created_at").eq("conversation_id", id).eq("inbound", false).order("created_at", { ascending: false }).limit(1);
+        const { data: lastOut } = await supabase.from("crm_messages").select("created_at").eq("conversation_id", id).eq("inbound", false).eq("auto_msg", false).order("created_at", { ascending: false }).limit(1);
         const inAt = lastIn?.[0]?.created_at ?? null, outAt = lastOut?.[0]?.created_at ?? null;
         const direction = !inAt && !outAt ? null : !outAt || (inAt && inAt > outAt) ? "lead" : "nos";
         await upsert("crm_conversations", [{ id, lead_id: leadId, instance_id: COEX_INSTANCE_ID, last_message_at: last, last_message_direction: direction, last_inbound_at: inAt, last_outbound_at: outAt,
             messages_synced_until: pageItems ? (last ?? until) : null, synced_at: new Date().toISOString() }], "id");
         if (last && String(last) > newest) newest = String(last);
     }
-    await upsert("crm_config", [{ key: "conversations_watermark", value: { at: newest }, updated_at: new Date().toISOString() }], "key");
+    if (!light) await upsert("crm_config", [{ key: "conversations_watermark", value: { at: newest }, updated_at: new Date().toISOString() }], "key");
     return { conversations: changed.length, linkedToLead: linked, messages };
 }
 

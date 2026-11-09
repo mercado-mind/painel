@@ -47,3 +47,29 @@ export function montarFluxo(rows: Row[], d: SdrData): Fluxo {
     todos,
   };
 }
+
+/** Quando o relógio começa: chegou no expediente = na hora; fora dele = no próximo início do expediente (seg a sex, se for o caso). */
+export function relogioDesde(createdAt: string, ini: string, fim: string, dias: string) {
+  const t = Date.parse(createdAt), br = new Date(t - 3 * 3600_000); // relógio de Brasília em UTC
+  const toMin = (h: string) => { const [a, b] = h.split(":").map(Number); return a * 60 + (b || 0); };
+  const m = br.getUTCHours() * 60 + br.getUTCMinutes(), iniM = toMin(ini), fimM = toMin(fim), soUteis = /sexta/i.test(dias);
+  const util = (d: Date) => !soUteis || (d.getUTCDay() >= 1 && d.getUTCDay() <= 5);
+  if (util(br) && m >= iniM && m < fimM) return { at: t, fora: false };
+  const d = new Date(br); if (m >= fimM || !util(br)) d.setUTCDate(d.getUTCDate() + 1);
+  while (!util(d)) d.setUTCDate(d.getUTCDate() + 1);
+  d.setUTCHours(Math.floor(iniM / 60), iniM % 60, 0, 0);
+  return { at: d.getTime() + 3 * 3600_000, fora: true };
+}
+
+/** Horários oferecidos para reunião/ligação: o que resta do dia (se for dia útil) e o próximo dia útil. Padrão até a agenda do Kaue ser ligada. */
+export const HORARIOS_PADRAO: [number, number][] = [[9, 0], [10, 0], [11, 0], [14, 0], [15, 0], [16, 0], [17, 0]];
+export function horariosDisponiveis(now = Date.now()): { hoje: number[]; proximo: number[]; proximoDia: number } {
+  const br = (t: number) => new Date(t - 3 * 3600_000);
+  const at = (dias: number, h: number, m: number) => { const b = br(now); b.setUTCDate(b.getUTCDate() + dias); return Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate(), h, m) + 3 * 3600_000; };
+  const util = (t: number) => { const w = br(t).getUTCDay(); return w >= 1 && w <= 5; };
+  const hoje = util(now) ? HORARIOS_PADRAO.map(([h, m]) => at(0, h, m)).filter((t) => t > now + 20 * 60_000) : [];
+  let d = 1; while (!util(at(d, 12, 0))) d++;
+  return { hoje, proximo: HORARIOS_PADRAO.map(([h, m]) => at(d, h, m)), proximoDia: at(d, 12, 0) };
+}
+export const horaCurta = (t: number) => new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+export const diaCurto = (t: number) => new Date(t).toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" });

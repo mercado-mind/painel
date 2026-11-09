@@ -6,6 +6,7 @@ import { apiPost } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { FichaData, Msg } from "./LeadFicha";
+import { diaCurto, horaCurta, horariosDisponiveis } from "./fluxo";
 
 /** Ações do Henrique dentro da ficha: resultado da ligação, agendar, mover etapa, cadência e responder o lead. */
 const LOSS = ["Lixo / não é lead", "Sem caixa", "Fora do perfil", "Sumiu", "Decisor ausente", "Escolheu concorrente"];
@@ -43,7 +44,7 @@ export function Acoes({ leadId, d }: { leadId: string; d: FichaData }) {
   const [quando, setQuando] = useState("");
   const aberta = d.agenda.find((a) => a.status === "agendada");
   const agendar = (t: number) => run("agenda", () => apiPost("/api/comercial/sdr/agenda", { leadId, name, at: new Date(t).toISOString() }), `Ligação marcada para ${ddmmhh(new Date(t).toISOString())}. Os lembretes saem sozinhos.`);
-  const chips: [string, number][] = useMemo(() => [["Em 1 hora", Date.now() + 3600_000], ["Em 2 horas", Date.now() + 7200_000], ["Hoje 16:30", atBr(0, 16, 30)], ["Próx. dia útil 9h", proximoUtil(9, 0)], ["11h", proximoUtil(11, 0)], ["15h", proximoUtil(15, 0)]], [leadId, d.agenda.length]);
+  const hs = useMemo(() => horariosDisponiveis(), [leadId, d.agenda.length]);
   // Mover etapa
   const atual = d.ficha?.businesses.find((b) => b.status === "in_process") || d.ficha?.businesses[0];
   const [para, setPara] = useState("D1");
@@ -67,25 +68,24 @@ export function Acoes({ leadId, d }: { leadId: string; d: FichaData }) {
     </section>
 
     <section>
-      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Agendar ligação</h3>
+      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Agendar ligação · um clique</h3>
       {aberta && <p className="mb-1.5 rounded-md bg-white px-2.5 py-1.5 text-[13px]">Ligação marcada para <b>{ddmmhh(aberta.at)}</b>{aberta.source === "lead_botao" ? " (o lead escolheu pelo botão)" : ""}.
         {" "}Lembretes: <Lembrete ok={!!aberta.remind30_at}>30 min</Lembrete> <Lembrete ok={!!aberta.remind5_at}>5 min</Lembrete> <Lembrete ok={!!aberta.calling_at}>"já tô ligando"</Lembrete>
         {aberta.remind_error && <span className="ml-1 text-red-700">· {aberta.remind_error}</span>}</p>}
-      <div className="flex flex-wrap gap-1.5">{chips.map(([t, at]) => <Button key={t} size="sm" variant="outline" className="h-8 bg-white" disabled={!!busy} onClick={() => agendar(at)}>{t}</Button>)}</div>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <input type="datetime-local" aria-label="Data e hora da ligação" value={quando} min={toLocalInput(Date.now())} onChange={(e) => setQuando(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm" />
-        <Button size="sm" className="h-8" disabled={!quando || !!busy} onClick={() => agendar(fromLocalInput(quando))}>{busy === "agenda" && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}{aberta ? "Remarcar" : "Marcar ligação"}</Button>
+      <div className="space-y-2">
+        {hs.hoje.length > 0 && <div><p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">Hoje</p><div className="flex flex-wrap gap-1.5">{hs.hoje.map((t) => <Button key={t} size="sm" variant="outline" className="h-9 min-w-[64px] bg-white font-bold" disabled={!!busy} onClick={() => agendar(t)}>{horaCurta(t)}</Button>)}</div></div>}
+        <div><p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">Próximo dia útil · {diaCurto(hs.proximoDia)}</p><div className="flex flex-wrap gap-1.5">{hs.proximo.map((t) => <Button key={t} size="sm" variant="outline" className="h-9 min-w-[64px] bg-white font-bold" disabled={!!busy} onClick={() => agendar(t)}>{horaCurta(t)}</Button>)}</div></div>
       </div>
       <p className="mt-1 text-[11px] text-slate-500">Sai um lembrete 30 min e outro 5 min antes, e "já tô te ligando" na hora (texto no WhatsApp, enquanto a janela de 24 h estiver aberta).</p>
     </section>
 
     <section>
       <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Etapa no funil{atual ? ` · hoje em ${atual.stage}` : ""}</h3>
-      <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="Mover para a etapa" value={para} onChange={(e) => setPara(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm">{MOVE.filter((m) => m !== atual?.stage).map((m) => <option key={m}>{m}</option>)}</select>
-        {para === "Perdido" && <select aria-label="Motivo da perda" value={motivoMover} onChange={(e) => setMotivoMover(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm">{LOSS.map((m) => <option key={m}>{m}</option>)}</select>}
-        <Button size="sm" className="h-8" disabled={!!busy} onClick={mover}>{busy === "mover" && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}Mover</Button>
-      </div>
+      <div className="flex flex-wrap gap-1.5">{MOVE.map((m) => m === atual?.stage
+        ? <span key={m} className="inline-flex h-8 items-center rounded-md bg-blue-700 px-3 text-sm font-bold text-white">{m}</span>
+        : <Button key={m} size="sm" variant="outline" className={cn("h-8 bg-white", m === "Perdido" && "border-red-200 text-red-700", para === m && "border-blue-700")} disabled={!!busy} onClick={() => { if (m === "Perdido") setPara("Perdido"); else { setPara(m); run("mover", () => apiPost(`/api/comercial/sdr/lead/${leadId}/mover`, { to: m }), `Movido para ${m}.`); } }}>{m}</Button>)}</div>
+      {para === "Perdido" && <div className="mt-2 flex flex-wrap items-center gap-2"><select aria-label="Motivo da perda" value={motivoMover} onChange={(e) => setMotivoMover(e.target.value)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm">{LOSS.map((m) => <option key={m}>{m}</option>)}</select>
+        <Button size="sm" className="h-8" disabled={!!busy} onClick={mover}>Confirmar perda</Button><Button size="sm" variant="ghost" className="h-8" onClick={() => setPara("D1")}>Cancelar</Button></div>}
       <div className="mt-2 flex flex-wrap gap-1.5">
         {!tags.includes("Cadência D1-D7 ativa") && <Button size="sm" variant="outline" className="h-8 bg-white" disabled={!!busy} onClick={() => tag(["Cadência D1-D7 ativa"], ["Revisar retorno à cadência", "De molho 15d"], "Lead entrou na cadência D1–D7.")}>Entrar na cadência D1–D7</Button>}
         {tags.includes("Revisar retorno à cadência") && <Button size="sm" variant="outline" className="h-8 bg-white" disabled={!!busy} onClick={() => tag(["De molho 15d"], ["Revisar retorno à cadência"], "Lead segue de molho.")}>Manter de molho</Button>}
