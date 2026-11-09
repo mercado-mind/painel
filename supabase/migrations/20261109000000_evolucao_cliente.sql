@@ -17,9 +17,6 @@ create table if not exists public.client_evolution_baselines (
     ads_revenue numeric(16, 2),
     roas numeric(16, 4),
     tacos numeric(16, 4),
-    attempts integer not null default 0,
-    last_attempt_at timestamptz,
-    last_error text,
     frozen_at timestamptz,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
@@ -34,4 +31,4 @@ revoke all on table public.client_evolution_baselines from anon, authenticated;
 grant all on table public.client_evolution_baselines to service_role;
 
 comment on table public.client_evolution_baselines is
-    'Evolução do cliente: totais dos 30 dias antes do início do contrato (fila client-evolution-baseline).';
+    'Evolução do cliente: totais dos 30 dias antes do início do contrato, calculados com os dados já coletados pelo painel.';
