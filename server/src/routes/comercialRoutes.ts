@@ -881,7 +881,7 @@ router.get("/sdr/cadencia", async (_req, res) => {
             envios: todos.reduce((a, t) => a + t.envios, 0), enviosMes, custoUnit: cfg.custo, custoMes: Math.round(enviosMes * cfg.custo * 100) / 100, orcamento: cfg.orcamento, porLote: [...lotesMap.values()].sort((a, b) => b.lote.localeCompare(a.lote)).slice(0, 20),
         };
         return res.json({ items, molho: molho.count ?? 0, revisar: revisar.count ?? 0, resultado });
-    } catch { return res.status(503).json({ error: "Não foi possível ler a cadência agora." }); }
+    } catch (e: any) { console.error("[SDR-CADENCIA] leitura falhou:", e?.message || e?.code || e); return res.status(503).json({ error: "Não foi possível ler a cadência agora." }); }
 });
 /** Agenda de ligações: atrasadas, hoje e próximos dias. */
 type AgendaHist = { at: string; by: string; action: string; from?: string | null; to?: string | null; note?: string | null };
