@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AlertTriangle, ArrowRight, Check, ChevronsUpDown, Clock, Download, FileImage, FileText, Loader2, RotateCcw } from "lucide-react";
-import { addDaysIso, calendarMonth, Period, PeriodPicker, PeriodPreset, periodLabel } from "@/components/PeriodPicker";
+import { addDaysIso, calendarMonth, Period, periodDays, PeriodPicker, PeriodPreset, periodLabel } from "@/components/PeriodPicker";
 import { toast } from "sonner";
 import { apiGet } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -18,7 +18,7 @@ interface Totals {
 }
 interface EvolutionView {
   client: { ownerId: string; name: string; plan: string | null; mlUserId: string };
-  entryDate: string; contractId: number | null; daysWithUs: number; lastDay: string;
+  entryDate: string; contractId: number | null; daysWithUs: number; lastDay: string; firstDataDate: string | null;
   baseline: { status: "pending" | "complete" | "partial" | "unavailable"; frozenAt: string | null; attempts: number; window: Period };
   periods: { base: Period & { isBaseline: boolean }; compare: (Period & { isDefault: boolean }) | null };
   before: Totals; after: Totals | null; baselineTotals: Totals;
@@ -94,29 +94,47 @@ export default function ClientEvolution() {
   const [metric, setMetric] = useState<"revenue" | "visits" | "adsInvestment" | "adsRevenue">("revenue");
   const clients = useQuery<EvolutionClient[]>({ queryKey: ["evolucao", "clientes"], queryFn: () => apiGet("/api/evolucao/clientes") as Promise<EvolutionClient[]>, staleTime: 5 * 60_000 });
   // null = padrão (base: 30 dias antes do contrato · comparado: últimos 30 dias)
-  const [base, setBase] = useState<Period | null>(null);
-  const [comparePeriod, setComparePeriod] = useState<Period | null>(null);
+  // Períodos escolhidos (sempre os dois, com o mesmo número de dias); null = padrão.
+  const [chosen, setChosen] = useState<{ base: Period; compare: Period } | null>(null);
   const params = new URLSearchParams();
-  if (base) { params.set("baseFrom", base.from); params.set("baseTo", base.to); }
-  if (comparePeriod) { params.set("compareFrom", comparePeriod.from); params.set("compareTo", comparePeriod.to); }
+  if (chosen) {
+    params.set("baseFrom", chosen.base.from); params.set("baseTo", chosen.base.to);
+    params.set("compareFrom", chosen.compare.from); params.set("compareTo", chosen.compare.to);
+  }
   const qs = params.toString();
   const view = useQuery<EvolutionView>({
     queryKey: ["evolucao", ownerId, qs],
     queryFn: () => apiGet(`/api/evolucao/clientes/${ownerId}${qs ? `?${qs}` : ""}`) as Promise<EvolutionView>,
     enabled: !!ownerId, staleTime: 5 * 60_000, placeholderData: keepPreviousData,
   });
-  const chooseClient = (id: string) => { setOwnerId(id); setBase(null); setComparePeriod(null); };
+  const chooseClient = (id: string) => { setOwnerId(id); setChosen(null); };
   const selected = clients.data?.find((c) => c.ownerId === ownerId);
   const data = view.data?.client.ownerId === ownerId ? view.data : undefined;
-  const custom = !!(base || comparePeriod);
+  const custom = !!chosen;
+  const currentBase: Period | null = data ? { from: data.periods.base.from, to: data.periods.base.to } : null;
+  const currentCompare: Period | null = data?.periods.compare ? { from: data.periods.compare.from, to: data.periods.compare.to } : null;
+  const baseLength = currentBase ? periodDays(currentBase) : 30;
+  // Nova base: o comparado segue com o mesmo número de dias, mantendo o último dia dele.
+  const applyBase = (next: Period) => {
+    if (!data) return;
+    const n = periodDays(next);
+    let end = currentCompare?.to || data.lastDay;
+    let start = addDaysIso(end, -(n - 1));
+    if (data.firstDataDate && start < data.firstDataDate) { start = data.firstDataDate; end = addDaysIso(start, n - 1); }
+    if (end > data.lastDay) { end = data.lastDay; start = addDaysIso(end, -(n - 1)); }
+    setChosen({ base: next, compare: { from: start, to: end } });
+  };
+  const applyCompare = (next: Period) => { if (currentBase) setChosen({ base: currentBase, compare: next }); };
 
   const presets = useMemo(() => {
     if (!data) return { base: [] as PeriodPreset[], compare: [] as PeriodPreset[] };
     const last = data.lastDay;
     const clip = (p: Period): Period => ({ from: p.from, to: p.to > last ? last : p.to });
     const firstMonth = clip({ from: data.entryDate, to: addDaysIso(data.entryDate, 29) });
-    const last30 = { from: addDaysIso(last, -29), to: last };
-    const thisMonth = clip(calendarMonth(last));
+    const n = baseLength;
+    const lastN = { from: addDaysIso(last, -(n - 1)), to: last };
+    const afterEntry = { from: data.entryDate, to: addDaysIso(data.entryDate, n - 1) };
+    const afterBase = { from: addDaysIso(data.periods.base.to, 1), to: addDaysIso(data.periods.base.to, n) };
     const prevMonth = calendarMonth(last, -1);
     const entryMonth = clip(calendarMonth(data.entryDate));
     const valid = (list: PeriodPreset[]) => list.filter((p) => p.period.from <= p.period.to && p.period.from <= last);
@@ -127,14 +145,14 @@ export default function ClientEvolution() {
         { label: "Mês em que entrou", period: entryMonth },
         { label: "Mês anterior", period: prevMonth },
       ]),
+      // Só períodos com o mesmo tamanho da base.
       compare: valid([
-        { label: "Últimos 30 dias", period: last30 },
-        { label: "Este mês", period: thisMonth },
-        { label: "Mês anterior", period: prevMonth },
-        { label: "1º mês com a gente", period: firstMonth },
+        { label: `Últimos ${n} ${n === 1 ? "dia" : "dias"}`, period: lastN },
+        { label: "A partir do início do contrato", period: afterEntry },
+        { label: "Logo depois da base", period: afterBase },
       ]),
     };
-  }, [data]);
+  }, [data, baseLength]);
   const marks = data ? { contractStart: data.entryDate, beforeWindow: data.baseline.window } : undefined;
   const isBaseline = data?.periods.base.isBaseline ?? true;
   const isDefaultCompare = data?.periods.compare?.isDefault ?? true;
@@ -260,16 +278,21 @@ export default function ClientEvolution() {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr_auto] sm:items-end" data-export-hide="true">
-            <PeriodPicker label="Período base" value={data.periods.base} onChange={setBase} presets={presets.base} marks={marks} maxDate={data.lastDay} />
+            <PeriodPicker label="Período base" value={currentBase!} onChange={applyBase} presets={presets.base} marks={marks} minDate={data.firstDataDate} maxDate={data.lastDay} />
             <ArrowRight className="mx-auto mb-3 hidden h-4 w-4 text-slate-400 sm:block" aria-hidden />
-            <PeriodPicker label="Comparar com" tone="blue" value={data.periods.compare || { from: data.lastDay, to: data.lastDay }} onChange={setComparePeriod} presets={presets.compare} marks={marks} maxDate={data.lastDay} />
-            <Button type="button" variant="ghost" size="sm" className="h-10" disabled={!custom} onClick={() => { setBase(null); setComparePeriod(null); }}>
+            <PeriodPicker label={`Comparar com (${baseLength} ${baseLength === 1 ? "dia" : "dias"})`} tone="blue" value={currentCompare || { from: data.lastDay, to: data.lastDay }} onChange={applyCompare} presets={presets.compare} marks={marks} minDate={data.firstDataDate} maxDate={data.lastDay} fixedLength={baseLength} />
+            <Button type="button" variant="ghost" size="sm" className="h-10" disabled={!custom} onClick={() => setChosen(null)}>
               <RotateCcw className="mr-2 h-4 w-4" /> Padrão
             </Button>
           </div>
           {view.isFetching && <p className="text-xs text-slate-500" data-export-hide="true"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" /> Atualizando…</p>}
 
           {isBaseline ? <BaselineNotice data={data} /> : <CoverageNotice data={data} />}
+          {data.after && data.after.from < data.entryDate && data.after.to >= data.entryDate && (
+            <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+              <Clock className="mt-0.5 h-4 w-4 shrink-0" /> O período comparado começa antes do início do contrato ({dateBr(data.entryDate)}): o cliente está há {data.daysWithUs} dia(s) com a gente.
+            </div>
+          )}
 
           {!data.after ? (
             <Card className="border-slate-200"><CardContent className="p-6 text-sm text-slate-500">O contrato começou hoje (ou ainda vai começar): o "agora" aparece a partir do dia seguinte ao início.</CardContent></Card>
