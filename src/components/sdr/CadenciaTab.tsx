@@ -14,7 +14,7 @@ type Res = { entraram: number; responderam: number; agendaram: number; vendas: n
 type Cfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number; aula: boolean; idadeMaxDias: number };
 type Lote = { chave?: string; at: string; janela: string; modo: string; manual: boolean; candidatos: number; entraram: { id: string; name: string }[]; saidas: { id: string; name: string; motivo: string }[]; fora: Record<string, number>; aviso?: string };
 type CfgResp = { cfg: Cfg; gravacaoLigada: boolean; proxima: { dia: string; hora: string; emMin: number } | null; lotes: Lote[]; convites?: { at: string; leadId: string; name: string; modo: string }[] };
-type HojeP = { lotes: { janela: string; rodou: boolean; qtd: number; perdeu?: boolean }[]; passos: { passo: string; total: number; enviados: number }[]; porPasso: { passo: string; leads: number }[]; ativos: number };
+type HojeP = { lotes: { janela: string; rodou: boolean; qtd: number; perdeu?: boolean }[]; passos: { passo: string; total: number; enviados: number }[]; porPasso: { passo: string; leads: number }[]; ativos: number; lista?: { id: string; name: string; passo: string; proximo: string | null; proximoEm: string | null }[]; novos?: { id: string; name: string; janela: string }[] };
 type Previa = { aptos?: number; modo?: string; gravacaoLigada?: boolean; hoje?: HojeP; total: number; entram: { id: string; name: string }[]; esperam: number; fora: Record<string, number>; teto: number; proxima: { dia: string; hora: string; emMin: number } | null };
 type Resp = { items: Item[]; molho: number; revisar: number; resultado?: Res };
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "–");
@@ -87,6 +87,31 @@ function HojeCard() {
         <div className="mt-1 text-[11px] text-slate-500">Número grande = leads naquele passo agora. “hoje” = mensagens do fluxo que saem hoje (todas, sem tirar quem responder).</div>
       </div>
     </div>
+    <ListaPorGrupo h={h} />
+  </div>;
+}
+const hm = (iso: string) => new Date(iso).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+const diaTxt = (iso: string) => { const t = new Date(iso).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }), h = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }); return t === h ? "hoje" : new Date(iso).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" }); };
+/** Quem está em cada grupo (D1 a D7) e a que horas sai o próximo disparo de cada lead. */
+function ListaPorGrupo({ h }: { h: HojeP }) {
+  const abrirFicha = useFicha();
+  const lista = h.lista || [], novos = h.novos || [];
+  const grupos: { k: string; titulo: string; linhas: { id: string; name: string; txt: string }[] }[] = [];
+  if (novos.length) {
+    const porJ = new Map<string, typeof novos>(); for (const n of novos) porJ.set(n.janela, [...(porJ.get(n.janela) || []), n]);
+    for (const [j, ns] of porJ) grupos.push({ k: `novo${j}`, titulo: `Entram hoje às ${j} (D1)`, linhas: ns.map((n) => ({ id: n.id, name: n.name, txt: `D1 sai hoje ~${j}` })) });
+  }
+  for (const passo of ["D1", "D2", "D3", "D4", "D6", "D7"]) {
+    const ls = lista.filter((l) => l.passo === passo);
+    if (ls.length) grupos.push({ k: passo, titulo: `Já estão no ${passo}`, linhas: ls.map((l) => ({ id: l.id, name: l.name, txt: l.proximo && l.proximoEm ? `${l.proximo} sai ${diaTxt(l.proximoEm)} ${hm(l.proximoEm)}` : "fim da cadência (sem mais disparos)" })) });
+  }
+  if (!grupos.length) return null;
+  return <div className="mt-4 space-y-1">
+    <div className="text-xs font-bold text-slate-600">Quem está em cada grupo e quando sai o próximo disparo</div>
+    {grupos.map((g) => <details key={g.k} className="rounded border border-slate-200 bg-slate-50">
+      <summary className="cursor-pointer px-2 py-1.5 text-sm font-bold text-slate-800">{g.titulo} <span className="font-normal text-slate-500">· {g.linhas.length}</span></summary>
+      <ul className="max-h-60 divide-y divide-slate-200 overflow-y-auto bg-white text-sm">{g.linhas.map((l) => <li key={l.id} className="flex items-center justify-between gap-2 px-2 py-1"><button type="button" onClick={() => abrirFicha(l.id, l.name)} className="truncate text-left font-semibold text-blue-700 hover:underline">{l.name}</button><span className="shrink-0 text-xs text-slate-600">{l.txt}</span></li>)}</ul>
+    </details>)}
   </div>;
 }
 
