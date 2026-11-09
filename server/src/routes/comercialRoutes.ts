@@ -14,9 +14,10 @@ import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPu
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
 import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, jobIdSeguro, PASSOS, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
-import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, cleanIaCfg, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, IA_SYSTEM, cleanIaCfg, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
 import { PRICES, sdrApiKey } from "../services/sdrRobot";
-import { SDR_IA_LOG_KEY, SDR_IA_DIAG_KEY, type IaLog } from "../services/sdrIaRunner";
+import { SDR_IA_LOG_KEY, SDR_IA_DIAG_KEY, SDR_IA_DECISOES_KEY, type IaLog, type Decisao } from "../services/sdrIaRunner";
+import { rodarDiagnosticoIa, SDR_IA_DIAGS_KEY, type DiagnosticoIa } from "../services/sdrIaDiagnostico";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
@@ -897,8 +898,25 @@ router.get("/sdr/ia/config", async (req, res) => {
     try {
         const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
         const uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
-        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
+        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, prompt: IA_SYSTEM, chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
     } catch { return res.status(503).json({ error: "Não foi possível ler a IA." }); }
+});
+/** Tudo que a IA viu e decidiu (respondeu ou ficou quieta), com a conversa rotulada e o contexto do lead. Só admin. */
+router.get("/sdr/ia/decisoes", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador vê as decisões da IA." });
+    try {
+        const ds = (await readCfg<Decisao[]>(SDR_IA_DECISOES_KEY, [])).slice(-80).reverse();
+        return res.json({ decisoes: ds });
+    } catch { return res.status(503).json({ error: "Não foi possível ler as decisões da IA." }); }
+});
+router.get("/sdr/ia/diagnosticos", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador vê o diagnóstico da IA." });
+    try { return res.json({ diagnosticos: await readCfg<DiagnosticoIa[]>(SDR_IA_DIAGS_KEY, []) }); } catch { return res.status(503).json({ error: "Não foi possível ler o diagnóstico." }); }
+});
+/** O worker é quem lê as conversas; aqui só gera o diagnóstico sobre o que ele já registrou. */
+router.post("/sdr/ia/diagnostico", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador gera o diagnóstico." });
+    try { const r = await rodarDiagnosticoIa(); return res.json(r); } catch { return res.status(503).json({ error: "Não foi possível gerar o diagnóstico agora." }); }
 });
 router.put("/sdr/ia/config", async (req, res) => {
     if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador muda a IA." });

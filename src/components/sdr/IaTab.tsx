@@ -5,10 +5,13 @@ import { Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiPost, apiPut, apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { IaConversas } from "./IaConversas";
+import { IaDiagnostico } from "./IaDiagnostico";
+import { IaPrompt } from "./IaPrompt";
 
 type Cfg = { ativa: boolean; tetoTokensDia: number; escopo: "teste" | "todos"; telefonesTeste: string[] };
 type Log = { at: string; nome: string; lead: string; ia: string; bloqueada: boolean; motivos: string[]; intencao: string; ligacao?: string | null; erro?: string };
-type Resp = { cfg: Cfg; conhecimento: string[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean; log: Log[]; diag?: { at: string; lidas: number; respondidas: number; motivos: string[] } | null };
+type Resp = { prompt?: string; cfg: Cfg; conhecimento: string[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean; log: Log[]; diag?: { at: string; lidas: number; respondidas: number; motivos: string[] } | null };
 type Turno = { resposta: string; bloqueada: boolean; motivos: string[]; origem: "regra" | "ia"; intencao: string; faturamento: number | null; caminho: "diagnostico_presencial" | "comunidade" | "descobrir"; horario: string | null; tokens: number; ligacao?: { label: string } | null };
 type Msg = { de: "lead" | "ia"; texto: string; turno?: Turno };
 
@@ -35,6 +38,7 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
   const fim = useRef<HTMLDivElement>(null);
   const d = q.data;
   const [salvando, setSalvando] = useState(false);
+  const [sub, setSub] = useState<"painel" | "conversas" | "prompt" | "diagnostico">("painel");
   async function salvar(patch: Partial<Cfg>, msg: string) {
     setSalvando(true);
     try { await apiPut("/api/comercial/sdr/ia/config", patch); toast.success(msg); await qc.invalidateQueries({ queryKey: ["sdr-ia"] }); }
@@ -74,7 +78,11 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
       </>}
       <span className="ml-auto text-xs text-slate-500">Hoje: {d.uso.tokens.toLocaleString("pt-BR")} de {d.cfg.tetoTokensDia.toLocaleString("pt-BR")} tokens{!d.chave && " · chave da IA não configurada neste ambiente"}</span>
     </div>
-    <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+    <div className="flex flex-wrap gap-1 border-b border-slate-200">{([["painel", "Simulador e regras"], ["conversas", "Conversas e decisões"], ["prompt", "Prompt e dados"], ["diagnostico", "Diagnóstico diário"]] as const).map(([k, t]) => <button key={k} type="button" onClick={() => setSub(k)} className={cn("-mb-px border-b-2 px-3 py-2 text-sm font-semibold", sub === k ? "border-blue-600 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-800")}>{t}</button>)}</div>
+    {sub === "conversas" && (isAdmin ? <IaConversas /> : <p className="text-sm text-slate-500">Só administrador vê.</p>)}
+    {sub === "prompt" && <IaPrompt prompt={d.prompt || ""} conhecimento={d.conhecimento} />}
+    {sub === "diagnostico" && (isAdmin ? <IaDiagnostico /> : <p className="text-sm text-slate-500">Só administrador vê.</p>)}
+    {sub === "painel" && <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
       <div className="flex flex-col rounded-lg border border-slate-200 bg-white">
         <div className="border-b border-slate-100 px-3 py-2 text-sm font-bold text-slate-900">Simulador: você é o lead</div>
         <div className="flex max-h-[420px] min-h-[260px] flex-col gap-2 overflow-y-auto bg-slate-50 p-3">
@@ -120,6 +128,6 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
           <ul className="list-disc space-y-1 pl-4 text-xs text-slate-600">{d.conhecimento.map((r) => <li key={r}>{r}</li>)}</ul>
         </div>
       </div>
-    </div>
+    </div>}
   </div>;
 }

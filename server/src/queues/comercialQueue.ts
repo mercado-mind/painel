@@ -31,6 +31,8 @@ export async function registerSdrMonitorSchedule() {
         { name: "sdr-fecha-dia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     await getSdrRoundQueue().upsertJobScheduler("sdr-ia-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-ia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
+    await getSdrRoundQueue().upsertJobScheduler("sdr-ia-diag-v1", { pattern: "40 7 * * *", tz: "America/Sao_Paulo" },
+        { name: "sdr-ia-diag", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     await getSdrRoundQueue().upsertJobScheduler("sdr-agenda-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-agenda", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Robô da cadência D1-D7: confere a cada 5 min se há janela de entrada aberta (a regra de horário e o modo ficam nas Configurações da aba Cadência).

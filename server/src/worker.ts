@@ -9,6 +9,7 @@ import { runSdrNovos } from "./services/sdrNovos";
 import { runSdrFicha } from "./services/sdrLead";
 import { runSdrAgenda } from "./services/sdrAgenda";
 import { runSdrIa } from "./services/sdrIaRunner";
+import { rodarDiagnosticoIa } from "./services/sdrIaDiagnostico";
 import { runWeeklyLearning } from "./services/sdrLearning";
 import { runSdrRound } from "./services/sdrRobot";
 import { runComercialSync } from "./services/comercialSync";
@@ -338,6 +339,7 @@ async function runWorker() {
                 if (job?.name === "sdr-novos") { if (monitorEnabled()) console.log("[SDR-NOVOS]", (await runSdrNovos()).summary); return; }
                 if (job?.name === "sdr-fecha-dia") { const { fecharODiaAutomatico } = await import("./routes/comercialRoutes"); console.log("[SDR-FECHA-DIA]", await fecharODiaAutomatico()); return; }
                 if (job?.name === "sdr-cadencia") { if (monitorEnabled()) { const { rodarCadencia, rodarConviteAula } = await import("./routes/comercialRoutes"); console.log("[SDR-CADENCIA]", await rodarCadencia()); console.log("[SDR-AULA]", await rodarConviteAula()); } return; }
+                if (job?.name === "sdr-ia-diag") { const r = await rodarDiagnosticoIa(); console.log("[SDR-IA]", r.summary); return; }
                 if (job?.name === "sdr-ia") { const r = await runSdrIa(); if (r.summary !== "IA inativa") console.log("[SDR-IA]", r.summary); return; }
                 if (job?.name === "sdr-agenda") { if (monitorEnabled()) console.log("[SDR-AGENDA]", (await runSdrAgenda()).summary); return; }
                 if (job?.name === "sdr-ficha") { console.log("[SDR-FICHA]", (await runSdrFicha(String(job?.data?.leadId || ""))).summary); return; }
