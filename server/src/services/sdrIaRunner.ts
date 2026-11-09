@@ -20,6 +20,11 @@ const LEMBRETE = /eu te ligo|te ligando agora/i;
 const BLOQUEIA = ["não contatar", "presencial 100k+"];
 const MAX_RESPOSTAS = 10, HUMANO_MS = 3 * 3600_000;
 
+/** Humano falou há pouco: mensagem de saída que não é automática, nem da própria IA, nem lembrete da agenda. */
+export function humanoFalou(msgs: { m: any; r: any }[], enviados: string[], now: number): boolean {
+  return msgs.some((x) => !x.r.inbound && !x.r.auto_msg && now - Date.parse(x.r.created_at) < HUMANO_MS && !enviados.includes(norm(x.m.body)) && !LEMBRETE.test(String(x.m.body ?? "")));
+}
+
 export async function runSdrIa(now = Date.now()): Promise<{ ok: boolean; summary: string }> {
   const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
   if (!cfg.ativa) return { ok: true, summary: "IA inativa" };
@@ -46,13 +51,15 @@ export async function runSdrIa(now = Date.now()): Promise<{ ok: boolean; summary
       if (!ultima || !ultima.r.inbound || ultima.r.auto_site) { diag.push(`${c.id}: o último a falar não foi o lead (${msgs.length} msgs)`); continue; } // só responde quando o lead é o último a falar
       const at = Date.parse(ultima.r.created_at);
       if (now - at > 23 * 3600_000 || now - at < 20_000) { diag.push(`${c.id}: mensagem fora da janela (${Math.round((now - at) / 1000)}s)`); continue; } // fora da janela de 24 h, ou ainda chegando
-      const { data: lead } = await supabase.from("crm_leads").select("id, name, tags").eq("phone_key", pk).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      // O lead da conversa é o que o DataCrazy aponta (c.leadId); o telefone pode ter vários leads (duplicados), então ele só serve de reserva.
+      let lead: any = null;
+      if (c.leadId) lead = (await supabase.from("crm_leads").select("id, name, tags").eq("id", String(c.leadId)).maybeSingle()).data;
+      if (!lead) lead = (await supabase.from("crm_leads").select("id, name, tags").eq("phone_key", pk).order("created_at", { ascending: false }).limit(1).maybeSingle()).data;
       if (!lead) { diag.push(`${c.id}: lead não achado pelo telefone`); continue; }
       const st = estado[lead.id] || { ate: "", n: 0 };
       if (st.ate === ultima.r.created_at || st.parou || st.n >= MAX_RESPOSTAS) { diag.push(`${lead.name}: já tratada (${st.ate === ultima.r.created_at ? "mesma mensagem" : st.parou ? "parou" : "limite de respostas"})`); continue; }
       if ((lead.tags || []).some((t: string) => BLOQUEIA.includes(String(t).toLowerCase()))) { diag.push(`${lead.name}: tag que bloqueia`); continue; }
-      // Humano falou há pouco: mensagem de saída que não é automática, nem da própria IA, nem lembrete da agenda.
-      if (msgs.some((x: any) => !x.r.inbound && !x.r.auto_msg && now - Date.parse(x.r.created_at) < HUMANO_MS && !(st.enviados || []).includes(norm(x.m.body)) && !LEMBRETE.test(String(x.m.body ?? "")))) { diag.push(`${lead.name}: humano ou fluxo falou há menos de 3 h`); continue; }
+      if (cfg.escopo !== "teste" && humanoFalou(msgs, st.enviados || [], now)) { diag.push(`${lead.name}: humano ou fluxo falou há menos de 3 h`); continue; } // no escopo de teste a IA responde mesmo assim
       const corpo = String(ultima.m.body ?? "").trim();
       if (corpo.length <= 40 && parseSlot(corpo, at)) { diag.push(`${lead.name}: resposta de botão de horário (agenda trata)`); continue; } // botão de horário: quem trata é a agenda por botões
       const hist: Msg[] = msgs.slice(-12).filter((x: any) => String(x.m.body ?? "").trim()).map((x: any) => ({ de: x.r.inbound ? "lead" : "ia", texto: String(x.m.body) }));
