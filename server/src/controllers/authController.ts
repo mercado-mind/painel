@@ -17,7 +17,7 @@ async function extraAccessOf(userId: string): Promise<string[]> {
 import { MLApiClient } from "../services/mlApiClient";
 import { dispatchCommerceInitialBackfill } from "../commerceDailyDispatcher";
 import { ClientEvolutionService } from "../services/clientEvolutionService";
-import { enqueueClientEvolution } from "../queues/clientEvolutionQueue";
+import { enqueueClientEvolutionSoon } from "../queues/clientEvolutionQueue";
 import { mlOAuthForwardUrl } from "../services/onboardingStepsRules";
 
 const AUTH_PROVIDER_TIMEOUT_MS = 30_000;
@@ -318,7 +318,7 @@ export class AuthController {
             // preenchido o que der. Sem contrato ainda, a varredura diária pega depois. Falha aqui não afeta o OAuth.
             try {
                 const baseline = await ClientEvolutionService.ensureBaseline(ownerId);
-                if (baseline?.status === 'pending') await enqueueClientEvolution(ownerId, 'ml_connected', 2 * 60 * 60_000);
+                if (baseline?.status === 'pending') await enqueueClientEvolutionSoon(ownerId, 'ml_connected', 2 * 60 * 60_000);
             } catch (evolutionError: any) {
                 console.error(`[ML OAuth] Evolução do cliente não agendada para ${ownerId}:`, evolutionError?.message || evolutionError);
             }

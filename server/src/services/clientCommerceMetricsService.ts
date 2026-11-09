@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabase';
+import { previousLocalDate } from '../utils/commerceDaily';
 
 type DailyRow = {
     metric_date: string; total_revenue: number | string; visits: number | string; orders: number | string;
@@ -46,6 +47,10 @@ export function parseMetricsPeriod(from: unknown, to: unknown): MetricsPeriod | 
     const bad = (message: string) => Object.assign(new Error(message), { status: 400 });
     if (!ISO_DATE.test(a) || !ISO_DATE.test(b) || Number.isNaN(Date.parse(`${a}T00:00:00Z`)) || Number.isNaN(Date.parse(`${b}T00:00:00Z`))) throw bad('Período inválido.');
     if (a > b) throw bad('A data inicial precisa ser antes da final.');
+    // Só dias fechados: o fim é no máximo ontem (São Paulo).
+    const yesterday = previousLocalDate();
+    if (a > yesterday) throw bad('Escolha um período até ontem.');
+    if (b > yesterday) return parseMetricsPeriod(a, yesterday);
     if (daysBetween(a, b) > MAX_METRICS_PERIOD_DAYS) throw bad(`Escolha no máximo ${MAX_METRICS_PERIOD_DAYS} dias.`);
     return { from: a, to: b };
 }

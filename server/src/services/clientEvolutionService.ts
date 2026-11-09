@@ -6,7 +6,7 @@
 import { supabase } from '../config/supabase';
 import { runCommerceDaily } from '../commerceDaily';
 import { previousLocalDate } from '../utils/commerceDaily';
-import { enqueueClientEvolution } from '../queues/clientEvolutionQueue';
+import { enqueueClientEvolutionSoon } from '../queues/clientEvolutionQueue';
 import {
     addDays, baselineStatus, baselineWindow, ContractLite, contractEntry, DailyMetrics, datesBetween, missingBaselineDates, monthBuckets, parsePeriod, PeriodTotals, totals, variation,
 } from './clientEvolutionRules';
@@ -27,11 +27,21 @@ async function account(ownerId: string) {
     return data as { owner_id: string; ml_user_id: string | null; client_name: string | null; plano: string | null; created_at: string } | null;
 }
 
+/** Todas as linhas de uma consulta, em páginas de 1000 (o Supabase corta cada resposta em 1000). */
+async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>): Promise<T[]> {
+    const out: T[] = [];
+    for (let i = 0; i < 200; i++) {
+        const { data, error } = await page(i * 1000, i * 1000 + 999);
+        if (error) throw error;
+        out.push(...(data || []));
+        if (!data || data.length < 1000) break;
+    }
+    return out;
+}
+
 async function dailyRows(ownerId: string, from: string, to: string) {
-    const { data, error } = await supabase.from('ml_client_commerce_daily').select(DAILY_FIELDS)
-        .eq('owner_id', ownerId).gte('metric_date', from).lte('metric_date', to).order('metric_date').limit(2000);
-    if (error) throw error;
-    return (data || []) as DailyMetrics[];
+    return fetchAll<DailyMetrics>((a, b) => supabase.from('ml_client_commerce_daily').select(DAILY_FIELDS)
+        .eq('owner_id', ownerId).gte('metric_date', from).lte('metric_date', to).order('metric_date').range(a, b) as any);
 }
 
 const CONTRACT_FIELDS = 'id, ml_token_id, status, start_date, previous_contract_id';
@@ -44,7 +54,31 @@ async function contractStart(ownerId: string) {
     if (!ids.length) return null;
     const { data: contracts, error: contractError } = await supabase.from('contracts').select(CONTRACT_FIELDS).in('ml_token_id', ids);
     if (contractError) throw contractError;
-    return contractEntry((contracts || []) as ContractLite[]);
+    const list = [...((contracts || []) as ContractLite[])];
+    // Renovações: o contrato anterior pode estar sem ml_token_id; busca pela cadeia (previous_contract_id).
+    for (let i = 0; i < 20; i++) {
+        const have = new Set(list.map((c) => Number(c.id)));
+        const missing = [...new Set(list.map((c) => c.previous_contract_id).filter((id): id is number => id != null && !have.has(Number(id))))];
+        if (!missing.length) break;
+        const { data: prev, error: prevError } = await supabase.from('contracts').select(CONTRACT_FIELDS).in('id', missing);
+        if (prevError) throw prevError;
+        if (!prev?.length) break;
+        list.push(...(prev as ContractLite[]));
+    }
+    return contractEntry(list);
+}
+
+/** Inclui na lista os contratos anteriores (cadeia de renovações) que estão em `byId`. */
+function withPredecessors(list: ContractLite[], byId: Map<number, ContractLite>) {
+    const out = [...list];
+    const have = new Set(out.map((c) => Number(c.id)));
+    for (let i = 0; i < out.length && i < 200; i++) {
+        const prevId = out[i].previous_contract_id;
+        if (prevId == null || have.has(Number(prevId))) continue;
+        const prev = byId.get(Number(prevId));
+        if (prev) { out.push(prev); have.add(Number(prev.id)); }
+    }
+    return out;
 }
 
 /** Primeiro dia com dados coletados do cliente (antes dele, a tela bloqueia as datas). */
@@ -130,24 +164,24 @@ export class ClientEvolutionService {
             ads_investment: t.adsInvestment, ads_revenue: t.adsRevenue, roas: t.roas, tacos: t.tacos,
             attempts, last_attempt_at: at, last_error: errors.length ? errors.slice(0, 5).join(' | ') : null,
             frozen_at: status === 'pending' ? null : at, updated_at: at,
-        }).eq('owner_id', ownerId).eq('status', 'pending');
+        }).eq('owner_id', ownerId).eq('status', 'pending').eq('entry_date', row.entry_date);
         if (error) throw error;
         return { status, missing: missing.length, errors: errors.length };
     }
 
     /** Clientes com Mercado Livre conectado e acesso ativo, para o seletor da tela. */
     static async clients() {
-        const [{ data: tokens, error: tokenError }, { data: roles, error: roleError }, { data: contracts, error: contractError }] = await Promise.all([
-            supabase.from('ml_tokens').select('id, owner_id, ml_user_id, client_name, plano, created_at, updated_at').not('ml_user_id', 'is', null).order('updated_at', { ascending: false }),
-            supabase.from('user_roles').select('linked_owner_id, is_active').eq('role', 'cliente').eq('is_active', true),
-            supabase.from('contracts').select(CONTRACT_FIELDS).not('ml_token_id', 'is', null),
+        const [tokens, roles, contracts] = await Promise.all([
+            fetchAll<any>((a, b) => supabase.from('ml_tokens').select('id, owner_id, ml_user_id, client_name, plano, created_at, updated_at')
+                .not('ml_user_id', 'is', null).order('updated_at', { ascending: false }).order('id').range(a, b) as any),
+            fetchAll<any>((a, b) => supabase.from('user_roles').select('linked_owner_id, is_active').eq('role', 'cliente').eq('is_active', true).order('linked_owner_id').range(a, b) as any),
+            fetchAll<any>((a, b) => supabase.from('contracts').select(CONTRACT_FIELDS).order('id').range(a, b) as any),
         ]);
-        if (tokenError) throw tokenError;
-        if (roleError) throw roleError;
-        if (contractError) throw contractError;
+        const contractById = new Map<number, ContractLite>(contracts.map((c: any) => [Number(c.id), c]));
         const ownerByToken = new Map((tokens || []).map((t: any) => [String(t.id), String(t.owner_id)]));
         const contractsByOwner = new Map<string, ContractLite[]>();
         for (const c of (contracts || []) as any[]) {
+            if (!c.ml_token_id) continue;
             const owner = ownerByToken.get(String(c.ml_token_id));
             if (!owner) continue;
             contractsByOwner.set(owner, [...(contractsByOwner.get(owner) || []), c]);
@@ -159,7 +193,7 @@ export class ClientEvolutionService {
             const id = String(t.owner_id);
             if (seen.has(id) || !active.has(id)) continue;
             seen.add(id);
-            const entry = contractEntry(contractsByOwner.get(id) || []);
+            const entry = contractEntry(withPredecessors(contractsByOwner.get(id) || [], contractById));
             out.push({ ownerId: id, name: t.client_name || 'Cliente sem nome', plan: t.plano || null, entryDate: entry?.date || null });
         }
         return out.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
@@ -176,9 +210,8 @@ export class ClientEvolutionService {
         const row = await this.ensureBaseline(ownerId);
         if (!row) throw new EvolutionError('Este cliente não tem contrato cadastrado. A evolução começa na data de início do contrato: cadastre o contrato para ver a comparação.', 404);
         // "Antes" novo (cliente sem registro ou contrato com data alterada): coloca na fila sem esperar a varredura diária.
-        if (row.status === 'pending' && !Number(row.attempts)) {
-            await enqueueClientEvolution(ownerId, 'manual').catch((error: any) => console.error(`[EVOLUCAO] Fila indisponível para ${ownerId}:`, error?.message || error));
-        }
+        // Não espera o Redis: a tela abre mesmo com a fila fora do ar (a varredura diária repõe).
+        if (row.status === 'pending' && !Number(row.attempts)) void enqueueClientEvolutionSoon(ownerId, 'manual');
         const lastDay = previousLocalDate();
         let baseRange: { from: string; to: string } | null;
         let compareRange: { from: string; to: string } | null;
@@ -192,7 +225,8 @@ export class ClientEvolutionService {
         const entry = String(row.entry_date).slice(0, 10);
         const firstData = await firstDataDate(ownerId);
         // Períodos escolhidos: só dentro dos dias que temos, e os dois com o mesmo número de dias.
-        for (const [name, r] of [['base', baseRange], ['comparado', compareRange]] as const) {
+        const baseIsWindow = !!baseRange && baseRange.from === window.from && baseRange.to === window.to;
+        for (const [name, r] of [['base', baseIsWindow ? null : baseRange], ['comparado', compareRange]] as const) {
             if (r && (!firstData || r.from < firstData)) {
                 throw new EvolutionError(firstData ? `Não temos dados deste cliente antes de ${firstData.split('-').reverse().join('/')}. Escolha o período ${name} a partir dessa data.` : 'Ainda não temos dados coletados deste cliente.', 400);
             }
