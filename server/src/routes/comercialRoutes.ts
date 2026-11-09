@@ -766,11 +766,24 @@ async function cadCandidatos(now = Date.now(), idadeMaxDias = 7) {
     return { aptos, fora, total: ids.length };
 }
 const cadWho = { user: { email: "robo-cadencia" } };
+/** Lead marcado como "em cadência" mas cuja etiqueta o CRM recusou (o último pedido do robô deu erro): sai da lista de ativos e volta a ser candidato no próximo lote. */
+async function limpaEntradasSemTag(): Promise<number> {
+    const { data: ativos } = await supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em").is("saiu_em", null).limit(500);
+    if (!ativos?.length) return 0;
+    const log = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
+    const fantasmas = ativos.filter((a: any) => {
+        const ult = log.filter((w) => w.leadId === a.lead_id && w.kind === "tags" && w.by === "robo-cadencia").sort((x, y) => x.at.localeCompare(y.at)).at(-1);
+        return ult?.status === "erro" && Date.parse(ult.at) >= Date.parse(a.entrou_em) - 60_000;
+    }).map((a: any) => a.lead_id);
+    if (fantasmas.length) { await supabase.from("sdr_cadencia_leads").delete().in("lead_id", fantasmas); console.log(`[SDR-CADENCIA] ${fantasmas.length} lead(s) sem etiqueta voltaram a ser candidatos`); }
+    return fantasmas.length;
+}
 /** Roda um lote. Sem `manual`, só dentro da janela e uma vez por janela. `manual` (botão da tela) é SEMPRE simulação. */
 export async function rodarCadencia(opts: { manual?: boolean } = {}): Promise<string> {
     assertMarketingDevelopment();
     const now = Date.now(), cfg = await cadCfg(), janela = janelaAberta(cfg, now);
     if (!opts.manual) await writeCfg(CAD_STATUS_KEY, { at: new Date(now).toISOString(), modo: cfg.modo, gravacao: crmWriteEnabled() }).catch(() => undefined); // sinal de vida do robô (só o worker escreve)
+    if (!opts.manual) await limpaEntradasSemTag().catch(() => 0);
     if (!opts.manual && !janela) return "cadência: fora da janela";
     const lotes = await readCfg<CadLote[]>(CAD_LOTES_KEY, []);
     const chave = `${new Date(now - 3 * 3600_000).toISOString().slice(0, 10)} ${janela}`;
