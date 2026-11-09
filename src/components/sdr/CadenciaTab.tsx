@@ -4,8 +4,10 @@ import { Ajuda } from "@/components/sdr/Ajuda";
 import { cn } from "@/lib/utils";
 import { useFicha } from "@/components/sdr/LeadFicha";
 
-type Item = { leadId: string; name: string; revenue?: string | null; phone?: string | null; entrouEm: string };
-type Resp = { items: Item[]; molho: number; revisar: number };
+type Item = { leadId: string; name: string; revenue?: string | null; phone?: string | null; entrouEm: string; respondeu?: boolean };
+type Res = { entraram: number; responderam: number; agendaram: number; vendas: number; valor: number; respostasPorDia: number[]; leads: { leadId: string; name: string; entrouEm: string; ativo: boolean; respondeu: boolean; agendou: boolean; venda: number }[] };
+type Resp = { items: Item[]; molho: number; revisar: number; resultado?: Res };
+const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "–");
 
 /** Os 7 passos, exatamente como estão no fluxo do DataCrazy (templates aprovados pelo Meta). */
 const PASSOS: { d: number; nome: string; quando: string; tpl: string; texto: string; botoes: string; depois: string }[] = [
@@ -39,6 +41,8 @@ export function CadenciaTab() {
       {q.isError && <p className="mt-2 text-xs text-red-600">Não consegui ler a cadência agora. Tente de novo em instantes.</p>}
     </div>
 
+
+    <Resultados r={q.data?.resultado} />
     <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
       <b>Estado:</b> fluxo montado no CRM e <b>ainda desligado</b>. Os 10 templates estão aprovados. Nada é enviado até você ligar o fluxo no DataCrazy.
       <br /><b>Atenção:</b> o D5 fala “amanhã, quinta”. Como o fluxo é por dias corridos, só acerta se o D5 cair numa quarta. Sugestão: trocar para uma frase sem dia da semana antes de ligar.
@@ -64,5 +68,28 @@ export function CadenciaTab() {
       {hoje.length === 0 ? <p className="mt-1 text-sm text-slate-500">Ninguém precisa de atenção hoje. A cadência manda sozinha; ele só age quando alguém responde.</p>
         : <ul className="mt-2 divide-y divide-slate-100">{hoje.map((i) => <li key={i.leadId} className="flex items-center justify-between py-1.5 text-sm"><button onClick={() => abrirFicha({ id: i.leadId, name: i.name })} className="font-semibold text-slate-800 hover:underline">{i.name}</button><span className="text-xs text-slate-500">hoje recebe o D{Math.min(dia(i.entrouEm), 7)}</span></li>)}</ul>}
     </div>
+  </div>;
+}
+
+function Resultados({ r }: { r?: Res }) {
+  const max = Math.max(1, ...(r?.respostasPorDia || [0]));
+  return <div className="rounded-lg border border-slate-200 bg-white p-4">
+    <div className="flex items-center gap-1.5"><h3 className="text-sm font-extrabold text-slate-900">Resultado da cadência</h3>
+      <Ajuda titulo="De onde vêm esses números">
+        <p>Contamos a partir do dia em que o lead entrou na cadência. <b>Respondeu</b> = mandou qualquer mensagem depois disso (a mensagem automática do sistema não conta). <b>Agendou</b> = virou uma ligação na Agenda. <b>Venda</b> = negócio ganho depois da entrada.</p>
+        <p>Leads que já estavam na cadência antes desta tela contam a partir do primeiro dia em que o painel os viu.</p>
+      </Ajuda></div>
+    {!r || r.entraram === 0 ? <p className="mt-1 text-sm text-slate-500">Ainda sem dados: os números aparecem quando os primeiros leads entrarem na cadência.</p> : <>
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[["Entraram", r.entraram, ""], ["Responderam", r.responderam, pct(r.responderam, r.entraram)], ["Agendaram ligação", r.agendaram, pct(r.agendaram, r.entraram)], ["Vendas", r.vendas, r.valor ? r.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) : pct(r.vendas, r.entraram)]].map(([t, n, sub]) =>
+          <div key={String(t)} className="rounded-md bg-slate-50 p-2.5 text-center"><div className="text-2xl font-extrabold tabular-nums text-slate-900">{n}</div><div className="text-xs text-slate-500">{t}</div>{sub ? <div className="text-xs font-bold text-blue-700">{sub}</div> : null}</div>)}
+      </div>
+      <p className="mt-4 text-xs font-bold text-slate-600">Em que dia da cadência o lead respondeu</p>
+      <div className="mt-1 flex items-end gap-2">{r.respostasPorDia.map((n, i) => <div key={i} className="flex flex-1 flex-col items-center gap-1">
+        <span className="text-xs font-bold tabular-nums text-slate-700">{n}</span>
+        <div className="w-full rounded-t bg-blue-600" style={{ height: `${Math.max(3, (n / max) * 64)}px`, opacity: n ? 1 : 0.2 }} />
+        <span className="text-[11px] text-slate-500">D{i + 1}</span></div>)}</div>
+      <p className="mt-1 text-[11px] text-slate-400">Cada coluna é o dia (24 h a partir da entrada) em que a primeira resposta chegou.</p>
+    </>}
   </div>;
 }

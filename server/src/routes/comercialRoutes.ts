@@ -725,23 +725,50 @@ router.get("/sdr/revisao", async (_req, res) => {
         return res.json({ items: (data || []).map((l: any) => ({ leadId: l.id, name: l.name, createdAt: l.created_at, revenue: l.revenue })) });
     } catch { return res.status(503).json({ error: "Não foi possível ler a lista de revisão." }); }
 });
-/** Cadência D1–D7: leads com a tag "Cadência D1-D7 ativa" e há quantos dias estão nela (o painel anota a 1ª vez que viu a tag). Só leitura do CRM. */
+/** Cadência D1–D7: quem está nela agora + resultados (respostas por dia, ligações agendadas, vendas). O histórico de entrada/saída fica em sdr_cadencia_leads. Só leitura do CRM. */
 router.get("/sdr/cadencia", async (_req, res) => {
     try {
         assertMarketingDevelopment();
-        const sel = "id, name, created_at, revenue, tags, phone_masked";
-        const [ativa, molho, revisar] = await Promise.all([
-            supabase.from("crm_leads").select(sel).contains("tags", ["Cadência D1-D7 ativa"]).limit(300),
+        const sel = "id, name, revenue, tags, phone_masked";
+        const [ativa, molho, revisar, hist] = await Promise.all([
+            supabase.from("crm_leads").select(sel).contains("tags", ["Cadência D1-D7 ativa"]).limit(500),
             supabase.from("crm_leads").select("id", { count: "exact", head: true }).contains("tags", ["De molho 15d"]),
             supabase.from("crm_leads").select("id", { count: "exact", head: true }).contains("tags", ["Revisar retorno à cadência"]),
+            supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em, saiu_em").limit(2000),
         ]);
         if (ativa.error) throw ativa.error;
-        const entrou = await readCfg<Record<string, string>>("sdr_cadencia", {}).catch(() => ({} as Record<string, string>));
-        const now = new Date().toISOString(), next: Record<string, string> = {};
-        for (const l of ativa.data || []) next[l.id] = entrou[l.id] || now;
-        if (JSON.stringify(Object.keys(next).sort()) !== JSON.stringify(Object.keys(entrou).sort())) await writeCfg("sdr_cadencia", next);
-        const items = (ativa.data || []).map((l: any) => ({ leadId: l.id, name: l.name, revenue: l.revenue, phone: l.phone_masked, entrouEm: next[l.id], tags: l.tags }));
-        return res.json({ items, molho: molho.count ?? 0, revisar: revisar.count ?? 0 });
+        if (hist.error) throw hist.error;
+        const now = new Date().toISOString(), h = new Map<string, { entrou_em: string; saiu_em: string | null }>((hist.data || []).map((r: any) => [r.lead_id, r]));
+        const ativos = new Map<string, any>((ativa.data || []).map((l: any) => [l.id, l]));
+        const novos = [...ativos.keys()].filter((id) => !h.has(id) || h.get(id)!.saiu_em);
+        if (novos.length) {
+            await supabase.from("sdr_cadencia_leads").upsert(novos.map((id) => ({ lead_id: id, entrou_em: now, saiu_em: null })), { onConflict: "lead_id" });
+            for (const id of novos) h.set(id, { entrou_em: now, saiu_em: null });
+        }
+        const sairam = [...h.entries()].filter(([id, r]) => !r.saiu_em && !ativos.has(id)).map(([id]) => id);
+        if (sairam.length) {
+            await supabase.from("sdr_cadencia_leads").update({ saiu_em: now }).in("lead_id", sairam);
+            for (const id of sairam) h.get(id)!.saiu_em = now;
+        }
+        const ids = [...h.keys()];
+        const [msgs, ag, vend, nomes] = ids.length ? await Promise.all([
+            supabase.from("crm_messages").select("lead_id, created_at").in("lead_id", ids).eq("inbound", true).eq("auto_site", false).eq("auto_msg", false).limit(5000),
+            supabase.from("sdr_agenda").select("lead_id, created_at").in("lead_id", ids).limit(2000),
+            supabase.from("crm_businesses").select("lead_id, last_moved_at, total").in("lead_id", ids).eq("status", "won").limit(2000),
+            supabase.from("crm_leads").select("id, name").in("id", ids).limit(2000),
+        ]) : [{ data: [] }, { data: [] }, { data: [] }, { data: [] }] as any[];
+        const nome = new Map<string, string>(((nomes as any).data || []).map((l: any) => [l.id, l.name]));
+        const after = (id: string, t: string) => Date.parse(t) > Date.parse(h.get(id)!.entrou_em);
+        const resp = new Map<string, number>(), agendou = new Set<string>(), vendeu = new Map<string, number>();
+        for (const m of (msgs as any).data || []) if (after(m.lead_id, m.created_at)) { const t = Date.parse(m.created_at); if (!resp.has(m.lead_id) || t < resp.get(m.lead_id)!) resp.set(m.lead_id, t); }
+        for (const a of (ag as any).data || []) if (after(a.lead_id, a.created_at)) agendou.add(a.lead_id);
+        for (const v of (vend as any).data || []) if (after(v.lead_id, v.last_moved_at)) vendeu.set(v.lead_id, (vendeu.get(v.lead_id) || 0) + Number(v.total || 0));
+        const porDia = Array(7).fill(0);
+        for (const [id, t] of resp) { const d = Math.min(6, Math.max(0, Math.floor((t - Date.parse(h.get(id)!.entrou_em)) / 86_400_000))); porDia[d]++; }
+        const items = [...ativos.values()].map((l: any) => ({ leadId: l.id, name: l.name, revenue: l.revenue, phone: l.phone_masked, entrouEm: h.get(l.id)!.entrou_em, respondeu: resp.has(l.id) }));
+        const todos = ids.map((id) => ({ leadId: id, name: nome.get(id) || "Lead", entrouEm: h.get(id)!.entrou_em, ativo: ativos.has(id), respondeu: resp.has(id), agendou: agendou.has(id), venda: vendeu.get(id) || 0 }));
+        const resultado = { entraram: ids.length, responderam: resp.size, agendaram: [...agendou].filter((id) => true).length, vendas: vendeu.size, valor: [...vendeu.values()].reduce((a, b) => a + b, 0), respostasPorDia: porDia, leads: todos };
+        return res.json({ items, molho: molho.count ?? 0, revisar: revisar.count ?? 0, resultado });
     } catch { return res.status(503).json({ error: "Não foi possível ler a cadência agora." }); }
 });
 /** Agenda de ligações: atrasadas, hoje e próximos dias. */
