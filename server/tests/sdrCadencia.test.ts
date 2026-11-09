@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { conviteAulaAgora, cleanCadenciaCfg, janelaAberta, proximaJanela, motivoFora, enviosEstimados, CADENCIA_CFG_PADRAO } from "../src/services/sdrCadencia";
+import { conviteAulaAgora, cleanCadenciaCfg, janelaAberta, proximaJanela, motivoFora, enviosEstimados, cadenciaHoje, CADENCIA_CFG_PADRAO } from "../src/services/sdrCadencia";
 
 // 2026-11-09 é segunda. 10:03 em Brasília = 13:03Z.
 const seg1003 = Date.parse("2026-11-09T13:03:00Z");
@@ -52,4 +52,17 @@ test("convite da aula: só quarta 12:30, 1x, com ao menos 1 dia de cadência", (
   assert.equal(conviteAulaAgora(qui1235 - 3 * 86_400_000, qui1235, false, cfg, 3), false);
   assert.equal(cleanCadenciaCfg({ aula: false }).aula, false);
   assert.equal(cleanCadenciaCfg({}).aula, true);
+});
+
+test("cadenciaHoje: disparos do dia e passo de cada lead", () => {
+  const dia = 86_400_000, agora = seg1003 + 60_000;
+  // entrou hoje 10:00 (D1 hoje), ontem 10:00 (D2 hoje), há 5 dias (D7 hoje), há 10 dias (nada hoje)
+  const r = cadenciaHoje([seg1003, seg1003 - dia, seg1003 - 5 * dia, seg1003 - 10 * dia], agora);
+  assert.deepEqual(r.hoje.map((x) => x.total), [1, 1, 0, 0, 0, 1]);
+  assert.deepEqual(r.hoje.map((x) => x.enviados), [1, 1, 0, 0, 0, 1]);
+  assert.deepEqual(r.porPasso.map((x) => x.leads), [1, 1, 0, 0, 0, 2]);
+  assert.equal(cadenciaHoje([seg1003 + 3600_000], agora).hoje[0].enviados, 0); // ainda vai entrar às 11h
+});
+test("Presencial 100k+ não bloqueia mais a entrada", () => {
+  assert.equal(motivoFora({ id: "x", tags: ["Presencial 100k+"], temTelefone: true, ultimaRespostaAt: null, jaEntrou: false, emAgenda: false }, seg1003), null);
 });

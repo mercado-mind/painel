@@ -12,7 +12,7 @@ import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
 import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPulse, cleanAnswers, qualificationNote, noteSafe, type Ficha } from "../services/sdrLead";
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
-import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, type CadenciaCfg } from "../services/sdrCadencia";
+import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, cleanIaCfg, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
 import { PRICES, sdrApiKey } from "../services/sdrRobot";
@@ -855,7 +855,19 @@ router.get("/sdr/cadencia/previa", async (_req, res) => {
     try {
         assertMarketingDevelopment();
         const cfg = await cadCfg(), c = await cadCandidatos(Date.now(), cfg.idadeMaxDias);
-        return res.json({ total: c.total, entram: c.aptos.slice(0, cfg.teto), esperam: Math.max(0, c.aptos.length - cfg.teto), fora: c.fora, teto: cfg.teto, proxima: proximaJanela(cfg, Date.now()) });
+        const now = Date.now(), p = cadBrParts(now), hojeDia = p.dia;
+        const [{ data: ativos }, lotes] = await Promise.all([supabase.from("sdr_cadencia_leads").select("entrou_em").is("saiu_em", null).limit(1000), readCfg<CadLote[]>(CAD_LOTES_KEY, [])]);
+        const ch = cadenciaHoje((ativos || []).map((a: any) => Date.parse(a.entrou_em)).filter(Number.isFinite), now);
+        // Lotes de hoje: o que já rodou (entraram) e o que ainda vai rodar (estimativa: aptos agora, até o teto, repartidos pelas janelas que faltam).
+        let sobra = c.aptos.length;
+        const lotesHoje = cfg.dias.includes(p.dow) ? cfg.janelas.map((j) => {
+            const rodou = lotes.find((l) => !l.manual && l.chave === `${hojeDia} ${j}`);
+            if (rodou) return { janela: j, rodou: true, qtd: rodou.entraram.length };
+            const passou = p.min >= Number(j.slice(0, 2)) * 60 + Number(j.slice(3)) + 10;
+            if (passou) return { janela: j, rodou: true, qtd: 0, perdeu: true };
+            const qtd = Math.min(cfg.teto, sobra); sobra -= qtd; return { janela: j, rodou: false, qtd };
+        }) : [];
+        return res.json({ total: c.total, entram: c.aptos.slice(0, cfg.teto), esperam: Math.max(0, c.aptos.length - cfg.teto), fora: c.fora, teto: cfg.teto, aptos: c.aptos.length, modo: cfg.modo, gravacaoLigada: crmWriteEnabled(), proxima: proximaJanela(cfg, now), hoje: { lotes: lotesHoje, passos: ch.hoje, porPasso: ch.porPasso, ativos: (ativos || []).length } });
     } catch { return res.status(503).json({ error: "Não foi possível montar a pré-visualização." }); }
 });
 router.post("/sdr/cadencia/simular", async (req, res) => {
