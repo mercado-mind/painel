@@ -6,7 +6,7 @@
 import { supabase } from "../config/supabase";
 import { dcGet, listOf, phoneKey, messageRow, COEX_INSTANCE_ID } from "./comercialSync";
 import { readCfg, writeCfg } from "./comercialData";
-import { sendLeadText, parseSlot } from "./sdrAgenda";
+import { sendConversationText, parseSlot } from "./sdrAgenda";
 import { bumpPulse } from "./sdrLead";
 import { PRICES, sdrApiKey } from "./sdrRobot";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, turnoSimulado, type IaCfg, type Msg } from "./sdrIa";
@@ -59,9 +59,9 @@ export async function runSdrIa(now = Date.now()): Promise<{ ok: boolean; summary
       const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now);
       let resposta = t.resposta, ligacaoTxt: string | null = null;
       if (t.ligacaoInvalida) resposta = "Esse horário eu não consigo marcar. Me diz outro dia útil entre 8h30 e 17h30 que o Henrique te liga?";
-      const out = await sendLeadText(lead.id, resposta);
+      const out = await sendConversationText(String(c.id), lead.id, resposta);
       uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
-      if (!out.ok) { logs.push({ at: new Date(now).toISOString(), leadId: lead.id, nome: lead.name, lead: corpo.slice(0, 300), ia: resposta, bloqueada: t.bloqueada, motivos: t.motivos, intencao: t.intencao, erro: String(out.error || "falha").slice(0, 160) }); continue; }
+      if (!out.ok) { logs.push({ at: new Date(now).toISOString(), leadId: lead.id, nome: lead.name, lead: corpo.slice(0, 300), ia: resposta, bloqueada: t.bloqueada, motivos: t.motivos, intencao: t.intencao, erro: String(out.error || "falha").slice(0, 160) }); estado[lead.id] = { ...st, ate: ultima.r.created_at }; continue; } // não tenta de novo a mesma mensagem (gastaria token a cada minuto)
       if (t.ligacao && !t.ligacaoInvalida) {
         const novo = new Date(t.ligacao.at).toISOString();
         const { data: abertas } = await supabase.from("sdr_agenda").select("id, at, history").eq("lead_id", lead.id).eq("status", "agendada");

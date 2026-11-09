@@ -119,16 +119,19 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
   if (perguntaValor(ultima)) return { ...base, resposta: RESPOSTA_VALOR, bloqueada: false, motivos: ["pergunta de valor (resposta por regra, sem IA)"], origem: "regra", intencao: "duvida" };
   const { default: Anthropic } = await import("@anthropic-ai/sdk");
   const client = new Anthropic({ apiKey, timeout: 45_000, maxRetries: 1 });
-  const r = await client.messages.create({
-    model, max_tokens: 500,
+  const req: any = {
+    model, max_tokens: 1500, thinking: { type: "disabled" },
     system: [{ type: "text", text: `${IA_SYSTEM}\n\nAGORA: ${brAgora(now)} (Brasília)\n\nCONHECIMENTO:\n${IA_CONHECIMENTO.map((c) => `- ${c}`).join("\n")}` }],
     messages: hist.length ? hist.map((m) => ({ role: m.de === "ia" ? ("assistant" as const) : ("user" as const), content: m.de === "ia" ? m.texto : `<mensagem_do_lead>${m.texto.replace(/<\/?mensagem_do_lead>/gi, "")}</mensagem_do_lead>` })) : [{ role: "user" as const, content: "<mensagem_do_lead>Oi</mensagem_do_lead>" }],
-  });
+  };
+  // Resposta curta em JSON: sem raciocínio estendido (ele consumia o limite de tokens e a resposta vinha vazia). Se o modelo recusar o parâmetro, tenta sem.
+  const r: any = await client.messages.create(req).catch(() => client.messages.create({ ...req, thinking: undefined }));
   const u = r.usage as any, tokens = (u?.input_tokens || 0) + (u?.output_tokens || 0) + (u?.cache_read_input_tokens || 0) + (u?.cache_creation_input_tokens || 0);
   const usd = Math.round(((u?.input_tokens || 0) * price[0] + (u?.output_tokens || 0) * price[1] + (u?.cache_read_input_tokens || 0) * price[2] + (u?.cache_creation_input_tokens || 0) * price[3]) / 1e6 * 1e6) / 1e6;
   const txt = r.content.map((b: any) => (b.type === "text" ? b.text : "")).join("");
   let j: any = null;
   try { j = JSON.parse(txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1)); } catch { /* cai na resposta segura */ }
+  if (!j) console.error("[SDR-IA] sem JSON na resposta do modelo:", r.stop_reason, JSON.stringify(txt.slice(0, 160)));
   const f = filtrarSaida(j?.resposta ?? "");
   const fatIa = typeof j?.faturamento_mensal === "number" && Number.isFinite(j.faturamento_mensal) ? Math.round(j.faturamento_mensal) : null;
   const fat = fatLead ?? fatIa;
