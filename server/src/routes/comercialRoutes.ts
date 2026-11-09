@@ -14,6 +14,9 @@ import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPu
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
 import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, cleanIaCfg, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
+import { PRICES, sdrApiKey } from "../services/sdrRobot";
+import { SDR_IA_LOG_KEY, type IaLog } from "../services/sdrIaRunner";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
@@ -858,6 +861,42 @@ router.get("/sdr/cadencia/previa", async (_req, res) => {
 router.post("/sdr/cadencia/simular", async (req, res) => {
     if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador roda o robô." });
     try { return res.json({ resumo: await rodarCadencia({ manual: true }) }); } catch { return res.status(503).json({ error: "Não foi possível simular agora." }); }
+});
+/** IA de qualificação (INATIVA): só o simulador do painel fala com ela; não está ligada ao WhatsApp. Admin. */
+router.get("/sdr/ia/config", async (req, res) => {
+    try {
+        const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+        const uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
+        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
+    } catch { return res.status(503).json({ error: "Não foi possível ler a IA." }); }
+});
+router.put("/sdr/ia/config", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador muda a IA." });
+    try {
+        const cfg = cleanIaCfg({ ...(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), ...(req.body || {}) });
+        if (cfg.ativa && !sdrApiKey()) return res.status(409).json({ error: "Falta a chave da IA (ANTHROPIC_API_KEY_SDR) no servidor." });
+        await writeCfg(SDR_IA_CFG_KEY, cfg); return res.json({ cfg });
+    }
+    catch { return res.status(503).json({ error: "Não foi possível salvar." }); }
+});
+router.post("/sdr/ia/simular", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador usa o simulador." });
+    try {
+        const hist: Msg[] = Array.isArray(req.body?.historico) ? req.body.historico.slice(-16) : [];
+        if (!hist.length || hist[hist.length - 1]?.de !== "lead") return res.status(400).json({ error: "Escreva uma mensagem como se fosse o lead." });
+        const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+        let uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
+        if (uso.dia !== dia) uso = { dia, tokens: 0, usd: 0 };
+        if (uso.tokens >= cfg.tetoTokensDia) return res.status(429).json({ error: "O limite diário de testes da IA acabou. Amanhã volta, ou aumente o teto." });
+        const key = sdrApiKey();
+        const wanted = process.env.SDR_IA_MODEL?.trim() || "claude-sonnet-5-5", model = wanted in PRICES ? wanted : "claude-sonnet-5-5";
+        const ultimo = String(hist[hist.length - 1]?.texto || "");
+        // Preço e bastidores respondem por regra, sem chamar a IA; só as outras mensagens precisam da chave.
+        if (!key && !(/valor|preço|preco|custa|mensalidade|cérebro|prompt|instru/i.test(ultimo))) return res.status(503).json({ error: "A chave da IA (ANTHROPIC_API_KEY_SDR) não está configurada neste ambiente." });
+        const t = await turnoSimulado(hist, key, model, PRICES[model]);
+        if (t.tokens) await writeCfg(SDR_IA_USO_KEY, { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 });
+        return res.json({ turno: t, modelo: model });
+    } catch (e: any) { return res.status(503).json({ error: "A IA não respondeu agora. Tente de novo." }); }
 });
 /** Cadência D1–D7: quem está nela agora + resultados (respostas por dia, ligações agendadas, vendas). O histórico de entrada/saída fica em sdr_cadencia_leads. Só leitura do CRM. */
 router.get("/sdr/cadencia", async (_req, res) => {
