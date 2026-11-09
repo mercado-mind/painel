@@ -721,7 +721,7 @@ router.post("/sdr/lead/:leadId/tags", async (req, res) => {
 router.get("/sdr/revisao", async (_req, res) => {
     try {
         assertMarketingDevelopment();
-        const { data, error } = await supabase.from("crm_leads").select("id, name, created_at, revenue, tags").contains("tags", ["Revisar retorno à cadência"]).order("created_at", { ascending: false }).limit(100);
+        const { data, error } = await supabase.from("crm_leads").select("id, name, created_at, revenue, tags").contains("tags", JSON.stringify(["Revisar retorno à cadência"])).order("created_at", { ascending: false }).limit(100);
         if (error) throw error;
         return res.json({ items: (data || []).map((l: any) => ({ leadId: l.id, name: l.name, createdAt: l.created_at, revenue: l.revenue })) });
     } catch { return res.status(503).json({ error: "Não foi possível ler a lista de revisão." }); }
@@ -832,9 +832,9 @@ router.get("/sdr/cadencia", async (_req, res) => {
         assertMarketingDevelopment();
         const sel = "id, name, revenue, tags, phone_masked";
         const [ativa, molho, revisar, hist] = await Promise.all([
-            supabase.from("crm_leads").select(sel).contains("tags", ["Cadência D1-D7 ativa"]).limit(500),
-            supabase.from("crm_leads").select("id", { count: "exact", head: true }).contains("tags", ["De molho 15d"]),
-            supabase.from("crm_leads").select("id", { count: "exact", head: true }).contains("tags", ["Revisar retorno à cadência"]),
+            supabase.from("crm_leads").select(sel).contains("tags", JSON.stringify(["Cadência D1-D7 ativa"])).limit(500),
+            supabase.from("crm_leads").select("id", { count: "exact", head: true }).contains("tags", JSON.stringify(["De molho 15d"])),
+            supabase.from("crm_leads").select("id", { count: "exact", head: true }).contains("tags", JSON.stringify(["Revisar retorno à cadência"])),
             supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em, saiu_em, lote").limit(2000),
         ]);
         if (ativa.error) throw ativa.error;
