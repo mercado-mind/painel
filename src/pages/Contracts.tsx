@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { UpcomingExpirations } from "@/components/contracts/UpcomingExpirations";
 import { ContractsListView } from "@/components/contracts/ContractsListView";
+import { ContractMovement } from "@/components/contracts/ContractMovement";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -260,7 +261,12 @@ export default function Contracts() {
         </div>
       )}
 
-      {view === "contratos" && <ContractsListView contracts={data.contracts} onEdit={openEdit} />}
+      {view === "contratos" && (
+        <div className="space-y-4">
+          <ContractMovement contracts={data.contracts} />
+          <ContractsListView contracts={data.contracts} onEdit={openEdit} />
+        </div>
+      )}
 
       <Dialog open={form !== null} onOpenChange={(open) => !open && setForm(null)}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
