@@ -13,7 +13,7 @@ export class DelayTablesMissingError extends Error {
 
 const SP_OFFSET_MS = 3 * 3_600_000;
 const monthStartMs = (month: string) => Date.parse(`${month}-01T00:00:00.000Z`) + SP_OFFSET_MS;
-const TASK_COLUMNS = "task_id, name, list_name, status, due_date, date_done, is_completed, assignee_ids, clickup_updated_at, url:task_data->>url";
+const TASK_COLUMNS = "task_id, list_id, name, list_name, status, due_date, date_done, is_completed, assignee_ids, clickup_updated_at, url:task_data->>url";
 const CHANGE_COLUMNS = "id, task_id, previous_due, new_due, changed_at, changed_by_id, changed_by_name, needs_review, status, official_due, decided_by, decided_at";
 
 const toStored = (r: any): StoredChange => ({
@@ -85,6 +85,18 @@ export class OperationalDelayService {
         return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
     }
 
+    /**
+     * Listas do espaço "Mercado Mind" no ClickUp (onde estão os clientes). O espelho clickup_folders guarda só as
+     * pastas desse espaço; tarefas de outros espaços (Demanda Pedro, Demandas Gestão, Marketing...) ficam fora da meta.
+     */
+    static async mercadoMindListIds(): Promise<Set<string>> {
+        const { data, error } = await supabase.from("clickup_folders").select("folder_data");
+        if (error) throw error;
+        const ids = new Set<string>();
+        for (const f of data || []) for (const l of Array.isArray((f as any).folder_data?.lists) ? (f as any).folder_data.lists : []) if (l?.id) ids.add(String(l.id));
+        return ids;
+    }
+
     private static async changesOf(taskIds: string[]): Promise<Map<string, any[]>> {
         const out = new Map<string, any[]>();
         for (const ids of chunks(taskIds)) {
@@ -111,9 +123,13 @@ export class OperationalDelayService {
             if (e) throw e;
             rows.push(...(data || []));
         }
-        const changes = await this.changesOf(rows.map((r) => r.task_id));
+        const mmLists = await this.mercadoMindListIds();
+        // Sem o espelho das pastas não filtra (melhor contar a mais do que zerar a meta).
+        const inMercadoMind = (r: any) => !mmLists.size || mmLists.has(String(r.list_id));
+        const ofMercadoMind = rows.filter(inMercadoMind);
+        const changes = await this.changesOf(ofMercadoMind.map((r) => r.task_id));
         const out: TaskForDelay[] = [];
-        for (const r of rows) {
+        for (const r of ofMercadoMind) {
             const official = officialDueOf(r.due_date === null ? null : Number(r.due_date), (changes.get(r.task_id) || []).map(toStored));
             if (official.due === null || official.due < from || official.due >= to) continue;
             const doneAt = r.date_done !== null && r.date_done !== undefined ? Number(r.date_done) : r.is_completed ? Number(r.clickup_updated_at) || null : null;
@@ -137,10 +153,7 @@ export class OperationalDelayService {
         const me = viewer.email ? summary.people.find((p) => p.email && p.email === viewer.email.toLowerCase()) : undefined;
         const people = viewer.isAdmin ? summary.people : me ? [me] : [];
         let pendingApprovals: number | null = null;
-        if (viewer.isAdmin) {
-            const { count } = await supabase.from("clickup_due_date_changes").select("id", { count: "exact", head: true }).eq("status", "pendente");
-            pendingApprovals = count ?? 0;
-        }
+        if (viewer.isAdmin) pendingApprovals = (await this.listChanges("pendentes")).items.length;
         const strip = (t: TaskForDelay) => ({ id: t.id, name: t.name, listName: t.listName, status: t.status, url: t.url, due: spDay(t.officialDue), evaluation: t.evaluation, contested: t.contested, forgiven: t.forgiven });
         return {
             configured: team.length > 0,
@@ -164,14 +177,17 @@ export class OperationalDelayService {
         const taskIds = [...new Set((data || []).map((r: any) => r.task_id))];
         const tasks = new Map<string, any>();
         for (const part of chunks(taskIds)) {
-            const { data: rows, error: e } = await supabase.from("clickup_tasks").select("task_id, name, list_name, status, due_date, date_done, assignees:task_data->assignees, url:task_data->>url").in("task_id", part);
+            const { data: rows, error: e } = await supabase.from("clickup_tasks").select("task_id, list_id, name, list_name, status, due_date, date_done, assignees:task_data->assignees, url:task_data->>url").in("task_id", part);
             if (e) throw e;
             for (const r of rows || []) tasks.set(r.task_id, r);
         }
         const day = (ms: any) => (ms === null || ms === undefined ? null : spDay(Number(ms)));
+        // Só tarefas do espaço Mercado Mind (clientes).
+        const mmLists = await this.mercadoMindListIds();
+        const ofMercadoMind = (r: any) => { const t = tasks.get(r.task_id); return !mmLists.size || (!!t && mmLists.has(String(t.list_id))); };
         return {
             status,
-            items: (data || []).map((r: any) => {
+            items: (data || []).filter(ofMercadoMind).map((r: any) => {
                 const t = tasks.get(r.task_id);
                 return {
                     id: r.id, taskId: r.task_id,
