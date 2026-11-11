@@ -210,6 +210,22 @@ export class ContractsService {
     }
 
     /** Cancelar = situação + data + motivo (nunca exclui). */
+    /**
+     * Excluir contrato de teste. A regra fica no banco (delete_test_contract): só cancelado, sem nada no
+     * financeiro e sem renovação ligada. Registra quem excluiu em system_logs.
+     */
+    static async remove(id: string, actor: string | null) {
+        const contractId = Number(id);
+        if (!Number.isInteger(contractId) || contractId <= 0) return { errors: ["Contrato inválido."] };
+        const { data, error } = await supabase.rpc("delete_test_contract", { p_id: contractId, p_actor: actor || "desconhecido" });
+        if (error) {
+            if (/delete_test_contract/i.test(String(error.message))) return { errors: ["A exclusão de contrato ainda não foi ativada neste banco."] };
+            throw error;
+        }
+        if (!data?.ok) return { errors: [String(data?.error || "Não foi possível excluir o contrato.")] };
+        return { id: contractId, storeName: data.storeName, deleted: true };
+    }
+
     static async cancel(id: string, body: any) {
         const date = String(body?.date || "");
         const reason = String(body?.reason || "").trim();
