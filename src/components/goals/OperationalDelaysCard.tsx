@@ -24,24 +24,39 @@ const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", curren
 const pctTxt = (v: number | null) => (v === null ? "—" : `${v.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`);
 const date = (d: string) => d.split("-").reverse().join("/");
 
+function TaskLine({ t }: { t: LateTask }) {
+  return (
+    <li className="text-xs text-slate-600">
+      <span className="font-medium text-slate-800">{t.name}</span>
+      {t.url && <a href={t.url} target="_blank" rel="noreferrer" aria-label="Abrir no ClickUp" className="ml-1 inline-flex align-middle text-slate-400 hover:text-blue-600"><ExternalLink className="h-3 w-3" /></a>}
+      <span> · venceu {date(t.due)}{t.evaluation === "atrasada_aberta" ? ` · ${t.status || "aberta"}` : " · entregue depois"}</span>
+      {t.contested && <span className="ml-1 rounded bg-red-50 px-1 text-[10px] text-red-700">adiada depois de vencer</span>}
+      {t.forgiven && <span className="ml-1 rounded bg-emerald-50 px-1 text-[10px] text-emerald-700">novo prazo aprovado</span>}
+    </li>
+  );
+}
+
+/** Atrasadas em aberto (o que ainda falta fazer). As já entregues com atraso contam na meta, mas ficam à parte. */
 function LateList({ p }: { p: Person }) {
+  const open = p.lateTasks.filter((t) => t.evaluation === "atrasada_aberta");
+  const delivered = p.lateTasks.filter((t) => t.evaluation !== "atrasada_aberta");
   if (!p.lateTasks.length) return null;
   return (
-                        <details className="mt-1">
-                          <summary className="cursor-pointer text-xs text-blue-700">Ver as {p.lateTasks.length} atrasadas{p.standBy ? ` (${p.standBy} em stand by)` : ""}</summary>
-                          <ul className="mt-1 space-y-1">
-                            {p.lateTasks.map((t) => (
-                              <li key={t.id} className="text-xs text-slate-600">
-                                <span className="font-medium text-slate-800">{t.name}</span>
-                                {t.url && <a href={t.url} target="_blank" rel="noreferrer" aria-label="Abrir no ClickUp" className="ml-1 inline-flex align-middle text-slate-400 hover:text-blue-600"><ExternalLink className="h-3 w-3" /></a>}
-                                <span> · venceu {date(t.due)} · {t.evaluation === "atrasada_aberta" ? `aberta (${t.status || "—"})` : "entregue depois"}</span>
-                                {t.contested && <span className="ml-1 rounded bg-red-50 px-1 text-[10px] text-red-700">adiada depois de vencer</span>}
-                                {t.forgiven && <span className="ml-1 rounded bg-emerald-50 px-1 text-[10px] text-emerald-700">novo prazo aprovado</span>}
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      );
+    <div className="mt-1 space-y-1">
+      {open.length > 0 ? (
+        <details>
+          <summary className="cursor-pointer text-xs text-blue-700">Ver as {open.length} atrasadas em aberto{p.standBy ? ` (${p.standBy} em stand by)` : ""}</summary>
+          <ul className="mt-1 space-y-1">{open.map((t) => <TaskLine key={t.id} t={t} />)}</ul>
+        </details>
+      ) : <p className="text-xs text-emerald-700">Nenhuma atrasada em aberto</p>}
+      {delivered.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-xs text-slate-500">{delivered.length} {delivered.length === 1 ? "já entregue" : "já entregues"} com atraso (contam na meta)</summary>
+          <ul className="mt-1 space-y-1">{delivered.map((t) => <TaskLine key={t.id} t={t} />)}</ul>
+        </details>
+      )}
+    </div>
+  );
 }
 
 function Badge({ p, max }: { p: Person; max: number }) {

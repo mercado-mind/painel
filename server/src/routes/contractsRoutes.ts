@@ -45,6 +45,11 @@ router.post("/:id/cancel", async (req, res) => {
     catch (error: any) { console.error("[Contracts] Erro ao cancelar:", error?.message); return res.status(500).json({ error: "Erro ao cancelar o contrato" }); }
 });
 
+router.delete("/:id", async (req, res) => {
+    try { return send(res, await ContractsService.remove(String(req.params.id), who(req))); }
+    catch (error: any) { console.error("[Contracts] Erro ao excluir:", error?.message); return res.status(500).json({ error: "Erro ao excluir o contrato" }); }
+});
+
 router.post("/:id/renewal-outcome", async (req, res) => {
     try { return send(res, await ContractsService.setRenewalOutcome(String(req.params.id), req.body)); }
     catch (error: any) { console.error("[Contracts] Erro no desfecho da renovação:", error?.message); return res.status(500).json({ error: "Erro ao salvar" }); }

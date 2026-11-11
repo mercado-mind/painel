@@ -4,7 +4,7 @@ import { HELP } from "@/lib/sectionHelp";
 import { useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Pencil, Plus } from "lucide-react";
-import { apiGet, apiPost, apiPut } from "@/lib/api";
+import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -82,6 +82,7 @@ export default function Contracts() {
   const query = useQuery<Screen>({ queryKey: ["contracts", "screen", "v1"], queryFn: () => apiGet("/api/contracts/screen") as Promise<Screen>, staleTime: 60_000 });
   const [form, setForm] = useState<FormState | null>(null);
   const [cancelling, setCancelling] = useState<{ id: number; name: string; date: string; reason: string } | null>(null);
+  const [deleting, setDeleting] = useState<{ id: number; name: string; typed: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [churn, setChurn] = useState<{ id: number; name: string; reason: string } | null>(null);
   const data = query.data;
@@ -318,6 +319,8 @@ export default function Contracts() {
               <div className="flex flex-wrap justify-between gap-2 pt-2">
                 {form.id && byId.get(form.id)?.status !== "cancelado" ? (
                   <Button type="button" variant="outline" className="text-red-600" onClick={() => { setCancelling({ id: form.id!, name: byId.get(form.id!)?.storeName || "", date: "", reason: "" }); setForm(null); }}>Cancelar contrato</Button>
+                ) : form.id ? (
+                  <Button type="button" variant="outline" className="text-red-600" onClick={() => { setDeleting({ id: form.id!, name: byId.get(form.id!)?.storeName || "", typed: "" }); setForm(null); }}>Excluir contrato</Button>
                 ) : <span />}
                 <Button type="button" onClick={submit} disabled={saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Salvar</Button>
               </div>
@@ -336,6 +339,27 @@ export default function Contracts() {
             <div className="space-y-3">
               <div><Label htmlFor="ch-reason">Motivo</Label><Textarea id="ch-reason" value={churn.reason} onChange={(e) => setChurn({ ...churn, reason: e.target.value })} /></div>
               <div className="flex justify-end"><Button type="button" disabled={saving || !churn.reason.trim()} onClick={async () => { if (await setOutcome(churn.id, "nao_renovado", churn.reason)) setChurn(null); }}>Confirmar</Button></div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Excluir contrato · {deleting?.name}</DialogTitle>
+            <DialogDescription>
+              Para contrato de teste ou lançado por engano. Some da lista, das entradas e saídas e dos números, e não dá para desfazer.
+              Só é possível em contrato cancelado, sem recebimento ou lançamento no financeiro e que não foi renovado.
+            </DialogDescription>
+          </DialogHeader>
+          {deleting && (
+            <div className="space-y-3">
+              <div><Label htmlFor="del-confirm">Para confirmar, digite EXCLUIR</Label><Input id="del-confirm" autoComplete="off" value={deleting.typed} onChange={(e) => setDeleting({ ...deleting, typed: e.target.value })} /></div>
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" onClick={() => setDeleting(null)}>Voltar</Button>
+                <Button type="button" variant="destructive" disabled={saving || deleting.typed.trim().toUpperCase() !== "EXCLUIR"} onClick={async () => { if (await run(() => apiDelete(`/api/contracts/${deleting.id}`), "Contrato excluído")) setDeleting(null); }}>Excluir de vez</Button>
+              </div>
             </div>
           )}
         </DialogContent>
