@@ -51,6 +51,7 @@ router.get("/manage/etapas", editorOnly, wrap("carregar as etapas", () => KbServ
 router.post("/manage/etapas", editorOnly, wrap("criar a etapa", (req) => KbService.saveOnboardingStep(viewer(req), req.body)));
 router.put("/manage/etapas/ordem", editorOnly, wrap("salvar a ordem", (req) => KbService.reorderOnboardingSteps(req.body?.ids)));
 router.put("/manage/etapas/:id", editorOnly, wrap("salvar a etapa", (req) => KbService.saveOnboardingStep(viewer(req), req.body, String(req.params.id))));
+router.put("/manage/etapas/:id/ativa", editorOnly, wrap("ativar/inativar a etapa", (req) => KbService.setOnboardingStepActive(viewer(req), String(req.params.id), req.body?.active)));
 router.delete("/manage/etapas/:id", editorOnly, wrap("excluir a etapa", (req) => KbService.deleteOnboardingStep(String(req.params.id))));
 router.post("/manage/import", editorOnly, wrap("importar o texto", (req) => KbService.importMarkdown(String(req.body?.markdown || ""))));
 router.post("/manage/images", editorOnly, upload.single("file"), wrap("enviar a imagem", (req) => (req.file ? KbService.uploadImage(req.file) : { errors: ["Escolha uma imagem."] })));
