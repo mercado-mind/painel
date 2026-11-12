@@ -48,9 +48,17 @@ export const AccountRobotSettings = {
         if (accountCache && Date.now() - accountCache.at < CACHE_MS) return accountCache.rows;
         const rows = new Map<string, boolean>();
         try {
-            const { data, error } = await supabase.from("robot_account_settings").select("owner_id, key, enabled");
-            if (!error) for (const r of data || []) rows.set(`${r.owner_id}|${r.key}`, !!r.enabled);
-        } catch { /* sem a tabela: vale a configuração geral */ }
+            for (let from = 0; ; from += 1000) {
+                const { data, error } = await supabase.from("robot_account_settings").select("owner_id, key, enabled").order("owner_id").order("key").range(from, from + 999);
+                if (error) throw error;
+                for (const r of data || []) rows.set(`${r.owner_id}|${r.key}`, !!r.enabled);
+                if ((data || []).length < 1000) break;
+            }
+        } catch (err: any) {
+            // Sem conseguir ler, não guarda cache vazio: tenta de novo na próxima consulta.
+            console.error("[RobotSettings] Falha ao ler a configuração das contas:", err?.message || err);
+            return accountCache?.rows || rows;
+        }
         accountCache = { at: Date.now(), rows };
         return rows;
     },

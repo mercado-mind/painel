@@ -113,8 +113,9 @@ export default function ClienteOverview() {
     );
 
     // Publicidade: tarefas diárias do robô (data === null quando a conta não é de Publicidade)
-    const { data: robotDaily, isLoading: robotLoading, refetch: refetchRobot, enabled: robotEnabled } = useRobotDailyTasks();
-    const showRobotCard = robotEnabled && robotDaily !== null;
+    const { data: robotDaily, isLoading: robotLoading, isError: robotError, refetch: refetchRobot, enabled: robotEnabled } = useRobotDailyTasks();
+    // Só para o cliente (a aba Alertas é do cliente); some se a conta não é de Publicidade ou se deu erro.
+    const showRobotCard = robotEnabled && isCliente(role) && robotDaily !== null && !robotError;
 
     // Dialog state for quality detail
     const [selectedItem, setSelectedItem] = useState<PendingAction | null>(null);
