@@ -17,11 +17,13 @@ export function clientStepsOpen(link: { status?: string | null; created_user_id?
  * 1 de N = só o formulário; cada etapa concluída soma uma. Convite enviado conta (o time confirma depois).
  * Etapas extras (criadas na Base de Conhecimento) somam ao total.
  */
-export function onboardingProgress(s: { ml: boolean; invited: boolean; cost: boolean; extrasDone?: number; extrasTotal?: number }) {
+export function onboardingProgress(s: { ml: boolean; invited: boolean; cost: boolean; extrasDone?: number; extrasTotal?: number; enabled?: { ml?: boolean; colaborador?: boolean; custo?: boolean } }) {
+    // Etapa fixa inativa ou excluída na aba Etapas não conta (nem no feito, nem no total).
+    const on = { ml: s.enabled?.ml !== false, colaborador: s.enabled?.colaborador !== false, custo: s.enabled?.custo !== false };
     const extrasTotal = Math.max(0, s.extrasTotal || 0);
     const extrasDone = Math.min(extrasTotal, Math.max(0, s.extrasDone || 0));
-    const done = 1 + Number(s.ml) + Number(s.invited) + Number(s.cost) + extrasDone;
-    const total = 4 + extrasTotal;
+    const done = 1 + Number(on.ml && s.ml) + Number(on.colaborador && s.invited) + Number(on.custo && s.cost) + extrasDone;
+    const total = 1 + Number(on.ml) + Number(on.colaborador) + Number(on.custo) + extrasTotal;
     return { done, total, complete: done === total };
 }
 

@@ -252,7 +252,7 @@ export class KbService {
      */
     // ---------- Etapas do onboarding do cliente (aba Etapas) ----------
 
-    /** Etapas na ordem do link do cliente, com o vídeo já como player. */
+    /** Etapas na ordem do link do cliente, com o vídeo já como player (inclui inativas e fixas excluídas, marcadas). */
     static async onboardingFlow() {
         // select("*"): a coluna settings pode ainda não existir no banco (vale o padrão).
         const { data, error } = await supabase.from("kb_onboarding_steps").select("*").order("position").order("created_at");
@@ -264,6 +264,8 @@ export class KbService {
                 steps: (Array.isArray(r.steps) ? r.steps : []).map(String), videoUrl: r.video_url || null, videoEmbed: r.video_url ? videoEmbedUrl(r.video_url) : null,
                 position: Number(r.position), updatedAt: r.updated_at, updatedBy: r.updated_by_name || null,
                 settings: stepSettings(kind, r.settings), resourceHref: null as string | null,
+                // Colunas novas podem ainda não existir no banco: sem elas, ativa e não excluída.
+                active: r.active !== false, deleted: !!r.deleted_at,
             };
         });
         // Arquivo do botão de apoio: link assinado (1 h) para baixar.
@@ -310,17 +312,32 @@ export class KbService {
         return { path, name: file.originalname.slice(0, 120) };
     }
 
+    /**
+     * Excluir: a etapa some do link do cliente. As extras são apagadas; as 3 fixas ficam marcadas como excluídas
+     * (sem a linha, o painel recriaria a etapa fixa com o texto padrão).
+     */
     static async deleteOnboardingStep(id: string) {
         if (!UUID_RE.test(id)) return null;
         const row: any = chk(await supabase.from("kb_onboarding_steps").select("kind").eq("id", id).maybeSingle());
         if (!row) return null;
-        if (row.kind !== "extra") return { errors: ["Esta é uma etapa fixa do onboarding (tem botão próprio para o cliente). Dá para editar e mudar a ordem, mas não excluir."] };
-        chk(await supabase.from("kb_onboarding_steps").delete().eq("id", id));
+        if (row.kind === "extra") chk(await supabase.from("kb_onboarding_steps").delete().eq("id", id));
+        else chk(await supabase.from("kb_onboarding_steps").update({ deleted_at: new Date().toISOString(), active: false, updated_at: new Date().toISOString() }).eq("id", id));
         return { ok: true };
     }
 
+    /** Inativar/ativar: inativa some do link do cliente e da contagem, mas continua na aba Etapas. */
+    static async setOnboardingStepActive(viewer: Viewer, id: string, active: unknown) {
+        if (!UUID_RE.test(id)) return null;
+        if (typeof active !== "boolean") return { errors: ["Informe se a etapa fica ativa."] };
+        const saved: any = chk(await supabase.from("kb_onboarding_steps").update({ active, updated_at: new Date().toISOString(), updated_by_name: await userName(viewer.id) })
+            .eq("id", id).is("deleted_at", null).select("id").maybeSingle());
+        return saved ? { ok: true } : null;
+    }
+
     static async reorderOnboardingSteps(ids: unknown) {
-        const current: any[] = chk(await supabase.from("kb_onboarding_steps").select("id"));
+        // Fixas excluídas não aparecem na aba: ficam fora da ordem.
+        const all: any[] = chk(await supabase.from("kb_onboarding_steps").select("*"));
+        const current = all.filter((r) => !r.deleted_at);
         if (!orderIsValid(current.map((r) => String(r.id)), ids)) return { errors: ["A lista de etapas mudou. Recarregue a página e tente de novo."] };
         const now = new Date().toISOString();
         for (const [index, id] of (ids as string[]).entries()) chk(await supabase.from("kb_onboarding_steps").update({ position: index + 1, updated_at: now }).eq("id", id));
