@@ -10,6 +10,7 @@ import { apiGet, apiPost, apiPostMultipart } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { getMLErrorDetails } from "@/constants/mlErrors";
 import { getVariationSaleAttributes } from "@/lib/mlSaleAttributes";
+import { carrySheetAttributesToVariation } from "@/lib/variationAttributes";
 
 const FILTRABLE_SIZE_OPTIONS = [
     { id: '2920261', name: 'P' }, { id: '2920262', name: 'M' }, { id: '13853814', name: 'G' },
@@ -1897,7 +1898,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         {card.sizes.map((sz, sIdx) => (
                                                             <div key={sz.id} className={cn(
                                                                 "p-5 bg-slate-50 border border-slate-200 rounded-2xl grid gap-4 relative group transition-all hover:border-primary/20",
-                                                                selectedGridId ? "grid-cols-2 md:grid-cols-4" : "grid-cols-1 md:grid-cols-3"
+                                                                (selectedGridId || categoryAttributes.some((a: any) => a.id === 'SIZE')) ? "grid-cols-2 md:grid-cols-4" : "grid-cols-1 md:grid-cols-3"
                                                             )}>
                                                                 {selectedGridId && (
                                                                     <button
@@ -1964,6 +1965,34 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                         }}
                                                                     />
                                                                 )}
+                                                                {/* Sem guia de tamanhos: a categoria ainda pode exigir Tamanho (ex.: chapéus) — campo próprio da variação */}
+                                                                {!selectedGridId && (() => {
+                                                                    const sizeDef: any = categoryAttributes.find((a: any) => a.id === 'SIZE');
+                                                                    if (!sizeDef) return null;
+                                                                    const listId = `size-values-${card.id}-${sz.id}`;
+                                                                    return (
+                                                                        <div className="space-y-1">
+                                                                            <Label className="text-[9px] font-bold text-slate-400 uppercase">Tamanho {checkTag(sizeDef, 'required') ? '*' : ''}</Label>
+                                                                            <Input
+                                                                                list={listId}
+                                                                                placeholder="Ex.: Único"
+                                                                                className={cn("h-10 text-xs rounded-xl font-bold bg-white", !sz.sizeValue && checkTag(sizeDef, 'required') && "border-amber-300")}
+                                                                                value={sz.sizeValue}
+                                                                                onChange={e => {
+                                                                                    const n = [...variationsCards];
+                                                                                    const typed = e.target.value;
+                                                                                    const match = (sizeDef.values || []).find((v: any) => String(v.name).trim().toUpperCase() === typed.trim().toUpperCase());
+                                                                                    n[cIndex].sizes[sIdx].sizeValue = typed;
+                                                                                    n[cIndex].sizes[sIdx].sizeValueId = match?.id ? String(match.id) : '';
+                                                                                    setVariationsCards(n);
+                                                                                }}
+                                                                            />
+                                                                            <datalist id={listId}>
+                                                                                {(sizeDef.values || []).slice(0, 200).map((v: any) => <option key={v.id} value={v.name} />)}
+                                                                            </datalist>
+                                                                        </div>
+                                                                    );
+                                                                })()}
                                                                 <div className="space-y-1">
                                                                     <Label className="text-[9px] font-bold text-slate-400 uppercase">Estoque *</Label>
                                                                     <Input
@@ -2433,6 +2462,15 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                 <Button
                                     disabled={isSubmitting || !scratchData.title || !scratchData.price}
                                     onClick={async () => {
+                                        // Tamanho obrigatório na categoria: cada variação precisa ter (da guia ou digitado).
+                                        const sizeDef: any = categoryAttributes.find((a: any) => a.id === 'SIZE');
+                                        if (hasVariations && sizeDef && checkTag(sizeDef, 'required') && !manualAttributes['SIZE']) {
+                                            const missing = variationsCards.flatMap((c: any) => c.sizes).filter((sz: any) => !String(sz.sizeValue || '').trim() && !sz.sizeValueId);
+                                            if (missing.length > 0) {
+                                                toast({ title: "Falta o Tamanho", description: selectedGridId ? "Escolha o tamanho da guia em todas as variações." : "Preencha o campo Tamanho em todas as variações (ex.: Único).", variant: "destructive" });
+                                                return;
+                                            }
+                                        }
                                         setIsSubmitting(true);
                                         try {
                                             const globalAttributes = Object.entries(manualAttributes)
@@ -2455,8 +2493,9 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         const num = Number(val.value_number);
                                                         if (isNaN(num) || (num === 0 && !id.includes('PACKAGE_'))) return [];
                                                         
-                                                        // Só adiciona unidade se for do tipo number_unit
-                                                        if (attr?.value_type === 'number_unit') {
+                                                        // Só adiciona unidade se for do tipo number_unit. As medidas do pacote são
+                                                        // acrescentadas pelo painel quando a categoria não as traz: também levam unidade.
+                                                        if (attr?.value_type === 'number_unit' || id.startsWith('SELLER_PACKAGE_')) {
                                                             let unit = val.value_unit || attr?.default_unit || (id.includes('WEIGHT') ? 'g' : 'cm');
                                                             return [{ id, value_name: `${num} ${unit}` }];
                                                         }
@@ -2621,6 +2660,12 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         });
                                                     });
                                                 });
+                                                // O que foi preenchido na ficha (passo 4) e saiu dos atributos gerais (ex.: Tamanho,
+                                                // medidas do pacote) vai para cada variação; o que a variação já tem prevalece.
+                                                const keptIds = new Set((payloadData.attributes || []).map((a: any) => a.id));
+                                                const droppedFromSheet = globalAttributes.filter((a: any) => !keptIds.has(a.id));
+                                                const isAxisAttr = (id: string) => id === 'SIZE' || id === 'COLOR' || checkTag(categoryAttributes.find(ca => ca.id === id), 'allow_variations');
+                                                payloadData.variations = payloadData.variations.map((v: any) => carrySheetAttributesToVariation(v, droppedFromSheet, isAxisAttr));
                                                 const allPics = Array.from(new Set(variationsCards.flatMap(c => c.images.map(i => i.id)).filter(Boolean)));
                                                 payloadData.pictures = allPics.map(id => ({ id }));
                                             }
