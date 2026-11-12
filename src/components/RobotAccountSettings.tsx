@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, Loader2, Lock } from "lucide-react";
+import { Bot, Loader2 } from "lucide-react";
 import { apiGet, apiPatch } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useRobotOwner } from "@/hooks/useRobotDailyTasks";
@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
-type Check = { key: string; label: string; description: string; available: boolean; enabled: boolean };
+type Check = { key: string; label: string; description: string; enabled: boolean };
 type Data = { robotActive: boolean; masterOn: boolean; checks: Check[] };
 
 /** Configurações › Robô (só Publicidade): liga/desliga o robô da conta e escolhe o que ele consulta. */
@@ -59,10 +59,10 @@ export function RobotAccountSettings() {
           {data.checks.map((c) => (
             <label key={c.key} className="flex items-center justify-between gap-4 py-3">
               <span className="min-w-0">
-                <span className="flex items-center gap-1.5 font-semibold text-slate-900">{c.label}{!c.available && <Lock className="h-3.5 w-3.5 text-slate-400" />}</span>
-                <span className="block text-xs text-slate-500">{c.available ? c.description : "Indisponível no momento (desligada pela Mercado Mind)."}</span>
+                <span className="block font-semibold text-slate-900">{c.label}</span>
+                <span className="block text-xs text-slate-500">{c.description}</span>
               </span>
-              <Switch checked={c.enabled} disabled={!c.available || !data.robotActive || saving === c.key}
+              <Switch checked={c.enabled} disabled={!data.robotActive || saving === c.key}
                 onCheckedChange={(v) => save(c.key, { key: c.key, enabled: v }, `${c.label}: ${v ? "ligada" : "desligada"}`)} aria-label={c.label} />
             </label>
           ))}

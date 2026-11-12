@@ -36,23 +36,29 @@ export const RobotSettings = {
 
 /**
  * Configuração por conta (cliente de Publicidade escolhe na tela dele, tabela robot_account_settings).
- * Só desliga: sem linha da conta vale a configuração geral; a geral desligada continua desligada para todos.
+ * Cada consulta é independente da configuração geral (Pedro, 11/11/2026): o que o cliente escolheu vale para a
+ * conta dele, ligando ou desligando. Sem escolha do cliente, vale a configuração geral. Só o botão geral
+ * "Robô ativo" (ROBOT_MASTER) e o robô da conta (ml_tokens.is_robot_active) param tudo.
  */
-let accountCache: { at: number; off: Set<string> } | null = null;
+let accountCache: { at: number; rows: Map<string, boolean> } | null = null;
 const accountKey = (ownerId: string, key: string) => `${ownerId}|${ALIASES[key] || key}`;
 
 export const AccountRobotSettings = {
-    async off(): Promise<Set<string>> {
-        if (accountCache && Date.now() - accountCache.at < CACHE_MS) return accountCache.off;
-        const off = new Set<string>();
+    async overrides(): Promise<Map<string, boolean>> {
+        if (accountCache && Date.now() - accountCache.at < CACHE_MS) return accountCache.rows;
+        const rows = new Map<string, boolean>();
         try {
-            const { data, error } = await supabase.from("robot_account_settings").select("owner_id, key, enabled").eq("enabled", false);
-            if (!error) for (const r of data || []) off.add(`${r.owner_id}|${r.key}`);
-        } catch { /* sem a tabela: nada desligado por conta */ }
-        accountCache = { at: Date.now(), off };
-        return off;
+            const { data, error } = await supabase.from("robot_account_settings").select("owner_id, key, enabled");
+            if (!error) for (const r of data || []) rows.set(`${r.owner_id}|${r.key}`, !!r.enabled);
+        } catch { /* sem a tabela: vale a configuração geral */ }
+        accountCache = { at: Date.now(), rows };
+        return rows;
     },
-    /** A conta deixou esta consulta ligada? (não olha a configuração geral). */
-    async on(ownerId: string, key: string) { return !(await this.off()).has(accountKey(ownerId, key)); },
+    /** A consulta roda para esta conta? Escolha do cliente; sem escolha, a configuração geral. */
+    async on(ownerId: string, key: string) {
+        const own = (await this.overrides()).get(accountKey(ownerId, key));
+        return own ?? (await RobotSettings.on(key));
+    },
+    async any(ownerId: string, ...keys: string[]) { for (const k of keys) if (await this.on(ownerId, k)) return true; return false; },
     resetCache() { accountCache = null; },
 };

@@ -27,7 +27,7 @@ export async function resolvePublicidadeOwner(userId: string, requestedOwnerId?:
     return { ownerId, staff };
 }
 
-/** Consultas que o cliente pode ver/escolher: as ligadas na configuração geral (sem o botão geral). */
+/** Todas as consultas do robô (sem o botão geral): o cliente vê e escolhe todas, independente da configuração geral. */
 async function visibleChecks() {
     const { data, error } = await supabase.from("robot_check_settings").select("key, label, description, enabled, sort").order("sort");
     if (error) throw error;
@@ -37,11 +37,12 @@ async function visibleChecks() {
 export async function dailyTasks(ownerId: string) {
     const { data: last } = await supabase.from("robot_check_findings").select("run_day").eq("owner_id", ownerId).order("run_day", { ascending: false }).limit(1);
     const runDay: string | null = last?.[0]?.run_day || null;
-    const [{ data: tok }, checks, off] = await Promise.all([
+    const [{ data: tok }, checks] = await Promise.all([
         supabase.from("ml_tokens").select("is_robot_active").eq("owner_id", ownerId).maybeSingle(),
         visibleChecks(),
-        AccountRobotSettings.off(),
     ]);
+    const on = new Map<string, boolean>();
+    for (const c of checks) on.set(c.key, await AccountRobotSettings.on(ownerId, c.key));
     const robotActive = tok?.is_robot_active !== false;
     if (!runDay) return { runDay, robotActive, total: 0, open: 0, groups: [] };
 
@@ -54,8 +55,8 @@ export async function dailyTasks(ownerId: string) {
         if ((data || []).length < 1000) break;
     }
     const meta = new Map(checks.map((c: any) => [c.key, c]));
-    // Some da lista o que a Mercado Mind ou o cliente desligou depois da rodada.
-    const visible = rows.filter((r) => meta.get(r.check_key)?.enabled && !off.has(`${ownerId}|${r.check_key}`));
+    // Some da lista o que foi desligado para a conta depois da rodada.
+    const visible = rows.filter((r) => on.get(r.check_key) !== false);
 
     const ids = [...new Set(visible.map((r) => r.item_id))];
     const items = new Map<string, any>();
@@ -98,11 +99,8 @@ export async function accountSettings(ownerId: string) {
     return {
         robotActive: tok?.is_robot_active !== false,
         masterOn: global?.get("ROBOT_MASTER")?.enabled ?? true,
-        checks: checks.map((c: any) => ({
-            key: c.key, label: c.label, description: c.description,
-            available: !!c.enabled,                       // a Mercado Mind deixou ligada para todos
-            enabled: !!c.enabled && (mine.get(c.key) ?? true),
-        })),
+        // Escolha do cliente; sem escolha, o padrão é a configuração geral. Todas podem ser ligadas pelo cliente.
+        checks: checks.map((c: any) => ({ key: c.key, label: c.label, description: c.description, enabled: mine.get(c.key) ?? !!c.enabled })),
     };
 }
 
@@ -116,7 +114,6 @@ export async function updateAccountSettings(ownerId: string, body: any, actor: s
         if (typeof body.enabled !== "boolean") throw fail(400, "Informe se a consulta fica ligada.");
         const check = (await visibleChecks()).find((c: any) => c.key === key);
         if (!check) throw fail(404, "Consulta não encontrada.");
-        if (!check.enabled && body.enabled) throw fail(409, "Esta consulta está desligada pela Mercado Mind.");
         const { error } = await supabase.from("robot_account_settings")
             .upsert({ owner_id: ownerId, key, enabled: body.enabled, updated_by: actor, updated_at: new Date().toISOString() }, { onConflict: "owner_id,key" });
         if (error) throw error;
