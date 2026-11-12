@@ -6,7 +6,8 @@ import { getClientQueue, getPerformanceBatchQueue } from "../queues/robotQueue";
 import { LockService } from "../utils/lock";
 import { redis } from "../config/redis";
 import { MLApiClient } from "./mlApiClient";
-import { RobotSettings } from "./robotSettings";
+import { RobotSettings, AccountRobotSettings } from "./robotSettings";
+import { isRobotPlan } from "./robotJobRules";
 import { robotDeliveryOptionId } from "../config/clickupDeliveryType";
 
 export interface RobotScanResult {
@@ -99,7 +100,7 @@ export class MLRobotService {
 
         const { data: accounts, error } = await supabase
             .from('ml_tokens')
-            .select('owner_id, ml_user_id, is_robot_active, refresh_fail_count')
+            .select('owner_id, ml_user_id, is_robot_active, refresh_fail_count, plano')
             .eq('is_robot_active', true)
             .or('refresh_fail_count.is.null,refresh_fail_count.lt.3');
 
@@ -145,6 +146,10 @@ export class MLRobotService {
         for (const account of (accounts || [])) {
             if (!activeOwnerIds.has(account.owner_id)) {
                 console.log(`[DISPATCHER] 🚫 Descartando ${account.owner_id}: Role excluída ou usuário inativo.`);
+                continue;
+            }
+            if (!isRobotPlan(account.plano)) {
+                console.log(`[DISPATCHER] 🚫 Descartando ${account.owner_id}: plano "${account.plano || 'sem plano'}" (robô só roda para Gestão e Publicidade).`);
                 continue;
             }
 
@@ -720,7 +725,7 @@ export class MLRobotService {
     }
 
     private static isProcessableAccount(account: any, userRole: any): boolean {
-        return Boolean(account && account.is_robot_active !== false && userRole && userRole.is_active === true);
+        return Boolean(account && account.is_robot_active !== false && isRobotPlan(account.plano) && userRole && userRole.is_active === true);
     }
 
     private static shouldCreateClickUpTasks(account: any, userRole: any): boolean {
@@ -1462,6 +1467,8 @@ export class MLRobotService {
         }
         // Configuração (Gestão operacional › Configurações › Robô): desligado = não registra; sem tarefa = só registra no painel.
         if (!(await RobotSettings.on(errorType))) return;
+        // Cliente de Publicidade pode desligar a consulta só para a conta dele (Configurações › Robô).
+        if (!(await AccountRobotSettings.on(ownerId, errorType))) return;
         await MLRobotService.recordFindings(ownerId, errorType, parentTaskName, itemIds, descriptionsMap);
         if (!(await RobotSettings.createsTask(errorType))) return;
         try {

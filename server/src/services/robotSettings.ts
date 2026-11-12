@@ -33,3 +33,26 @@ export const RobotSettings = {
     async any(...keys: string[]) { for (const k of keys) if (await this.on(k)) return true; return false; },
     resetCache() { cache = null; },
 };
+
+/**
+ * Configuração por conta (cliente de Publicidade escolhe na tela dele, tabela robot_account_settings).
+ * Só desliga: sem linha da conta vale a configuração geral; a geral desligada continua desligada para todos.
+ */
+let accountCache: { at: number; off: Set<string> } | null = null;
+const accountKey = (ownerId: string, key: string) => `${ownerId}|${ALIASES[key] || key}`;
+
+export const AccountRobotSettings = {
+    async off(): Promise<Set<string>> {
+        if (accountCache && Date.now() - accountCache.at < CACHE_MS) return accountCache.off;
+        const off = new Set<string>();
+        try {
+            const { data, error } = await supabase.from("robot_account_settings").select("owner_id, key, enabled").eq("enabled", false);
+            if (!error) for (const r of data || []) off.add(`${r.owner_id}|${r.key}`);
+        } catch { /* sem a tabela: nada desligado por conta */ }
+        accountCache = { at: Date.now(), off };
+        return off;
+    },
+    /** A conta deixou esta consulta ligada? (não olha a configuração geral). */
+    async on(ownerId: string, key: string) { return !(await this.off()).has(accountKey(ownerId, key)); },
+    resetCache() { accountCache = null; },
+};

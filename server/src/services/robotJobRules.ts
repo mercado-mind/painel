@@ -17,3 +17,6 @@ export function robotRequeueDelay(error: any, jobCreatedAt: number, now = Date.n
     }
     return null;
 }
+
+/** O robô só roda para clientes de serviço da Mercado Mind (Pedro, 11/11/2026): planos Gestão e Publicidade. */
+export const isRobotPlan = (plano: unknown) => ["gestão", "gestao", "publicidade"].includes(String(plano || "").trim().toLowerCase());

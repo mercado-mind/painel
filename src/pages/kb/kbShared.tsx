@@ -1,8 +1,16 @@
 import { Fragment, ReactNode, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { ExternalLink, Loader2, LogOut, PlayCircle, Settings2 } from "lucide-react";
+import { ArrowLeft, ExternalLink, Loader2, LogOut, PlayCircle, Settings2 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { canEditKb, canReadKb, kbViewerKind, KB_PREFIX } from "@/lib/routeAccess";
+import { canEditKb, canReadKb, firstSectionHome, kbViewerKind, KB_PREFIX } from "@/lib/routeAccess";
+
+/** Tela inicial do painel de cada perfil (botão "Voltar para o painel"). */
+export function panelHome(role: string | null | undefined, extraAccess?: string[] | null): string {
+  if (role === "cliente" || role === "cliente_saas" || role === "cliente_white_label") return "/overview";
+  if (role === "admin") return "/admin-dashboard";
+  if (role === "acessos") return firstSectionHome(extraAccess);
+  return "/anuncios";
+}
 
 export { KB_PREFIX };
 
@@ -104,6 +112,9 @@ export function KbShell({ children, editor = false, search }: { children: ReactN
         </Link>
         {search && <div className="order-last w-full sm:order-none sm:w-auto sm:flex-1 sm:max-w-xl">{search}</div>}
         <div className="ml-auto flex items-center gap-2">
+          <Link to={panelHome(role, roleData?.extra_access)} className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 text-sm font-bold ${dark ? "text-[#B8C4DE] hover:bg-[#1F3360] hover:text-white" : "border border-[#DCE4F3] text-[#0840A5] hover:bg-[#E6EEFF]"}`}>
+            <ArrowLeft className="h-4 w-4" /> Voltar para o painel
+          </Link>
           {editable && !editor && (
             <Link to={`${KB_PREFIX}/gerenciar`} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#DCE4F3] px-3 text-sm font-bold text-[#0840A5] hover:bg-[#E6EEFF]">
               <Settings2 className="h-4 w-4" /> Gerenciar processos
