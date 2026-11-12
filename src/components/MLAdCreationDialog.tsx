@@ -2493,9 +2493,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         const num = Number(val.value_number);
                                                         if (isNaN(num) || (num === 0 && !id.includes('PACKAGE_'))) return [];
                                                         
-                                                        // Só adiciona unidade se for do tipo number_unit. As medidas do pacote são
-                                                        // acrescentadas pelo painel quando a categoria não as traz: também levam unidade.
-                                                        if (attr?.value_type === 'number_unit' || id.startsWith('SELLER_PACKAGE_')) {
+                                                        // Só adiciona unidade se for do tipo number_unit
+                                                        if (attr?.value_type === 'number_unit') {
                                                             let unit = val.value_unit || attr?.default_unit || (id.includes('WEIGHT') ? 'g' : 'cm');
                                                             return [{ id, value_name: `${num} ${unit}` }];
                                                         }
@@ -2660,12 +2659,10 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         });
                                                     });
                                                 });
-                                                // O que foi preenchido na ficha (passo 4) e saiu dos atributos gerais (ex.: Tamanho,
-                                                // medidas do pacote) vai para cada variação; o que a variação já tem prevalece.
-                                                const keptIds = new Set((payloadData.attributes || []).map((a: any) => a.id));
-                                                const droppedFromSheet = globalAttributes.filter((a: any) => !keptIds.has(a.id));
-                                                const isAxisAttr = (id: string) => id === 'SIZE' || id === 'COLOR' || checkTag(categoryAttributes.find(ca => ca.id === id), 'allow_variations');
-                                                payloadData.variations = payloadData.variations.map((v: any) => carrySheetAttributesToVariation(v, droppedFromSheet, isAxisAttr));
+                                                // Só o Tamanho: se foi preenchido na ficha (passo 4) e a variação não tem tamanho
+                                                // (sem guia), ele vai para a variação. Variações com tamanho próprio não mudam.
+                                                const sheetSize = globalAttributes.filter((a: any) => a.id === 'SIZE');
+                                                if (sheetSize.length) payloadData.variations = payloadData.variations.map((v: any) => carrySheetAttributesToVariation(v, sheetSize));
                                                 const allPics = Array.from(new Set(variationsCards.flatMap(c => c.images.map(i => i.id)).filter(Boolean)));
                                                 payloadData.pictures = allPics.map(id => ({ id }));
                                             }
