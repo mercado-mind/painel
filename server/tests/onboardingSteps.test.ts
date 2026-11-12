@@ -52,3 +52,10 @@ test("status das listas do ClickUp: ordem do time, um 'open' e um 'closed' em ca
         assert.equal(list[0].type, "open");
     }
 });
+
+test("etapa fixa inativa ou excluída não conta no progresso", () => {
+    assert.deepEqual(onboardingProgress({ ml: true, invited: false, cost: false, enabled: { colaborador: false, custo: false } }), { done: 2, total: 2, complete: true });
+    assert.deepEqual(onboardingProgress({ ml: false, invited: true, cost: true, enabled: { ml: false } }), { done: 3, total: 3, complete: true });
+    // marcado como feito numa etapa desligada não soma
+    assert.deepEqual(onboardingProgress({ ml: true, invited: true, cost: true, enabled: { custo: false }, extrasDone: 0, extrasTotal: 1 }), { done: 3, total: 4, complete: false });
+});

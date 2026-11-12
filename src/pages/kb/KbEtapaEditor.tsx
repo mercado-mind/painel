@@ -114,7 +114,7 @@ export default function KbEtapaEditor() {
           <div className="mt-2 flex flex-wrap gap-8">
             <div className="min-w-0 flex-[1_1_420px]">
               <h1 className="text-2xl font-extrabold tracking-tight">{isNew ? "Nova etapa do onboarding" : "Editar etapa"}</h1>
-              {current && current.kind !== "extra" && <p className="mt-1 text-sm text-[#4A5873]">Etapa fixa: o botão do cliente continua o mesmo; aqui você muda o texto, o passo a passo e o vídeo.</p>}
+              {current && current.kind !== "extra" && <p className="mt-1 text-sm text-[#4A5873]">Etapa fixa: o botão do cliente continua o mesmo; aqui você muda o texto, o passo a passo e o vídeo. Para tirar do link do cliente, use Inativar ou Excluir na lista de etapas.</p>}
               {(isNew || current?.kind === "extra") && <p className="mt-1 text-sm text-[#4A5873]">O cliente lê, assiste e toca em "Já fiz esta etapa".</p>}
 
               <label className="mt-5 block text-sm font-bold">Título
@@ -202,7 +202,7 @@ export default function KbEtapaEditor() {
                 <button type="button" onClick={save} disabled={saving || uploading || resourceInvalid || !title.trim() || !filled.length || (!!videoUrl.trim() && !videoEmbed)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0840A5] px-5 font-bold text-white hover:bg-[#062F7A] disabled:opacity-50">
                   {saving && <Loader2 className="h-4 w-4 animate-spin" />} Salvar etapa
                 </button>
-                {current?.kind === "extra" && (confirmDelete ? (
+                {current && (confirmDelete ? (
                   <button type="button" onClick={remove} disabled={saving} className="min-h-[44px] rounded-lg bg-red-600 px-4 font-bold text-white">Confirmar exclusão</button>
                 ) : (
                   <button type="button" onClick={() => setConfirmDelete(true)} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-4 font-bold text-red-700 hover:bg-red-50"><Trash2 className="h-4 w-4" /> Excluir etapa</button>

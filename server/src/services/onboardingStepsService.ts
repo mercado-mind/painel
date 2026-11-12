@@ -69,11 +69,16 @@ async function toClickUp(link: any, send: (taskId: string) => Promise<unknown>) 
     catch (error: any) { console.error(`[Onboarding etapas] Planilha de custo no ClickUp (link ${link.id}):`, error?.response?.status || "", error?.message || error); }
 }
 
-/** Etapas da aba Etapas (Base de Conhecimento), na ordem, sempre com as 3 fixas. */
+/**
+ * Etapas da aba Etapas (Base de Conhecimento), na ordem, só as ativas. As 3 fixas entram com o texto padrão
+ * se ainda não existirem; inativas ou excluídas na aba ficam fora do link e da contagem.
+ */
 async function clientFlow() {
     const rows = await KbService.onboardingFlow().catch(() => [] as Awaited<ReturnType<typeof KbService.onboardingFlow>>);
-    return withFixedSteps(rows.map(({ id, kind, title, description, steps, videoEmbed, settings, resourceHref }) => ({ id, kind, title, description, steps, videoEmbed, settings, resourceHref })),
-        (kind) => ({ id: kind, kind, ...DEFAULT_FIXED_STEPS[kind], videoEmbed: null, settings: DEFAULT_SETTINGS[kind], resourceHref: null as string | null }));
+    return withFixedSteps(rows.map(({ id, kind, title, description, steps, videoEmbed, settings, resourceHref, active, deleted }) => ({ id, kind, title, description, steps, videoEmbed, settings, resourceHref, active, deleted })),
+        (kind) => ({ id: kind, kind, ...DEFAULT_FIXED_STEPS[kind], videoEmbed: null, settings: DEFAULT_SETTINGS[kind], resourceHref: null as string | null, active: true, deleted: false }))
+        .filter((f) => f.active && !f.deleted)
+        .map(({ active, deleted, ...f }) => f);
 }
 
 export class OnboardingStepsService {
@@ -106,6 +111,7 @@ export class OnboardingStepsService {
             progress: onboardingProgress({
                 ml: ml.connected && synced, invited: !!link.collaborator_invited_at, cost: !!(link.cost_sheet_at || link.cost_sheet_later_at),
                 extrasDone: extras.filter((e) => e.doneAt).length, extrasTotal: extras.length,
+                enabled: { ml: flow.some((f) => f.kind === "ml"), colaborador: flow.some((f) => f.kind === "colaborador"), custo: flow.some((f) => f.kind === "custo") },
             }),
         };
     }

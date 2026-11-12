@@ -168,6 +168,8 @@ export interface OnboardingStepView {
   id: string; kind: "ml" | "colaborador" | "custo" | "extra"; title: string; description: string; steps: string[];
   videoUrl?: string | null; videoEmbed: string | null; position?: number; updatedAt?: string; updatedBy?: string | null;
   settings?: StepSettingsView; resourceHref?: string | null;
+  /** Aba Etapas: inativa some do link do cliente; fixa excluída não aparece mais. */
+  active?: boolean; deleted?: boolean;
 }
 
 /** Botões da etapa (aba Etapas): texto do botão principal, botão de apoio e o que a planilha de custo aceita. */

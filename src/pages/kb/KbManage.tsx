@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, ListChecks, Loader2, Lock, Plus, Trash2, Workflow } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, ListChecks, Loader2, Plus, Trash2, Workflow } from "lucide-react";
 import { toast } from "sonner";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
 import { AUDIENCE_LABEL, KB_PREFIX, KbAudience, KbCategory, KbError, KbLoading, KbShell, OnboardingStepView, dateBr } from "./kbShared";
@@ -109,26 +109,39 @@ function Steps() {
   };
   if (q.isLoading) return <KbLoading />;
   if (!q.data) return <KbError error={q.error} />;
+  const list = q.data.filter((s) => !s.deleted);
+  // Numeração do link do cliente: só as ativas contam ("Seus dados" é a 1).
+  let n = 1;
+  const numbers = list.map((s) => (s.active === false ? null : ++n));
   return (
     <div className="max-w-3xl">
-      <p className="mb-3 text-sm text-[#4A5873]">O cliente vê estas etapas no link do cadastro, nesta ordem, depois de "Seus dados". As fixas têm botão próprio e não podem ser excluídas.</p>
+      <p className="mb-3 text-sm text-[#4A5873]">O cliente vê as etapas ativas no link do cadastro, nesta ordem, depois de "Seus dados". Etapa inativa fica guardada aqui e some do link e da contagem até ser ativada de novo.</p>
       <ol className="flex flex-col gap-2">
-        {q.data.map((s, i) => (
-          <li key={s.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#DCE4F3] bg-white p-4">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#E6EEFF] text-sm font-extrabold text-[#0840A5]">{i + 2}</span>
+        {list.map((s, i) => (
+          <li key={s.id} className={`flex flex-wrap items-center gap-3 rounded-2xl border p-4 ${s.active === false ? "border-dashed border-[#C9D3E6] bg-[#F6F8FC]" : "border-[#DCE4F3] bg-white"}`}>
+            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-extrabold ${s.active === false ? "bg-[#E5E9F0] text-[#7A869C]" : "bg-[#E6EEFF] text-[#0840A5]"}`}>{numbers[i] ?? "–"}</span>
             <div className="min-w-0 flex-1">
-              <Link to={`${KB_PREFIX}/gerenciar/etapas/${s.id}`} className="font-bold text-[#081836] hover:text-[#0840A5] hover:underline">{s.title}</Link>
-              <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#4A5873]">{s.kind !== "extra" && <Lock className="h-3 w-3" aria-hidden />}{STEP_KIND_LABEL[s.kind]} · {s.steps.length} passo(s){s.videoEmbed ? " · vídeo" : ""}{s.updatedBy ? ` · ${s.updatedBy}` : ""}</p>
+              <Link to={`${KB_PREFIX}/gerenciar/etapas/${s.id}`} className={`font-bold hover:text-[#0840A5] hover:underline ${s.active === false ? "text-[#7A869C]" : "text-[#081836]"}`}>{s.title}</Link>
+              <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#4A5873]">
+                {s.active === false && <span className="rounded-full bg-[#E5E9F0] px-2 py-0.5 font-bold text-[#4A5873]">Inativa</span>}
+                {STEP_KIND_LABEL[s.kind]} · {s.steps.length} passo(s){s.videoEmbed ? " · vídeo" : ""}{s.updatedBy ? ` · ${s.updatedBy}` : ""}
+              </p>
             </div>
             <div className="flex items-center gap-1">
               <button type="button" aria-label={`Subir ${s.title}`} disabled={busy || i === 0} onClick={() => move(i, -1)} className="flex h-10 w-10 items-center justify-center rounded-lg text-[#4A5873] hover:bg-[#EEF2F9] disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
-              <button type="button" aria-label={`Descer ${s.title}`} disabled={busy || i === q.data.length - 1} onClick={() => move(i, 1)} className="flex h-10 w-10 items-center justify-center rounded-lg text-[#4A5873] hover:bg-[#EEF2F9] disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
+              <button type="button" aria-label={`Descer ${s.title}`} disabled={busy || i === list.length - 1} onClick={() => move(i, 1)} className="flex h-10 w-10 items-center justify-center rounded-lg text-[#4A5873] hover:bg-[#EEF2F9] disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
               <Link to={`${KB_PREFIX}/gerenciar/etapas/${s.id}`} className="inline-flex min-h-[40px] items-center rounded-lg px-3 text-sm font-bold text-[#0840A5] hover:bg-[#E6EEFF]">Editar</Link>
-              {s.kind === "extra" && (confirmDelete === s.id ? (
-                <button type="button" disabled={busy} onClick={() => run(() => apiDelete(`/api/kb/manage/etapas/${s.id}`), "Etapa excluída")} className="min-h-[40px] rounded-lg bg-red-600 px-3 text-sm font-bold text-white">Confirmar exclusão</button>
+              {(
+                <button type="button" disabled={busy} onClick={() => run(() => apiPut(`/api/kb/manage/etapas/${s.id}/ativa`, { active: s.active === false }), s.active === false ? "Etapa ativada" : "Etapa inativada")}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 text-sm font-bold text-[#4A5873] hover:bg-[#EEF2F9]">
+                  {s.active === false ? <><Eye className="h-4 w-4" /> Ativar</> : <><EyeOff className="h-4 w-4" /> Inativar</>}
+                </button>
+              )}
+              {confirmDelete === s.id ? (
+                <button type="button" disabled={busy} onClick={() => run(() => apiDelete(`/api/kb/manage/etapas/${s.id}`), "Etapa excluída")} className="min-h-[40px] rounded-lg bg-red-600 px-3 text-sm font-bold text-white">{s.kind === "extra" ? "Confirmar exclusão" : "Excluir etapa fixa?"}</button>
               ) : (
                 <button type="button" aria-label={`Excluir ${s.title}`} disabled={busy} onClick={() => setConfirmDelete(s.id)} className="flex h-10 w-10 items-center justify-center rounded-lg text-[#4A5873] hover:bg-red-50 hover:text-red-700"><Trash2 className="h-4 w-4" /></button>
-              ))}
+              )}
             </div>
           </li>
         ))}
