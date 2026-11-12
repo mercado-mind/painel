@@ -26,3 +26,9 @@ test("auditoria geral com check derrubado pelo limite do ML é reagendada", () =
     const err = new Error("Orçamento global do Mercado Livre indisponível na auditoria (catalog, fullInventory); reagendando.");
     assert.equal(robotRequeueDelay(err, fresh, now, noJitter), ROBOT_REQUEUE.gatewayDelayMs);
 });
+
+test("robô só roda para Gestão e Publicidade", async () => {
+    const { isRobotPlan } = await import("../src/services/robotJobRules");
+    for (const p of ["Gestão", "gestao", " Publicidade ", "PUBLICIDADE"]) assert.equal(isRobotPlan(p), true, p);
+    for (const p of ["White Label", "Pesquisa de mercado", null, "", undefined]) assert.equal(isRobotPlan(p), false, String(p));
+});

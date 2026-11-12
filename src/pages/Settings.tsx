@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { RobotAccountSettings } from "@/components/RobotAccountSettings";
+import { Bot } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -79,7 +81,9 @@ export default function Settings() {
     const [isCancellationModalOpen, setIsCancellationModalOpen] = useState(false);
     const [savingConfig, setSavingConfig] = useState<string | null>(null);
     const [accountConfigs, setAccountConfigs] = useState<Record<string, any>>({});
-    const [activeTab, setActiveTab] = useState("geral");
+    const isPublicidade = roleData?.plano?.trim().toLowerCase() === "publicidade";
+    // ?tab=robo abre direto na aba do robô (link da tela de Alertas).
+    const [activeTab, setActiveTab] = useState(() => (new URLSearchParams(window.location.search).get("tab") === "robo" ? "robo" : "geral"));
     const [isDisconnectModalOpen, setIsDisconnectModalOpen] = useState(false);
     const [accountToDisconnect, setAccountToDisconnect] = useState<MLAccount | null>(null);
     const [isDisconnecting, setIsDisconnecting] = useState(false);
@@ -399,12 +403,18 @@ export default function Settings() {
                     </div>
                 )}
 
-                <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+                <Tabs value={activeTab === "robo" && !isPublicidade ? "geral" : activeTab} onValueChange={setActiveTab} className="space-y-6">
                     <TabsList className="bg-white border p-1 rounded-xl w-fit">
                         <TabsTrigger value="geral" className="rounded-lg px-6 py-2.5 data-[state=active]:bg-slate-900 data-[state=active]:text-white transition-all">
                             <SettingsIcon className="h-4 w-4 mr-2" />
                             Geral
                         </TabsTrigger>
+                        {isPublicidade && (
+                            <TabsTrigger value="robo" className="rounded-lg px-6 py-2.5 data-[state=active]:bg-slate-900 data-[state=active]:text-white transition-all">
+                                <Bot className="h-4 w-4 mr-2" />
+                                Robô
+                            </TabsTrigger>
+                        )}
                         {tier !== 'full' && (
                             <TabsTrigger value="faturamento" className="rounded-lg px-6 py-2.5 data-[state=active]:bg-slate-900 data-[state=active]:text-white transition-all">
                                 <Receipt className="h-4 w-4 mr-2" />
@@ -412,6 +422,12 @@ export default function Settings() {
                             </TabsTrigger>
                         )}
                     </TabsList>
+
+                    {isPublicidade && (
+                        <TabsContent value="robo" className="max-w-3xl outline-none">
+                            <RobotAccountSettings />
+                        </TabsContent>
+                    )}
 
                     <TabsContent value="geral" className="space-y-8 max-w-5xl outline-none">
                         {/* Perfil do Usuário */}

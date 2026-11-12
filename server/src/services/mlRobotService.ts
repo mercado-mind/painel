@@ -6,7 +6,8 @@ import { getClientQueue, getPerformanceBatchQueue } from "../queues/robotQueue";
 import { LockService } from "../utils/lock";
 import { redis } from "../config/redis";
 import { MLApiClient } from "./mlApiClient";
-import { RobotSettings } from "./robotSettings";
+import { RobotSettings, AccountRobotSettings } from "./robotSettings";
+import { isRobotPlan } from "./robotJobRules";
 import { robotDeliveryOptionId } from "../config/clickupDeliveryType";
 
 export interface RobotScanResult {
@@ -99,7 +100,7 @@ export class MLRobotService {
 
         const { data: accounts, error } = await supabase
             .from('ml_tokens')
-            .select('owner_id, ml_user_id, is_robot_active, refresh_fail_count')
+            .select('owner_id, ml_user_id, is_robot_active, refresh_fail_count, plano')
             .eq('is_robot_active', true)
             .or('refresh_fail_count.is.null,refresh_fail_count.lt.3');
 
@@ -147,6 +148,10 @@ export class MLRobotService {
                 console.log(`[DISPATCHER] 🚫 Descartando ${account.owner_id}: Role excluída ou usuário inativo.`);
                 continue;
             }
+            if (!isRobotPlan(account.plano)) {
+                console.log(`[DISPATCHER] 🚫 Descartando ${account.owner_id}: plano "${account.plano || 'sem plano'}" (robô só roda para Gestão e Publicidade).`);
+                continue;
+            }
 
             console.log(`[DISPATCHER] ✅ Enfileirando Auditoria para ${account.owner_id} (${account.ml_user_id})`);
             // jobId único por dia/cliente para evitar duplicidade na fila
@@ -163,6 +168,7 @@ export class MLRobotService {
 
     static async scanAllClients(): Promise<RobotScanResult[]> {
         console.log("🤖 Iniciando varredura global do robô...");
+        if (!(await RobotSettings.masterOn())) { console.log("[ROBOT] Robô desativado na configuração geral; varredura ignorada."); return []; }
 
         const { data: accounts, error } = await supabase
             .from('ml_tokens')
@@ -296,7 +302,7 @@ export class MLRobotService {
         };
 
         // 1. Catálogo
-        if (await RobotSettings.on("CATALOG_ELIGIBILITY")) try {
+        if (await AccountRobotSettings.on(ownerId, "CATALOG_ELIGIBILITY")) try {
             const catalogItemIds = await fetchAllIds({ tags: 'catalog_listing_eligible' });
             result.catalog.data = { total: catalogItemIds.length, items: catalogItemIds };
             console.log(`[ROBOT] 📦 ${ownerId}: ${catalogItemIds.length} itens elegíveis para catálogo.`);
@@ -306,7 +312,7 @@ export class MLRobotService {
         }
 
         // 2. Moderações
-        if (await RobotSettings.on("MODERATION")) try {
+        if (await AccountRobotSettings.on(ownerId, "MODERATION")) try {
             const moderatedIds = await fetchAllIds({ status: 'under_review' });
             const pausedIds = await fetchAllIds({ status: 'paused' });
             const issuesIds = await fetchAllIds({ status: 'active', tags: 'poor_quality_thumbnail' });
@@ -331,7 +337,7 @@ export class MLRobotService {
         }
 
         // 3. Competição
-        if (await RobotSettings.on("COMPETITION") || await RobotSettings.on("PRICE_TO_WIN_GAP")) try {
+        if (await AccountRobotSettings.on(ownerId, "COMPETITION") || await AccountRobotSettings.on(ownerId, "PRICE_TO_WIN_GAP")) try {
             const inCatalogIds = await fetchAllIds({ catalog_listing: 'true' });
             const sampleIds = inCatalogIds.slice(0, 20);
             const stats = [];
@@ -353,7 +359,7 @@ export class MLRobotService {
         }
 
         // 5. Categoria Incorreta (Domain Discovery)
-        if (await RobotSettings.on("INCORRECT_CATEGORY")) try {
+        if (await AccountRobotSettings.on(ownerId, "INCORRECT_CATEGORY")) try {
             const recentResponse = await MLApiClient.get(
                 `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                 {
@@ -404,7 +410,7 @@ export class MLRobotService {
 
         // 6. Estoque Parado no FULL (Fulfillment) — limite de saúde configurável (padrão 30%)
         const fullHealthBelow = await RobotSettings.num("FULL_INVENTORY_LOW_HEALTH", "health_below", 0.3);
-        if (await RobotSettings.on("FULL_INVENTORY_LOW_HEALTH")) try {
+        if (await AccountRobotSettings.on(ownerId, "FULL_INVENTORY_LOW_HEALTH")) try {
             const fullResponse = await MLApiClient.get(
                 `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                 {
@@ -449,7 +455,7 @@ export class MLRobotService {
         }
 
         // 7. Preço painel × Mercado Livre (preço calculado no painel vs. preço atual no ML)
-        if (await RobotSettings.on("PRICE_PANEL_VS_ML")) {
+        if (await AccountRobotSettings.on(ownerId, "PRICE_PANEL_VS_ML")) {
             try { result.pricingCheck.data = await this.computePricingDivergence(ownerId, accessToken); }
             catch (err: any) { result.pricingCheck.status = 'error'; result.pricingCheck.error = err?.message; }
         }
@@ -469,7 +475,7 @@ export class MLRobotService {
 
         // --- NOVO: Enfileirar lotes de performance para 100% dos anúncios ---
         // Só quando algum check de qualidade/experiência estiver ligado na configuração do robô.
-        if (await RobotSettings.any("QUALITY_UP_PROMOTIONS", "QUALITY_UP_PRICE", "QUALITY_UP_PICTURES", "QUALITY_UP_TECHNICAL_SPECIFICATIONS_MAIN", "QUALITY_UP_GTIN", "PURCHASE_EXPERIENCE_ISSUE")) try {
+        if (await AccountRobotSettings.any(ownerId, "QUALITY_UP_PROMOTIONS", "QUALITY_UP_PRICE", "QUALITY_UP_PICTURES", "QUALITY_UP_TECHNICAL_SPECIFICATIONS_MAIN", "QUALITY_UP_GTIN", "PURCHASE_EXPERIENCE_ISSUE")) try {
             const { data: dbItems } = await supabase
                 .from('ml_listings')
                 .select('item_id')
@@ -720,7 +726,7 @@ export class MLRobotService {
     }
 
     private static isProcessableAccount(account: any, userRole: any): boolean {
-        return Boolean(account && account.is_robot_active !== false && userRole && userRole.is_active === true);
+        return Boolean(account && account.is_robot_active !== false && isRobotPlan(account.plano) && userRole && userRole.is_active === true);
     }
 
     private static shouldCreateClickUpTasks(account: any, userRole: any): boolean {
@@ -1216,7 +1222,7 @@ export class MLRobotService {
         }
 
         // 3b. Preço × preço para ganhar o catálogo (nosso preço acima do price_to_win além do limite)
-        if (result.competition.status === 'success' && result.competition.data?.results?.length > 0 && await RobotSettings.on("PRICE_TO_WIN_GAP")) {
+        if (result.competition.status === 'success' && result.competition.data?.results?.length > 0 && await AccountRobotSettings.on(result.ownerId, "PRICE_TO_WIN_GAP")) {
             const gapAbove = await RobotSettings.num("PRICE_TO_WIN_GAP", "diff_above", 0);
             const gap = result.competition.data.results.filter((r: any) => r.data?.current_price != null && r.data?.price_to_win != null && Number(r.data.current_price) - Number(r.data.price_to_win) > gapAbove);
             if (gap.length > 0) {
@@ -1226,7 +1232,7 @@ export class MLRobotService {
         }
 
         // 3. Competição (Preço a ganhar)
-        if (result.competition.status === 'success' && result.competition.data?.results?.length > 0 && await RobotSettings.on("COMPETITION")) {
+        if (result.competition.status === 'success' && result.competition.data?.results?.length > 0 && await AccountRobotSettings.on(result.ownerId, "COMPETITION")) {
             const losingItems = result.competition.data.results.filter((r: any) =>
                 r.data?.status !== 'winning' &&
                 r.data?.current_price != null &&
@@ -1461,7 +1467,8 @@ export class MLRobotService {
             return;
         }
         // Configuração (Gestão operacional › Configurações › Robô): desligado = não registra; sem tarefa = só registra no painel.
-        if (!(await RobotSettings.on(errorType))) return;
+        // Ligada para esta conta? (escolha do cliente de Publicidade; sem escolha, a configuração geral)
+        if (!(await AccountRobotSettings.on(ownerId, errorType))) return;
         await MLRobotService.recordFindings(ownerId, errorType, parentTaskName, itemIds, descriptionsMap);
         if (!(await RobotSettings.createsTask(errorType))) return;
         try {

@@ -11,6 +11,7 @@ import { MLCampaignController } from "../controllers/mlCampaignController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { syncLimiter, listingsSyncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
 import multer from "multer";
+import { resolvePublicidadeOwner, dailyTasks, alertsPage, setTaskDone, accountSettings, updateAccountSettings } from "../services/clientRobotService";
 
 const upload = multer({
     limits: { fileSize: 4.5 * 1024 * 1024 }
@@ -57,6 +58,23 @@ router.use(authenticateUser);
 // Alertas do robô (precisa de auth pois é do frontend do cliente)
 router.get("/robot/alerts", (req, res) => robotController.getAlerts(req, res));
 router.patch("/robot/alerts/:id", (req, res) => robotController.markAlertRead(req, res));
+
+// Cliente de Publicidade: tarefas diárias do robô e configuração da conta.
+const clientRobot = (fn: (ownerId: string, req: any) => Promise<any>) => async (req: any, res: any) => {
+    try {
+        const { ownerId } = await resolvePublicidadeOwner(req.user?.id, req.query.ownerId || req.body?.ownerId);
+        res.json(await fn(ownerId, req));
+    } catch (err: any) {
+        if (!err?.status) console.error("[ClientRobot]", err?.message || err);
+        res.status(err?.status || 500).json({ error: err?.status ? err.message : "Erro ao carregar o robô." });
+    }
+};
+const actorOf = (req: any) => String(req.user?.email || req.user?.id || "cliente");
+router.get("/robot/daily-tasks", clientRobot((ownerId) => dailyTasks(ownerId)));
+router.get("/robot/alerts-page", clientRobot((ownerId, req) => alertsPage(ownerId, req.query)));
+router.patch("/robot/daily-tasks", clientRobot((ownerId, req) => setTaskDone(ownerId, req.body, actorOf(req))));
+router.get("/robot/account-settings", clientRobot((ownerId) => accountSettings(ownerId)));
+router.patch("/robot/account-settings", clientRobot((ownerId, req) => updateAccountSettings(ownerId, req.body, actorOf(req))));
 
 // Rota de Métricas
 router.get("/metrics", refreshLimiter, (req, res) => metricsController.getMetrics(req as AuthenticatedRequest, res));

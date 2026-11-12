@@ -232,6 +232,9 @@ export function AppSidebar() {
     // Gestão operacional: só admin ativo.
     if (item.value === "operational_management" && !isActiveAdmin(activeRole, roleData)) return false;
 
+    // Alertas (tarefas diárias do robô): só clientes do plano Publicidade.
+    if (item.value === "alertas" && roleData?.plano?.trim().toLowerCase() !== "publicidade") return false;
+
     if (isMarketResearchOnly) {
       return ["pricing", "dashboard", "settings", "kb"].includes(item.value);
     }

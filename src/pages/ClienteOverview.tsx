@@ -14,13 +14,14 @@ import { useToast } from "@/hooks/use-toast";
 import {
     Loader2, LogOut, Package, AlertTriangle, CheckCircle2, BarChart3,
     ClipboardList, ShoppingBag, RefreshCw, DollarSign, TrendingUp, FileWarning,
-    ExternalLink, Activity, Bell
+    ExternalLink, Bell, Bot
 } from "lucide-react";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { UpgradeOverlay, UpgradeModal } from "@/components/UpgradePrompt";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
 import { OnboardingQualificationModal } from "@/components/OnboardingQualificationModal";
+import { useRobotDailyTasks } from "@/hooks/useRobotDailyTasks";
 
 
 
@@ -111,6 +112,11 @@ export default function ClienteOverview() {
         isConnected && isCliente(role)
     );
 
+    // Publicidade: tarefas diárias do robô (data === null quando a conta não é de Publicidade)
+    const { data: robotDaily, isLoading: robotLoading, isError: robotError, refetch: refetchRobot, enabled: robotEnabled } = useRobotDailyTasks();
+    // Só para o cliente (a aba Alertas é do cliente); some se a conta não é de Publicidade ou se deu erro.
+    const showRobotCard = robotEnabled && isCliente(role) && robotDaily !== null && !robotError;
+
     // Dialog state for quality detail
     const [selectedItem, setSelectedItem] = useState<PendingAction | null>(null);
 
@@ -141,7 +147,8 @@ export default function ClienteOverview() {
                 refetchPricing(),
                 refetchDashboard(),
                 refetchMetrics(),
-                refetchQuality()
+                refetchQuality(),
+                ...(robotEnabled ? [refetchRobot()] : [])
             ]);
             
             const error429 = results.some(r => (r.error as any)?.status === 429);
@@ -253,7 +260,7 @@ export default function ClienteOverview() {
                     ) : (
                         <>
                             {/* Overview Cards */}
-                            <div className={`grid gap-4 ${tier === 'full' ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'}`}>
+                            <div className={`grid gap-4 grid-cols-1 sm:grid-cols-2 ${({ 3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5' } as Record<number, string>)[3 + (tier === 'full' ? 1 : 0) + (showRobotCard ? 1 : 0)]}`}>
                                 {/* Today's Ad Investment */}
                                 <Card className="border-none shadow-md bg-white hover:shadow-lg transition-shadow">
                                     <CardContent className="p-5">
@@ -317,6 +324,29 @@ export default function ClienteOverview() {
                                         <p className="text-xs font-medium text-slate-500 mt-0.5 whitespace-nowrap">Estoque Baixo (&lt; {stockThreshold})</p>
                                     </CardContent>
                                 </Card>
+
+                                {/* Publicidade: tarefas diárias do robô */}
+                                {showRobotCard && (
+                                    <Card role="button" tabIndex={0} onClick={() => navigate('/alertas')} onKeyDown={(e) => { if (e.key === 'Enter') navigate('/alertas'); }}
+                                        className={`cursor-pointer border-none shadow-md hover:shadow-lg transition-shadow ${(robotDaily?.open ?? 0) > 0 ? 'bg-blue-50/50' : 'bg-white'}`}>
+                                        <CardContent className="p-5">
+                                            <div className="flex items-center justify-between mb-3">
+                                                <div className={`h-10 w-10 rounded-xl flex items-center justify-center ${(robotDaily?.open ?? 0) > 0 ? 'bg-blue-100' : 'bg-emerald-50'}`}>
+                                                    <Bot className={`h-5 w-5 ${(robotDaily?.open ?? 0) > 0 ? 'text-blue-700' : 'text-emerald-600'}`} />
+                                                </div>
+                                                <Badge className="bg-blue-50 text-blue-700 border-none text-[10px] font-bold shadow-none">
+                                                    {robotDaily?.robotActive === false ? 'ROBÔ DESLIGADO' : 'ROBÔ'}
+                                                </Badge>
+                                            </div>
+                                            {robotLoading ? (
+                                                <Loader2 className="h-5 w-5 animate-spin text-slate-300 my-1" />
+                                            ) : (
+                                                <p className={`text-2xl font-black ${(robotDaily?.open ?? 0) > 0 ? 'text-blue-800' : 'text-slate-900'}`}>{robotDaily?.open ?? 0}</p>
+                                            )}
+                                            <p className="text-xs font-medium text-slate-500 mt-0.5">Tarefas diárias</p>
+                                        </CardContent>
+                                    </Card>
+                                )}
 
 
                                 {/* Pending Tasks - Only for Gestão (Full) or shifted if no tasks */}
@@ -470,7 +500,7 @@ export default function ClienteOverview() {
                             {/* Quick Actions */}
                             <div className="space-y-4">
                                 <h2 className="text-sm font-bold text-slate-700 uppercase tracking-wider">Acesso Rápido</h2>
-                                <div className={`grid grid-cols-2 ${tier === 'full' ? 'lg:grid-cols-4' : 'lg:grid-cols-2'} gap-3`}>
+                                <div className={`grid grid-cols-2 ${({ 2: 'lg:grid-cols-2', 3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4' } as Record<number, string>)[2 + ((tier === 'full' || role === 'cliente_white_label') ? 1 : 0) + (showRobotCard ? 1 : 0)]} gap-3`}>
                                     <Button
                                         variant="outline"
                                         className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
@@ -490,37 +520,24 @@ export default function ClienteOverview() {
                                     </Button>
 
                                     {(tier === 'full' || role === 'cliente_white_label') && (
-                                        <>
-                                            <Button
-                                                variant="outline"
-                                                className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
-                                                onClick={() => navigate('/dashboard')}
-                                            >
-                                                <ClipboardList className="h-5 w-5" />
-                                                <span className="text-xs font-bold">Tarefas</span>
-                                            </Button>
-                                            {role === 'cliente_white_label' ? (
-                                                <Button
-                                                    variant="outline"
-                                                    className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
-                                                    onClick={() => navigate('/alertas')}
-                                                >
-                                                    <Bell className="h-5 w-5" />
-                                                    <span className="text-xs font-bold">Alertas</span>
-                                                </Button>
-                                            ) : (
-                                                tier === 'full' && (
-                                                    <Button
-                                                        variant="outline"
-                                                        className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
-                                                        onClick={() => navigate('/planos')}
-                                                    >
-                                                        <Activity className="h-5 w-5" />
-                                                        <span className="text-xs font-bold">Plano de Ação</span>
-                                                    </Button>
-                                                )
-                                            )}
-                                        </>
+                                        <Button
+                                            variant="outline"
+                                            className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
+                                            onClick={() => navigate('/dashboard')}
+                                        >
+                                            <ClipboardList className="h-5 w-5" />
+                                            <span className="text-xs font-bold">Tarefas</span>
+                                        </Button>
+                                    )}
+                                    {showRobotCard && (
+                                        <Button
+                                            variant="outline"
+                                            className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
+                                            onClick={() => navigate('/alertas')}
+                                        >
+                                            <Bell className="h-5 w-5" />
+                                            <span className="text-xs font-bold">Alertas</span>
+                                        </Button>
                                     )}
                                 </div>
                             </div>

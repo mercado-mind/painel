@@ -33,3 +33,40 @@ export const RobotSettings = {
     async any(...keys: string[]) { for (const k of keys) if (await this.on(k)) return true; return false; },
     resetCache() { cache = null; },
 };
+
+/**
+ * Configuração por conta (cliente de Publicidade escolhe na tela dele, tabela robot_account_settings).
+ * Cada consulta é independente da configuração geral (Pedro, 11/11/2026): o que o cliente escolheu vale para a
+ * conta dele, ligando ou desligando. Sem escolha do cliente, vale a configuração geral. Só o botão geral
+ * "Robô ativo" (ROBOT_MASTER) e o robô da conta (ml_tokens.is_robot_active) param tudo.
+ */
+let accountCache: { at: number; rows: Map<string, boolean> } | null = null;
+const accountKey = (ownerId: string, key: string) => `${ownerId}|${ALIASES[key] || key}`;
+
+export const AccountRobotSettings = {
+    async overrides(): Promise<Map<string, boolean>> {
+        if (accountCache && Date.now() - accountCache.at < CACHE_MS) return accountCache.rows;
+        const rows = new Map<string, boolean>();
+        try {
+            for (let from = 0; ; from += 1000) {
+                const { data, error } = await supabase.from("robot_account_settings").select("owner_id, key, enabled").order("owner_id").order("key").range(from, from + 999);
+                if (error) throw error;
+                for (const r of data || []) rows.set(`${r.owner_id}|${r.key}`, !!r.enabled);
+                if ((data || []).length < 1000) break;
+            }
+        } catch (err: any) {
+            // Sem conseguir ler, não guarda cache vazio: tenta de novo na próxima consulta.
+            console.error("[RobotSettings] Falha ao ler a configuração das contas:", err?.message || err);
+            return accountCache?.rows || rows;
+        }
+        accountCache = { at: Date.now(), rows };
+        return rows;
+    },
+    /** A consulta roda para esta conta? Escolha do cliente; sem escolha, a configuração geral. */
+    async on(ownerId: string, key: string) {
+        const own = (await this.overrides()).get(accountKey(ownerId, key));
+        return own ?? (await RobotSettings.on(key));
+    },
+    async any(ownerId: string, ...keys: string[]) { for (const k of keys) if (await this.on(ownerId, k)) return true; return false; },
+    resetCache() { accountCache = null; },
+};
