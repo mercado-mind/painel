@@ -11,7 +11,7 @@ import { MLCampaignController } from "../controllers/mlCampaignController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { syncLimiter, listingsSyncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
 import multer from "multer";
-import { resolvePublicidadeOwner, dailyTasks, setTaskDone, accountSettings, updateAccountSettings } from "../services/clientRobotService";
+import { resolvePublicidadeOwner, dailyTasks, alertsPage, setTaskDone, accountSettings, updateAccountSettings } from "../services/clientRobotService";
 
 const upload = multer({
     limits: { fileSize: 4.5 * 1024 * 1024 }
@@ -71,6 +71,7 @@ const clientRobot = (fn: (ownerId: string, req: any) => Promise<any>) => async (
 };
 const actorOf = (req: any) => String(req.user?.email || req.user?.id || "cliente");
 router.get("/robot/daily-tasks", clientRobot((ownerId) => dailyTasks(ownerId)));
+router.get("/robot/alerts-page", clientRobot((ownerId, req) => alertsPage(ownerId, req.query)));
 router.patch("/robot/daily-tasks", clientRobot((ownerId, req) => setTaskDone(ownerId, req.body, actorOf(req))));
 router.get("/robot/account-settings", clientRobot((ownerId) => accountSettings(ownerId)));
 router.patch("/robot/account-settings", clientRobot((ownerId, req) => updateAccountSettings(ownerId, req.body, actorOf(req))));

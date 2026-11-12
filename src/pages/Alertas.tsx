@@ -29,7 +29,7 @@ import {
 import {
   Bell, Search, Filter, CheckCircle2,
   ExternalLink, Package, Loader2,
-  RefreshCw, AlertTriangle, ChevronRight, ChevronDown,
+  RefreshCw, AlertTriangle, ChevronRight, ChevronDown, ChevronLeft,
   Lock as LockIcon, Zap as ZapIcon,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -60,30 +60,29 @@ export default function Alertas() {
   const [selectedAlert, setSelectedAlert] = useState<any | null>(null);
   const [dismissingId, setDismissingId] = useState<string | null>(null);
 
+  // De 50 em 50: busca por MLB e filtros são aplicados no servidor; "Anterior/Próximo" no rodapé da lista.
+  const [page, setPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState("");
+  useEffect(() => { const t = setTimeout(() => setSearchQuery(searchMLB.trim()), 400); return () => clearTimeout(t); }, [searchMLB]);
+  useEffect(() => { setPage(1); }, [searchQuery, activeFilters]);
+
   const {
-    data: alerts = [],
+    data: alertsPage,
     isLoading: alertsLoading,
+    isFetching: alertsFetching,
     refetch: refetchAlerts,
     markAlertAsRead,
-  } = useRobotAlertsCache(user?.id || null, role, !authLoading && !!user);
+  } = useRobotAlertsCache(user?.id || null, role, !authLoading && !!user, { page, q: searchQuery, keys: activeFilters });
+  const alerts = alertsPage?.items ?? [];
+  const pages = alertsPage?.pages ?? 1;
+  const total = alertsPage?.total ?? 0;
+  useEffect(() => { if (alertsPage && page > alertsPage.pages) setPage(alertsPage.pages); }, [alertsPage, page]);
 
-  // Derive unique filter options from the user's real alert titles
-  const filterOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const options: { id: string; label: string; count: number }[] = [];
-    for (const alert of alerts as any[]) {
-      const key = alert.title || "Sem título";
-      if (!seen.has(key)) {
-        seen.add(key);
-        options.push({
-          id: key,
-          label: key,
-          count: (alerts as any[]).filter((a: any) => (a.title || "Sem título") === key).length,
-        });
-      }
-    }
-    return options;
-  }, [alerts]);
+  // Opções de filtro: os motivos com tarefas em aberto na conta (contagem do servidor, todas as páginas)
+  const filterOptions = useMemo(
+    () => (alertsPage?.filters ?? []).map((f) => ({ id: f.key, label: f.label, count: f.count })),
+    [alertsPage?.filters],
+  );
 
   const toggleFilter = (id: string) => {
     setActiveFilters(prev =>
@@ -91,14 +90,7 @@ export default function Alertas() {
     );
   };
 
-  const filteredAlerts = useMemo(() => {
-    return (alerts as any[]).filter((alert: any) => {
-      const mlbMatch = !searchMLB || alert.mlb_id?.toLowerCase().includes(searchMLB.toLowerCase());
-      const titleKey = alert.title || "Sem título";
-      const filterMatch = activeFilters.length === 0 || activeFilters.includes(titleKey);
-      return mlbMatch && filterMatch;
-    });
-  }, [alerts, searchMLB, activeFilters]);
+  const filteredAlerts = alerts;
 
   const handleMarkAsRead = async (alertId: string) => {
     try {
@@ -258,9 +250,9 @@ export default function Alertas() {
               <div className="h-14 w-14 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center mx-auto mb-4 shadow-lg shadow-orange-200">
                 <LockIcon className="h-7 w-7 text-white" />
               </div>
-              {(alerts as any[]).length > 0 && (
+              {total > 0 && (
                 <p className="text-sm font-black text-orange-600 mb-1 uppercase tracking-tight">
-                  {(alerts as any[]).length} {(alerts as any[]).length === 1 ? 'alerta encontrado' : 'alertas encontrados'}
+                  {total} {total === 1 ? 'alerta encontrado' : 'alertas encontrados'}
                 </p>
               )}
               <p className="text-base font-bold text-slate-800 mb-6 leading-tight">
@@ -386,6 +378,22 @@ export default function Alertas() {
                 })}
               </TableBody>
             </Table>
+          )}
+          {!alertsLoading && total > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
+              <p className="text-xs font-medium text-slate-500">
+                {(page - 1) * (alertsPage?.pageSize ?? 50) + 1}–{Math.min(page * (alertsPage?.pageSize ?? 50), total)} de {total} alertas
+              </p>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" className="gap-1 font-bold" disabled={page <= 1 || alertsFetching} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                  <ChevronLeft className="h-4 w-4" /> Anterior
+                </Button>
+                <span className="text-xs font-bold text-slate-600 tabular-nums">Página {page} de {pages}</span>
+                <Button variant="outline" size="sm" className="gap-1 font-bold" disabled={page >= pages || alertsFetching} onClick={() => setPage((p) => Math.min(pages, p + 1))}>
+                  Próximo <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
           )}
         </div>
       </div>

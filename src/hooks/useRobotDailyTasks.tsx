@@ -1,12 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
-import { apiGet, apiPatch } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { apiGet } from "@/lib/api";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 
-export interface RobotDailyTask { itemId: string; title: string | null; thumbnail: string | null; permalink: string | null; detail: string | null; doneAt: string | null; doneBy: string | null }
-export interface RobotDailyGroup { key: string; label: string; description: string | null; open: number; tasks: RobotDailyTask[] }
-export interface RobotDailyTasks { runDay: string | null; robotActive: boolean; total: number; open: number; groups: RobotDailyGroup[] }
+/** Resumo da rodada mais recente (só contagens): card "Tarefas diárias" da Visão Geral. */
+export interface RobotDailyTasks { runDay: string | null; robotActive: boolean; open: number; groups: { key: string; label: string; count: number }[] }
 
 export const isPublicidadePlan = (plano?: string | null) => String(plano || "").trim().toLowerCase() === "publicidade";
 
@@ -21,9 +19,8 @@ export function useRobotOwner() {
   return { ownerParam, enabled, key: staff ? selectedOwnerId : "me" };
 }
 
-/** Tarefas diárias do robô (última rodada da conta). `data === null` quando a conta não é de Publicidade. */
+/** Resumo das tarefas diárias do robô. `data === null` quando a conta não é de Publicidade. */
 export function useRobotDailyTasks() {
-  const queryClient = useQueryClient();
   const { ownerParam, enabled, key } = useRobotOwner();
   const queryKey = ["robotDailyTasks", key];
   const query = useQuery({
@@ -35,9 +32,5 @@ export function useRobotDailyTasks() {
     enabled,
     staleTime: 5 * 60 * 1000,
   });
-  const setDone = useCallback(async (runDay: string, checkKey: string, itemId: string, done: boolean) => {
-    await apiPatch(`/api/ml/robot/daily-tasks${ownerParam ? `?ownerId=${encodeURIComponent(ownerParam.ownerId)}` : ""}`, { runDay, key: checkKey, itemId, done });
-    await queryClient.invalidateQueries({ queryKey });
-  }, [ownerParam, queryClient, key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { ...query, enabled, setDone };
+  return { ...query, enabled };
 }
