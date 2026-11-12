@@ -22,8 +22,9 @@ export async function resolvePublicidadeOwner(userId: string, requestedOwnerId?:
         : role.role === "cliente_white_label" ? userId : String(role.linked_owner_id || userId);
     if (!ownerId) throw fail(400, "Escolha a conta.");
     if (!staff && role.is_active === false) throw fail(403, "Usuário inativo.");
-    const { data: token } = await supabase.from("ml_tokens").select("plano").eq("owner_id", ownerId).maybeSingle();
-    if (!isPublicidade(token?.plano)) throw fail(403, "Disponível só para clientes de Publicidade.");
+    // Uma conta pode ter mais de um token do ML; o plano é o mesmo.
+    const { data: tokens } = await supabase.from("ml_tokens").select("plano").eq("owner_id", ownerId).limit(5);
+    if (!(tokens || []).some((t: any) => isPublicidade(t.plano))) throw fail(403, "Disponível só para clientes de Publicidade.");
     return { ownerId, staff };
 }
 
@@ -35,16 +36,22 @@ async function visibleChecks() {
 }
 
 export async function dailyTasks(ownerId: string) {
-    const { data: last } = await supabase.from("robot_check_findings").select("run_day").eq("owner_id", ownerId).order("run_day", { ascending: false }).limit(1);
-    const runDay: string | null = last?.[0]?.run_day || null;
+    // Tarefas = achados da conta na rodada MAIS RECENTE do robô. Se a conta não teve achado nessa rodada
+    // (corrigiu tudo, ou o robô dela está desligado), a lista fica vazia em vez de mostrar dias antigos.
+    const [{ data: last }, { data: latest }] = await Promise.all([
+        supabase.from("robot_check_findings").select("run_day").eq("owner_id", ownerId).order("run_day", { ascending: false }).limit(1),
+        supabase.from("robot_check_findings").select("run_day").order("run_day", { ascending: false }).limit(1),
+    ]);
+    const latestRun: string | null = latest?.[0]?.run_day || null;
+    const runDay: string | null = last?.[0]?.run_day && last[0].run_day === latestRun ? last[0].run_day : null;
     const [{ data: tok }, checks] = await Promise.all([
-        supabase.from("ml_tokens").select("is_robot_active").eq("owner_id", ownerId).maybeSingle(),
+        supabase.from("ml_tokens").select("is_robot_active").eq("owner_id", ownerId).limit(5),
         visibleChecks(),
     ]);
     const on = new Map<string, boolean>();
     for (const c of checks) on.set(c.key, await AccountRobotSettings.on(ownerId, c.key));
-    const robotActive = tok?.is_robot_active !== false;
-    if (!runDay) return { runDay, robotActive, total: 0, open: 0, groups: [] };
+    const robotActive = (tok || []).some((t: any) => t.is_robot_active !== false);
+    if (!runDay) return { runDay: latestRun, robotActive, total: 0, open: 0, groups: [] };
 
     const rows: any[] = [];
     for (let from = 0; ; from += 1000) {
@@ -92,12 +99,12 @@ export async function accountSettings(ownerId: string) {
     const [checks, { data: own }, { data: tok }, global] = await Promise.all([
         visibleChecks(),
         supabase.from("robot_account_settings").select("key, enabled").eq("owner_id", ownerId),
-        supabase.from("ml_tokens").select("is_robot_active").eq("owner_id", ownerId).maybeSingle(),
+        supabase.from("ml_tokens").select("is_robot_active").eq("owner_id", ownerId).limit(5),
         loadRobotSettings(true),
     ]);
     const mine = new Map((own || []).map((r: any) => [r.key, !!r.enabled]));
     return {
-        robotActive: tok?.is_robot_active !== false,
+        robotActive: (tok || []).some((t: any) => t.is_robot_active !== false),
         masterOn: global?.get("ROBOT_MASTER")?.enabled ?? true,
         // Escolha do cliente; sem escolha, o padrão é a configuração geral. Todas podem ser ligadas pelo cliente.
         checks: checks.map((c: any) => ({ key: c.key, label: c.label, description: c.description, enabled: mine.get(c.key) ?? !!c.enabled })),

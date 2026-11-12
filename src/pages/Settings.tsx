@@ -403,7 +403,7 @@ export default function Settings() {
                     </div>
                 )}
 
-                <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+                <Tabs value={activeTab === "robo" && !isPublicidade ? "geral" : activeTab} onValueChange={setActiveTab} className="space-y-6">
                     <TabsList className="bg-white border p-1 rounded-xl w-fit">
                         <TabsTrigger value="geral" className="rounded-lg px-6 py-2.5 data-[state=active]:bg-slate-900 data-[state=active]:text-white transition-all">
                             <SettingsIcon className="h-4 w-4 mr-2" />

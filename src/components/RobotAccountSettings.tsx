@@ -15,11 +15,13 @@ export function RobotAccountSettings() {
   const { toast } = useToast();
   const { ownerParam } = useRobotOwner();
   const [data, setData] = useState<Data | null>(null);
+  const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   const qs = ownerParam ? `?ownerId=${encodeURIComponent(ownerParam.ownerId)}` : "";
 
   useEffect(() => {
-    apiGet(`/api/ml/robot/account-settings${qs}`).then(setData).catch(() => setData(null));
+    setFailed(false);
+    apiGet(`/api/ml/robot/account-settings${qs}`).then(setData).catch(() => setFailed(true));
   }, [qs]);
 
   const save = async (id: string, body: Record<string, unknown>, msg: string) => {
@@ -29,6 +31,7 @@ export function RobotAccountSettings() {
     finally { setSaving(null); }
   };
 
+  if (failed) return <div className="rounded-xl bg-white p-6 text-sm text-slate-600 shadow-sm">Não foi possível carregar a configuração do robô. Atualize a página em instantes.</div>;
   if (!data) return <div className="flex h-40 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-blue-500" /></div>;
   const offByUs = !data.masterOn;
 

@@ -1,5 +1,6 @@
 -- Cliente de Publicidade: escolhe o que o robô consulta na conta dele e marca as tarefas diárias como feitas.
--- A configuração geral (robot_check_settings) continua sendo o teto: desligado lá, desligado para todos.
+-- Cada consulta escolhida pelo cliente vale para a conta dele, independente da configuração geral
+-- (robot_check_settings). Só o botão geral "Robô ativo" e o robô da conta (ml_tokens.is_robot_active) param tudo.
 
 create table if not exists public.robot_account_settings (
   owner_id text not null,

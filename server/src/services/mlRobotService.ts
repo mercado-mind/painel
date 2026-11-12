@@ -168,6 +168,7 @@ export class MLRobotService {
 
     static async scanAllClients(): Promise<RobotScanResult[]> {
         console.log("🤖 Iniciando varredura global do robô...");
+        if (!(await RobotSettings.masterOn())) { console.log("[ROBOT] Robô desativado na configuração geral; varredura ignorada."); return []; }
 
         const { data: accounts, error } = await supabase
             .from('ml_tokens')
