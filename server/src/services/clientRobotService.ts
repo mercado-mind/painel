@@ -35,52 +35,91 @@ async function visibleChecks() {
     return (data || []).filter((r: any) => r.key !== "ROBOT_MASTER");
 }
 
-export async function dailyTasks(ownerId: string) {
-    // Tarefas = achados da conta na rodada MAIS RECENTE do robô. Se a conta não teve achado nessa rodada
-    // (corrigiu tudo, ou o robô dela está desligado), a lista fica vazia em vez de mostrar dias antigos.
-    const [{ data: last }, { data: latest }] = await Promise.all([
+/** Rodada que vale para a conta: a mais recente do robô. Conta sem achado nela = sem tarefas (nada de dias antigos). */
+async function currentRun(ownerId: string) {
+    const [{ data: last }, { data: latest }, { data: tok }] = await Promise.all([
         supabase.from("robot_check_findings").select("run_day").eq("owner_id", ownerId).order("run_day", { ascending: false }).limit(1),
         supabase.from("robot_check_findings").select("run_day").order("run_day", { ascending: false }).limit(1),
+        supabase.from("ml_tokens").select("is_robot_active").eq("owner_id", ownerId).limit(5),
     ]);
     const latestRun: string | null = latest?.[0]?.run_day || null;
     const runDay: string | null = last?.[0]?.run_day && last[0].run_day === latestRun ? last[0].run_day : null;
-    const [{ data: tok }, checks] = await Promise.all([
-        supabase.from("ml_tokens").select("is_robot_active").eq("owner_id", ownerId).limit(5),
-        visibleChecks(),
-    ]);
-    const on = new Map<string, boolean>();
-    for (const c of checks) on.set(c.key, await AccountRobotSettings.on(ownerId, c.key));
-    const robotActive = (tok || []).some((t: any) => t.is_robot_active !== false);
-    if (!runDay) return { runDay: latestRun, robotActive, total: 0, open: 0, groups: [] };
+    return { runDay, latestRun, robotActive: (tok || []).some((t: any) => t.is_robot_active !== false) };
+}
 
-    const rows: any[] = [];
-    for (let from = 0; ; from += 1000) {
-        const { data, error } = await supabase.from("robot_check_findings").select("check_key, item_id, label, detail, done_at, done_by")
-            .eq("owner_id", ownerId).eq("run_day", runDay).range(from, from + 999);
+/** Consultas ligadas para a conta, na ordem da configuração. */
+async function enabledChecks(ownerId: string) {
+    const checks = await visibleChecks();
+    const out: any[] = [];
+    for (const c of checks) if (await AccountRobotSettings.on(ownerId, c.key)) out.push(c);
+    return out;
+}
+
+/** Quantas tarefas em aberto por consulta (sem baixar as linhas). */
+async function openCounts(ownerId: string, runDay: string, checks: any[]) {
+    return Promise.all(checks.map(async (c) => {
+        const { count, error } = await supabase.from("robot_check_findings").select("item_id", { count: "exact", head: true })
+            .eq("owner_id", ownerId).eq("run_day", runDay).eq("check_key", c.key).is("done_at", null);
         if (error) throw error;
-        rows.push(...(data || []));
-        if ((data || []).length < 1000) break;
-    }
-    const meta = new Map(checks.map((c: any) => [c.key, c]));
-    // Some da lista o que foi desligado para a conta depois da rodada.
-    const visible = rows.filter((r) => on.get(r.check_key) !== false);
+        return { key: c.key, label: c.label, count: count || 0 };
+    }));
+}
 
-    const ids = [...new Set(visible.map((r) => r.item_id))];
+/** Resumo para o card "Tarefas diárias" da Visão Geral: só contagens. */
+export async function dailyTasks(ownerId: string) {
+    const { runDay, latestRun, robotActive } = await currentRun(ownerId);
+    if (!runDay) return { runDay: latestRun, robotActive, open: 0, groups: [] };
+    const groups = (await openCounts(ownerId, runDay, await enabledChecks(ownerId))).filter((g) => g.count > 0);
+    return { runDay, robotActive, open: groups.reduce((s, g) => s + g.count, 0), groups };
+}
+
+export const ALERTS_PAGE_SIZE = 50;
+
+/**
+ * Aba Alertas: tarefas em aberto da rodada mais recente, de 50 em 50 (busca por MLB e filtro por consulta no banco).
+ * Devolve no formato que a tela já usava (id, mlb_id, title, message, thumbnail, created_at).
+ */
+export async function alertsPage(ownerId: string, query: any) {
+    const page = Math.max(1, Math.floor(Number(query?.page) || 1));
+    const q = String(query?.q || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 30);
+    const { runDay, latestRun, robotActive } = await currentRun(ownerId);
+    const empty = { runDay: latestRun, robotActive, page: 1, pages: 1, pageSize: ALERTS_PAGE_SIZE, total: 0, items: [] as any[], filters: [] as any[] };
+    if (!runDay) return empty;
+
+    const checks = await enabledChecks(ownerId);
+    const filters = (await openCounts(ownerId, runDay, checks)).filter((f) => f.count > 0);
+    const wanted = String(query?.keys || "").split(",").map((k) => k.trim()).filter(Boolean);
+    const keys = (wanted.length ? checks.filter((c) => wanted.includes(c.key)) : checks).map((c) => c.key);
+    if (!keys.length) return { ...empty, runDay, filters };
+
+    let sel = supabase.from("robot_check_findings").select("check_key, item_id, detail", { count: "exact" })
+        .eq("owner_id", ownerId).eq("run_day", runDay).is("done_at", null).in("check_key", keys);
+    if (q) sel = sel.ilike("item_id", `%${q}%`);
+    const from = (page - 1) * ALERTS_PAGE_SIZE;
+    const { data: rows, count, error } = await sel.order("check_key").order("item_id").range(from, from + ALERTS_PAGE_SIZE - 1);
+    if (error) throw error;
+
+    const ids = [...new Set((rows || []).map((r: any) => r.item_id))];
     const items = new Map<string, any>();
-    for (let i = 0; i < ids.length; i += 200) {
-        const { data } = await supabase.from("ml_listings").select("item_id, title, thumbnail, permalink, status").eq("owner_id", ownerId).in("item_id", ids.slice(i, i + 200));
+    if (ids.length) {
+        const { data } = await supabase.from("ml_listings").select("item_id, title, thumbnail").eq("owner_id", ownerId).in("item_id", ids);
         for (const it of data || []) items.set(it.item_id, it);
     }
-    const groups = new Map<string, any>();
-    for (const r of visible) {
-        const c: any = meta.get(r.check_key);
-        const g = groups.get(r.check_key) || { key: r.check_key, label: c?.label || r.label || r.check_key, description: c?.description || null, sort: c?.sort ?? 999, tasks: [] as any[] };
-        const it = items.get(r.item_id);
-        g.tasks.push({ itemId: r.item_id, title: it?.title || null, thumbnail: it?.thumbnail || null, permalink: it?.permalink || null, detail: r.detail, doneAt: r.done_at, doneBy: r.done_by });
-        groups.set(r.check_key, g);
-    }
-    const list = [...groups.values()].sort((a, b) => a.sort - b.sort).map(({ sort, ...g }) => ({ ...g, open: g.tasks.filter((t: any) => !t.doneAt).length }));
-    return { runDay, robotActive, total: visible.length, open: visible.filter((r) => !r.done_at).length, groups: list };
+    const label = new Map(checks.map((c: any) => [c.key, c.label]));
+    const total = count || 0;
+    return {
+        runDay, robotActive, page, pageSize: ALERTS_PAGE_SIZE, total, pages: Math.max(1, Math.ceil(total / ALERTS_PAGE_SIZE)), filters,
+        items: (rows || []).map((r: any) => ({
+            id: `${runDay}|${r.check_key}|${r.item_id}`,
+            key: r.check_key,
+            mlb_id: r.item_id,
+            title: label.get(r.check_key) || r.check_key,
+            listing_title: items.get(r.item_id)?.title || null,
+            message: r.detail || `Identificado pelo robô: ${label.get(r.check_key) || r.check_key}`,
+            thumbnail: items.get(r.item_id)?.thumbnail || null,
+            created_at: `${runDay}T06:00:00Z`,
+        })),
+    };
 }
 
 export async function setTaskDone(ownerId: string, body: any, actor: string) {

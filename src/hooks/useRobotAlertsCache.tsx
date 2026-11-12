@@ -1,39 +1,34 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPatch } from "@/lib/api";
 import { useCallback } from "react";
-import { useRobotOwner, type RobotDailyTasks } from "@/hooks/useRobotDailyTasks";
+import { useRobotOwner } from "@/hooks/useRobotDailyTasks";
+
+export interface RobotAlert { id: string; key: string; mlb_id: string; title: string; listing_title: string | null; message: string; thumbnail: string | null; created_at: string }
+export interface RobotAlertsPage {
+    runDay: string | null; robotActive: boolean; page: number; pages: number; pageSize: number; total: number;
+    items: RobotAlert[]; filters: { key: string; label: string; count: number }[];
+}
+export interface RobotAlertsQuery { page: number; q: string; keys: string[] }
 
 /**
- * Alertas do robô (aba Alertas, só Publicidade). Desde 11/11/2026 vêm da tabela que o robô preenche toda
- * madrugada (achados da última rodada da conta), no mesmo formato que a tela já usava.
- * "Concluir" marca a tarefa do dia como feita.
+ * Alertas do robô (aba Alertas, só Publicidade): tarefas em aberto da rodada mais recente da conta, de 50 em 50.
+ * Busca por MLB e filtro por consulta são feitos no servidor; "Concluir" marca a tarefa do dia como feita.
  */
-export const useRobotAlertsCache = (userId: string | null, role: string | null, enabled: boolean = true) => {
+export const useRobotAlertsCache = (userId: string | null, role: string | null, enabled: boolean = true, params: RobotAlertsQuery = { page: 1, q: "", keys: [] }) => {
     const queryClient = useQueryClient();
     const owner = useRobotOwner();
-    const queryKey = ["robotAlerts", userId, role, owner.key];
+    const queryKey = ["robotAlerts", userId, role, owner.key, params.page, params.q, params.keys.join(",")];
 
     const query = useQuery({
         queryKey,
-        queryFn: async (): Promise<any[]> => {
-            if (!userId) return [];
-            try {
-                const data: RobotDailyTasks | null = await apiGet('/api/ml/robot/daily-tasks', owner.ownerParam);
-                if (!data?.runDay) return [];
-                return data.groups.flatMap((g) => g.tasks.filter((t) => !t.doneAt).map((t) => ({
-                    id: `${data.runDay}|${g.key}|${t.itemId}`,
-                    mlb_id: t.itemId,
-                    title: g.label,
-                    message: t.detail || `Identificado pelo robô: ${g.label}`,
-                    thumbnail: t.thumbnail,
-                    created_at: `${data.runDay}T06:00:00Z`,
-                })));
-            } catch (err) {
-                console.error("Erro ao buscar alertas do robô:", err);
-                return [];
-            }
+        queryFn: async (): Promise<RobotAlertsPage | null> => {
+            const qs: Record<string, string> = { ...(owner.ownerParam || {}), page: String(params.page) };
+            if (params.q) qs.q = params.q;
+            if (params.keys.length) qs.keys = params.keys.join(",");
+            return apiGet('/api/ml/robot/alerts-page', qs);
         },
         enabled: enabled && !!userId && owner.enabled,
+        placeholderData: keepPreviousData,
         staleTime: 15 * 60 * 1000, // 15 minutes cache
         gcTime: 15 * 60 * 1000,
     });
