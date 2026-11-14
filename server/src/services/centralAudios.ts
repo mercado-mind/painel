@@ -7,7 +7,10 @@
 // Cuidado com limite de requisições (Kaue, após o estouro do Comercial). O painel roda em várias instâncias (Vercel), então
 // as travas que importam ficam no próprio evento "[Cache] Áudios em alta" (lista Sistema, sem tabela nova):
 // - a lista vem do cache, válido por 6 h; nada de chamada à Meta por card aberto; a leitura do evento fica 60 s em memória;
-// - antes de chamar a Meta, o evento é relido: marcas das chamadas do último minuto (no máximo META_POR_MIN) e pausa global;
+// - antes de chamar a Meta, a instância RESERVA a vez no evento (gravação com versao_esperada): só quem gravou a reserva
+//   chama; quem perdeu usa o cache (lista) ou recebe 429 (busca). A reserva carrega as marcas do último minuto
+//   (no máximo META_POR_MIN chamadas) e respeita a pausa global. Assim nenhuma chamada sai em paralelo, nem entre instâncias;
+// - erro que não é limite ou lista vazia: nova tentativa só depois de 15 min (nunca uma chamada por card aberto);
 // - uma chamada por vez em cada instância (fila serial) e as duas listas em sequência, nunca em paralelo;
 // - busca por texto: mínimo 3 letras, guardada 6 h (a tela ainda espera 700 ms de digitação antes de pedir);
 // - limite da Meta (HTTP 429 ou códigos 4/17/32/613/80002): 1 nova tentativa depois de 5 s; se repetir, pausa de 15 min para
@@ -19,7 +22,7 @@ export type Audio = { id: string; titulo: string; artista: string; duracaoS: num
 export type AudioRanqueado = Audio & { posicao: number; tendencia: "novo" | "subindo" | "caindo" | "estavel"; variacao: number; diasEmAlta: number };
 type Historico = Record<string, { desde: number; posicoes: Array<[number, number]> }>;
 export type CacheAudios = { atualizadoEm: number; listas: Partial<Record<TipoAudio, Audio[]>>; historico: Historico; buscas: Record<string, { em: number; itens: Audio[] }>;
-  marcas: number[]; pausaAte: number; erro?: string | null };
+  marcas: number[]; pausaAte: number; reservaAte: number; erro?: string | null };
 
 export const NOME_CACHE = "[Cache] Áudios em alta";
 export const TAG_CACHE = "central-audios";
@@ -28,6 +31,8 @@ const MEMORIA_MS = 60_000;
 export const META_POR_MIN = 6;
 export const PAUSA_LIMITE_MS = 15 * 60_000;
 export const PAUSA_USO_MS = 30 * 60_000;
+export const RESERVA_MS = 45_000; // a vez reservada vale até a ação acabar (2 chamadas + espera de 5 s cabem com folga)
+export const NOVA_TENTATIVA_MS = 15 * 60_000;
 const ESPERA_RETRY_MS = 5_000;
 const MAX_BUSCAS_GUARDADAS = 12;
 const MAX_HISTORICO = 8;
@@ -76,24 +81,17 @@ export function criarMetaGet(token: () => string, f: typeof fetch = fetch): Meta
 
 let filaMeta: Promise<unknown> = Promise.resolve();
 let naFila = 0;
-let marcasLocais: number[] = []; // marcas desta instância: valem mesmo antes de o evento ser regravado
 export const MAX_NA_FILA = 2;
-// Confere as travas globais (relidas do evento) e as desta instância DENTRO da fila: pedidos simultâneos não passam juntos.
+// Só depois de reservar a vez no evento (reservar): fila serial da instância, retry só em limite e registro de pausa e uso.
 export async function chamarMeta(ctx: Ctx, estado: CacheAudios, conta: { n: number }, path: string, params: Record<string, string>) {
   const relogio = ctx.agora ?? Date.now;
   const dormir = ctx.dormir ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  if (estado.pausaAte > relogio()) throw new LimiteAudioError(`A Meta pediu pausa. A busca volta às ${horaSP(estado.pausaAte)}; a lista guardada continua valendo.`);
   if (naFila >= MAX_NA_FILA) throw new LimiteAudioError("Outra busca está em andamento. Tente de novo em alguns segundos.");
   naFila++;
   const minha = filaMeta.then(async () => {
-    const agora = relogio();
-    const marcas = [...new Set([...estado.marcas, ...marcasLocais])].filter((m) => m > agora - 60_000).sort((a, b) => a - b);
-    if (marcas.length >= META_POR_MIN) throw new LimiteAudioError(`Muitas buscas seguidas. Tente de novo em ${Math.max(1, Math.ceil((marcas[0] + 60_000 - agora) / 1000))} s.`);
-    estado.marcas = marcas;
     for (let i = 0; ; i++) {
       conta.n++;
-      const t = relogio();
-      estado.marcas.push(t); marcasLocais = [...marcasLocais.filter((m) => m > t - 60_000), t];
+      if (i > 0) estado.marcas.push(relogio()); // a 1ª chamada já entrou nas marcas pela reserva
       try {
         const r = await ctx.metaGet(path, params);
         if (r.usoPct >= 80) estado.pausaAte = Math.max(estado.pausaAte, relogio() + PAUSA_USO_MS);
@@ -146,7 +144,7 @@ export function ranquear(itens: Audio[], hist: Historico, agora: number, tipo: T
 // ---- Cache persistente (evento da lista Sistema) ----
 let memoria: { ate: number; evento: any; dados: CacheAudios } | null = null;
 let atualizando: Promise<CacheAudios> | null = null;
-export function limparMemoriaAudios() { memoria = null; atualizando = null; filaMeta = Promise.resolve(); naFila = 0; marcasLocais = []; }
+export function limparMemoriaAudios() { memoria = null; atualizando = null; filaMeta = Promise.resolve(); naFila = 0; }
 export function lerCache(desc: string): CacheAudios {
   let j: any = {};
   try { j = JSON.parse(String(desc || "").match(/\{[\s\S]*\}/)?.[0] || "{}"); } catch { /* vazio */ }
@@ -159,7 +157,7 @@ export function lerCache(desc: string): CacheAudios {
   }
   const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
   return { atualizadoEm: num(j?.atualizadoEm), listas, historico: j?.historico && typeof j.historico === "object" && !Array.isArray(j.historico) ? j.historico : {}, buscas,
-    marcas: Array.isArray(j?.marcas) ? j.marcas.map(num).filter(Boolean).slice(-20) : [], pausaAte: num(j?.pausaAte), erro: typeof j?.erro === "string" ? j.erro : null };
+    marcas: Array.isArray(j?.marcas) ? j.marcas.map(num).filter(Boolean).slice(-20) : [], pausaAte: num(j?.pausaAte), reservaAte: num(j?.reservaAte), erro: typeof j?.erro === "string" ? j.erro : null };
 }
 // Corta buscas antigas até caber (o evento passa pela auditoria a cada gravação: nada de centenas de KB).
 export function caber(d: CacheAudios): string {
@@ -171,7 +169,8 @@ export function caber(d: CacheAudios): string {
 }
 async function eventoCache(ctx: Ctx) {
   const r = await ctx.fetcher(`/list/${ctx.sistema}/task?tags[]=${TAG_CACHE}`);
-  return (r?.tasks || []).find((t: any) => t.name === NOME_CACHE) || null;
+  // Se duas instâncias criaram o evento ao mesmo tempo, todas usam o mesmo: o de menor id.
+  return (r?.tasks || []).filter((t: any) => t.name === NOME_CACHE).sort((a: any, b: any) => String(a.id).localeCompare(String(b.id)))[0] || null;
 }
 async function carregar(ctx: Ctx, agora: number, fresco = false) {
   if (!fresco && memoria && memoria.ate > agora) return memoria;
@@ -184,7 +183,7 @@ async function carregar(ctx: Ctx, agora: number, fresco = false) {
 export function juntar(nosso: CacheAudios, deles: CacheAudios): CacheAudios {
   const maisNovo = nosso.atualizadoEm >= deles.atualizadoEm ? nosso : deles;
   return { ...maisNovo, marcas: [...new Set([...deles.marcas, ...nosso.marcas])].sort((a, b) => a - b).slice(-20), pausaAte: Math.max(nosso.pausaAte, deles.pausaAte),
-    buscas: { ...deles.buscas, ...nosso.buscas } };
+    buscas: { ...deles.buscas, ...nosso.buscas }, reservaAte: nosso.reservaAte };
 }
 async function gravar(ctx: Ctx, evento: any, dados: CacheAudios, agora: number) {
   for (let tentativa = 0; tentativa < 2; tentativa++) {
@@ -205,49 +204,88 @@ async function gravar(ctx: Ctx, evento: any, dados: CacheAudios, agora: number) 
     }
   }
 }
+export type Reserva = { evento: any; dados: CacheAudios } | { ocupado: string; dados: CacheAudios };
+// Reserva atômica da vez de chamar a Meta: grava marcas + reservaAte com versao_esperada. Conflito = outra instância ganhou.
+// Cria o evento na 1ª vez (relendo antes de criar); `n` = chamadas previstas.
+export async function reservar(ctx: Ctx, n: number, agora: number, ainda: (d: CacheAudios) => boolean): Promise<Reserva> {
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    let { evento, dados } = await carregar(ctx, agora, true);
+    if (!ainda(dados)) return { ocupado: "", dados }; // outra instância acabou de fazer o trabalho
+    if (dados.pausaAte > agora) return { ocupado: `A Meta pediu pausa. A busca volta às ${horaSP(dados.pausaAte)}; a lista guardada continua valendo.`, dados };
+    if (dados.reservaAte > agora) return { ocupado: "Outra busca está em andamento. Tente de novo em alguns segundos.", dados };
+    const marcas = dados.marcas.filter((m) => m > agora - 60_000);
+    if (marcas.length + n > META_POR_MIN) return { ocupado: `Muitas buscas seguidas. Tente de novo em ${Math.max(1, Math.ceil((marcas[0] + 60_000 - agora) / 1000))} s.`, dados };
+    const reservado: CacheAudios = { ...dados, marcas: [...marcas, ...Array(n).fill(agora)], reservaAte: agora + RESERVA_MS };
+    const description = caber(reservado);
+    try {
+      if (!evento) {
+        await ctx.fetcher(`/list/${ctx.sistema}/task`, { method: "POST", body: JSON.stringify({ name: NOME_CACHE, description: caber(lerCache("")), tags: [TAG_CACHE] }) });
+        continue; // relê e reserva no evento que ficou valendo (o de menor id)
+      }
+      const e = await ctx.fetcher(`/task/${evento.id}`, { method: "PUT", body: JSON.stringify({ description, versao_esperada: evento.versao }) });
+      evento = { ...evento, ...(e || {}), description };
+      memoria = { ate: agora + MEMORIA_MS, evento, dados: reservado };
+      return { evento, dados: reservado };
+    } catch (e: any) {
+      memoria = null;
+      if (e?.status !== 409 && !/conflito|vers[aã]o/i.test(String(e?.message))) throw e;
+    }
+  }
+  const { dados } = await carregar(ctx, agora, true);
+  return { ocupado: "Outra busca está em andamento. Tente de novo em alguns segundos.", dados };
+}
+
 const resposta = (tipo: TipoAudio, d: CacheAudios, agora: number, n: number) => ({ tipo, atualizadoEm: d.atualizadoEm, proximaAtualizacao: d.atualizadoEm + VALIDADE_MS,
   erro: d.erro || null, pausadoAte: d.pausaAte > agora ? d.pausaAte : null, itens: ranquear(d.listas[tipo] || [], d.historico, agora, tipo), estilos: ESTILOS, chamadasMeta: n,
   aviso: "A Meta não informa alcance por áudio: a ordem é a da lista em alta do Instagram e o selo mostra a tendência entre as nossas coletas." });
 
-// Lista em alta (música e som original): do cache; só busca na Meta quando passou de 6 h, uma vez para todos.
+// Lista em alta (música e som original): do cache; a Meta só é chamada quando passou de 6 h (ou 15 min depois de erro/lista vazia).
 export async function audiosEmAlta(ctx: Ctx, opts: { tipo?: unknown; forcar?: boolean; userId: string }) {
   const agora = (ctx.agora ?? Date.now)();
   const tipo: TipoAudio = opts.tipo === "original_sound" ? "original_sound" : "music";
   const conta = { n: 0 };
   let { dados } = await carregar(ctx, agora);
-  const precisa = (d: CacheAudios) => agora - d.atualizadoEm > VALIDADE_MS || !d.listas.music
-    || (opts.forcar === true && agora - d.atualizadoEm > 30 * 60_000); // "atualizar agora" só depois de 30 min: o botão não vira rajada
-  if (opts.userId && precisa(dados) && dados.pausaAte <= agora) {
+  // Só o relógio gravado decide (atualizadoEm começa em 0): erro e lista vazia gravam "tentar de novo em 15 min".
+  const precisa = (d: CacheAudios) => agora - d.atualizadoEm > VALIDADE_MS || (opts.forcar === true && agora - d.atualizadoEm > 30 * 60_000);
+  if (opts.userId && precisa(dados) && dados.pausaAte <= agora && dados.reservaAte <= agora) {
     atualizando ??= (async () => {
-      const { evento, dados: atual } = await carregar(ctx, agora, true); // relê: outra instância pode ter acabado de atualizar
-      if (!precisa(atual) || atual.pausaAte > agora) return atual;
+      const r = await reservar(ctx, 2, agora, precisa);
+      if ("ocupado" in r) return r.dados; // outra instância está atualizando ou acabou de atualizar: segue com o cache
+      const atual = r.dados;
       const novo: CacheAudios = { ...atual, listas: { ...atual.listas }, marcas: [...atual.marcas], erro: null };
       try {
+        const coletadas: Partial<Record<TipoAudio, Audio[]>> = {};
         for (const t of ["music", "original_sound"] as TipoAudio[]) { // em sequência, nunca em paralelo
-          const itens = lista(await chamarMeta(ctx, novo, conta, "ig_audio", { audio_type: t, user_id: opts.userId }), t, MAX_POR_LISTA);
-          if (itens.length) novo.listas[t] = itens;
+          coletadas[t] = lista(await chamarMeta(ctx, novo, conta, "ig_audio", { audio_type: t, user_id: opts.userId }), t, MAX_POR_LISTA);
+          if (coletadas[t]!.length) novo.listas[t] = coletadas[t];
         }
-        novo.historico = Object.assign({}, ...(["music", "original_sound"] as TipoAudio[]).map((t) => registrarColeta(atual.historico, novo.listas[t] || [], agora, t)));
-        novo.atualizadoEm = agora;
+        if (coletadas.music?.length) {
+          novo.historico = Object.assign({}, ...(["music", "original_sound"] as TipoAudio[]).map((t) => registrarColeta(atual.historico, novo.listas[t] || [], agora, t)));
+          novo.atualizadoEm = agora;
+        } else {
+          novo.erro = "A Meta devolveu a lista de músicas em alta vazia.";
+          novo.atualizadoEm = agora - VALIDADE_MS + NOVA_TENTATIVA_MS;
+        }
       } catch (e: any) {
-        // mantém a lista antiga e não tenta de novo por 6 h; sem lista nenhuma, nova tentativa em 15 min
+        // mantém a lista antiga; com lista, só tenta de novo em 6 h; sem lista nenhuma, em 15 min
         novo.erro = String(e?.message || e).slice(0, 300);
-        novo.atualizadoEm = atual.listas.music ? agora : agora - VALIDADE_MS + 15 * 60_000;
+        novo.atualizadoEm = atual.listas.music?.length ? agora : agora - VALIDADE_MS + NOVA_TENTATIVA_MS;
       }
-      await gravar(ctx, evento, novo, agora);
+      novo.reservaAte = 0;
+      await gravar(ctx, r.evento, novo, agora);
       return novo;
     })().finally(() => { atualizando = null; });
     dados = await atualizando;
   }
-  const r = resposta(tipo, dados, agora, conta.n);
-  return !opts.userId && !r.itens.length ? { ...r, erro: "Instagram não configurado neste servidor (falta o token da Meta)." } : r;
+  const res = resposta(tipo, dados, agora, conta.n);
+  return !opts.userId && !res.itens.length ? { ...res, erro: "Instagram não configurado neste servidor (falta o token da Meta)." } : res;
 }
 
 export function chaveBusca(q: unknown, tipo: TipoAudio) {
   const t = String(q ?? "").normalize("NFC").toLowerCase().replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
   return t.length >= 3 ? `${tipo}|${t}` : null;
 }
-// Busca por texto ou estilo: guardada 6 h; busca nova passa pelas travas globais.
+// Busca por texto ou estilo: guardada 6 h; busca nova só com a vez reservada no evento.
 export async function buscarAudios(ctx: Ctx, opts: { q: unknown; tipo?: unknown; userId: string }) {
   const agora = (ctx.agora ?? Date.now)();
   const tipo: TipoAudio = opts.tipo === "original_sound" ? "original_sound" : "music";
@@ -255,20 +293,25 @@ export async function buscarAudios(ctx: Ctx, opts: { q: unknown; tipo?: unknown;
   if (!chave) throw new Error("Digite pelo menos 3 letras.");
   const q = chave.slice(chave.indexOf("|") + 1);
   const conta = { n: 0 };
-  const hit = (await carregar(ctx, agora)).dados.buscas[chave];
-  if (hit && agora - hit.em < VALIDADE_MS) return { q, tipo, itens: hit.itens, guardadaEm: hit.em, chamadasMeta: 0 };
+  const valida = (d: CacheAudios) => { const h = d.buscas[chave]; return h && agora - h.em < VALIDADE_MS ? h : null; };
+  const hit = valida((await carregar(ctx, agora)).dados);
+  if (hit) return { q, tipo, itens: hit.itens, guardadaEm: hit.em, chamadasMeta: 0 };
   if (!opts.userId) throw new Error("Instagram não configurado no servidor.");
-  const { evento, dados } = await carregar(ctx, agora, true); // travas globais sempre frescas antes de chamar a Meta
-  const hit2 = dados.buscas[chave];
-  if (hit2 && agora - hit2.em < VALIDADE_MS) return { q, tipo, itens: hit2.itens, guardadaEm: hit2.em, chamadasMeta: 0 };
-  const novo: CacheAudios = { ...dados, marcas: [...dados.marcas] };
+  const r = await reservar(ctx, 1, agora, (d) => !valida(d));
+  if ("ocupado" in r) {
+    const h2 = valida(r.dados);
+    if (h2) return { q, tipo, itens: h2.itens, guardadaEm: h2.em, chamadasMeta: 0 };
+    throw new LimiteAudioError(r.ocupado);
+  }
+  const novo: CacheAudios = { ...r.dados, marcas: [...r.dados.marcas] };
   try {
     const itens = lista(await chamarMeta(ctx, novo, conta, "ig_audio", { audio_type: tipo, user_id: opts.userId, search_query: q }), tipo, MAX_POR_BUSCA);
-    novo.buscas = Object.fromEntries(Object.entries({ ...dados.buscas, [chave]: { em: agora, itens } })
+    novo.buscas = Object.fromEntries(Object.entries({ ...r.dados.buscas, [chave]: { em: agora, itens } })
       .filter(([, v]) => agora - v.em < VALIDADE_MS).sort((a, b) => b[1].em - a[1].em).slice(0, MAX_BUSCAS_GUARDADAS));
     return { q, tipo, itens, guardadaEm: agora, chamadasMeta: conta.n };
   } finally {
-    if (conta.n) await gravar(ctx, evento, novo, agora); // marcas e pausa valem mesmo quando a busca falhou
+    novo.reservaAte = 0;
+    await gravar(ctx, r.evento, novo, agora); // solta a vez; marcas e pausa valem mesmo quando a busca falhou
   }
 }
 
