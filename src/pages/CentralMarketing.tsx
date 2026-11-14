@@ -745,7 +745,7 @@ function AudioReel({ d }: { d: Detalhe }) {
       : lista.data ? `Em alta no Instagram, na ordem da Meta · atualizada às ${new Date(lista.data.atualizadoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · próxima às ${new Date(lista.data.proximaAtualizacao).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}
       {chamadas !== null && <span className="ml-1">· {chamadas} chamada(s) à Meta</span>}</p>
     {lista.data?.aviso && q.length < 3 && <p className="rounded-md bg-slate-50 p-2 text-xs text-slate-600">{lista.data.aviso}</p>}
-    {(lista.data?.erro || lista.data?.pausadoAte) && <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">{lista.data?.pausadoAte ? "A Meta pediu uma pausa; mostramos a última lista guardada." : `Última atualização falhou: ${lista.data?.erro}. Mostramos a lista guardada.`}</p>}
+    {(lista.data?.erro || lista.data?.pausadoAte) && <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">{lista.data?.pausadoAte ? "A Meta pediu uma pausa; mostramos a última lista guardada." : lista.data?.itens.length ? `Última atualização falhou: ${lista.data?.erro}. Mostramos a lista guardada.` : lista.data?.erro}</p>}
     {(lista.isLoading || busca.isFetching) && <Loading />}
     {(lista.error || busca.error) && <Erro e={busca.error || lista.error} />}
     <ul className="flex max-h-72 flex-col divide-y overflow-y-auto rounded-md border border-slate-200">
