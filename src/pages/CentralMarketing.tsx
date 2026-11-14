@@ -698,6 +698,13 @@ function useDebounce<T>(v: T, ms: number) {
 }
 const seloTendencia = (a: AudioIg) => a.tendencia === "subindo" ? <span className="text-emerald-700">▲ subiu {a.variacao}</span> : a.tendencia === "caindo" ? <span className="text-red-700">▼ caiu {Math.abs(a.variacao || 0)}</span>
   : a.tendencia === "novo" ? <span className="text-blue-700">novo</span> : <span className="text-slate-500">estável</span>;
+// A Meta não entrega o arquivo de música licenciada pela API (N0 de 14/11: 0 de 25). Quem toca é a página do áudio no Instagram,
+// que também mostra quantos Reels usam o áudio: abre numa janela ao lado, sem chamada nossa à Meta.
+const ouvirNoInstagram = (link: string | null) => {
+  if (!link) return;
+  const w = 430, h = Math.min(820, window.screen.availHeight - 40);
+  window.open(link, "ouvir-audio-ig", `popup=yes,width=${w},height=${h},left=${Math.max(0, window.screen.availWidth - w - 20)},top=20`);
+};
 const mmss = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
 function AudioReel({ d }: { d: Detalhe }) {
   const qc = useQueryClient();
@@ -744,18 +751,20 @@ function AudioReel({ d }: { d: Detalhe }) {
     <p className="text-xs text-slate-500">{q.length >= 3 ? `Busca "${q}"${busca.data ? ` · guardada às ${new Date(busca.data.guardadaEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}`
       : lista.data ? `Em alta no Instagram, na ordem da Meta · atualizada às ${new Date(lista.data.atualizadoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · próxima às ${new Date(lista.data.proximaAtualizacao).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}
       {chamadas !== null && <span className="ml-1">· {chamadas} chamada(s) à Meta</span>}</p>
-    {lista.data?.aviso && q.length < 3 && <p className="rounded-md bg-slate-50 p-2 text-xs text-slate-600">{lista.data.aviso}</p>}
+    {lista.data && q.length < 3 && <p className="rounded-md bg-slate-50 p-2 text-xs text-slate-600"><b>1º = o mais em alta agora</b>, no ranking da própria Meta. O selo mostra se subiu ou caiu desde a nossa última coleta.
+      Quantos Reels usam cada áudio só aparece no Instagram (a API não informa): clique em <b>▶ Ouvir</b> e a página do áudio abre ao lado, com a música e o número de Reels.</p>}
     {(lista.data?.erro || lista.data?.pausadoAte) && <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">{lista.data?.pausadoAte ? "A Meta pediu uma pausa; mostramos a última lista guardada." : lista.data?.itens.length ? `Última atualização falhou: ${lista.data?.erro}. Mostramos a lista guardada.` : lista.data?.erro}</p>}
     {(lista.isLoading || busca.isFetching) && <Loading />}
     {(lista.error || busca.error) && <Erro e={busca.error || lista.error} />}
     <ul className="flex max-h-72 flex-col divide-y overflow-y-auto rounded-md border border-slate-200">
-      {itens.map((a) => <li key={a.id}><button type="button" onClick={() => setEsc(a)} className={`flex w-full min-w-0 items-center gap-2 p-2 text-left ${esc?.id === a.id || (!esc && atual?.id === a.id) ? "bg-blue-50" : ""}`}>
-        {a.posicao && q.length < 3 ? <b className="w-6 shrink-0 text-center text-slate-500">{a.posicao}</b> : null}
+      {itens.map((a) => <li key={a.id} className={`flex min-w-0 items-center gap-1 pr-2 ${esc?.id === a.id || (!esc && atual?.id === a.id) ? "bg-blue-50" : ""}`}><button type="button" onClick={() => setEsc(a)} title="Escolher este áudio" className="flex min-w-0 flex-1 items-center gap-2 p-2 text-left">
+        {a.posicao && q.length < 3 ? <b className="w-7 shrink-0 text-center text-slate-600">{a.posicao}º</b> : null}
         {a.capa ? <img src={a.capa} alt="" className="h-9 w-9 shrink-0 rounded object-cover" /> : <span className="grid h-9 w-9 shrink-0 place-items-center rounded bg-slate-100">♪</span>}
         {a.previa && <span className="shrink-0 rounded bg-emerald-50 px-1.5 text-[10px] font-semibold text-emerald-800" title="Tem arquivo de prévia: dá para ouvir com o vídeo aqui no painel">prévia</span>}
         <span className="min-w-0 flex-1"><b className="block truncate">{a.titulo}</b><span className="block truncate text-xs text-slate-500">{[a.artista, mmss(a.duracaoS)].filter(Boolean).join(" · ")}</span></span>
         {q.length < 3 && a.tendencia && <span className="shrink-0 text-right text-xs">{seloTendencia(a)}{a.diasEmAlta ? <span className="block text-slate-500">{a.diasEmAlta} d em alta</span> : null}</span>}
-      </button></li>)}
+      </button>{a.linkInstagram && <button type="button" onClick={() => ouvirNoInstagram(a.linkInstagram)} title="Abre o áudio no Instagram numa janela ao lado: toca a música e mostra quantos Reels usam"
+        className="shrink-0 rounded-full border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100">▶ Ouvir</button>}</li>)}
       {!itens.length && !lista.isLoading && !busca.isFetching && <li className="p-2 text-slate-500">Nenhum áudio{q.length >= 3 ? " para essa busca" : ""}.</li>}
     </ul>
     {(esc || atual) && <div className="flex min-w-0 flex-col gap-2 rounded-md bg-slate-50 p-2">
@@ -773,15 +782,17 @@ function AudioReel({ d }: { d: Detalhe }) {
         {ios && <p className="text-xs text-amber-700">No iPhone o navegador não deixa mudar o volume: a prévia toca no volume do aparelho. Os volumes valem na publicação; confira no computador.</p>}
       </div> : d.videos?.[0] && esc ? <div className="flex flex-col gap-2">
         {/* A Meta só manda o arquivo de prévia de poucos áudios (N0 de 14/11: 1 em 25). Sem ele: o vídeo nos volumes escolhidos + o áudio no Instagram. */}
-        <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">A Meta não mandou o arquivo de prévia deste áudio. Toque o vídeo no volume escolhido e ouça a música no Instagram.</p>
+        <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">A Meta não libera o arquivo de música licenciada fora do Instagram, então o painel não consegue misturar a música no vídeo.
+          O botão abaixo toca o seu vídeo aqui (no volume do som original escolhido) e abre a música ao lado: dê o play lá também. O resultado exato só se vê no Instagram: para testar com público real sem aparecer para os seguidores, use o Reel de teste.</p>
         <video ref={vRef} src={d.videos[0]} playsInline controls preload="metadata" className="mx-auto aspect-[9/16] max-h-[320px] w-auto max-w-full rounded-lg bg-black" />
+        <Button size="sm" onClick={() => { ouvirNoInstagram(esc.linkInstagram); const v = vRef.current; if (v) { v.currentTime = 0; void v.play(); } }}>▶ Vídeo aqui + música ao lado</Button>
       </div> : <p className="text-xs text-slate-500">{!d.videos?.[0] ? "O card ainda não tem vídeo para a prévia." : "Escolha o áudio na lista para ouvir a prévia."}</p>}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={salvar.isPending || bloqueado || !(esc || atual)} onClick={() => {
           const base = esc ? { id: esc.id, nome: esc.titulo, artista: esc.artista } : { id: atual!.id, nome: atual!.nome, artista: atual!.artista };
           salvar.mutate({ ...base, musica, original, semOriginal, teste }); }}>{salvar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Salvar no card"}</Button>
         {atual && <Button size="sm" variant="outline" className="text-red-700" disabled={salvar.isPending || bloqueado} onClick={() => { setEsc(null); salvar.mutate({ remover: true }); }}>Tirar o áudio</Button>}
-        {esc?.linkInstagram && <a href={esc.linkInstagram} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 underline">Ouvir no Instagram <ExternalLink className="h-3 w-3" /></a>}
+        {esc?.linkInstagram && <button type="button" onClick={() => ouvirNoInstagram(esc.linkInstagram)} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 underline">Abrir o áudio no Instagram <ExternalLink className="h-3 w-3" /></button>}
       </div>
     </div>}
   </section>;
