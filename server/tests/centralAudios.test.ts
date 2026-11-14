@@ -201,3 +201,11 @@ test("áudios: conflito de versão ao gravar o cache relê e junta marcas e paus
   assert.ok(final.buscas["music|piano"]);
   assert.equal(juntar(lerCache(""), { ...lerCache(""), pausaAte: 5 }).pausaAte, 5);
 });
+
+test("áudios: servidor sem token da Meta diz o motivo em vez de lista vazia muda", async () => {
+  limparMemoriaAudios();
+  const { fetcher } = banco(), m = meta();
+  const r = await audiosEmAlta(ctx(fetcher, m.g, T0), { userId: "" });
+  assert.equal(m.chamadas.length, 0);
+  assert.match(String(r.erro), /não configurado/);
+});

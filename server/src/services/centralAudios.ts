@@ -239,7 +239,8 @@ export async function audiosEmAlta(ctx: Ctx, opts: { tipo?: unknown; forcar?: bo
     })().finally(() => { atualizando = null; });
     dados = await atualizando;
   }
-  return resposta(tipo, dados, agora, conta.n);
+  const r = resposta(tipo, dados, agora, conta.n);
+  return !opts.userId && !r.itens.length ? { ...r, erro: "Instagram não configurado neste servidor (falta o token da Meta)." } : r;
 }
 
 export function chaveBusca(q: unknown, tipo: TipoAudio) {
