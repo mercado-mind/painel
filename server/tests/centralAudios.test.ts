@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { aplicarEscolha, audiosEmAlta, buscarAudios, caber, chamarMeta, chaveBusca, ehLimiteMeta, escolhaDe, lerCache, limparMemoriaAudios, MAX_BYTES_CACHE, META_POR_MIN, MetaLimiteError, NOME_CACHE,
+  PAUSA_LIMITE_MS, ranquear, registrarColeta, usoDosCabecalhos, validarEscolha, VALIDADE_MS, type MetaGet } from "../src/services/centralAudios";
+import { dayStart, detalhar, legendaDe, salvarAudioCard, CENTRAL_LIST_ID } from "../src/services/centralMarketingService";
+
+const SIS = "sis";
+// Fetcher falso: guarda o evento de cache e conta leituras e gravações (o relatório mede o custo de cada ação).
+function banco() {
+  const st = { evento: null as any, leituras: 0, gravacoes: 0 };
+  const fetcher = async (path: string, init: RequestInit = {}) => {
+    if (path.startsWith(`/list/${SIS}/task?`)) { st.leituras++; return { tasks: st.evento ? [st.evento] : [] }; }
+    if (path === `/list/${SIS}/task` && init.method === "POST") { st.gravacoes++; st.evento = { id: "ev1", ...JSON.parse(String(init.body)) }; return st.evento; }
+    if (path === "/task/ev1" && init.method === "PUT") { st.gravacoes++; st.evento = { ...st.evento, ...JSON.parse(String(init.body)) }; return st.evento; }
+    throw new Error("caminho inesperado " + path);
+  };
+  return { st, fetcher };
+}
+const audio = (id: number, extra: any = {}) => ({ audio_id: String(1000 + id), title: `Música ${id}`, display_artist: "Artista", duration_in_ms: 30000, download_url: `https://cdn.fb/${id}.m4a`, on_platform_audio_preview_link: `https://instagram.com/a/${id}`, ...extra });
+function meta(respostas: Record<string, number[]> = {}) {
+  const chamadas: Array<Record<string, string>> = [];
+  let emVoo = 0, maxParalelo = 0;
+  const g: MetaGet = async (_p, params) => {
+    chamadas.push(params); emVoo++; maxParalelo = Math.max(maxParalelo, emVoo);
+    await new Promise((r) => setTimeout(r, 5));
+    emVoo--;
+    const ids = respostas[params.search_query || params.audio_type] || [1, 2, 3];
+    return { body: { data: ids.map((i) => audio(i)) }, usoPct: 10 };
+  };
+  return { g, chamadas, maxParalelo: () => maxParalelo };
+}
+const ctx = (fetcher: any, g: MetaGet, agora: number) => ({ fetcher, metaGet: g, sistema: SIS, agora: () => agora, dormir: async () => {} });
+const T0 = Date.parse("2026-11-14T12:00:00Z");
+
+test("áudios: lista em alta vem do cache; a Meta só é chamada quando passa de 6 h, as duas listas em sequência", async () => {
+  limparMemoriaAudios();
+  const { st, fetcher } = banco(), m = meta();
+  const r1 = await audiosEmAlta(ctx(fetcher, m.g, T0), { userId: "ig1" });
+  assert.equal(r1.chamadasMeta, 2); // music + original_sound
+  assert.equal(m.maxParalelo(), 1);
+  assert.deepEqual(m.chamadas.map((c) => c.audio_type), ["music", "original_sound"]);
+  assert.equal(r1.itens.length, 3);
+  assert.equal(r1.itens[0].tendencia, "novo");
+  assert.equal(st.evento.name, NOME_CACHE);
+  // 50 cards abertos em seguida, outra instância (memória limpa) incluída: nenhuma chamada nova à Meta
+  for (let i = 0; i < 50; i++) { if (i === 25) limparMemoriaAudios(); const r = await audiosEmAlta(ctx(fetcher, m.g, T0 + i * 1000), { userId: "ig1" }); assert.equal(r.chamadasMeta, 0); }
+  assert.equal(m.chamadas.length, 2);
+  assert.ok(st.leituras <= 3, `leituras do evento: ${st.leituras}`); // 60 s em memória
+  // "atualizar agora" antes de 30 min não chama
+  assert.equal((await audiosEmAlta(ctx(fetcher, m.g, T0 + 10 * 60_000), { userId: "ig1", forcar: true })).chamadasMeta, 0);
+  // depois de 6 h: uma atualização só, mesmo com 5 pedidos ao mesmo tempo
+  limparMemoriaAudios();
+  const depois = T0 + VALIDADE_MS + 1000;
+  const rs = await Promise.all(Array.from({ length: 5 }, () => audiosEmAlta(ctx(fetcher, m.g, depois), { userId: "ig1" })));
+  assert.equal(rs.reduce((s, r) => s + r.chamadasMeta, 0), 2);
+  assert.equal(m.chamadas.length, 4);
+});
+
+test("áudios: tendência pela posição entre coletas (subindo, caindo, novo, dias em alta)", () => {
+  const a = (id: string) => ({ id, titulo: id, artista: "", duracaoS: 30, capa: null, previa: null, linkInstagram: null, tipo: "music" as const });
+  let h = registrarColeta({}, [a("10"), a("20"), a("30")], T0, "music");
+  h = registrarColeta(h, [a("30"), a("10"), a("40")], T0 + 3 * 86_400_000, "music");
+  const r = ranquear([a("30"), a("10"), a("40")], h, T0 + 3 * 86_400_000, "music");
+  assert.deepEqual(r.map((x) => [x.id, x.tendencia, x.variacao]), [["30", "subindo", 2], ["10", "caindo", -1], ["40", "novo", 0]]);
+  assert.equal(r[0].diasEmAlta, 3);
+  assert.ok(!h["music:20"], "quem saiu da lista sai do histórico");
+});
+
+test("áudios: busca guardada 6 h, mínimo 3 letras, limite global por minuto guardado no evento", async () => {
+  limparMemoriaAudios();
+  const { st, fetcher } = banco(), m = meta();
+  await assert.rejects(buscarAudios(ctx(fetcher, m.g, T0), { q: "lo", userId: "ig1" }), /3 letras/);
+  const r = await buscarAudios(ctx(fetcher, m.g, T0), { q: "  LoFi ", userId: "ig1" });
+  assert.equal(r.chamadasMeta, 1);
+  assert.equal(m.chamadas[0].search_query, "lofi");
+  assert.equal((await buscarAudios(ctx(fetcher, m.g, T0 + 1000), { q: "lofi", userId: "ig1" })).chamadasMeta, 0);
+  // outra instância vê as marcas gravadas no evento: a 7ª busca nova no mesmo minuto é recusada sem chamar a Meta
+  for (let i = 1; i < META_POR_MIN; i++) { limparMemoriaAudios(); await buscarAudios(ctx(fetcher, m.g, T0 + i * 1000), { q: `estilo ${i}`, userId: "ig1" }); }
+  limparMemoriaAudios();
+  const antes = m.chamadas.length;
+  await assert.rejects(buscarAudios(ctx(fetcher, m.g, T0 + 9000), { q: "outro estilo", userId: "ig1" }), (e: any) => e.status === 429);
+  assert.equal(m.chamadas.length, antes);
+  assert.equal((await buscarAudios(ctx(fetcher, m.g, T0 + 70_000), { q: "outro estilo", userId: "ig1" })).chamadasMeta, 1);
+  assert.ok(st.evento.description.length < MAX_BYTES_CACHE);
+  assert.equal(chaveBusca("a\nb c", "music"), "music|a b c");
+});
+
+test("áudios: limite da Meta tenta 1 vez depois de 5 s; repetiu, pausa global de 15 min e a lista antiga continua", async () => {
+  limparMemoriaAudios();
+  const { st, fetcher } = banco(), ok = meta();
+  await audiosEmAlta(ctx(fetcher, ok.g, T0), { userId: "ig1" });
+  limparMemoriaAudios();
+  let n = 0; const esperas: number[] = [];
+  const ruim: MetaGet = async () => { n++; throw new MetaLimiteError("Meta: limite de chamadas (4)."); };
+  const c = { fetcher, metaGet: ruim, sistema: SIS, agora: () => T0 + VALIDADE_MS + 1, dormir: async (ms: number) => { esperas.push(ms); } };
+  const r = await audiosEmAlta(c, { userId: "ig1" });
+  assert.equal(n, 2); assert.deepEqual(esperas, [5000]);
+  assert.equal(r.itens.length, 3, "lista antiga continua");
+  assert.match(String(r.erro), /limite/);
+  assert.ok(lerCache(st.evento.description).pausaAte >= T0 + VALIDADE_MS + PAUSA_LIMITE_MS);
+  limparMemoriaAudios();
+  await assert.rejects(buscarAudios({ ...c, metaGet: ok.g }, { q: "funk", userId: "ig1" }), /pausa/);
+  assert.equal(n, 2);
+});
+
+test("áudios: uso acima de 80% nos cabeçalhos pausa; códigos de limite da Meta reconhecidos", async () => {
+  assert.equal(usoDosCabecalhos({ get: (k) => (k === "x-app-usage" ? '{"call_count":85,"total_time":3}' : k === "x-business-use-case-usage" ? '{"1":[{"call_count":20}]}' : null) }), 85);
+  assert.ok(ehLimiteMeta(400, { error: { code: 4 } }) && ehLimiteMeta(429, {}) && ehLimiteMeta(403, { error: { code: 32 } }) && !ehLimiteMeta(400, { error: { code: 100 } }));
+  limparMemoriaAudios();
+  const est = lerCache("");
+  await chamarMeta({ fetcher: async () => ({}), metaGet: async () => ({ body: { data: [] }, usoPct: 90 }), sistema: SIS, agora: () => T0 }, est, { n: 0 }, "ig_audio", {});
+  assert.ok(est.pausaAte > T0);
+});
+
+test("áudios: cache cabe no limite cortando as buscas mais antigas", () => {
+  const grande = { id: "123456", titulo: "x".repeat(120), artista: "y".repeat(80), duracaoS: 30, capa: "https://c/" + "z".repeat(400), previa: "https://p/" + "w".repeat(600), linkInstagram: null, tipo: "music" as const };
+  const d = { ...lerCache(""), buscas: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`music|q${i}`, { em: T0 + i, itens: Array(15).fill(grande) }])) };
+  const s = caber(d);
+  assert.ok(s.length <= MAX_BYTES_CACHE);
+  assert.ok(JSON.parse(s).buscas["music|q11"], "a mais nova fica");
+});
+
+const DESC = "Reels de frase\n\nLegenda pronta\nVocê vende mais quando para de adivinhar. Comenta DIAGNÓSTICO?\n#mercadolivre #ecommerce #marketplace #vendasonline #vendas\n\n## Fontes\nSOP";
+test("áudios: escolha vai para a seção do card, a legenda não muda e a linha é achada mesmo com o Mac escrevendo depois", () => {
+  const e = validarEscolha({ id: "987654321", nome: "Hit; =do #verão", artista: "DJ\nX", musica: 140, original: 0, semOriginal: true, teste: "SS_PERFORMANCE" })!;
+  assert.deepEqual([e.nome, e.artista, e.musica, e.original], ["Hit do verão", "DJ X", 100, 1]);
+  const nova = aplicarEscolha(DESC, e);
+  assert.equal(legendaDe(nova), legendaDe(DESC));
+  assert.ok(nova.startsWith(DESC));
+  const comMac = nova + "- Visual: capa=frase\n";
+  assert.deepEqual(escolhaDe(comMac), e);
+  const trocada = aplicarEscolha(comMac, { ...e, musica: 30, teste: "nao" });
+  assert.equal((trocada.match(/^- Áudio:/gm) || []).length, 1);
+  assert.equal(escolhaDe(trocada)!.musica, 30);
+  assert.equal(escolhaDe(aplicarEscolha(trocada, null)), null);
+  assert.ok(aplicarEscolha(trocada, null).includes("- Visual: capa=frase"));
+  assert.throws(() => validarEscolha({ id: "../x" }), /Escolha/);
+  assert.equal(validarEscolha({ remover: true }), null);
+});
+
+const reel = (over: any = {}) => ({ id: "86reel001", name: "@kaue.fontana — 14/11 — Reels — Frase (18h)", status: { status: "revisão" }, tags: [], list: { id: CENTRAL_LIST_ID }, due_date: String(dayStart("2026-11-14") + 18 * 3600_000), url: "u",
+  attachments: [{ id: "a1", title: "video.mp4", extension: "mp4", url: "https://x/v.mp4" }], markdown_description: DESC, versao: 3, ...over });
+test("áudios: salvar no card grava a linha com trava de versão, comenta, e recusa feed, publicado e publicando", async () => {
+  const pedidos: Array<[string, any]> = [];
+  const f = (t: any) => async (path: string, init: RequestInit = {}) => { pedidos.push([path, init.body ? JSON.parse(String(init.body)) : null]); return path.includes("include_markdown") ? t : {}; };
+  const r = await salvarAudioCard("86reel001", { id: "555000", nome: "Hit", musica: 40, original: 70, teste: "MANUAL" }, "kaue@x", f(reel()) as any, T0);
+  assert.equal(r.mudou, true);
+  const put = pedidos.find(([p, b]) => p === "/task/86reel001" && b?.markdown_description)!;
+  assert.equal(put[1].versao_esperada, 3);
+  assert.match(put[1].markdown_description, /^- Áudio: id=555000; nome=Hit; artista=; musica=40; original=70; sem_original=nao; teste=MANUAL$/m);
+  assert.ok(pedidos.some(([p, b]) => p.endsWith("/comment") && /Reel de teste MANUAL/.test(b.comment_text)));
+  assert.equal(detalhar({ ...reel(), markdown_description: put[1].markdown_description }).audio?.id, "555000");
+  assert.ok(!detalhar({ ...reel(), markdown_description: put[1].markdown_description }).notas.includes("- Áudio:"));
+  await assert.rejects(salvarAudioCard("86reel001", { id: "555000" }, "k", f(reel({ attachments: [{ id: "i", title: "slide-01.png", extension: "png", url: "u" }], name: "@kaue.fontana — 14/11 — Carrossel — x (10h)" })) as any), /só vale para Reels/);
+  await assert.rejects(salvarAudioCard("86reel001", { id: "555000" }, "k", f(reel({ tags: [{ name: "publicando" }] })) as any), /não muda mais/);
+  await assert.rejects(salvarAudioCard("86reel001", { id: "555000" }, "k", f(reel({ ig_media_id: "1789" })) as any), /não muda mais/);
+  await assert.rejects(salvarAudioCard("86reel001", { id: "555000" }, "k", f(reel({ list: { id: "outra" } })) as any), /não é da lista/);
+});

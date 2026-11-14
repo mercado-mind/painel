@@ -297,7 +297,7 @@ function AlertaItem({ a }: { a: Alerta }) {
 }
 
 type Checagem = { regra: string; ok: boolean; detalhe: string };
-type Detalhe = CardMkt & { capa?: string | null; capaAprovada?: boolean; capaCorrecao?: boolean;  caixinha?: { pergunta: string; resposta: string } | null; legenda: string; notas?: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos?: string[]; checagens: Checagem[] };
+type Detalhe = CardMkt & { capa?: string | null; capaAprovada?: boolean; capaCorrecao?: boolean;  caixinha?: { pergunta: string; resposta: string } | null; legenda: string; notas?: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos?: string[]; checagens: Checagem[]; audio?: EscolhaAudio | null };
 
 // Vídeo tocando minimizado dentro do card: URL assinada do bucket, playsInline para o iPhone não abrir em tela cheia.
 function VideoCompacto({ src, poster }: { src: string; poster?: string }) {
@@ -653,6 +653,7 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
       <p className="text-xs text-slate-600">Sai das filas e não é publicado. O motivo fica para as rotinas de pauta não repetirem.</p>
       <Button variant="destructive" disabled={descartar.isPending || motivo.trim().length < 5} onClick={() => descartar.mutate()}>Descartar</Button></div>}
     {d.formato === "reel" && <CapaReel d={d} />}
+    {d.formato === "reel" && <AudioReel key={`audio-${d.id}`} d={d} />}
     {modo === "sugerir" && <SugerirCorrecao d={d} enviando={corrigir.isPending} onPedir={(t) => corrigir.mutate(t)} />}
     {modo === "corrigir" && <div ref={corrRef} className={`flex min-w-0 flex-col gap-2 rounded-lg border p-3 ${correcao ? "border-amber-500 bg-amber-50" : "border-slate-200"}`}>
       {correcao && <p className="text-xs font-semibold text-amber-800">Problema já preenchido abaixo. Ajuste se quiser e envie.</p>}
@@ -680,6 +681,105 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
       {d.intencao && <p className="col-span-2"><span className="text-slate-500">Intenção</span><br />{d.intencao}</p>}
     </CardContent></Card>
   </div>;
+}
+
+// ---- Áudio em alta do Instagram no Reels (card 17tqamf70zv, Kaue, 14/11) ----
+// A lista só é pedida quando ele abre esta seção, vem do cache do servidor (6 h) e a busca espera 700 ms de digitação.
+// A prévia é só do navegador: o vídeo do card + o áudio da Meta, nos volumes escolhidos. Nenhuma chamada à Meta para tocar.
+type EscolhaAudio = { id: string; nome: string; artista: string; musica: number; original: number; semOriginal: boolean; teste: "nao" | "MANUAL" | "SS_PERFORMANCE" };
+type AudioIg = { id: string; titulo: string; artista: string; duracaoS: number | null; capa: string | null; previa: string | null; linkInstagram: string | null; tipo: "music" | "original_sound";
+  posicao?: number; tendencia?: "novo" | "subindo" | "caindo" | "estavel"; variacao?: number; diasEmAlta?: number };
+type RespAudios = { itens: AudioIg[]; atualizadoEm: number; proximaAtualizacao: number; erro: string | null; pausadoAte: number | null; estilos: string[]; chamadasMeta: number; aviso: string };
+type RespBusca = { itens: AudioIg[]; guardadaEm: number; chamadasMeta: number };
+function useDebounce<T>(v: T, ms: number) {
+  const [x, setX] = useState(v);
+  useEffect(() => { const t = setTimeout(() => setX(v), ms); return () => clearTimeout(t); }, [v, ms]);
+  return x;
+}
+const seloTendencia = (a: AudioIg) => a.tendencia === "subindo" ? <span className="text-emerald-700">▲ subiu {a.variacao}</span> : a.tendencia === "caindo" ? <span className="text-red-700">▼ caiu {Math.abs(a.variacao || 0)}</span>
+  : a.tendencia === "novo" ? <span className="text-blue-700">novo</span> : <span className="text-slate-500">estável</span>;
+const mmss = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
+function AudioReel({ d }: { d: Detalhe }) {
+  const qc = useQueryClient();
+  const [aberto, setAberto] = useState(false);
+  const [tipo, setTipo] = useState<"music" | "original_sound">("music");
+  const [texto, setTexto] = useState("");
+  const q = useDebounce(texto.trim(), 700);
+  const atual = d.audio || null;
+  const [esc, setEsc] = useState<AudioIg | null>(null);
+  const [musica, setMusica] = useState(atual?.musica ?? 80);
+  const [original, setOriginal] = useState(atual?.original ?? 100);
+  const [semOriginal, setSemOriginal] = useState(atual?.semOriginal ?? false);
+  const [teste, setTeste] = useState<EscolhaAudio["teste"]>(atual?.teste ?? "nao");
+  const [chamadas, setChamadas] = useState<number | null>(null);
+  const bloqueado = d.state === "postado" || d.state === "fechado" || (d.tags || []).includes("publicando") || Boolean(d.igMediaId);
+  const lista = useQuery<RespAudios>({ queryKey: ["central-marketing", "audios", tipo], enabled: aberto, staleTime: 10 * 60_000, retry: false,
+    queryFn: async () => { const r = await apiRequest(`/api/central-marketing/audios?tipo=${tipo}`, { noCache: true }) as RespAudios; setChamadas(r.chamadasMeta); return r; } });
+  const busca = useQuery<RespBusca>({ queryKey: ["central-marketing", "audios-busca", tipo, q.toLowerCase()], enabled: aberto && q.length >= 3, staleTime: 6 * 3600_000, retry: false,
+    queryFn: async () => { const r = await apiRequest(`/api/central-marketing/audios/busca?tipo=${tipo}&q=${encodeURIComponent(q)}`, { noCache: true }) as RespBusca; setChamadas(r.chamadasMeta); return r; } });
+  const itens = q.length >= 3 ? busca.data?.itens || [] : lista.data?.itens || [];
+  const salvar = useMutation({ mutationFn: (body: Record<string, unknown>) => apiRequest(`/api/central-marketing/audio/${d.id}`, { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: () => { toast.success("Áudio salvo no card"); qc.invalidateQueries({ queryKey: ["central-marketing", "card", d.id] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  // Prévia: um play controla os dois; volume do elemento vai de 0 a 1.
+  const vRef = useRef<HTMLVideoElement>(null), aRef = useRef<HTMLAudioElement>(null);
+  const previa = esc?.previa || null;
+  useEffect(() => { if (aRef.current) aRef.current.volume = musica / 100; if (vRef.current) { vRef.current.volume = original / 100; vRef.current.muted = semOriginal; } }, [musica, original, semOriginal, previa]);
+  const tocar = () => { const v = vRef.current, a = aRef.current; if (!v) return; v.currentTime = 0; if (a) a.currentTime = 0; void v.play(); if (a) void a.play(); };
+  const parar = () => { vRef.current?.pause(); aRef.current?.pause(); };
+  const ios = typeof navigator !== "undefined" && /iPad|iPhone|iPod/.test(navigator.userAgent);
+  const nomeAtual = esc ? esc.titulo : atual?.nome;
+  if (!aberto) return <section aria-label="Áudio do Reels" className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 p-3 text-sm">
+    <p className="flex flex-wrap items-center justify-between gap-2 font-semibold">Áudio do Instagram
+      <span className="font-normal text-slate-600">{atual ? `"${atual.nome}" · música ${atual.musica} · som original ${atual.semOriginal ? "tirado" : atual.original}${atual.teste !== "nao" ? " · Reel de teste" : ""}` : "nenhum (sai com o som do vídeo)"}</span></p>
+    <Button variant="outline" size="sm" disabled={bloqueado} onClick={() => setAberto(true)}>{atual ? "Trocar áudio ou volumes" : "Escolher áudio em alta"}</Button>
+    {bloqueado && <p className="text-xs text-slate-500">Esse Reels já saiu ou está sendo publicado: o áudio não muda mais.</p>}
+  </section>;
+  return <section aria-label="Áudio do Reels" className="flex min-w-0 flex-col gap-3 rounded-lg border border-slate-200 p-3 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2"><b>Áudio do Instagram</b><Button variant="ghost" size="sm" onClick={() => { parar(); setAberto(false); }}>Fechar</Button></div>
+    <div className="flex flex-wrap gap-1">{([["music", "Música"], ["original_sound", "Som original"]] as const).map(([k, r]) =>
+      <Button key={k} size="sm" variant={tipo === k ? "default" : "outline"} onClick={() => setTipo(k)}>{r}</Button>)}</div>
+    <div className="flex flex-wrap gap-1">{(lista.data?.estilos || []).map((e) => <button key={e} type="button" onClick={() => setTexto(texto === e ? "" : e)}
+      className={`rounded-full border px-2.5 py-0.5 text-xs ${texto === e ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 text-slate-700"}`}>{e}</button>)}</div>
+    <input value={texto} onChange={(e) => setTexto(e.target.value.slice(0, 60))} placeholder="Buscar por nome ou estilo (3 letras ou mais)" className="w-full min-w-0 rounded-md border border-slate-300 p-2" />
+    <p className="text-xs text-slate-500">{q.length >= 3 ? `Busca "${q}"${busca.data ? ` · guardada às ${new Date(busca.data.guardadaEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}`
+      : lista.data ? `Em alta no Instagram, na ordem da Meta · atualizada às ${new Date(lista.data.atualizadoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · próxima às ${new Date(lista.data.proximaAtualizacao).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}
+      {chamadas !== null && <span className="ml-1">· {chamadas} chamada(s) à Meta</span>}</p>
+    {lista.data?.aviso && q.length < 3 && <p className="rounded-md bg-slate-50 p-2 text-xs text-slate-600">{lista.data.aviso}</p>}
+    {(lista.data?.erro || lista.data?.pausadoAte) && <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">{lista.data?.pausadoAte ? "A Meta pediu uma pausa; mostramos a última lista guardada." : `Última atualização falhou: ${lista.data?.erro}. Mostramos a lista guardada.`}</p>}
+    {(lista.isLoading || busca.isFetching) && <Loading />}
+    {(lista.error || busca.error) && <Erro e={busca.error || lista.error} />}
+    <ul className="flex max-h-72 flex-col divide-y overflow-y-auto rounded-md border border-slate-200">
+      {itens.map((a) => <li key={a.id}><button type="button" onClick={() => setEsc(a)} className={`flex w-full min-w-0 items-center gap-2 p-2 text-left ${esc?.id === a.id || (!esc && atual?.id === a.id) ? "bg-blue-50" : ""}`}>
+        {a.posicao && q.length < 3 ? <b className="w-6 shrink-0 text-center text-slate-500">{a.posicao}</b> : null}
+        {a.capa ? <img src={a.capa} alt="" className="h-9 w-9 shrink-0 rounded object-cover" /> : <span className="grid h-9 w-9 shrink-0 place-items-center rounded bg-slate-100">♪</span>}
+        <span className="min-w-0 flex-1"><b className="block truncate">{a.titulo}</b><span className="block truncate text-xs text-slate-500">{[a.artista, mmss(a.duracaoS)].filter(Boolean).join(" · ")}</span></span>
+        {q.length < 3 && a.tendencia && <span className="shrink-0 text-right text-xs">{seloTendencia(a)}{a.diasEmAlta ? <span className="block text-slate-500">{a.diasEmAlta} d em alta</span> : null}</span>}
+      </button></li>)}
+      {!itens.length && !lista.isLoading && !busca.isFetching && <li className="p-2 text-slate-500">Nenhum áudio{q.length >= 3 ? " para essa busca" : ""}.</li>}
+    </ul>
+    {(esc || atual) && <div className="flex min-w-0 flex-col gap-2 rounded-md bg-slate-50 p-2">
+      <p className="font-semibold">Escolhido: {nomeAtual}</p>
+      <label className="flex items-center gap-2">Música <input type="range" min={1} max={100} value={musica} onChange={(e) => setMusica(Number(e.target.value))} className="flex-1" /><b className="w-8 text-right">{musica}</b></label>
+      <label className={`flex items-center gap-2 ${semOriginal ? "opacity-40" : ""}`}>Som do vídeo <input type="range" min={1} max={100} disabled={semOriginal} value={original} onChange={(e) => setOriginal(Number(e.target.value))} className="flex-1" /><b className="w-8 text-right">{original}</b></label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={semOriginal} onChange={(e) => setSemOriginal(e.target.checked)} /> Tirar o som original do vídeo (o painel tira o áudio do arquivo antes de publicar)</label>
+      <label className="flex flex-col gap-1">Reel de teste (só para quem ainda não segue)
+        <select value={teste} onChange={(e) => setTeste(e.target.value as EscolhaAudio["teste"])} className="rounded-md border border-slate-300 p-1.5">
+          <option value="nao">Não: Reel normal</option><option value="MANUAL">Sim: eu decido no app se vai para os seguidores</option><option value="SS_PERFORMANCE">Sim: vai para os seguidores sozinho se for bem</option></select></label>
+      {d.videos?.[0] && previa ? <div className="flex flex-col gap-2">
+        <video ref={vRef} src={d.videos[0]} playsInline preload="metadata" onPause={() => aRef.current?.pause()} onEnded={() => aRef.current?.pause()} className="mx-auto aspect-[9/16] max-h-[320px] w-auto max-w-full rounded-lg bg-black" />
+        <audio ref={aRef} src={previa} preload="none" />
+        <div className="flex gap-2"><Button size="sm" onClick={tocar}>▶ Prévia com a música</Button><Button size="sm" variant="outline" onClick={parar}>Parar</Button></div>
+        {ios && <p className="text-xs text-amber-700">No iPhone o navegador não deixa mudar o volume: a prévia toca no volume do aparelho. Os volumes valem na publicação; confira no computador.</p>}
+      </div> : <p className="text-xs text-slate-500">{!d.videos?.[0] ? "O card ainda não tem vídeo para a prévia." : esc ? "A Meta não mandou prévia para esse áudio." : "Escolha o áudio na lista para ouvir a prévia."}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={salvar.isPending || bloqueado || !(esc || atual)} onClick={() => {
+          const base = esc ? { id: esc.id, nome: esc.titulo, artista: esc.artista } : { id: atual!.id, nome: atual!.nome, artista: atual!.artista };
+          salvar.mutate({ ...base, musica, original, semOriginal, teste }); }}>{salvar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Salvar no card"}</Button>
+        {atual && <Button size="sm" variant="outline" className="text-red-700" disabled={salvar.isPending || bloqueado} onClick={() => { setEsc(null); salvar.mutate({ remover: true }); }}>Tirar o áudio</Button>}
+        {esc?.linkInstagram && <a href={esc.linkInstagram} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 underline">Ouvir no Instagram <ExternalLink className="h-3 w-3" /></a>}
+      </div>
+    </div>}
+  </section>;
 }
 
 // ---- Aba Aprovar: fila de trabalho (Kaue, 31/10) ----
