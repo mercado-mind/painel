@@ -215,7 +215,7 @@ test("áudios: servidor sem token da Meta diz o motivo em vez de lista vazia mud
   const { fetcher } = banco(), m = meta();
   const r = await audiosEmAlta(ctx(fetcher, m.g, T0), { userId: "" });
   assert.equal(m.chamadas.length, 0);
-  assert.match(String(r.erro), /não configurado/);
+  assert.match(String(r.erro), /desligados/);
 });
 
 test("áudios E1: erro permanente da Meta ou lista vazia não vira uma chamada por card aberto (nova tentativa só em 15 min)", async () => {
@@ -277,4 +277,14 @@ test("áudios E2: 10 buscas diferentes em 10 instâncias ao mesmo tempo: no máx
   assert.ok(m.st.n - antes + 2 <= META_POR_MIN);
   assert.ok(extra[0].status === "rejected" || m.st.n - antes + 2 <= META_POR_MIN);
   assert.equal(lerCache(st.evento.description).reservaAte, 0);
+});
+
+test("áudios: sem a fonte Supabase (reserva não exclusiva) a Central não chama a Meta", async () => {
+  const { audiosEmAltaCentral } = await import("../src/services/centralMarketingService");
+  const antes = { f: process.env.CENTRAL_FONTE, t: process.env.META_IG_TOKEN_PUBLICAR, a: process.env.META_IG_ACCOUNT_ID };
+  process.env.CENTRAL_FONTE = "clickup"; process.env.META_IG_TOKEN_PUBLICAR = "x"; process.env.META_IG_ACCOUNT_ID = "1";
+  limparMemoriaAudios();
+  const fetcher = async (path: string) => { if (/^\/list\/[^/]+\/task\?/.test(path)) return { tasks: [] }; throw new Error("não devia gravar nada: " + path); };
+  try { const r = await audiosEmAltaCentral(undefined, false, fetcher as any); assert.equal(r.chamadasMeta, 0); assert.match(String(r.erro), /desligados/); }
+  finally { for (const [k, v] of [["CENTRAL_FONTE", antes.f], ["META_IG_TOKEN_PUBLICAR", antes.t], ["META_IG_ACCOUNT_ID", antes.a]] as const) v === undefined ? delete process.env[k] : (process.env[k] = v); }
 });
