@@ -2527,11 +2527,13 @@ export async function descartarRoteiro(id: string, dia: unknown, hora: unknown, 
 let metaGetAudios: MetaGet = criarMetaGet(igToken);
 export function trocarMetaGetAudios(f: MetaGet) { metaGetAudios = f; } // testes
 const ctxAudios = (fetcher: typeof clickup) => ({ fetcher, metaGet: metaGetAudios, sistema: SISTEMA_LIST_ID });
+// A reserva da vez entre instâncias só é exclusiva na fonte Supabase (versão atômica); no modo ClickUp não chama a Meta.
+const contaAudios = () => (igToken() && fonteCentral() === "supabase" ? igAccount() : "");
 export function audiosEmAltaCentral(tipo: unknown, forcar: boolean, fetcher = clickup) {
-  return audiosEmAlta(ctxAudios(fetcher), { tipo, forcar, userId: igToken() ? igAccount() : "" });
+  return audiosEmAlta(ctxAudios(fetcher), { tipo, forcar, userId: contaAudios() });
 }
 export function buscarAudiosCentral(q: unknown, tipo: unknown, fetcher = clickup) {
-  return buscarAudios(ctxAudios(fetcher), { q, tipo, userId: igToken() ? igAccount() : "" });
+  return buscarAudios(ctxAudios(fetcher), { q, tipo, userId: contaAudios() });
 }
 // Grava a escolha (ou tira) na seção "## Áudio do Reels" da descrição. Não muda status nem legenda; nenhuma chamada à Meta.
 export async function salvarAudioCard(id: string, body: any, quem: string, fetcher = clickup, now = Date.now()) {
