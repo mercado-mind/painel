@@ -752,6 +752,7 @@ function AudioReel({ d }: { d: Detalhe }) {
       {itens.map((a) => <li key={a.id}><button type="button" onClick={() => setEsc(a)} className={`flex w-full min-w-0 items-center gap-2 p-2 text-left ${esc?.id === a.id || (!esc && atual?.id === a.id) ? "bg-blue-50" : ""}`}>
         {a.posicao && q.length < 3 ? <b className="w-6 shrink-0 text-center text-slate-500">{a.posicao}</b> : null}
         {a.capa ? <img src={a.capa} alt="" className="h-9 w-9 shrink-0 rounded object-cover" /> : <span className="grid h-9 w-9 shrink-0 place-items-center rounded bg-slate-100">♪</span>}
+        {a.previa && <span className="shrink-0 rounded bg-emerald-50 px-1.5 text-[10px] font-semibold text-emerald-800" title="Tem arquivo de prévia: dá para ouvir com o vídeo aqui no painel">prévia</span>}
         <span className="min-w-0 flex-1"><b className="block truncate">{a.titulo}</b><span className="block truncate text-xs text-slate-500">{[a.artista, mmss(a.duracaoS)].filter(Boolean).join(" · ")}</span></span>
         {q.length < 3 && a.tendencia && <span className="shrink-0 text-right text-xs">{seloTendencia(a)}{a.diasEmAlta ? <span className="block text-slate-500">{a.diasEmAlta} d em alta</span> : null}</span>}
       </button></li>)}
@@ -770,7 +771,11 @@ function AudioReel({ d }: { d: Detalhe }) {
         <audio ref={aRef} src={previa} preload="none" />
         <div className="flex gap-2"><Button size="sm" onClick={tocar}>▶ Prévia com a música</Button><Button size="sm" variant="outline" onClick={parar}>Parar</Button></div>
         {ios && <p className="text-xs text-amber-700">No iPhone o navegador não deixa mudar o volume: a prévia toca no volume do aparelho. Os volumes valem na publicação; confira no computador.</p>}
-      </div> : <p className="text-xs text-slate-500">{!d.videos?.[0] ? "O card ainda não tem vídeo para a prévia." : esc ? "A Meta não mandou prévia para esse áudio." : "Escolha o áudio na lista para ouvir a prévia."}</p>}
+      </div> : d.videos?.[0] && esc ? <div className="flex flex-col gap-2">
+        {/* A Meta só manda o arquivo de prévia de poucos áudios (N0 de 14/11: 1 em 25). Sem ele: o vídeo nos volumes escolhidos + o áudio no Instagram. */}
+        <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">A Meta não mandou o arquivo de prévia deste áudio. Toque o vídeo no volume escolhido e ouça a música no Instagram.</p>
+        <video ref={vRef} src={d.videos[0]} playsInline controls preload="metadata" className="mx-auto aspect-[9/16] max-h-[320px] w-auto max-w-full rounded-lg bg-black" />
+      </div> : <p className="text-xs text-slate-500">{!d.videos?.[0] ? "O card ainda não tem vídeo para a prévia." : "Escolha o áudio na lista para ouvir a prévia."}</p>}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={salvar.isPending || bloqueado || !(esc || atual)} onClick={() => {
           const base = esc ? { id: esc.id, nome: esc.titulo, artista: esc.artista } : { id: atual!.id, nome: atual!.nome, artista: atual!.artista };
