@@ -25,7 +25,14 @@ const acaoAudio = (fn: (req: any) => Promise<unknown>, erro: string) => async (r
   try { res.json(await fn(req)); } catch (e: any) { res.status(e?.status === 429 ? 429 : e?.status === 409 ? 409 : 400).json({ error: e.message || erro }); }
 };
 router.get("/audios", acaoAudio((r) => audiosEmAltaCentral(r.query.tipo, r.query.forcar === "1"), "Não foi possível ler os áudios em alta."));
-router.get("/audios/busca", acaoAudio((r) => buscarAudiosCentral(r.query.q, r.query.tipo), "Não foi possível buscar os áudios."));
+const buscasPorPessoa = new Map<string, number[]>(); // 6 pedidos de busca por minuto por pessoa (além da trava global)
+const limitarPessoa = (quem: string, agora = Date.now()) => {
+  const m = (buscasPorPessoa.get(quem) || []).filter((t) => t > agora - 60_000);
+  if (m.length >= 6) throw Object.assign(new Error("Muitas buscas seguidas. Espere um minuto."), { status: 429 });
+  buscasPorPessoa.set(quem, [...m, agora]);
+  if (buscasPorPessoa.size > 200) buscasPorPessoa.delete(buscasPorPessoa.keys().next().value as string);
+};
+router.get("/audios/busca", acaoAudio(async (r) => { limitarPessoa(quemE(r)); return buscarAudiosCentral(r.query.q, r.query.tipo); }, "Não foi possível buscar os áudios."));
 router.post("/audio/:id", acaoAudio((r) => salvarAudioCard(r.params.id, r.body, quemE(r)), "Não foi possível salvar o áudio."));
 router.get("/melhores-horarios", acao(async (r) => { await carregarConfig(); return melhoresHorarios(r.query.n); }, "Não foi possível ler os horários do Instagram."));
 router.get("/caixinhas/fila", acao(() => filaCaixinhas(), "Não foi possível ler a fila de caixinhas."));

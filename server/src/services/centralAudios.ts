@@ -33,7 +33,7 @@ const MAX_BUSCAS_GUARDADAS = 12;
 const MAX_HISTORICO = 8;
 const MAX_POR_LISTA = 25;
 const MAX_POR_BUSCA = 15;
-export const MAX_BYTES_CACHE = 60_000;
+export const MAX_BYTES_CACHE = 25_000; // o evento passa pela auditoria (antes e depois) a cada gravação
 export const ESTILOS = ["motivacional", "lofi", "piano", "eletrônica", "funk", "trap", "acústico", "épico"] as const;
 
 type Fetcher = (path: string, init?: RequestInit) => Promise<any>;
@@ -75,28 +75,36 @@ export function criarMetaGet(token: () => string, f: typeof fetch = fetch): Meta
 }
 
 let filaMeta: Promise<unknown> = Promise.resolve();
-// Confere as travas globais (relidas do evento), chama a Meta na fila da instância e registra marca, pausa e uso em `estado`.
+let naFila = 0;
+let marcasLocais: number[] = []; // marcas desta instância: valem mesmo antes de o evento ser regravado
+export const MAX_NA_FILA = 2;
+// Confere as travas globais (relidas do evento) e as desta instância DENTRO da fila: pedidos simultâneos não passam juntos.
 export async function chamarMeta(ctx: Ctx, estado: CacheAudios, conta: { n: number }, path: string, params: Record<string, string>) {
-  const agora = (ctx.agora ?? Date.now)();
+  const relogio = ctx.agora ?? Date.now;
   const dormir = ctx.dormir ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  if (estado.pausaAte > agora) throw new LimiteAudioError(`A Meta pediu pausa. A busca volta às ${horaSP(estado.pausaAte)}; a lista guardada continua valendo.`);
-  estado.marcas = estado.marcas.filter((m) => m > agora - 60_000);
-  if (estado.marcas.length >= META_POR_MIN) throw new LimiteAudioError(`Muitas buscas seguidas. Tente de novo em ${Math.max(1, Math.ceil((estado.marcas[0] + 60_000 - agora) / 1000))} s.`);
+  if (estado.pausaAte > relogio()) throw new LimiteAudioError(`A Meta pediu pausa. A busca volta às ${horaSP(estado.pausaAte)}; a lista guardada continua valendo.`);
+  if (naFila >= MAX_NA_FILA) throw new LimiteAudioError("Outra busca está em andamento. Tente de novo em alguns segundos.");
+  naFila++;
   const minha = filaMeta.then(async () => {
+    const agora = relogio();
+    const marcas = [...new Set([...estado.marcas, ...marcasLocais])].filter((m) => m > agora - 60_000).sort((a, b) => a - b);
+    if (marcas.length >= META_POR_MIN) throw new LimiteAudioError(`Muitas buscas seguidas. Tente de novo em ${Math.max(1, Math.ceil((marcas[0] + 60_000 - agora) / 1000))} s.`);
+    estado.marcas = marcas;
     for (let i = 0; ; i++) {
       conta.n++;
-      estado.marcas.push((ctx.agora ?? Date.now)());
+      const t = relogio();
+      estado.marcas.push(t); marcasLocais = [...marcasLocais.filter((m) => m > t - 60_000), t];
       try {
         const r = await ctx.metaGet(path, params);
-        if (r.usoPct >= 80) estado.pausaAte = Math.max(estado.pausaAte, (ctx.agora ?? Date.now)() + PAUSA_USO_MS);
+        if (r.usoPct >= 80) estado.pausaAte = Math.max(estado.pausaAte, relogio() + PAUSA_USO_MS);
         return r.body;
       } catch (e) {
         if (!(e instanceof MetaLimiteError)) throw e;
-        if (i >= 1) { estado.pausaAte = (ctx.agora ?? Date.now)() + PAUSA_LIMITE_MS; throw e; }
+        if (i >= 1) { estado.pausaAte = relogio() + PAUSA_LIMITE_MS; throw e; }
         await dormir(ESPERA_RETRY_MS);
       }
     }
-  });
+  }).finally(() => { naFila--; });
   filaMeta = minha.catch(() => undefined);
   return minha;
 }
@@ -112,7 +120,8 @@ export function normalizarAudio(a: any, tipo: TipoAudio): Audio | null {
   return { id, tipo, titulo: texto(a?.title, 120) || "(sem título)", artista: texto(a?.display_artist || a?.ig_username, 80), duracaoS: Number.isFinite(ms) && ms > 0 ? Math.round(ms / 1000) : null,
     capa: urlHttps(a?.cover_artwork_thumbnail_uri || a?.cover_artwork_thumbnail_url || a?.profile_picture_url), previa: urlHttps(a?.download_url), linkInstagram: urlHttps(a?.on_platform_audio_preview_link) };
 }
-const lista = (body: any, tipo: TipoAudio, max: number) => (Array.isArray(body?.data) ? body.data : []).map((a: any) => normalizarAudio(a, tipo)).filter(Boolean).slice(0, max) as Audio[];
+// A resposta real (N0 de 14/11) vem em "audio"; a doc mostra "data": aceita os dois.
+const lista = (body: any, tipo: TipoAudio, max: number) => (Array.isArray(body?.audio) ? body.audio : Array.isArray(body?.data) ? body.data : []).map((a: any) => normalizarAudio(a, tipo)).filter(Boolean).slice(0, max) as Audio[];
 const doCache = (a: any, t: TipoAudio) => normalizarAudio({ audio_id: a?.id, title: a?.titulo, display_artist: a?.artista, duration_in_ms: (a?.duracaoS || 0) * 1000, cover_artwork_thumbnail_uri: a?.capa, download_url: a?.previa, on_platform_audio_preview_link: a?.linkInstagram }, t);
 
 // ---- Ranking: posição da Meta + tendência pelo nosso histórico ----
@@ -137,7 +146,7 @@ export function ranquear(itens: Audio[], hist: Historico, agora: number, tipo: T
 // ---- Cache persistente (evento da lista Sistema) ----
 let memoria: { ate: number; evento: any; dados: CacheAudios } | null = null;
 let atualizando: Promise<CacheAudios> | null = null;
-export function limparMemoriaAudios() { memoria = null; atualizando = null; filaMeta = Promise.resolve(); }
+export function limparMemoriaAudios() { memoria = null; atualizando = null; filaMeta = Promise.resolve(); naFila = 0; marcasLocais = []; }
 export function lerCache(desc: string): CacheAudios {
   let j: any = {};
   try { j = JSON.parse(String(desc || "").match(/\{[\s\S]*\}/)?.[0] || "{}"); } catch { /* vazio */ }
@@ -170,17 +179,30 @@ async function carregar(ctx: Ctx, agora: number, fresco = false) {
   memoria = { ate: agora + MEMORIA_MS, evento, dados: lerCache(String(evento?.description || "")) };
   return memoria;
 }
-// Grava só se mudou. Conflito de versão (outra instância gravou antes): relê na próxima, sem falhar a tela.
+// Grava só se mudou, com a versão lida (trava otimista). Conflito (outra instância gravou antes): relê, junta marcas,
+// pausa e buscas e tenta uma vez mais. Falhou de novo: só esquece a memória, sem derrubar a tela.
+export function juntar(nosso: CacheAudios, deles: CacheAudios): CacheAudios {
+  const maisNovo = nosso.atualizadoEm >= deles.atualizadoEm ? nosso : deles;
+  return { ...maisNovo, marcas: [...new Set([...deles.marcas, ...nosso.marcas])].sort((a, b) => a - b).slice(-20), pausaAte: Math.max(nosso.pausaAte, deles.pausaAte),
+    buscas: { ...deles.buscas, ...nosso.buscas } };
+}
 async function gravar(ctx: Ctx, evento: any, dados: CacheAudios, agora: number) {
-  const description = caber(dados);
-  if (evento && String(evento.description || "") === description) return;
-  try {
-    let e = evento;
-    if (evento) await ctx.fetcher(`/task/${evento.id}`, { method: "PUT", body: JSON.stringify({ description }) });
-    else e = await ctx.fetcher(`/list/${ctx.sistema}/task`, { method: "POST", body: JSON.stringify({ name: NOME_CACHE, description, tags: [TAG_CACHE] }) });
-    memoria = { ate: agora + MEMORIA_MS, evento: { ...(e || {}), description }, dados: lerCache(description) };
-  } catch {
-    memoria = null;
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    const description = caber(dados);
+    if (evento && String(evento.description || "") === description) return;
+    try {
+      let e = evento;
+      if (evento) e = (await ctx.fetcher(`/task/${evento.id}`, { method: "PUT", body: JSON.stringify({ description, versao_esperada: evento.versao }) })) || evento;
+      else e = await ctx.fetcher(`/list/${ctx.sistema}/task`, { method: "POST", body: JSON.stringify({ name: NOME_CACHE, description, tags: [TAG_CACHE] }) });
+      memoria = { ate: agora + MEMORIA_MS, evento: { ...evento, ...(e || {}), description }, dados: lerCache(description) };
+      return;
+    } catch {
+      memoria = null;
+      if (tentativa) return;
+      evento = await eventoCache(ctx).catch(() => null);
+      if (!evento) return;
+      dados = juntar(dados, lerCache(String(evento.description || "")));
+    }
   }
 }
 const resposta = (tipo: TipoAudio, d: CacheAudios, agora: number, n: number) => ({ tipo, atualizadoEm: d.atualizadoEm, proximaAtualizacao: d.atualizadoEm + VALIDADE_MS,
@@ -250,7 +272,7 @@ export async function buscarAudios(ctx: Ctx, opts: { q: unknown; tipo?: unknown;
 }
 
 // ---- Escolha do card: linha "- Áudio: ..." na seção "## Áudio do Reels" (fora da legenda: FIM_LEGENDA corta em título) ----
-// A linha é achada em qualquer posição: as rodadas do Mac podem acrescentar "- Visual…" depois dela.
+// A seção pode não ser a última: as rodadas do Mac acrescentam "- Visual…" depois dela.
 export type EscolhaAudio = { id: string; nome: string; artista: string; musica: number; original: number; semOriginal: boolean; teste: "nao" | "MANUAL" | "SS_PERFORMANCE" };
 const TITULO_SECAO = "## Áudio do Reels";
 const limpo = (v: unknown, max: number) => String(v ?? "").replace(/[;=\n\r#*|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -265,7 +287,7 @@ export function validarEscolha(b: any): EscolhaAudio | null {
 export function linhaAudio(e: EscolhaAudio) {
   return `- Áudio: id=${e.id}; nome=${e.nome}; artista=${e.artista}; musica=${e.musica}; original=${e.original}; sem_original=${e.semOriginal ? "sim" : "nao"}; teste=${e.teste}`;
 }
-const RE_LINHA = /^- Áudio: ([^\n]*)$/m;
+const RE_LINHA = /^## Áudio do Reels\n- Áudio: ([^\n]*)$/m; // só a linha logo abaixo do título da seção (nunca uma "- Áudio:" solta na legenda)
 export function escolhaDe(desc: string): EscolhaAudio | null {
   const m = String(desc || "").match(RE_LINHA);
   if (!m) return null;
@@ -275,6 +297,7 @@ export function escolhaDe(desc: string): EscolhaAudio | null {
     teste: kv.teste === "MANUAL" || kv.teste === "SS_PERFORMANCE" ? kv.teste : "nao" };
 }
 export function aplicarEscolha(desc: string, e: EscolhaAudio | null) {
-  const sem = String(desc || "").split("\n").filter((l) => !/^- Áudio: /.test(l) && l.trim() !== TITULO_SECAO).join("\n").replace(/\n+$/, ""); // o resto da descrição fica byte a byte
+  const linhas = String(desc || "").split("\n");
+  const sem = linhas.filter((l, i) => l !== TITULO_SECAO && !(i > 0 && linhas[i - 1] === TITULO_SECAO && /^- Áudio: /.test(l))).join("\n").replace(/\n+$/, ""); // o resto da descrição fica byte a byte
   return e ? `${sem}\n\n${TITULO_SECAO}\n${linhaAudio(e)}\n` : `${sem}\n`;
 }
