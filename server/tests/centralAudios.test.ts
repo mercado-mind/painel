@@ -6,12 +6,20 @@ import { dayStart, detalhar, legendaDe, salvarAudioCard, CENTRAL_LIST_ID } from 
 
 const SIS = "sis";
 // Fetcher falso: guarda o evento de cache e conta leituras e gravações (o relatório mede o custo de cada ação).
-function banco() {
-  const st = { evento: null as any, leituras: 0, gravacoes: 0 };
+function banco(atraso = 0) {
+  // Igual à fonte Supabase: evento com versão; PUT com versao_esperada velha = 409; listagem traz todos os eventos.
+  const st = { eventos: [] as any[], leituras: 0, gravacoes: 0, conflitos: 0, get evento() { return [...this.eventos].sort((a, b) => a.id.localeCompare(b.id))[0] || null; } };
+  const espera = () => new Promise((r) => setTimeout(r, atraso));
   const fetcher = async (path: string, init: RequestInit = {}) => {
-    if (path.startsWith(`/list/${SIS}/task?`)) { st.leituras++; return { tasks: st.evento ? [st.evento] : [] }; }
-    if (path === `/list/${SIS}/task` && init.method === "POST") { st.gravacoes++; st.evento = { id: "ev1", ...JSON.parse(String(init.body)) }; return st.evento; }
-    if (path === "/task/ev1" && init.method === "PUT") { st.gravacoes++; st.evento = { ...st.evento, ...JSON.parse(String(init.body)) }; return st.evento; }
+    await espera();
+    if (path.startsWith(`/list/${SIS}/task?`)) { st.leituras++; return { tasks: st.eventos.map((e) => ({ ...e })) }; }
+    if (path === `/list/${SIS}/task` && init.method === "POST") { st.gravacoes++; const e = { id: `ev${st.eventos.length + 1}`, versao: 1, ...JSON.parse(String(init.body)) }; st.eventos.push(e); return { ...e }; }
+    const m = path.match(/^\/task\/(ev\d+)$/);
+    if (m && init.method === "PUT") {
+      const e = st.eventos.find((x) => x.id === m[1]); const b = JSON.parse(String(init.body));
+      if (b.versao_esperada != null && b.versao_esperada !== e.versao) { st.conflitos++; throw Object.assign(new Error("conflito de versão"), { status: 409 }); }
+      st.gravacoes++; e.description = b.description; e.versao++; return { ...e };
+    }
     throw new Error("caminho inesperado " + path);
   };
   return { st, fetcher };
@@ -45,7 +53,7 @@ test("áudios: lista em alta vem do cache; a Meta só é chamada quando passa de
   // 50 cards abertos em seguida, outra instância (memória limpa) incluída: nenhuma chamada nova à Meta
   for (let i = 0; i < 50; i++) { if (i === 25) limparMemoriaAudios(); const r = await audiosEmAlta(ctx(fetcher, m.g, T0 + i * 1000), { userId: "ig1" }); assert.equal(r.chamadasMeta, 0); }
   assert.equal(m.chamadas.length, 2);
-  assert.ok(st.leituras <= 3, `leituras do evento: ${st.leituras}`); // 60 s em memória
+  assert.ok(st.leituras <= 6, `leituras do evento: ${st.leituras}`); // banco, não Meta: reserva relê, depois 60 s em memória
   // "atualizar agora" antes de 30 min não chama
   assert.equal((await audiosEmAlta(ctx(fetcher, m.g, T0 + 10 * 60_000), { userId: "ig1", forcar: true })).chamadasMeta, 0);
   // depois de 6 h: uma atualização só, mesmo com 5 pedidos ao mesmo tempo
@@ -180,25 +188,25 @@ test("áudios: 10 buscas diferentes disparadas juntas não passam do limite (tra
   assert.ok(rs.filter((r) => r.status === "rejected").every((r: any) => r.reason.status === 429));
 });
 
-test("áudios: conflito de versão ao gravar o cache relê e junta marcas e pausa", async () => {
+test("áudios: conflito na reserva (outra instância gravou antes) relê, mantém as marcas dela e reserva de novo", async () => {
   limparMemoriaAudios();
-  const st = { evento: { id: "ev1", name: NOME_CACHE, versao: 1, description: JSON.stringify({ ...lerCache(""), marcas: [T0 - 1000], pausaAte: 0 }) } as any, puts: 0 };
+  const st = { evento: { id: "ev1", name: NOME_CACHE, versao: 1, description: JSON.stringify({ ...lerCache(""), marcas: [T0 - 1000] }) } as any, puts: 0 };
   const fetcher = async (path: string, init: RequestInit = {}) => {
-    if (path.startsWith(`/list/${SIS}/task?`)) return { tasks: [st.evento] };
+    if (path.startsWith(`/list/${SIS}/task?`)) return { tasks: [{ ...st.evento }] };
     if (path === "/task/ev1" && init.method === "PUT") {
       const b = JSON.parse(String(init.body)); st.puts++;
+      if (st.puts === 1) { st.evento = { ...st.evento, versao: 2, description: JSON.stringify({ ...lerCache(""), marcas: [T0 - 1000, T0 - 500] }) }; }
       if (b.versao_esperada !== st.evento.versao) throw Object.assign(new Error("conflito"), { status: 409 });
-      if (st.puts === 1) { st.evento = { ...st.evento, versao: 2, description: JSON.stringify({ ...lerCache(""), marcas: [T0 - 500], pausaAte: T0 + 99 }) }; throw Object.assign(new Error("conflito"), { status: 409 }); }
-      st.evento = { ...st.evento, versao: st.evento.versao + 1, description: b.description }; return st.evento;
+      st.evento = { ...st.evento, versao: st.evento.versao + 1, description: b.description }; return { ...st.evento };
     }
     throw new Error(path);
   };
-  await buscarAudios(ctx(fetcher, meta().g, T0), { q: "piano", userId: "ig1" });
+  const r = await buscarAudios(ctx(fetcher, meta().g, T0), { q: "piano", userId: "ig1" });
+  assert.equal(r.chamadasMeta, 1);
   const final = lerCache(st.evento.description);
-  assert.equal(st.puts, 2);
   assert.ok(final.marcas.includes(T0 - 500) && final.marcas.includes(T0), "marcas das duas instâncias");
-  assert.equal(final.pausaAte, T0 + 99);
   assert.ok(final.buscas["music|piano"]);
+  assert.equal(final.reservaAte, 0);
   assert.equal(juntar(lerCache(""), { ...lerCache(""), pausaAte: 5 }).pausaAte, 5);
 });
 
@@ -208,4 +216,65 @@ test("áudios: servidor sem token da Meta diz o motivo em vez de lista vazia mud
   const r = await audiosEmAlta(ctx(fetcher, m.g, T0), { userId: "" });
   assert.equal(m.chamadas.length, 0);
   assert.match(String(r.erro), /não configurado/);
+});
+
+test("áudios E1: erro permanente da Meta ou lista vazia não vira uma chamada por card aberto (nova tentativa só em 15 min)", async () => {
+  for (const caso of ["erro", "vazia"] as const) {
+    limparMemoriaAudios();
+    const { st, fetcher } = banco();
+    let n = 0;
+    const g: MetaGet = async () => { n++; if (caso === "erro") throw new Error("Meta: (#10) Application does not have permission"); return { body: { audio: [] }, usoPct: 1 }; };
+    let ultima: any;
+    for (let i = 0; i < 120; i++) { limparMemoriaAudios(); ultima = await audiosEmAlta(ctx(fetcher, g, T0 + i * 30_000), { userId: "ig1" }); } // 1 h, 1 abertura a cada 30 s, cada uma "outra instância"
+    assert.ok(n <= 2 * 4 + 2, `${caso}: ${n} chamadas em 1 h`); // 1ª + 1 a cada 15 min, 1 ou 2 chamadas cada
+    assert.ok(st.gravacoes <= 2 * 5 + 1, `${caso}: ${st.gravacoes} gravações`);
+    assert.ok(ultima.erro, `${caso}: a tela diz o problema`);
+  }
+});
+
+// Instâncias de verdade: cópias físicas do módulo, cada uma com a própria memória e a própria fila (como no Vercel).
+async function instancias(k: number) {
+  const { mkdtempSync, copyFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "audios-inst-"));
+  const fonte = new URL("../src/services/centralAudios.ts", import.meta.url).pathname;
+  const mods = [];
+  for (let i = 0; i < k; i++) { const f = join(dir, `inst${i}.ts`); copyFileSync(fonte, f); mods.push(await import(f)); }
+  return mods as Array<typeof import("../src/services/centralAudios")>;
+}
+function metaContada() {
+  const st = { n: 0, emVoo: 0, max: 0 };
+  const g: MetaGet = async (_p, params) => { st.n++; st.emVoo++; st.max = Math.max(st.max, st.emVoo); await new Promise((r) => setTimeout(r, 30)); st.emVoo--;
+    return { body: { audio: [1, 2, 3].map((i) => audio(i + (params.search_query ? 100 : 0))) }, usoPct: 1 }; };
+  return { st, g };
+}
+test("áudios E2/E3: 5 instâncias ao mesmo tempo com cache vazio e depois de 6 h fazem só 2 chamadas, nunca em paralelo, e um evento só vale", async () => {
+  const mods = await instancias(5), { st, fetcher } = banco(10), m = metaContada();
+  const rs = await Promise.all(mods.map((md) => md.audiosEmAlta({ fetcher, metaGet: m.g, sistema: SIS, agora: () => T0 }, { userId: "ig1" })));
+  assert.equal(m.st.max, 1);
+  assert.ok(m.st.n <= 2, `chamadas: ${m.st.n}`);
+  assert.ok(rs.some((r) => r.itens.length === 3));
+  const valendo = st.evento.id;
+  mods.forEach((md) => md.limparMemoriaAudios());
+  const depois = T0 + VALIDADE_MS + 1000, antes = m.st.n;
+  await Promise.all(mods.map((md) => md.audiosEmAlta({ fetcher, metaGet: m.g, sistema: SIS, agora: () => depois }, { userId: "ig1" })));
+  assert.equal(m.st.max, 1);
+  assert.equal(m.st.n - antes, 2);
+  assert.equal(st.evento.id, valendo, "todas usam o mesmo evento");
+  assert.equal(lerCache(st.evento.description).reservaAte, 0, "a vez foi solta");
+});
+test("áudios E2: 10 buscas diferentes em 10 instâncias ao mesmo tempo: no máximo 6 no minuto, nunca em paralelo, as recusadas com 429", async () => {
+  const mods = await instancias(10), { st, fetcher } = banco(5), m = metaContada();
+  const base = { fetcher, metaGet: m.g, sistema: SIS, agora: () => T0 };
+  await mods[0].audiosEmAlta(base, { userId: "ig1" }); // cria o evento (2 chamadas)
+  const antes = m.st.n;
+  const rs = await Promise.allSettled(mods.map((md, i) => md.buscarAudios(base, { q: `estilo ${i}`, userId: "ig1" })));
+  assert.equal(m.st.max, 1);
+  assert.ok(m.st.n - antes + 2 <= META_POR_MIN, `chamadas no minuto: ${m.st.n - antes + 2}`);
+  assert.ok(rs.filter((r) => r.status === "rejected").every((r: any) => r.reason.status === 429));
+  const extra = await Promise.allSettled([mods[3].buscarAudios(base, { q: "mais uma", userId: "ig1" })]);
+  assert.ok(m.st.n - antes + 2 <= META_POR_MIN);
+  assert.ok(extra[0].status === "rejected" || m.st.n - antes + 2 <= META_POR_MIN);
+  assert.equal(lerCache(st.evento.description).reservaAte, 0);
 });
