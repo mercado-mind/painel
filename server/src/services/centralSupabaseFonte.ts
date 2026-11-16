@@ -270,8 +270,6 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
       if (e) {
         if (metodo === "GET") return eventoParaTarefa(e, listas.sistema);
         if (metodo === "PUT") {
-          // versao_esperada também nos eventos (áudios em alta, PRJ-TI-011): a reserva entre instâncias depende disto.
-          if (body.versao_esperada != null && Number(body.versao_esperada) !== Number(e.versao)) throw new ConflitoVersaoError();
           const patch: any = {};
           if (body.status) patch.status = String(body.status);
           // O nome do pedido carrega o período ("[Planejar] de a até"): sem isto, Preencher repetia o período antigo (Kaue, 07/11).

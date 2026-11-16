@@ -5,7 +5,6 @@
 import { createHash } from "node:crypto";
 import { criarLimitador, portaoClickup } from "./clickupLimiter";
 import { criarFonteSupabase, fonteCentral, tipoMidia, type FonteSupabase } from "./centralSupabaseFonte";
-import { aplicarEscolha, audioPorLink, audiosEmAlta, buscarAudios, criarMetaGet, escolhaDe, validarEscolha, type EscolhaAudio, type MetaGet } from "./centralAudios";
 
 const DAY = 86_400_000;
 const TZ_OFFSET = -3 * 3600_000; // America/Sao_Paulo (sem horário de verão)
@@ -581,7 +580,7 @@ export const HASHTAGS_BASE = ["#mercadolivre", "#ecommerce", "#marketplace", "#v
 const HASHTAGS_AMPLAS = ["#vendas", "#vendasnainternet", "#empreender", "#negociosonline", "#lojavirtual"];
 export type Checagem = { regra: string; ok: boolean; detalhe: string };
 export type Caixinha = { pergunta: string; resposta: string };
-export type CardDetalhe = Card & { capa?: string | null; capaAprovada?: boolean; capaCorrecao?: boolean;  caixinha?: Caixinha | null; legenda: string; notas: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos: string[]; checagens: Checagem[]; descricao: string; audio?: EscolhaAudio | null };
+export type CardDetalhe = Card & { capa?: string | null; capaAprovada?: boolean; capaCorrecao?: boolean;  caixinha?: Caixinha | null; legenda: string; notas: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos: string[]; checagens: Checagem[]; descricao: string };
 
 // Legenda = exatamente o que o publicador do Mac (publicador_kaue.py: legenda_de / FIM_LEGENDA / INTERNO) manda ao Instagram.
 // Fontes, instruções e notas para o Kaue ficam fora e nunca contam para o limite de 2.200 caracteres.
@@ -653,9 +652,9 @@ export function detalhar(t: any): CardDetalhe {
   const imagens = todasImgs.filter((a: any) => a !== capaA).map((a: any) => a.url);
   const capaAprovada = c.tags.includes("capa-aprovada");
   const checaCapa: Checagem[] = c.formato === "reel" ? [{ regra: "Capa aprovada (aviso, não trava)", ok: capaAprovada, detalhe: !capaA ? "O editor ainda não mandou a capa; sem ela a Meta usa um quadro do vídeo." : c.tags.includes("capa-correcao") ? "Correção da capa pedida." : "Capa ainda não aprovada." }] : [];
-  return { ...c, legenda, notas: notasDe(aplicarEscolha(desc, null)).slice(0, 6000), descricao: desc.slice(0, 6000), funil: desc.match(/Funil:\s*([^·\n]+)/i)?.[1].trim() || null, pilar: desc.match(/Pilar:\s*([^·\n]+)/i)?.[1].trim() || null,
+  return { ...c, legenda, notas: notasDe(desc).slice(0, 6000), descricao: desc.slice(0, 6000), funil: desc.match(/Funil:\s*([^·\n]+)/i)?.[1].trim() || null, pilar: desc.match(/Pilar:\s*([^·\n]+)/i)?.[1].trim() || null,
     intencao: desc.match(/Inten[cç][aã]o:\s*([^\n]+)/i)?.[1].trim() || null, slides: ("\n" + slidesTxt).split(/\n\s*\d+\.\s*/).map((s) => s.trim()).filter(Boolean),
-    imagens, videos: (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || "")).map((a: any) => a.url), checagens: [...validar(legenda), ...checaCapa], capa: capaA?.url || null, capaAprovada, capaCorrecao: c.tags.includes("capa-correcao"), audio: c.formato === "reel" ? escolhaDe(desc) : null,
+    imagens, videos: (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || "")).map((a: any) => a.url), checagens: [...validar(legenda), ...checaCapa], capa: capaA?.url || null, capaAprovada, capaCorrecao: c.tags.includes("capa-correcao"),
     ...(cx ? { caixinha: cx, legenda: [cx.pergunta, cx.resposta].filter(Boolean).join("\n\n"), checagens: checarCaixinha(cx, imagens.length > 0) } : {}) };
 }
 
@@ -2521,40 +2520,4 @@ export async function descartarRoteiro(id: string, dia: unknown, hora: unknown, 
   const r = g.roteiros.find((x) => x.dia === String(dia) && x.hora === Number(hora));
   if (!r) throw new Error("Esse roteiro não está mais aqui. Atualize a tela.");
   await tirarRoteiros(id, j, g, new Set([chaveR(r)]), fetcher);
-}
-
-// ---- Áudio em alta nos Reels (card 17tqamf70zv, Kaue, 14/11): cache, fila serial e limite ficam em centralAudios.ts ----
-let metaGetAudios: MetaGet = criarMetaGet(igToken);
-export function trocarMetaGetAudios(f: MetaGet) { metaGetAudios = f; } // testes
-const ctxAudios = (fetcher: typeof clickup) => ({ fetcher, metaGet: metaGetAudios, sistema: SISTEMA_LIST_ID });
-// A reserva da vez entre instâncias só é exclusiva na fonte Supabase (versão atômica); no modo ClickUp não chama a Meta.
-const contaAudios = () => (igToken() && fonteCentral() === "supabase" ? igAccount() : "");
-export function audiosEmAltaCentral(tipo: unknown, forcar: boolean, fetcher = clickup) {
-  return audiosEmAlta(ctxAudios(fetcher), { tipo, forcar, userId: contaAudios() });
-}
-export function buscarAudiosCentral(q: unknown, tipo: unknown, fetcher = clickup) {
-  return buscarAudios(ctxAudios(fetcher), { q, tipo, userId: contaAudios() });
-}
-export function audioPorLinkCentral(link: unknown, fetcher = clickup) {
-  return audioPorLink(ctxAudios(fetcher), { link, userId: contaAudios() });
-}
-// Grava a escolha (ou tira) na seção "## Áudio do Reels" da descrição. Não muda status nem legenda; nenhuma chamada à Meta.
-export async function salvarAudioCard(id: string, body: any, quem: string, fetcher = clickup, now = Date.now()) {
-  if (!idCardValido(id)) throw new Error("Card inválido.");
-  const escolha = validarEscolha(body);
-  const t = await fetcher(`/task/${id}?include_markdown_description=true`);
-  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
-  const d = detalhar(t);
-  recusarVideo3d(d);
-  if (d.formato !== "reel") throw new Error("Áudio do Instagram só vale para Reels.");
-  if (d.state === "postado" || d.state === "fechado" || t.ig_media_id || d.tags.includes("publicando") || d.tags.includes("publicado-api")) throw new Error("Esse Reels já saiu ou está sendo publicado: o áudio não muda mais.");
-  const desc = String(t.markdown_description || t.description || "");
-  const nova = aplicarEscolha(desc, escolha);
-  if (legendaDe(nova) !== legendaDe(desc)) throw new Error("A legenda mudaria ao salvar o áudio; nada foi gravado."); // trava: a seção nunca entra na legenda
-  if (nova === desc) return { mudou: false, audio: escolha };
-  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ markdown_description: nova, versao_esperada: t.versao }) });
-  const resumo = escolha ? `"${escolha.nome}" (música ${escolha.musica}, som original ${escolha.semOriginal ? "tirado" : escolha.original}${escolha.teste !== "nao" ? `, Reel de teste ${escolha.teste}` : ""})` : "nenhum (tirado)";
-  await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Sistema: áudio do Reels definido por ${quem} em ${momentoSP(now)}: ${resumo}.`, notify_all: false }) });
-  cache.clear(); cacheFila = null;
-  return { mudou: true, audio: escolha };
 }

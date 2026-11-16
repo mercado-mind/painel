@@ -2,7 +2,7 @@ import { Router } from "express";
 import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireSection } from "../middlewares/requireAdmin";
-import { aprender, alertas, horariosLivres, diretrizes, ajustarDiretriz, sugestoesV3d, marcarSugestaoV3d, nivelDia, coberturaDia, ultimoPlano, planejar, horasFeed, rascunhoPlano, corrigirPlano, produzirPlano, calendarioDoPeriodo, editarPostPlano, removerPostPlano, aprovarPostsPlano, FORMATOS_PLANO, avisosDatas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, estadoCorrecoes, editarLegenda, jaGravei, desfazerGravei, painelVideos3d, pedirVideo3d, detalheVideo3d, aprovarPautaV3d, corrigirV3d, aprovarVideoV3d, tentarDeNovoV3d, excluirVideo3d, resolverPedido, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, listaDescartes, gerarPostAgora, pautasRecentes, aprovarRoteiros, refazerRoteiro, descartarRoteiro, melhoresHorarios, audiosEmAltaCentral, buscarAudiosCentral, audioPorLinkCentral, salvarAudioCard } from "../services/centralMarketingService";
+import { aprender, alertas, horariosLivres, diretrizes, ajustarDiretriz, sugestoesV3d, marcarSugestaoV3d, nivelDia, coberturaDia, ultimoPlano, planejar, horasFeed, rascunhoPlano, corrigirPlano, produzirPlano, calendarioDoPeriodo, editarPostPlano, removerPostPlano, aprovarPostsPlano, FORMATOS_PLANO, avisosDatas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, estadoCorrecoes, editarLegenda, jaGravei, desfazerGravei, painelVideos3d, pedirVideo3d, detalheVideo3d, aprovarPautaV3d, corrigirV3d, aprovarVideoV3d, tentarDeNovoV3d, excluirVideo3d, resolverPedido, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, listaDescartes, gerarPostAgora, pautasRecentes, aprovarRoteiros, refazerRoteiro, descartarRoteiro, melhoresHorarios } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -20,21 +20,6 @@ const acao = (fn: (req: any) => Promise<unknown>, erro: string) => async (req: a
 };
 router.get("/config", acao(() => carregarConfig(undefined, true), "Não foi possível ler as configurações."));
 router.post("/config", acao((r) => salvarConfig(r.body), "Não foi possível salvar."));
-// Áudio em alta (card 17tqamf70zv): lista do cache (6 h), busca com limite por minuto; 429 volta como 429 para a tela esperar.
-const acaoAudio = (fn: (req: any) => Promise<unknown>, erro: string) => async (req: any, res: any) => {
-  try { res.json(await fn(req)); } catch (e: any) { res.status(e?.status === 429 ? 429 : e?.status === 409 ? 409 : 400).json({ error: e.message || erro }); }
-};
-router.get("/audios", acaoAudio((r) => audiosEmAltaCentral(r.query.tipo, r.query.forcar === "1"), "Não foi possível ler os áudios em alta."));
-const buscasPorPessoa = new Map<string, number[]>(); // 6 pedidos de busca por minuto por pessoa (além da trava global)
-const limitarPessoa = (quem: string, agora = Date.now()) => {
-  const m = (buscasPorPessoa.get(quem) || []).filter((t) => t > agora - 60_000);
-  if (m.length >= 6) throw Object.assign(new Error("Muitas buscas seguidas. Espere um minuto."), { status: 429 });
-  buscasPorPessoa.set(quem, [...m, agora]);
-  if (buscasPorPessoa.size > 200) buscasPorPessoa.delete(buscasPorPessoa.keys().next().value as string);
-};
-router.get("/audios/busca", acaoAudio(async (r) => { limitarPessoa(quemE(r)); return buscarAudiosCentral(r.query.q, r.query.tipo); }, "Não foi possível buscar os áudios."));
-router.get("/audios/link", acaoAudio(async (r) => { limitarPessoa(quemE(r)); return audioPorLinkCentral(r.query.u); }, "Não foi possível ler esse link de áudio."));
-router.post("/audio/:id", acaoAudio((r) => salvarAudioCard(r.params.id, r.body, quemE(r)), "Não foi possível salvar o áudio."));
 router.get("/melhores-horarios", acao(async (r) => { await carregarConfig(); return melhoresHorarios(r.query.n); }, "Não foi possível ler os horários do Instagram."));
 router.get("/caixinhas/fila", acao(() => filaCaixinhas(), "Não foi possível ler a fila de caixinhas."));
 router.post("/caixinhas/gerar", acao(async (r) => { await pedirGerarCaixinhas(r.body?.tema, r.body?.quantidade, quemE(r), undefined, undefined, { texto: r.body?.texto, destino: r.body?.destino, modo: r.body?.modo, visual: r.body?.visual, abertura: r.body?.abertura }); }, "Não foi possível pedir."));
