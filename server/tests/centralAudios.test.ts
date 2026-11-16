@@ -322,9 +322,9 @@ test("áudio pelo link: 1 chamada à Meta na 1ª vez, 0 depois (e 0 se já está
   const r2 = await audioPorLink(ctx(fetcher, g, T0 + 5000), { link: "777777777", userId: "ig1" });
   assert.equal(r2.chamadasMeta, 0);
   assert.deepEqual(chamadas, ["777777777"]);
-  await assert.rejects(audioPorLink(ctx(fetcher, g, T0 + 10_000), { link: "https://www.instagram.com/reels/audio/999999999/", userId: "ig1" }), /não encontrou esse áudio/);
+  await assert.rejects(audioPorLink(ctx(fetcher, g, T0 + 10_000), { link: "https://www.instagram.com/reels/audio/999999999/", userId: "ig1" }), /não está liberada pela Meta/);
   const n1 = chamadas.length;
-  await assert.rejects(audioPorLink(ctx(fetcher, g, T0 + 12_000), { link: "999999999", userId: "ig1" }), /não encontrou esse áudio/);
+  await assert.rejects(audioPorLink(ctx(fetcher, g, T0 + 12_000), { link: "999999999", userId: "ig1" }), /não está liberada pela Meta/);
   assert.equal(chamadas.length, n1, "link que falhou não chama a Meta de novo por 15 min");
   await assert.rejects(audioPorLink(ctx(fetcher, g, T0 + 10_000), { link: "https://www.instagram.com/p/x/", userId: "ig1" }), /Cole o link/);
   // já na lista em alta: 0 chamada
