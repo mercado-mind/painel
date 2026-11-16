@@ -543,7 +543,8 @@ function PostarPeloApp({ d }: { d: Detalhe }) {
   const preparar = useMutation({
     mutationFn: async (): Promise<ArquivosApp> => {
       const r = await apiRequest(`/api/central-marketing/app/${d.id}/postar`, { method: "POST" }) as { legenda: string; video: string; capa: string | null };
-      const baixar = async (url: string, nome: string, tipo: string) => { const res = await fetch(url); if (!res.ok) throw new Error("Não consegui baixar o arquivo do card."); const b = await res.blob(); return new File([b], nome, { type: b.type || tipo }); };
+      const doStorage = (u: string) => { try { const h = new URL(u); return h.protocol === "https:" && /(^|\.)supabase\.(co|in)$/.test(h.hostname); } catch { return false; } };
+      const baixar = async (url: string, nome: string, tipo: string) => { if (!doStorage(url)) throw new Error("Arquivo do card fora do armazenamento do painel."); const res = await fetch(url); if (!res.ok) throw new Error("Não consegui baixar o arquivo do card."); const b = await res.blob(); return new File([b], nome, { type: b.type || tipo }); };
       const video = await baixar(r.video, "reels.mp4", "video/mp4");
       const capa = r.capa ? await baixar(r.capa, "capa-reels.jpg", "image/jpeg").catch(() => null) : null;
       return { video, capa, legenda: r.legenda };
@@ -577,7 +578,7 @@ function PostarPeloApp({ d }: { d: Detalhe }) {
       </ol>}
       <div className="flex flex-wrap gap-2 pt-1">
         <Button size="sm" variant="outline" disabled={jaPostei.isPending} onClick={() => jaPostei.mutate()}>{jaPostei.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Já postei"}</Button>
-        <Button size="sm" variant="ghost" disabled={voltar.isPending} onClick={() => { if (window.confirm("Voltar o card para aprovar? Depois de aprovado, o publicador automático publica sem a música do app.")) voltar.mutate(); }}>Voltar para o publicador</Button>
+        <Button size="sm" variant="ghost" disabled={voltar.isPending} onClick={() => { if (window.confirm("Você NÃO postou este Reels pelo app? Se já postou, cancele e use \"Já postei\" (senão ele sai em dobro). Voltar o card para aprovar?")) voltar.mutate(); }}>Voltar para o publicador</Button>
       </div>
     </>}
   </section>;

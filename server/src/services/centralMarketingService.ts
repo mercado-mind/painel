@@ -789,7 +789,7 @@ export async function filaAprovacao(fetcher = clickup, now = Date.now(), caixinh
   const hit = cacheFila?.get(chave);
   if (hit && hit.until > Date.now()) return hit.v;
   const cards = await listCards(localDay(now - 7 * DAY), 22, fetcher);
-  if (cards.some(esperaApp)) await conferirPostadosApp(cards.filter(esperaApp), fetcher, now).catch(() => null); // 1 leitura dos posts, guardada 60 s
+  if (cards.some(esperaApp)) await conferirPostadosApp(cards, fetcher, now).catch(() => null); // 1 leitura dos posts, guardada 60 s
   const precisam = cards.filter((c) => (c.state === "revisao" || ((c.state === "aprovado" || c.state === "programado") && (c.due || 0) > now)) && (caixinhas || !ehCaixinha(c)));
   const base = montarFila(cards, await resumosCorrecao(precisam, fetcher, 4, limite), now, caixinhas);
   const incompleto = base.itens.filter((i) => i.semHistorico === "carregando").length;
@@ -2555,7 +2555,9 @@ export async function postsRecentes(g: (path: string, params: Record<string, str
   if (recentesIg && recentesIg.ate > now) return recentesIg.itens;
   if (!igToken() || !igAccount()) throw new Error("Instagram não configurado no servidor.");
   lendoIg ??= (async () => {
-    const r = await g(`${igAccount()}/media`, { fields: "id,caption,permalink,media_product_type,timestamp", limit: "15" });
+    let r: any;
+    try { r = await g(`${igAccount()}/media`, { fields: "id,caption,permalink,media_product_type,timestamp", limit: "15" }); }
+    catch (e) { recentesIg = { ate: Date.now() + 5 * 60_000, itens: [] }; throw e; } // erro também fica guardado: nada de 1 chamada por tela aberta (ERR-2026-052)
     const itens: PostIg[] = (r?.data || []).filter((m: any) => /^\d{5,30}$/.test(String(m?.id || ""))).map((m: any) => ({ id: String(m.id), legenda: String(m.caption || "").slice(0, 2200),
       link: /^https:\/\/(www\.)?instagram\.com\//.test(String(m.permalink || "")) ? String(m.permalink) : "", tipo: String(m.media_product_type || ""), em: Date.parse(m.timestamp) || 0 }));
     recentesIg = { ate: Date.now() + 60_000, itens };
@@ -2573,22 +2575,36 @@ async function registrarPostadoApp(c: { id: string; state: CardState }, post: Po
     : `Sistema: ${quem || "Kaue"} marcou como postado pelo app em ${momentoSP(now)}. O painel ainda não achou o post pela legenda; quando achar, guarda o link sozinho.` }) });
   cache.clear(); cacheFila = null;
 }
+// Quando o card foi marcado para o app: o comentário do sistema (só posts depois disso servem; a busca para 7 dias depois).
+const RE_MARCOU_APP = /^Sistema: .* vai postar este Reels pelo app/;
+export function marcadoAppEm(comments: any[]): number | null {
+  const c = (comments || []).filter((x: any) => RE_MARCOU_APP.test(String(x?.comment_text || ""))).map((x: any) => Number(x.date) || 0).filter(Boolean);
+  return c.length ? Math.max(...c) : null;
+}
+const BUSCA_APP_MS = 7 * DAY, FOLGA_APP_MS = 10 * 60_000;
 // Procura, nos posts recentes, os Reels dos cards que esperam o app. Devolve quantos achou.
+// `cards` pode ser a lista inteira: os ig_media_id já usados por outros cards ficam de fora (a coluna é única).
 export async function conferirPostadosApp(cards: Card[], fetcher = clickup, now = Date.now(), g?: Parameters<typeof postsRecentes>[0]): Promise<number> {
-  const alvo = cards.filter(esperaApp).slice(0, 10);
-  if (!alvo.length || fonteCentral() !== "supabase") return 0; // ig_media_id só existe no banco
-  const posts = (await postsRecentes(g, now)).filter((p) => p.tipo === "REELS" && now - p.em < 7 * DAY);
-  if (!posts.length) return 0;
+  if (fonteCentral() !== "supabase") return 0; // ig_media_id só existe no banco
+  const usados = new Set(cards.map((c) => c.igMediaId).filter(Boolean) as string[]);
+  const alvo: Array<{ c: Card; desde: number }> = [];
+  for (const c of cards.filter(esperaApp).slice(0, 10)) {
+    const desde = marcadoAppEm((await fetcher(`/task/${c.id}/comment`).catch(() => null))?.comments || []);
+    if (desde && now - desde < BUSCA_APP_MS) alvo.push({ c, desde }); // sem marcação ou com mais de 7 dias: não procura mais
+  }
+  if (!alvo.length) return 0; // nenhuma chamada à Meta
+  const posts = (await postsRecentes(g, now)).filter((p) => p.tipo === "REELS");
   let achou = 0;
-  const usados = new Set<string>();
-  for (const c of alvo) {
-    const t = await fetcher(`/task/${c.id}?include_markdown_description=true`);
-    const legenda = legendaDe(String(t?.markdown_description || t?.description || ""));
-    const post = posts.find((p) => !usados.has(p.id) && legendaBate(legenda, p.legenda));
-    if (!post) continue;
-    usados.add(post.id);
-    await registrarPostadoApp({ id: c.id, state: c.state }, post, "", fetcher, now);
-    achou++;
+  for (const { c, desde } of alvo) {
+    try {
+      const t = await fetcher(`/task/${c.id}?include_markdown_description=true`);
+      const legenda = legendaDe(String(t?.markdown_description || t?.description || ""));
+      const post = posts.find((p) => !usados.has(p.id) && p.em >= desde - FOLGA_APP_MS && legendaBate(legenda, p.legenda));
+      if (!post) continue;
+      usados.add(post.id);
+      await registrarPostadoApp({ id: c.id, state: c.state }, post, "", fetcher, now);
+      achou++;
+    } catch { /* um card com problema não impede os outros */ }
   }
   return achou;
 }
@@ -2601,7 +2617,13 @@ export async function postarPeloApp(id: string, quem: string, fetcher = clickup,
   if (!d.videos.length) throw new Error("O card ainda não tem vídeo.");
   if (d.legenda.length < 25) throw new Error("O card ainda não tem a legenda pronta.");
   if (!d.tags.includes(TAG_APP)) {
-    await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "stand-by" }) }); // primeiro sai da fila do publicador
+    const versao = (await fetcher(`/task/${id}`))?.versao;
+    try { // trava de versão: se o publicador pegou o card entre a leitura e aqui, não entrega o vídeo (nada sai em dobro)
+      await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "stand-by", ...(versao != null ? { versao_esperada: versao } : {}) }) });
+    } catch (e: any) {
+      if (e?.status === 409) throw new Error("O card mudou agora (pode estar sendo publicado pelo publicador). Recarregue e confira antes de postar pelo app.");
+      throw e;
+    }
     await fetcher(`/task/${id}/tag/${TAG_APP}`, { method: "POST" });
     await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Sistema: ${quem} vai postar este Reels pelo app do Instagram (${momentoSP(now)}). O publicador automático não pega mais este card; quando o post aparecer na conta, o painel marca como postado.` }) });
     cache.clear(); cacheFila = null;
