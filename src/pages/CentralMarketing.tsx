@@ -544,8 +544,9 @@ function PostarPeloApp({ d }: { d: Detalhe }) {
     mutationFn: async (): Promise<ArquivosApp> => {
       const r = await apiRequest(`/api/central-marketing/app/${d.id}/postar`, { method: "POST" }) as { legenda: string; video: string; capa: string | null };
       const doStorage = (u: string) => { try { const h = new URL(u); return h.protocol === "https:" && /(^|\.)supabase\.(co|in)$/.test(h.hostname); } catch { return false; } };
-      const baixar = async (url: string, nome: string, tipo: string) => { if (!doStorage(url)) throw new Error("Arquivo do card fora do armazenamento do painel."); const res = await fetch(url); if (!res.ok) throw new Error("Não consegui baixar o arquivo do card."); const b = await res.blob(); return new File([b], nome, { type: b.type || tipo }); };
-      const video = await baixar(r.video, "reels.mp4", "video/mp4");
+      const baixar = async (url: string, nome: string, tipo: string) => { if (!doStorage(url)) throw new Error("Arquivo do card fora do armazenamento do painel."); const res = await fetch(url); if (!res.ok) throw new Error("Não consegui baixar o arquivo do card."); const b = await res.blob(); return new File([b], nome, { type: tipo }); }; // tipo fixo: "arquivo genérico" faz o iPhone só baixar, sem oferecer o Instagram
+      const mov = /\.mov(\?|$)/i.test(new URL(r.video).pathname);
+      const video = await baixar(r.video, mov ? "reels.mov" : "reels.mp4", mov ? "video/quicktime" : "video/mp4");
       const capa = r.capa ? await baixar(r.capa, "capa-reels.jpg", "image/jpeg").catch(() => null) : null;
       return { video, capa, legenda: r.legenda };
     },
@@ -555,9 +556,15 @@ function PostarPeloApp({ d }: { d: Detalhe }) {
   const voltar = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/app/${d.id}/voltar`, { method: "POST" }),
     onSuccess: () => { toast.success("O card voltou para aprovar"); setArq(null); atualizar(); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const copiar = (t: string) => { void navigator.clipboard?.writeText(t).then(() => toast.success("Legenda copiada"), () => toast.error("Não deu para copiar: segure o texto da legenda e copie")); };
-  // Tudo no mesmo toque (o iPhone só abre o menu de compartilhar a partir de um toque): copia a legenda e abre o menu com o vídeo.
-  const abrirInstagram = () => { if (!arq) return; copiar(arq.legenda); if (podeCompartilhar(arq.video)) navigator.share({ files: [arq.video] }).catch(() => undefined); else baixarArquivo(arq.video); };
-  const salvarCapa = () => { if (!arq?.capa) return; if (podeCompartilhar(arq.capa)) navigator.share({ files: [arq.capa] }).catch(() => undefined); else baixarArquivo(arq.capa); };
+  // Um toque = uma ação (16/11: copiar a legenda e abrir o menu no mesmo toque fazia o iPhone bloquear o menu do vídeo sem avisar).
+  const [falhaShare, setFalhaShare] = useState("");
+  const compartilhar = (f: File, oQue: string) => {
+    setFalhaShare("");
+    if (!podeCompartilhar(f)) { setFalhaShare(`Este navegador não deixa enviar ${oQue} para outro app. Abra o painel no Safari (iPhone) ou no Chrome (Android), ou baixe e envie pela galeria.`); baixarArquivo(f); return; }
+    navigator.share({ files: [f] }).catch((e: any) => { if (e?.name !== "AbortError") setFalhaShare(`O celular não abriu o menu para ${oQue} (${e?.name || "erro"}). Toque de novo; se repetir, baixe e envie pela galeria.`); });
+  };
+  const abrirInstagram = () => { if (arq) compartilhar(arq.video, "o vídeo"); };
+  const salvarCapa = () => { if (arq?.capa) compartilhar(arq.capa, "a capa"); };
   if (d.state === "fechado" && !postado) return null;
   if (postado && !modoApp) return null; // saiu pelo publicador: nada a fazer aqui
   return <section aria-label="Postar pelo app" className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 p-3 text-sm">
@@ -571,11 +578,13 @@ function PostarPeloApp({ d }: { d: Detalhe }) {
       <p className="rounded-md bg-blue-50 p-2 text-xs text-blue-900">Aguardando você postar pelo app. Quando o Reels aparecer na conta, o painel marca como postado sozinho (ele confere quando você volta para esta tela).</p>
       {!arq ? <Button size="sm" disabled={preparar.isPending} onClick={() => preparar.mutate()}>{preparar.isPending ? <><Loader2 className="h-4 w-4 animate-spin" /> Baixando vídeo e capa…</> : "Preparar no celular (vídeo, capa e legenda)"}</Button>
       : <ol className="flex flex-col gap-2">
-        <li className="flex flex-wrap items-center gap-2"><b>1.</b>{arq.capa ? <Button size="sm" variant="outline" onClick={salvarCapa}>Salvar a capa na galeria</Button> : <span className="text-xs text-slate-500">O card não tem capa: escolha um quadro do vídeo no app.</span>}</li>
-        <li className="flex flex-wrap items-center gap-2"><b>2.</b><Button size="sm" onClick={abrirInstagram}>Copiar legenda e abrir no Instagram</Button></li>
-        <li className="text-xs text-slate-600"><b>3.</b> No menu, escolha <b>Instagram → Reels</b>. Adicione a música (ou use "Usar áudio" num Reels que você gostou), escolha o trecho, em <b>Editar capa</b> pegue a capa da galeria, cole a legenda e publique.</li>
-        <li><button type="button" onClick={() => copiar(arq.legenda)} className="text-xs font-semibold text-blue-700 underline">Copiar a legenda de novo</button></li>
+        <li className="flex flex-wrap items-center gap-2"><b>1.</b>{arq.capa ? <><Button size="sm" variant="outline" onClick={salvarCapa}>Salvar a capa</Button><span className="text-xs text-slate-500">no menu, toque em "Salvar imagem"</span></> : <span className="text-xs text-slate-500">O card não tem capa: escolha um quadro do vídeo no app.</span>}</li>
+        <li className="flex flex-wrap items-center gap-2"><b>2.</b><Button size="sm" variant="outline" onClick={() => copiar(arq.legenda)}>Copiar a legenda</Button></li>
+        <li className="flex flex-wrap items-center gap-2"><b>3.</b><Button size="sm" onClick={abrirInstagram}>Enviar o vídeo para o Instagram</Button><span className="text-xs text-slate-500">no menu, toque em <b>Instagram</b> e depois em <b>Reels</b> (ou "Salvar vídeo" para mandar pela galeria)</span></li>
+        <li className="text-xs text-slate-600"><b>4.</b> O vídeo abre no editor de Reels. Adicione a música e o trecho, em <b>Editar capa</b> pegue a capa da galeria, cole a legenda e publique.</li>
+        <li className="text-xs text-slate-500">Vídeo de {(arq.video.size / 1048576).toFixed(1).replace(".", ",")} MB pronto no celular.</li>
       </ol>}
+      {falhaShare && <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">{falhaShare}</p>}
       <div className="flex flex-wrap gap-2 pt-1">
         <Button size="sm" variant="outline" disabled={jaPostei.isPending} onClick={() => jaPostei.mutate()}>{jaPostei.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Já postei"}</Button>
         <Button size="sm" variant="ghost" disabled={voltar.isPending} onClick={() => { if (window.confirm("Você NÃO postou este Reels pelo app? Se já postou, cancele e use \"Já postei\" (senão ele sai em dobro). Voltar o card para aprovar?")) voltar.mutate(); }}>Voltar para o publicador</Button>
