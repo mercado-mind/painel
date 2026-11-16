@@ -262,6 +262,13 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
           if (body.status) patch.status = String(body.status);
           if (body.name) patch.nome = String(body.name);
           if (body.due_date) patch.due_at = new Date(Number(body.due_date)).toISOString();
+          // Post feito pelo app do Instagram (card TI 17tqamf7f68): o painel guarda o id do post reconhecido. Nunca troca um id já gravado.
+          if (body.ig_media_id != null) {
+            const ig = String(body.ig_media_id);
+            if (!/^\d{5,30}$/.test(ig)) throw new Error("Código do post inválido.");
+            if (p.ig_media_id && String(p.ig_media_id) !== ig) throw new Error("Esse card já tem outro post do Instagram.");
+            patch.ig_media_id = ig;
+          }
           descricaoDoCorpo(body, patch);
           return postParaTarefa(await atualizar("central_posts", p, patch), listas.central);
         }
