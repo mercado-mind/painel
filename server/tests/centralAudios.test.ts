@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aplicarEscolha, juntar, audiosEmAlta, buscarAudios, caber, chamarMeta, chaveBusca, ehLimiteMeta, escolhaDe, lerCache, limparMemoriaAudios, MAX_BYTES_CACHE, META_POR_MIN, MetaLimiteError, NOME_CACHE,
+import { aplicarEscolha, audioPorLink, idDoLink, juntar, audiosEmAlta, buscarAudios, caber, chamarMeta, chaveBusca, ehLimiteMeta, escolhaDe, lerCache, limparMemoriaAudios, MAX_BYTES_CACHE, META_POR_MIN, MetaLimiteError, NOME_CACHE,
   PAUSA_LIMITE_MS, ranquear, registrarColeta, usoDosCabecalhos, validarEscolha, VALIDADE_MS, type MetaGet } from "../src/services/centralAudios";
 import { dayStart, detalhar, legendaDe, salvarAudioCard, CENTRAL_LIST_ID } from "../src/services/centralMarketingService";
 
@@ -287,4 +287,57 @@ test("áudios: sem a fonte Supabase (reserva não exclusiva) a Central não cham
   const fetcher = async (path: string) => { if (/^\/list\/[^/]+\/task\?/.test(path)) return { tasks: [] }; throw new Error("não devia gravar nada: " + path); };
   try { const r = await audiosEmAltaCentral(undefined, false, fetcher as any); assert.equal(r.chamadasMeta, 0); assert.match(String(r.erro), /desligados/); }
   finally { for (const [k, v] of [["CENTRAL_FONTE", antes.f], ["META_IG_TOKEN_PUBLICAR", antes.t], ["META_IG_ACCOUNT_ID", antes.a]] as const) v === undefined ? delete process.env[k] : (process.env[k] = v); }
+});
+
+test("áudio pelo link: lê o número do link do Instagram e recusa o resto", () => {
+  assert.equal(idDoLink("https://www.instagram.com/reels/audio/1326566249272207/"), "1326566249272207");
+  assert.equal(idDoLink("https://www.instagram.com/reels/audio/1326566249272207?igsh=abc123"), "1326566249272207");
+  assert.equal(idDoLink("instagram.com/reel/audio/804126189779908"), "804126189779908");
+  assert.equal(idDoLink(" 804126189779908 "), "804126189779908");
+  assert.equal(idDoLink("https://evil.com/reels/audio/1326566249272207/"), null);
+  assert.equal(idDoLink("https://www.instagram.com.evil.com/reels/audio/1326566249272207/"), null);
+  assert.equal(idDoLink("https://www.instagram.com/p/ABC123/"), null);
+  assert.equal(idDoLink("https://www.instagram.com/reels/audio/123/../me"), null);
+  assert.equal(idDoLink("javascript:alert(1)"), null);
+});
+
+test("áudio pelo link: 1 chamada à Meta na 1ª vez, 0 depois (e 0 se já está na lista em alta); erro da Meta vira aviso claro", async () => {
+  limparMemoriaAudios();
+  const { fetcher } = banco();
+  const chamadas: string[] = [];
+  const g: MetaGet = async (path) => {
+    chamadas.push(path);
+    if (path === "999999999") throw new Error("Meta: Unsupported get request");
+    if (path === "1001") return { body: { audio: [audio(1), audio(2)] }, usoPct: 5 };
+    return { body: { ...audio(5, { audio_id: path }), audio_type: "music", title: "Do link" }, usoPct: 5 };
+  };
+  const r1 = await audioPorLink(ctx(fetcher, g, T0), { link: "https://www.instagram.com/reels/audio/777777777/", userId: "ig1" });
+  assert.equal(r1.chamadasMeta, 1);
+  assert.equal(r1.item.id, "777777777");
+  assert.equal(r1.item.titulo, "Do link");
+  limparMemoriaAudios(); // outra instância
+  const r2 = await audioPorLink(ctx(fetcher, g, T0 + 5000), { link: "777777777", userId: "ig1" });
+  assert.equal(r2.chamadasMeta, 0);
+  assert.deepEqual(chamadas, ["777777777"]);
+  await assert.rejects(audioPorLink(ctx(fetcher, g, T0 + 10_000), { link: "https://www.instagram.com/reels/audio/999999999/", userId: "ig1" }), /não encontrou esse áudio/);
+  await assert.rejects(audioPorLink(ctx(fetcher, g, T0 + 10_000), { link: "https://www.instagram.com/p/x/", userId: "ig1" }), /Cole o link/);
+  // já na lista em alta: 0 chamada
+  const m = meta();
+  await audiosEmAlta(ctx(fetcher, m.g, T0 + 20_000), { userId: "ig1" });
+  const antes = chamadas.length;
+  const r3 = await audioPorLink(ctx(fetcher, g, T0 + 21_000), { link: "1001", userId: "ig1" });
+  assert.equal(r3.chamadasMeta, 0);
+  assert.equal(chamadas.length, antes);
+});
+
+test("áudio pelo link: respeita o limite de 6 por minuto e não chama a Meta sem a vez", async () => {
+  limparMemoriaAudios();
+  const { fetcher } = banco();
+  let n = 0;
+  const g: MetaGet = async (path) => { n++; return { body: { ...audio(1, { audio_id: path }), audio_type: "music" }, usoPct: 5 }; };
+  for (let i = 0; i < META_POR_MIN; i++) await audioPorLink(ctx(fetcher, g, T0 + i), { link: String(5_000_000 + i), userId: "ig1" });
+  await assert.rejects(audioPorLink(ctx(fetcher, g, T0 + 100), { link: "5999999", userId: "ig1" }), /Muitas buscas/);
+  assert.equal(n, META_POR_MIN);
+  await assert.rejects(audioPorLink(ctx(fetcher, g, T0), { link: "6000000", userId: "" }), /não configurado/);
+  assert.equal(n, META_POR_MIN);
 });

@@ -717,7 +717,9 @@ function AudioReel({ d }: { d: Detalhe }) {
   const [musica, setMusica] = useState(atual?.musica ?? 80);
   const [original, setOriginal] = useState(atual?.original ?? 100);
   const [semOriginal, setSemOriginal] = useState(atual?.semOriginal ?? false);
-  const [teste, setTeste] = useState<EscolhaAudio["teste"]>(atual?.teste ?? "nao");
+  // Reels teste (Kaue, 16/11): só sim ou não. Sim = sai só para quem não segue e ele ativa para os seguidores no app (MANUAL).
+  const [teste, setTeste] = useState<boolean>(atual ? atual.teste !== "nao" : true);
+  const [link, setLink] = useState("");
   const [chamadas, setChamadas] = useState<number | null>(null);
   const bloqueado = d.state === "postado" || d.state === "fechado" || (d.tags || []).includes("publicando") || Boolean(d.igMediaId);
   const lista = useQuery<RespAudios>({ queryKey: ["central-marketing", "audios", tipo], enabled: aberto, staleTime: 10 * 60_000, retry: false,
@@ -725,6 +727,8 @@ function AudioReel({ d }: { d: Detalhe }) {
   const busca = useQuery<RespBusca>({ queryKey: ["central-marketing", "audios-busca", tipo, q.toLowerCase()], enabled: aberto && q.length >= 3, staleTime: 6 * 3600_000, retry: false,
     queryFn: async () => { const r = await apiRequest(`/api/central-marketing/audios/busca?tipo=${tipo}&q=${encodeURIComponent(q)}`, { noCache: true }) as RespBusca; setChamadas(r.chamadasMeta); return r; } });
   const itens = q.length >= 3 ? busca.data?.itens || [] : lista.data?.itens || [];
+  const porLink = useMutation({ mutationFn: (u: string) => apiRequest(`/api/central-marketing/audios/link?u=${encodeURIComponent(u)}`, { noCache: true }) as Promise<{ item: AudioIg; chamadasMeta: number }>,
+    onSuccess: (r) => { setEsc(r.item); setChamadas(r.chamadasMeta); setLink(""); toast.success(`Áudio encontrado: ${r.item.titulo}`); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const salvar = useMutation({ mutationFn: (body: Record<string, unknown>) => apiRequest(`/api/central-marketing/audio/${d.id}`, { method: "POST", body: JSON.stringify(body) }),
     onSuccess: () => { toast.success("Áudio salvo no card"); qc.invalidateQueries({ queryKey: ["central-marketing", "card", d.id] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   // Prévia: um play controla os dois; volume do elemento vai de 0 a 1.
@@ -737,12 +741,19 @@ function AudioReel({ d }: { d: Detalhe }) {
   const nomeAtual = esc ? esc.titulo : atual?.nome;
   if (!aberto) return <section aria-label="Áudio do Reels" className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 p-3 text-sm">
     <p className="flex flex-wrap items-center justify-between gap-2 font-semibold">Áudio do Instagram
-      <span className="font-normal text-slate-600">{atual ? `"${atual.nome}" · música ${atual.musica} · som original ${atual.semOriginal ? "tirado" : atual.original}${atual.teste !== "nao" ? " · Reel de teste" : ""}` : "nenhum (sai com o som do vídeo)"}</span></p>
-    <Button variant="outline" size="sm" disabled={bloqueado} onClick={() => setAberto(true)}>{atual ? "Trocar áudio ou volumes" : "Escolher áudio em alta"}</Button>
+      <span className="font-normal text-slate-600">{atual ? `"${atual.nome}" · música ${atual.musica} · som original ${atual.semOriginal ? "tirado" : atual.original}${atual.teste !== "nao" ? " · Reels teste" : ""}` : "nenhum (sai com o som do vídeo)"}</span></p>
+    <Button variant="outline" size="sm" disabled={bloqueado} onClick={() => setAberto(true)}>{atual ? "Trocar áudio ou volumes" : "Escolher áudio (link ou em alta)"}</Button>
     {bloqueado && <p className="text-xs text-slate-500">Esse Reels já saiu ou está sendo publicado: o áudio não muda mais.</p>}
   </section>;
   return <section aria-label="Áudio do Reels" className="flex min-w-0 flex-col gap-3 rounded-lg border border-slate-200 p-3 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2"><b>Áudio do Instagram</b><Button variant="ghost" size="sm" onClick={() => { parar(); setAberto(false); }}>Fechar</Button></div>
+    <form className="flex min-w-0 flex-col gap-1 rounded-md border border-blue-200 bg-blue-50 p-2" onSubmit={(e) => { e.preventDefault(); if (link.trim()) porLink.mutate(link.trim()); }}>
+      <label htmlFor={`link-audio-${d.id}`} className="font-semibold">Colar link do áudio do Instagram</label>
+      <span className="text-xs text-slate-600">No app: num Reels com a música que você quer, toque no nome da música, depois em compartilhar e em <b>Copiar link</b>.</span>
+      <div className="flex min-w-0 gap-2"><input id={`link-audio-${d.id}`} value={link} onChange={(e) => setLink(e.target.value.slice(0, 500))} placeholder="https://www.instagram.com/reels/audio/…" className="w-full min-w-0 rounded-md border border-slate-300 p-2" />
+        <Button size="sm" type="submit" disabled={porLink.isPending || !link.trim()}>{porLink.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Usar"}</Button></div>
+    </form>
+    <p className="text-xs font-semibold text-slate-500">Ou escolha na lista em alta:</p>
     <div className="flex flex-wrap gap-1">{([["music", "Música"], ["original_sound", "Som original"]] as const).map(([k, r]) =>
       <Button key={k} size="sm" variant={tipo === k ? "default" : "outline"} onClick={() => setTipo(k)}>{r}</Button>)}</div>
     <div className="flex flex-wrap gap-1">{(lista.data?.estilos || []).map((e) => <button key={e} type="button" onClick={() => setTexto(texto === e ? "" : e)}
@@ -772,9 +783,8 @@ function AudioReel({ d }: { d: Detalhe }) {
       <label className="flex items-center gap-2">Música <input type="range" min={1} max={100} value={musica} onChange={(e) => setMusica(Number(e.target.value))} className="flex-1" /><b className="w-8 text-right">{musica}</b></label>
       <label className={`flex items-center gap-2 ${semOriginal ? "opacity-40" : ""}`}>Som do vídeo <input type="range" min={1} max={100} disabled={semOriginal} value={original} onChange={(e) => setOriginal(Number(e.target.value))} className="flex-1" /><b className="w-8 text-right">{original}</b></label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={semOriginal} onChange={(e) => setSemOriginal(e.target.checked)} /> Tirar o som original do vídeo (o painel tira o áudio do arquivo antes de publicar)</label>
-      <label className="flex flex-col gap-1">Reel de teste (só para quem ainda não segue)
-        <select value={teste} onChange={(e) => setTeste(e.target.value as EscolhaAudio["teste"])} className="rounded-md border border-slate-300 p-1.5">
-          <option value="nao">Não: Reel normal</option><option value="MANUAL">Sim: eu decido no app se vai para os seguidores</option><option value="SS_PERFORMANCE">Sim: vai para os seguidores sozinho se for bem</option></select></label>
+      <label className="flex items-start gap-2 rounded-md border border-slate-200 bg-white p-2"><input type="checkbox" className="mt-0.5" checked={teste} onChange={(e) => setTeste(e.target.checked)} />
+        <span><b>Reels teste</b><span className="block text-xs text-slate-600">Sai só para quem não te segue, já com a música. Você assiste no Instagram e, se gostar, ativa para os seguidores pelo app. Se não gostar, apaga.</span></span></label>
       {d.videos?.[0] && previa ? <div className="flex flex-col gap-2">
         <video ref={vRef} src={d.videos[0]} playsInline preload="metadata" onPause={() => aRef.current?.pause()} onEnded={() => aRef.current?.pause()} className="mx-auto aspect-[9/16] max-h-[320px] w-auto max-w-full rounded-lg bg-black" />
         <audio ref={aRef} src={previa} preload="none" />
@@ -783,14 +793,14 @@ function AudioReel({ d }: { d: Detalhe }) {
       </div> : d.videos?.[0] && esc ? <div className="flex flex-col gap-2">
         {/* A Meta só manda o arquivo de prévia de poucos áudios (N0 de 14/11: 1 em 25). Sem ele: o vídeo nos volumes escolhidos + o áudio no Instagram. */}
         <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">A Meta não libera o arquivo de música licenciada fora do Instagram, então o painel não consegue misturar a música no vídeo.
-          O botão abaixo toca o seu vídeo aqui (no volume do som original escolhido) e abre a música ao lado: dê o play lá também. O resultado exato só se vê no Instagram: para testar com público real sem aparecer para os seguidores, use o Reel de teste.</p>
+          O botão abaixo toca o seu vídeo aqui (no volume do som original escolhido) e abre a música ao lado: dê o play lá também. O resultado exato (com o trecho da música) só se vê no Instagram: deixe o <b>Reels teste</b> marcado e confira lá antes de ativar para os seguidores.</p>
         <video ref={vRef} src={d.videos[0]} playsInline controls preload="metadata" className="mx-auto aspect-[9/16] max-h-[320px] w-auto max-w-full rounded-lg bg-black" />
         <Button size="sm" onClick={() => { ouvirNoInstagram(esc.linkInstagram); const v = vRef.current; if (v) { v.currentTime = 0; void v.play(); } }}>▶ Vídeo aqui + música ao lado</Button>
       </div> : <p className="text-xs text-slate-500">{!d.videos?.[0] ? "O card ainda não tem vídeo para a prévia." : "Escolha o áudio na lista para ouvir a prévia."}</p>}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={salvar.isPending || bloqueado || !(esc || atual)} onClick={() => {
           const base = esc ? { id: esc.id, nome: esc.titulo, artista: esc.artista } : { id: atual!.id, nome: atual!.nome, artista: atual!.artista };
-          salvar.mutate({ ...base, musica, original, semOriginal, teste }); }}>{salvar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Salvar no card"}</Button>
+          salvar.mutate({ ...base, musica, original, semOriginal, teste: teste ? "MANUAL" : "nao" }); }}>{salvar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Salvar no card"}</Button>
         {atual && <Button size="sm" variant="outline" className="text-red-700" disabled={salvar.isPending || bloqueado} onClick={() => { setEsc(null); salvar.mutate({ remover: true }); }}>Tirar o áudio</Button>}
         {esc?.linkInstagram && <button type="button" onClick={() => ouvirNoInstagram(esc.linkInstagram)} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 underline">Abrir o áudio no Instagram <ExternalLink className="h-3 w-3" /></button>}
       </div>

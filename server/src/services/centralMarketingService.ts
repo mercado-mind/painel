@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { criarLimitador, portaoClickup } from "./clickupLimiter";
 import { criarFonteSupabase, fonteCentral, tipoMidia, type FonteSupabase } from "./centralSupabaseFonte";
-import { aplicarEscolha, audiosEmAlta, buscarAudios, criarMetaGet, escolhaDe, validarEscolha, type EscolhaAudio, type MetaGet } from "./centralAudios";
+import { aplicarEscolha, audioPorLink, audiosEmAlta, buscarAudios, criarMetaGet, escolhaDe, validarEscolha, type EscolhaAudio, type MetaGet } from "./centralAudios";
 
 const DAY = 86_400_000;
 const TZ_OFFSET = -3 * 3600_000; // America/Sao_Paulo (sem horário de verão)
@@ -2534,6 +2534,9 @@ export function audiosEmAltaCentral(tipo: unknown, forcar: boolean, fetcher = cl
 }
 export function buscarAudiosCentral(q: unknown, tipo: unknown, fetcher = clickup) {
   return buscarAudios(ctxAudios(fetcher), { q, tipo, userId: contaAudios() });
+}
+export function audioPorLinkCentral(link: unknown, fetcher = clickup) {
+  return audioPorLink(ctxAudios(fetcher), { link, userId: contaAudios() });
 }
 // Grava a escolha (ou tira) na seção "## Áudio do Reels" da descrição. Não muda status nem legenda; nenhuma chamada à Meta.
 export async function salvarAudioCard(id: string, body: any, quem: string, fetcher = clickup, now = Date.now()) {
