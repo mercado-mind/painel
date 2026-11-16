@@ -311,7 +311,10 @@ test("áudio pelo link: 1 chamada à Meta na 1ª vez, 0 depois (e 0 se já está
     if (path === "1001") return { body: { audio: [audio(1), audio(2)] }, usoPct: 5 };
     return { body: { ...audio(5, { audio_id: path }), audio_type: "music", title: "Do link" }, usoPct: 5 };
   };
-  const r1 = await audioPorLink(ctx(fetcher, g, T0), { link: "https://www.instagram.com/reels/audio/777777777/", userId: "ig1" });
+  let campos = "";
+  const g0 = g;
+  const r1 = await audioPorLink(ctx(fetcher, (async (p, q) => { campos = q.fields; return g0(p, q); }) as MetaGet, T0), { link: "https://www.instagram.com/reels/audio/777777777/", userId: "ig1" });
+  assert.match(campos, /^audio_id,audio_type,title/);
   assert.equal(r1.chamadasMeta, 1);
   assert.equal(r1.item.id, "777777777");
   assert.equal(r1.item.titulo, "Do link");
@@ -320,6 +323,9 @@ test("áudio pelo link: 1 chamada à Meta na 1ª vez, 0 depois (e 0 se já está
   assert.equal(r2.chamadasMeta, 0);
   assert.deepEqual(chamadas, ["777777777"]);
   await assert.rejects(audioPorLink(ctx(fetcher, g, T0 + 10_000), { link: "https://www.instagram.com/reels/audio/999999999/", userId: "ig1" }), /não encontrou esse áudio/);
+  const n1 = chamadas.length;
+  await assert.rejects(audioPorLink(ctx(fetcher, g, T0 + 12_000), { link: "999999999", userId: "ig1" }), /não encontrou esse áudio/);
+  assert.equal(chamadas.length, n1, "link que falhou não chama a Meta de novo por 15 min");
   await assert.rejects(audioPorLink(ctx(fetcher, g, T0 + 10_000), { link: "https://www.instagram.com/p/x/", userId: "ig1" }), /Cole o link/);
   // já na lista em alta: 0 chamada
   const m = meta();
@@ -340,4 +346,13 @@ test("áudio pelo link: respeita o limite de 6 por minuto e não chama a Meta se
   assert.equal(n, META_POR_MIN);
   await assert.rejects(audioPorLink(ctx(fetcher, g, T0), { link: "6000000", userId: "" }), /não configurado/);
   assert.equal(n, META_POR_MIN);
+});
+
+test("áudio: link e capa só de hosts da Meta (o cache fica num evento editável)", async () => {
+  const { normalizarAudio } = await import("../src/services/centralAudios");
+  const a = normalizarAudio({ audio_id: "123456", title: "x", on_platform_audio_preview_link: "https://evil.com/reels/audio/123456/", cover_artwork_thumbnail_uri: "https://evil.com/c.jpg" }, "music")!;
+  assert.equal(a.linkInstagram, null);
+  assert.equal(a.capa, null);
+  const b = normalizarAudio({ audio_id: "123456", title: "x", on_platform_audio_preview_link: "https://www.instagram.com/reels/audio/123456/", cover_artwork_thumbnail_uri: "https://scontent.cdninstagram.com/c.jpg" }, "music")!;
+  assert.ok(b.linkInstagram && b.capa);
 });
