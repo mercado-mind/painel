@@ -336,7 +336,9 @@ export function idDoLink(v: unknown): string | null {
 const chaveLink = (id: string, tipo: TipoAudio) => `${tipo}|#${id}`;
 const chaveFalha = (id: string) => `music|#x${id}`; // link que a Meta não achou: 15 min sem nova chamada (não gasta a cota de todos)
 const FALHA_MS = 15 * 60_000;
-const NAO_ACHOU = "A Meta não encontrou esse áudio para a sua conta. Confira o link ou escolha outra música.";
+// 16/11: "157 VERDADEIRO REAL TRAP" (145 mil Reels no app) não vem nem pelo id nem pela busca da API: a Meta não libera
+// para publicação automática todas as músicas que aparecem no app. O aviso diz isso, para não parecer erro do link.
+const NAO_ACHOU = "Essa música não está liberada pela Meta para publicação automática na sua conta (nem toda música do app vem pela API). Escolha outra música, ou poste esse Reels pelo app do Instagram com ela.";
 const CAMPOS_AUDIO = "audio_id,audio_type,title,display_artist,duration_in_ms,cover_artwork_thumbnail_uri,download_url,on_platform_audio_preview_link"; // só os campos vistos no N0 de 14/11
 const falhouAgora = (d: CacheAudios, id: string, agora: number) => { const f = d.buscas[chaveFalha(id)]; return Boolean(f && agora - f.em < FALHA_MS); };
 function jaConhecido(d: CacheAudios, id: string, agora: number): Audio | null {
