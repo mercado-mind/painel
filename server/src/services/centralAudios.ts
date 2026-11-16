@@ -110,13 +110,20 @@ const horaSP = (ms: number) => new Date(ms - 3 * 3600_000).toISOString().slice(1
 
 // ---- Normalização do que a Meta devolve ----
 const texto = (v: unknown, max = 200) => String(v ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max);
-const urlHttps = (v: unknown) => { const s = String(v || ""); return /^https:\/\/[^\s"'<>]+$/.test(s) && s.length < 2000 ? s : null; };
+const urlHttps = (v: unknown, hosts?: RegExp) => {
+  const s = String(v || "");
+  if (!/^https:\/\/[^\s"'<>]+$/.test(s) || s.length >= 2000) return null;
+  if (!hosts) return s;
+  try { return hosts.test(new URL(s).hostname) ? s : null; } catch { return null; }
+};
+// O cache fica num evento editável: link do áudio só do Instagram e capa só dos CDNs da Meta (revisão de segurança, 16/11).
+const HOST_IG = /^([a-z0-9-]+\.)*instagram\.com$/i, HOST_CDN = /^([a-z0-9-]+\.)*(cdninstagram\.com|fbcdn\.net)$/i;
 export function normalizarAudio(a: any, tipo: TipoAudio): Audio | null {
   const id = String(a?.audio_id ?? a?.id ?? "");
   if (!/^\d{3,30}$/.test(id)) return null;
   const ms = Number(a?.duration_in_ms);
   return { id, tipo, titulo: texto(a?.title, 120) || "(sem título)", artista: texto(a?.display_artist || a?.ig_username, 80), duracaoS: Number.isFinite(ms) && ms > 0 ? Math.round(ms / 1000) : null,
-    capa: urlHttps(a?.cover_artwork_thumbnail_uri || a?.cover_artwork_thumbnail_url || a?.profile_picture_url), previa: urlHttps(a?.download_url), linkInstagram: urlHttps(a?.on_platform_audio_preview_link) };
+    capa: urlHttps(a?.cover_artwork_thumbnail_uri || a?.cover_artwork_thumbnail_url || a?.profile_picture_url, HOST_CDN), previa: urlHttps(a?.download_url), linkInstagram: urlHttps(a?.on_platform_audio_preview_link, HOST_IG) };
 }
 // A resposta real (N0 de 14/11) vem em "audio"; a doc mostra "data": aceita os dois.
 const lista = (body: any, tipo: TipoAudio, max: number) => (Array.isArray(body?.audio) ? body.audio : Array.isArray(body?.data) ? body.data : []).map((a: any) => normalizarAudio(a, tipo)).filter(Boolean).slice(0, max) as Audio[];
@@ -327,6 +334,11 @@ export function idDoLink(v: unknown): string | null {
   return u.pathname.match(/^\/reels?\/audio\/(\d{3,30})\/?$/)?.[1] ?? null;
 }
 const chaveLink = (id: string, tipo: TipoAudio) => `${tipo}|#${id}`;
+const chaveFalha = (id: string) => `music|#x${id}`; // link que a Meta não achou: 15 min sem nova chamada (não gasta a cota de todos)
+const FALHA_MS = 15 * 60_000;
+const NAO_ACHOU = "A Meta não encontrou esse áudio para a sua conta. Confira o link ou escolha outra música.";
+const CAMPOS_AUDIO = "audio_id,audio_type,title,display_artist,duration_in_ms,cover_artwork_thumbnail_uri,download_url,on_platform_audio_preview_link"; // só os campos vistos no N0 de 14/11
+const falhouAgora = (d: CacheAudios, id: string, agora: number) => { const f = d.buscas[chaveFalha(id)]; return Boolean(f && agora - f.em < FALHA_MS); };
 function jaConhecido(d: CacheAudios, id: string, agora: number): Audio | null {
   for (const t of ["music", "original_sound"] as TipoAudio[]) {
     const a = (d.listas[t] || []).find((x) => x.id === id);
@@ -343,24 +355,35 @@ export async function audioPorLink(ctx: Ctx, opts: { link: unknown; userId: stri
   const agora = (ctx.agora ?? Date.now)();
   const id = idDoLink(opts.link);
   if (!id) throw new Error("Cole o link da página do áudio no Instagram (instagram.com/reels/audio/...). No app: toque no nome da música do Reels, depois em compartilhar e em Copiar link.");
-  const achado = jaConhecido((await carregar(ctx, agora)).dados, id, agora);
+  const cache = (await carregar(ctx, agora)).dados;
+  const achado = jaConhecido(cache, id, agora);
   if (achado) return { item: achado, chamadasMeta: 0 };
+  if (falhouAgora(cache, id, agora)) throw new Error(NAO_ACHOU);
   if (!opts.userId) throw new Error("Instagram não configurado no servidor.");
-  const r = await reservar(ctx, 1, agora, (d) => !jaConhecido(d, id, agora));
+  const r = await reservar(ctx, 1, agora, (d) => !jaConhecido(d, id, agora) && !falhouAgora(d, id, agora));
   if ("ocupado" in r) {
     const a2 = jaConhecido(r.dados, id, agora);
     if (a2) return { item: a2, chamadasMeta: 0 };
+    if (falhouAgora(r.dados, id, agora)) throw new Error(NAO_ACHOU);
     throw new LimiteAudioError(r.ocupado);
   }
   const conta = { n: 0 };
   const novo: CacheAudios = { ...r.dados, marcas: [...r.dados.marcas] };
   try {
+    const falhou = (msg: string) => {
+      novo.buscas = { ...novo.buscas, [chaveFalha(id)]: { em: agora, itens: [] } };
+      return new Error(msg);
+    };
     let body: any;
-    try { body = await chamarMeta(ctx, novo, conta, id, { user_id: opts.userId }); }
-    catch (e) { if (e instanceof LimiteAudioError || e instanceof MetaLimiteError) throw e; throw new Error("A Meta não encontrou esse áudio para a sua conta. Confira o link ou escolha outra música."); }
+    try { body = await chamarMeta(ctx, novo, conta, id, { user_id: opts.userId, fields: CAMPOS_AUDIO }); }
+    catch (e: any) {
+      if (e instanceof LimiteAudioError || e instanceof MetaLimiteError) throw e;
+      console.warn("[central-audios] link: a Meta recusou a consulta do áudio", String(e?.message || "").match(/\(#?(\d+)\)|code[^\d]*(\d+)/)?.slice(1).find(Boolean) || "sem código");
+      throw falhou(NAO_ACHOU);
+    }
     const tipo: TipoAudio | null = body?.audio_type === "music" || body?.audio_type === "original_sound" ? body.audio_type : null;
     const item = tipo ? normalizarAudio(body, tipo) : null;
-    if (!item || item.id !== id) throw new Error("Esse link não é de um áudio do Instagram.");
+    if (!item || item.id !== id) throw falhou("Esse link não é de um áudio do Instagram.");
     novo.buscas = Object.fromEntries(Object.entries({ ...r.dados.buscas, [chaveLink(id, tipo!)]: { em: agora, itens: [item] } })
       .filter(([, v]) => agora - v.em < VALIDADE_MS).sort((a, b) => b[1].em - a[1].em).slice(0, MAX_BUSCAS_GUARDADAS));
     return { item, chamadasMeta: conta.n };

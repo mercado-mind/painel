@@ -703,7 +703,7 @@ const seloTendencia = (a: AudioIg) => a.tendencia === "subindo" ? <span classNam
 const ouvirNoInstagram = (link: string | null) => {
   if (!link) return;
   const w = 430, h = Math.min(820, window.screen.availHeight - 40);
-  window.open(link, "ouvir-audio-ig", `popup=yes,width=${w},height=${h},left=${Math.max(0, window.screen.availWidth - w - 20)},top=20`);
+  window.open(link, "ouvir-audio-ig", `popup=yes,noopener,noreferrer,width=${w},height=${h},left=${Math.max(0, window.screen.availWidth - w - 20)},top=20`);
 };
 const mmss = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
 function AudioReel({ d }: { d: Detalhe }) {
