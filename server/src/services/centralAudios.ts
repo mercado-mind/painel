@@ -315,6 +315,61 @@ export async function buscarAudios(ctx: Ctx, opts: { q: unknown; tipo?: unknown;
   }
 }
 
+// ---- Áudio pelo link (Kaue, 16/11): ele acha a música num Reels, copia o link da página do áudio e cola no card ----
+// O número no fim do link (instagram.com/reels/audio/<id>/) é o mesmo audio_id da publicação (conferido em 14/11).
+// Custo: 0 chamada se o áudio já está na lista ou num link colado antes (6 h); senão 1 GET /{id}, com a mesma reserva da vez.
+export function idDoLink(v: unknown): string | null {
+  const s = String(v ?? "").trim().slice(0, 500);
+  if (/^\d{3,30}$/.test(s)) return s;
+  let u: URL;
+  try { u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`); } catch { return null; }
+  if (!/^(www\.|m\.)?instagram\.com$/i.test(u.hostname)) return null;
+  return u.pathname.match(/^\/reels?\/audio\/(\d{3,30})\/?$/)?.[1] ?? null;
+}
+const chaveLink = (id: string, tipo: TipoAudio) => `${tipo}|#${id}`;
+function jaConhecido(d: CacheAudios, id: string, agora: number): Audio | null {
+  for (const t of ["music", "original_sound"] as TipoAudio[]) {
+    const a = (d.listas[t] || []).find((x) => x.id === id);
+    if (a) return a;
+  }
+  for (const v of Object.values(d.buscas)) {
+    if (agora - v.em >= VALIDADE_MS) continue;
+    const a = v.itens.find((x) => x.id === id);
+    if (a) return a;
+  }
+  return null;
+}
+export async function audioPorLink(ctx: Ctx, opts: { link: unknown; userId: string }) {
+  const agora = (ctx.agora ?? Date.now)();
+  const id = idDoLink(opts.link);
+  if (!id) throw new Error("Cole o link da página do áudio no Instagram (instagram.com/reels/audio/...). No app: toque no nome da música do Reels, depois em compartilhar e em Copiar link.");
+  const achado = jaConhecido((await carregar(ctx, agora)).dados, id, agora);
+  if (achado) return { item: achado, chamadasMeta: 0 };
+  if (!opts.userId) throw new Error("Instagram não configurado no servidor.");
+  const r = await reservar(ctx, 1, agora, (d) => !jaConhecido(d, id, agora));
+  if ("ocupado" in r) {
+    const a2 = jaConhecido(r.dados, id, agora);
+    if (a2) return { item: a2, chamadasMeta: 0 };
+    throw new LimiteAudioError(r.ocupado);
+  }
+  const conta = { n: 0 };
+  const novo: CacheAudios = { ...r.dados, marcas: [...r.dados.marcas] };
+  try {
+    let body: any;
+    try { body = await chamarMeta(ctx, novo, conta, id, { user_id: opts.userId }); }
+    catch (e) { if (e instanceof LimiteAudioError || e instanceof MetaLimiteError) throw e; throw new Error("A Meta não encontrou esse áudio para a sua conta. Confira o link ou escolha outra música."); }
+    const tipo: TipoAudio | null = body?.audio_type === "music" || body?.audio_type === "original_sound" ? body.audio_type : null;
+    const item = tipo ? normalizarAudio(body, tipo) : null;
+    if (!item || item.id !== id) throw new Error("Esse link não é de um áudio do Instagram.");
+    novo.buscas = Object.fromEntries(Object.entries({ ...r.dados.buscas, [chaveLink(id, tipo!)]: { em: agora, itens: [item] } })
+      .filter(([, v]) => agora - v.em < VALIDADE_MS).sort((a, b) => b[1].em - a[1].em).slice(0, MAX_BUSCAS_GUARDADAS));
+    return { item, chamadasMeta: conta.n };
+  } finally {
+    novo.reservaAte = 0;
+    await gravar(ctx, r.evento, novo, agora);
+  }
+}
+
 // ---- Escolha do card: linha "- Áudio: ..." na seção "## Áudio do Reels" (fora da legenda: FIM_LEGENDA corta em título) ----
 // A seção pode não ser a última: as rodadas do Mac acrescentam "- Visual…" depois dela.
 export type EscolhaAudio = { id: string; nome: string; artista: string; musica: number; original: number; semOriginal: boolean; teste: "nao" | "MANUAL" | "SS_PERFORMANCE" };
