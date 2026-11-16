@@ -522,6 +522,66 @@ async function capaParaJpeg(file: File) {
     throw new Error("Não consegui reduzir a capa para menos de 3 MB.");
   } finally { URL.revokeObjectURL(url); }
 }
+// Postar pelo app (Kaue, 16/11; card TI 17tqamf7f68): a música viral e o trecho se escolhem no próprio Instagram, no celular.
+// O card sai da fila do publicador (stand-by + postar-app) e o painel reconhece o post pela legenda quando ele aparece na conta.
+type ArquivosApp = { video: File; capa: File | null; legenda: string };
+const baixarArquivo = (f: File) => { const u = URL.createObjectURL(f); const a = document.createElement("a"); a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60_000); };
+const podeCompartilhar = (f: File) => typeof navigator !== "undefined" && typeof navigator.canShare === "function" && navigator.canShare({ files: [f] });
+function PostarPeloApp({ d }: { d: Detalhe }) {
+  const qc = useQueryClient();
+  const modoApp = (d.tags || []).includes("postar-app");
+  const postado = d.state === "postado" || Boolean(d.igMediaId);
+  const [arq, setArq] = useState<ArquivosApp | null>(null);
+  const atualizar = () => qc.invalidateQueries({ queryKey: ["central-marketing"] });
+  // Ao voltar do Instagram (a aba fica visível de novo), o card é relido e o servidor procura o post pela legenda.
+  useEffect(() => {
+    if (!modoApp || postado) return;
+    const f = () => { if (document.visibilityState === "visible") qc.invalidateQueries({ queryKey: ["central-marketing", "card", d.id] }); };
+    document.addEventListener("visibilitychange", f);
+    return () => document.removeEventListener("visibilitychange", f);
+  }, [modoApp, postado, d.id, qc]);
+  const preparar = useMutation({
+    mutationFn: async (): Promise<ArquivosApp> => {
+      const r = await apiRequest(`/api/central-marketing/app/${d.id}/postar`, { method: "POST" }) as { legenda: string; video: string; capa: string | null };
+      const baixar = async (url: string, nome: string, tipo: string) => { const res = await fetch(url); if (!res.ok) throw new Error("Não consegui baixar o arquivo do card."); const b = await res.blob(); return new File([b], nome, { type: b.type || tipo }); };
+      const video = await baixar(r.video, "reels.mp4", "video/mp4");
+      const capa = r.capa ? await baixar(r.capa, "capa-reels.jpg", "image/jpeg").catch(() => null) : null;
+      return { video, capa, legenda: r.legenda };
+    },
+    onSuccess: (a) => { setArq(a); atualizar(); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const jaPostei = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/app/${d.id}/ja-postei`, { method: "POST" }) as Promise<{ reconhecido: boolean }>,
+    onSuccess: (r) => { toast.success(r.reconhecido ? "Achei o Reels no Instagram: marcado como postado" : "Marcado como postado. Quando o post aparecer na conta, o painel guarda o link."); atualizar(); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const voltar = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/app/${d.id}/voltar`, { method: "POST" }),
+    onSuccess: () => { toast.success("O card voltou para aprovar"); setArq(null); atualizar(); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const copiar = (t: string) => { void navigator.clipboard?.writeText(t).then(() => toast.success("Legenda copiada"), () => toast.error("Não deu para copiar: segure o texto da legenda e copie")); };
+  // Tudo no mesmo toque (o iPhone só abre o menu de compartilhar a partir de um toque): copia a legenda e abre o menu com o vídeo.
+  const abrirInstagram = () => { if (!arq) return; copiar(arq.legenda); if (podeCompartilhar(arq.video)) navigator.share({ files: [arq.video] }).catch(() => undefined); else baixarArquivo(arq.video); };
+  const salvarCapa = () => { if (!arq?.capa) return; if (podeCompartilhar(arq.capa)) navigator.share({ files: [arq.capa] }).catch(() => undefined); else baixarArquivo(arq.capa); };
+  if (d.state === "fechado" && !postado) return null;
+  if (postado && !modoApp) return null; // saiu pelo publicador: nada a fazer aqui
+  return <section aria-label="Postar pelo app" className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 p-3 text-sm">
+    <p className="font-semibold">Postar pelo app do Instagram (música viral)</p>
+    {postado ? <p className="rounded-md bg-emerald-50 p-2 text-emerald-800">✅ Postado pelo app{d.igMediaId ? ": o painel achou o Reels na conta." : ". O painel ainda procura o post pela legenda para guardar o link."}</p>
+    : !modoApp ? <>
+      <p className="text-xs text-slate-600">Para usar uma música em alta do Instagram e escolher o trecho, poste pelo app no celular. O card sai do publicador automático (não sai em dobro) e o painel marca como postado sozinho quando achar o Reels na conta pela legenda.</p>
+      <Button size="sm" variant="outline" disabled={preparar.isPending || !d.videos?.length} onClick={() => { if (window.confirm("Postar este Reels pelo app? O publicador automático deixa de pegar este card.")) preparar.mutate(); }}>
+        {preparar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "📱 Postar pelo app"}</Button>
+    </> : <>
+      <p className="rounded-md bg-blue-50 p-2 text-xs text-blue-900">Aguardando você postar pelo app. Quando o Reels aparecer na conta, o painel marca como postado sozinho (ele confere quando você volta para esta tela).</p>
+      {!arq ? <Button size="sm" disabled={preparar.isPending} onClick={() => preparar.mutate()}>{preparar.isPending ? <><Loader2 className="h-4 w-4 animate-spin" /> Baixando vídeo e capa…</> : "Preparar no celular (vídeo, capa e legenda)"}</Button>
+      : <ol className="flex flex-col gap-2">
+        <li className="flex flex-wrap items-center gap-2"><b>1.</b>{arq.capa ? <Button size="sm" variant="outline" onClick={salvarCapa}>Salvar a capa na galeria</Button> : <span className="text-xs text-slate-500">O card não tem capa: escolha um quadro do vídeo no app.</span>}</li>
+        <li className="flex flex-wrap items-center gap-2"><b>2.</b><Button size="sm" onClick={abrirInstagram}>Copiar legenda e abrir no Instagram</Button></li>
+        <li className="text-xs text-slate-600"><b>3.</b> No menu, escolha <b>Instagram → Reels</b>. Adicione a música (ou use "Usar áudio" num Reels que você gostou), escolha o trecho, em <b>Editar capa</b> pegue a capa da galeria, cole a legenda e publique.</li>
+        <li><button type="button" onClick={() => copiar(arq.legenda)} className="text-xs font-semibold text-blue-700 underline">Copiar a legenda de novo</button></li>
+      </ol>}
+      <div className="flex flex-wrap gap-2 pt-1">
+        <Button size="sm" variant="outline" disabled={jaPostei.isPending} onClick={() => jaPostei.mutate()}>{jaPostei.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Já postei"}</Button>
+        <Button size="sm" variant="ghost" disabled={voltar.isPending} onClick={() => { if (window.confirm("Voltar o card para aprovar? Depois de aprovado, o publicador automático publica sem a música do app.")) voltar.mutate(); }}>Voltar para o publicador</Button>
+      </div>
+    </>}
+  </section>;
+}
 // Capa do Reels: ver, ajustar o enquadramento (o navegador gera o JPEG novo; o servidor troca o arquivo), aprovar ou pedir correção só da capa.
 function CapaReel({ d }: { d: Detalhe }) {
   const qc = useQueryClient();
@@ -653,6 +713,7 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
       <p className="text-xs text-slate-600">Sai das filas e não é publicado. O motivo fica para as rotinas de pauta não repetirem.</p>
       <Button variant="destructive" disabled={descartar.isPending || motivo.trim().length < 5} onClick={() => descartar.mutate()}>Descartar</Button></div>}
     {d.formato === "reel" && <CapaReel d={d} />}
+    {d.formato === "reel" && <PostarPeloApp d={d} />}
     {modo === "sugerir" && <SugerirCorrecao d={d} enviando={corrigir.isPending} onPedir={(t) => corrigir.mutate(t)} />}
     {modo === "corrigir" && <div ref={corrRef} className={`flex min-w-0 flex-col gap-2 rounded-lg border p-3 ${correcao ? "border-amber-500 bg-amber-50" : "border-slate-200"}`}>
       {correcao && <p className="text-xs font-semibold text-amber-800">Problema já preenchido abaixo. Ajuste se quiser e envie.</p>}
