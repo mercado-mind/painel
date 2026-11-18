@@ -6,6 +6,8 @@ import { ContractsService } from "../services/contractsService";
 import { HotmartWebhookController } from "../controllers/hotmartWebhookController";
 import { ClickUpWebhookController } from "../controllers/clickupWebhookController";
 import { EmailService } from "../services/emailService";
+import { HublaExtensionService } from "../services/hublaExtensionService";
+import { sameSecret } from "../services/hublaRules";
 
 const router = Router();
 const marketController = new MarketResearchController();
@@ -38,6 +40,29 @@ router.post("/asaas-contratos", async (req, res) => {
     return res.json(await ContractsService.handleAsaasWebhook(req.body));
   } catch (error: any) {
     console.error("[Contracts] Falha no webhook do Asaas:", error?.message || error);
+    return res.status(500).json({ error: "falha ao gravar" });
+  }
+});
+// Hubla → extensão MindX. Configurar na Hubla (Integrações › Webhooks) com esta URL e o token do webhook em HUBLA_WEBHOOK_TOKEN.
+// Eventos: invoice.payment_succeeded (libera), invoice.refunded e invoice.status_updated (estorno/contestação desativam).
+router.post("/hubla-callback", async (req, res) => {
+  const expected = process.env.HUBLA_WEBHOOK_TOKEN?.trim();
+  if (!expected) {
+    console.error("[Hubla] HUBLA_WEBHOOK_TOKEN não configurado; webhook recusado.");
+    return res.status(503).json({ error: "webhook não configurado" });
+  }
+  if (!sameSecret(req.headers["x-hubla-token"], expected, crypto.timingSafeEqual)) {
+    return res.status(401).json({ error: "token inválido" });
+  }
+  try {
+    const header = (name: string) => { const v = req.headers[name]; return typeof v === "string" ? v.trim() : null; };
+    return res.json(await HublaExtensionService.handleWebhook(req.body, {
+      sandbox: header("x-hubla-sandbox")?.toLowerCase() === "true",
+      production: process.env.VERCEL_ENV === "production" || (!process.env.VERCEL_ENV && process.env.NODE_ENV === "production"),
+      idempotencyKey: header("x-hubla-idempotency"),
+    }));
+  } catch (error: any) {
+    console.error("[Hubla] Falha no webhook:", error?.message || error);
     return res.status(500).json({ error: "falha ao gravar" });
   }
 });
