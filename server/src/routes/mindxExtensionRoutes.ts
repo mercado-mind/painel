@@ -110,7 +110,7 @@ router.post("/record-attempt", async (req, res) => {
 // ================================================================
 //  POST /api/mindx-extension/validate-login
 //  Valida email usando a mesma RPC validate_user_login do Supabase
-//  Roles permitidas (já definido na RPC): funcionario | aluno_white_label
+//  Libera: funcionario | aluno_white_label ativos, ou compra ativa da extensão na Hubla
 // ================================================================
 router.post("/validate-login", authLimiter, async (req, res) => {
     try {
@@ -120,10 +120,12 @@ router.post("/validate-login", authLimiter, async (req, res) => {
             return res.status(400).json(false);
         }
 
-        // Mesma RPC usada pelo extraction-number — banco unificado
-        const { data: isValid, error } = await supabase.rpc("validate_user_login", {
-            email_input: email
-        });
+        // validate_mindx_login = validate_user_login (funcionario / aluno_white_label) OU compra ativa na Hubla.
+        // Sem a função no banco (migração ainda não aplicada), cai na regra antiga.
+        let { data: isValid, error } = await supabase.rpc("validate_mindx_login", { email_input: email });
+        if (error && (error.code === "PGRST202" || /validate_mindx_login/.test(error.message || ""))) {
+            ({ data: isValid, error } = await supabase.rpc("validate_user_login", { email_input: email }));
+        }
 
         if (error) {
             console.error("[MINDX-EXT] Erro na RPC validate_user_login:", error);
