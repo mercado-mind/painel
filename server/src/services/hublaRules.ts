@@ -37,12 +37,12 @@ function personName(p: any): string | null {
     return str(p.name) || str([p.firstName, p.lastName].filter((x) => typeof x === "string" && x.trim()).join(" "));
 }
 
-/** Data do status mais recente da fatura. Aceita statusAt como lista [{status, at}] ou objeto {status: data}. */
+/** Data do status mais recente da fatura. A Hubla manda statusAt como lista [{status, when}]; aceita também objeto {status: data}. */
 function latestStatusAt(invoice: any): string | null {
     const candidates: string[] = [];
     const sa = invoice?.statusAt;
     if (Array.isArray(sa)) {
-        for (const s of sa) for (const k of ["at", "date", "createdAt", "statusAt"]) if (str(s?.[k])) candidates.push(s[k]);
+        for (const s of sa) for (const k of ["when", "at", "date", "createdAt", "statusAt"]) if (str(s?.[k])) candidates.push(s[k]);
     } else if (sa && typeof sa === "object") {
         for (const v of Object.values(sa)) if (str(v)) candidates.push(v as string);
     } else if (str(sa)) candidates.push(sa);
@@ -74,8 +74,12 @@ export function parseHublaEvent(body: any): HublaEvent {
     };
 }
 
-export function decideHublaEvent(e: HublaEvent, allowedProductIds: string[]): HublaDecision {
+export type HublaDelivery = { sandbox: boolean; production: boolean };
+
+/** Evento de teste da Hubla (cabeçalho x-hubla-sandbox) nunca libera nada em produção. */
+export function decideHublaEvent(e: HublaEvent, allowedProductIds: string[], delivery: HublaDelivery = { sandbox: false, production: false }): HublaDecision {
     if (!e.type) return { action: "ignore", reason: "sem type" };
+    if (delivery.sandbox && delivery.production) return { action: "ignore", reason: "evento de teste da Hubla (sandbox) ignorado em produção" };
     if (!e.productIds.some((id) => allowedProductIds.includes(id))) return { action: "ignore", reason: "produto não libera a extensão" };
     if (!e.email) return { action: "ignore", reason: "sem e-mail do comprador" };
     if (GRANT_TYPES.has(e.type)) return { action: "grant", reason: e.type };

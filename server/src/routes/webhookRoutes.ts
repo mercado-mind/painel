@@ -55,7 +55,12 @@ router.post("/hubla-callback", async (req, res) => {
     return res.status(401).json({ error: "token inválido" });
   }
   try {
-    return res.json(await HublaExtensionService.handleWebhook(req.body));
+    const header = (name: string) => { const v = req.headers[name]; return typeof v === "string" ? v.trim() : null; };
+    return res.json(await HublaExtensionService.handleWebhook(req.body, {
+      sandbox: header("x-hubla-sandbox")?.toLowerCase() === "true",
+      production: process.env.VERCEL_ENV === "production" || (!process.env.VERCEL_ENV && process.env.NODE_ENV === "production"),
+      idempotencyKey: header("x-hubla-idempotency"),
+    }));
   } catch (error: any) {
     console.error("[Hubla] Falha no webhook:", error?.message || error);
     return res.status(500).json({ error: "falha ao gravar" });

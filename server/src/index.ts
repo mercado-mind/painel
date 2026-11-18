@@ -56,7 +56,8 @@ installAxiosObservability();
 
 // Heartbeat for route changes
 app.use((req, res, next) => {
-    console.log(`[EXPRESS] Request: ${req.method} ${req.url} - OriginalUrl: ${req.originalUrl}`);
+    // Sem query string: tokens que chegam na URL (ex.: bypass da Vercel) não vão para o log.
+    console.log(`[EXPRESS] Request: ${req.method} ${req.originalUrl.split("?")[0]}`);
     next();
 });
 
