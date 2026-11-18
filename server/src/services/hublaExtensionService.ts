@@ -9,6 +9,7 @@ import {
     decideHublaEvent,
     parseHublaEvent,
     type ExistingAccess,
+    type HublaDelivery,
 } from "./hublaRules";
 
 export function hublaExtensionProductIds(): string[] {
@@ -18,8 +19,12 @@ export function hublaExtensionProductIds(): string[] {
 
 type Outcome = "liberado" | "desativado" | "ignorado" | "erro";
 
-async function logEvent(e: ReturnType<typeof parseHublaEvent>, outcome: Outcome, detail: string, payload: unknown) {
+type DeliveryInfo = HublaDelivery & { idempotencyKey: string | null };
+
+async function logEvent(e: ReturnType<typeof parseHublaEvent>, outcome: Outcome, detail: string, payload: unknown, d: DeliveryInfo) {
     const { error } = await supabase.from("hubla_webhook_events").insert({
+        idempotency_key: d.idempotencyKey,
+        sandbox: d.sandbox,
         event_type: e.type || null,
         invoice_id: e.invoiceId,
         invoice_status: e.status,
@@ -33,12 +38,12 @@ async function logEvent(e: ReturnType<typeof parseHublaEvent>, outcome: Outcome,
 }
 
 export const HublaExtensionService = {
-    async handleWebhook(body: unknown): Promise<{ outcome: Outcome; detail: string }> {
+    async handleWebhook(body: unknown, delivery: DeliveryInfo): Promise<{ outcome: Outcome; detail: string }> {
         const e = parseHublaEvent(body);
         try {
-            let decision = decideHublaEvent(e, hublaExtensionProductIds());
+            let decision = decideHublaEvent(e, hublaExtensionProductIds(), delivery);
             if (decision.action === "ignore") {
-                await logEvent(e, "ignorado", decision.reason, body);
+                await logEvent(e, "ignorado", decision.reason, body, delivery);
                 return { outcome: "ignorado", detail: decision.reason };
             }
 
@@ -51,7 +56,7 @@ export const HublaExtensionService = {
 
             decision = applyAgainstExisting(decision, e, (existing as ExistingAccess) ?? null);
             if (decision.action === "ignore") {
-                await logEvent(e, "ignorado", decision.reason, body);
+                await logEvent(e, "ignorado", decision.reason, body, delivery);
                 return { outcome: "ignorado", detail: decision.reason };
             }
 
@@ -73,12 +78,12 @@ export const HublaExtensionService = {
             if (writeError) throw writeError;
 
             const outcome: Outcome = decision.action === "grant" ? "liberado" : "desativado";
-            await logEvent(e, outcome, decision.reason, body);
+            await logEvent(e, outcome, decision.reason, body, delivery);
             console.log(`[Hubla] Extensão ${outcome} para ${e.email!.split("@")[0]}@... (${decision.reason})`);
             return { outcome, detail: decision.reason };
         } catch (error: any) {
             const detail = error?.message || String(error);
-            await logEvent(e, "erro", detail, body);
+            await logEvent(e, "erro", detail, body, delivery);
             throw error;
         }
     },

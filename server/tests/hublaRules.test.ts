@@ -91,3 +91,16 @@ test("token: só aceita igual, e vazio nunca passa", () => {
     assert.equal(sameSecret(undefined, "abc123", crypto.timingSafeEqual), false);
     assert.equal(sameSecret("", "", crypto.timingSafeEqual), false);
 });
+
+test("data do status vem do campo when da Hubla", () => {
+    const b: any = body("invoice.status_updated", "paid");
+    b.event.invoice.statusAt = [{ status: "unpaid", when: "2026-11-18T14:46:44.100Z" }, { status: "paid", when: "2026-11-18T14:50:00.000Z" }];
+    assert.equal(parseHublaEvent(b).eventAt, "2026-11-18T14:50:00.000Z");
+});
+
+test("evento de teste (sandbox) é processado na homologação e ignorado em produção", () => {
+    const e = parseHublaEvent(body("invoice.payment_succeeded", "paid"));
+    assert.equal(decideHublaEvent(e, IDS, { sandbox: true, production: false }).action, "grant");
+    assert.equal(decideHublaEvent(e, IDS, { sandbox: true, production: true }).action, "ignore");
+    assert.equal(decideHublaEvent(e, IDS, { sandbox: false, production: true }).action, "grant");
+});

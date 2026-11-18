@@ -29,6 +29,8 @@ create policy mindx_extension_access_backend_only on public.mindx_extension_acce
 create table if not exists public.hubla_webhook_events (
   id bigint generated always as identity primary key,
   received_at timestamptz not null default now(),
+  idempotency_key text,                  -- cabeçalho x-hubla-idempotency
+  sandbox boolean not null default false, -- cabeçalho x-hubla-sandbox (evento de teste)
   event_type text,
   invoice_id text,
   invoice_status text,
@@ -38,6 +40,9 @@ create table if not exists public.hubla_webhook_events (
   detail text,
   payload jsonb
 );
+-- (se a tabela já existia sem estas colunas)
+alter table public.hubla_webhook_events add column if not exists idempotency_key text;
+alter table public.hubla_webhook_events add column if not exists sandbox boolean not null default false;
 create index if not exists hubla_webhook_events_received_idx on public.hubla_webhook_events(received_at desc);
 create index if not exists hubla_webhook_events_invoice_idx on public.hubla_webhook_events(invoice_id);
 
