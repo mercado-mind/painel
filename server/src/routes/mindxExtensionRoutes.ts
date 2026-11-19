@@ -57,6 +57,17 @@ router.post("/session", authLimiter, async (req, res) => {
 //  POST /api/mindx-extension/ml   { path: "/items/MLB123?..." }
 //  Faz a leitura na API do ML com o token global. O token nunca vai para a extensão.
 // ================================================================
+// Token do ML guardado na memória da instância até 10 min antes de vencer: evita ler o banco a cada consulta
+let cachedGlobalToken: { token: string; until: number } | null = null;
+async function globalTokenForProxy(): Promise<string> {
+    const now = Date.now();
+    if (cachedGlobalToken && cachedGlobalToken.until > now) return cachedGlobalToken.token;
+    const t = await MLGlobalTokenService.getValidGlobalToken();
+    const exp = Date.parse(String(t.expiresAt));
+    cachedGlobalToken = { token: t.accessToken, until: Number.isFinite(exp) ? exp - 10 * 60 * 1000 : now + 5 * 60 * 1000 };
+    return t.accessToken;
+}
+
 router.post("/ml", async (req, res) => {
     const session = verifySession(req.headers["x-mindx-session"]);
     if (!session) return res.status(401).json({ error: "session_invalid" });
@@ -66,14 +77,15 @@ router.post("/ml", async (req, res) => {
     if (target.ok === false) return res.status(400).json({ error: target.reason });
 
     try {
-        const tokenData = await MLGlobalTokenService.getValidGlobalToken();
+        const accessToken = await globalTokenForProxy();
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 15000);
         const mlRes = await fetch(target.url, {
-            headers: { Accept: "application/json", Authorization: `Bearer ${tokenData.accessToken}` },
+            headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}` },
             signal: ctrl.signal,
         });
         clearTimeout(timer);
+        if (mlRes.status === 401) cachedGlobalToken = null;
         const text = await mlRes.text();
         res.status(mlRes.status).type("application/json");
         return res.send(text || "null");
