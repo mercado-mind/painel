@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { Router } from "express";
 import { supabase } from "../config/supabase";
 import { authLimiter } from "../middlewares/rateLimiter";
@@ -6,15 +7,19 @@ const router = Router();
 
 // Middleware de Autenticação da Extensão
 router.use((req, res, next) => {
-    // A chave pode vir do arquivo .env como EXTENSION_API_KEY, ou usar essa padrão
-    const validKey = process.env.EXTENSION_API_KEY || "chave-secreta-extensao-123456";
+    const validKey = process.env.EXTENSION_API_KEY;
+    if (!validKey) {
+        console.error("[EXT] EXTENSION_API_KEY não configurada");
+        return res.status(503).json({ error: "Serviço indisponível." });
+    }
     const apiKey = req.headers["x-extension-api-key"];
-
-    if (apiKey !== validKey) {
-        console.warn("[EXT] Tentativa de acesso bloqueada. Chave inválida:", apiKey);
+    const a = Buffer.from(typeof apiKey === "string" ? apiKey : "");
+    const b = Buffer.from(validKey);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        console.warn("[EXT] Tentativa de acesso bloqueada (chave inválida).");
         return res.status(401).json({ error: "Acesso não autorizado." });
     }
-    
+
     next();
 });
 
