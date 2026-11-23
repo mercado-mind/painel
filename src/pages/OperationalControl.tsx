@@ -32,6 +32,9 @@ import {
   type OperationalRoutine,
 } from "@/components/operational/OperationalQueue";
 import ClientEvolution from "@/components/ClientEvolution";
+import ClientGoals from "@/components/ClientGoals";
+import ClientGoalsSettings from "@/components/ClientGoalsSettings";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { addDaysIso, calendarMonth, Period, PeriodPicker } from "@/components/PeriodPicker";
 import { useToast } from "@/hooks/use-toast";
 
@@ -587,7 +590,7 @@ const ASSIGNMENT_LABELS: Array<{ key: string; title: string; description: string
   { key: "market_research", title: "Pesquisa de mercado", description: "Responsáveis padrão para novas pesquisas." },
 ];
 
-function OperationalSettings() {
+function AssignmentSettings() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [assignments, setAssignments] = useState<Record<string, string[]>>({});
@@ -658,19 +661,35 @@ function OperationalSettings() {
   );
 }
 
+function OperationalSettings() {
+  const location = useLocation();
+  const initial = new URLSearchParams(location.search).get("aba") === "metas" ? "metas" : "responsaveis";
+  return (
+    <Tabs defaultValue={initial} className="space-y-5">
+      <TabsList>
+        <TabsTrigger value="responsaveis">Responsáveis</TabsTrigger>
+        <TabsTrigger value="metas">Metas por cliente</TabsTrigger>
+      </TabsList>
+      <TabsContent value="responsaveis"><AssignmentSettings /></TabsContent>
+      <TabsContent value="metas"><ClientGoalsSettings /></TabsContent>
+    </Tabs>
+  );
+}
+
 export default function OperationalControl() {
   const location = useLocation();
   const isAnalysis = location.pathname.endsWith("/analise-cliente");
   const isSettings = location.pathname.endsWith("/configuracoes");
   const isClientMetrics = location.pathname.endsWith("/metricas-cliente");
   const isEvolution = location.pathname.endsWith("/evolucao-cliente");
+  const isGoals = location.pathname.endsWith("/metas-cliente");
   return (
     <div className="flex min-h-screen w-full flex-col bg-slate-50">
       <header className="sticky top-0 z-10 flex h-16 items-center border-b bg-white px-6">
-        <h1 className="text-lg font-bold text-slate-900">{isSettings ? "Configurações" : isEvolution ? "Evolução do cliente" : isClientMetrics ? "Métricas do Cliente" : isAnalysis ? "Análise do cliente" : "Tarefas internas"}</h1>
+        <h1 className="text-lg font-bold text-slate-900">{isSettings ? "Configurações" : isGoals ? "Metas do cliente" : isEvolution ? "Evolução do cliente" : isClientMetrics ? "Métricas do Cliente" : isAnalysis ? "Análise do cliente" : "Tarefas internas"}</h1>
       </header>
       <div className="mx-auto w-full max-w-[1500px] space-y-6 p-4 sm:p-6 lg:p-8">
-        {isSettings ? <OperationalSettings /> : isEvolution ? <ClientEvolution /> : isClientMetrics ? <ClientMetricsDashboard /> : isAnalysis ? <ClientAnalysisDashboard /> : <InternalTasksDashboard />}
+        {isSettings ? <OperationalSettings /> : isGoals ? <ClientGoals /> : isEvolution ? <ClientEvolution /> : isClientMetrics ? <ClientMetricsDashboard /> : isAnalysis ? <ClientAnalysisDashboard /> : <InternalTasksDashboard />}
       </div>
     </div>
   );

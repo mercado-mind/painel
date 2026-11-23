@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import {
   Package,
   Settings,
-  ScrollText,
   LayoutDashboard,
   DollarSign,
   FileSignature,
@@ -163,6 +162,7 @@ const allItems = [
       { title: "Análise do cliente", url: "/controle-operacional/analise-cliente", value: "client_analysis" },
       { title: "Métricas do Cliente", url: "/controle-operacional/metricas-cliente", value: "client_metrics" },
       { title: "Evolução do cliente", url: "/controle-operacional/evolucao-cliente", value: "client_evolution" },
+      { title: "Metas do cliente", url: "/controle-operacional/metas-cliente", value: "client_goals" },
       { title: "Configurações", url: "/controle-operacional/configuracoes", value: "operational_settings" },
     ],
   },
@@ -177,7 +177,6 @@ const allItems = [
   { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
 
   // Other items
-  { title: "Logs de Uso", url: "/log", icon: ScrollText, value: "log", roles: ["funcionario"] },
   // Base de Conhecimento: abre em área própria (sem este menu). O time vê tudo; o cliente ativo vê o que é para clientes.
   { title: "Base de Conhecimento", url: "/base-de-conhecimento", icon: BookOpen, value: "kb", roles: ["admin", "funcionario", "acessos", "cliente", "cliente_saas", "cliente_white_label"] },
 ];
