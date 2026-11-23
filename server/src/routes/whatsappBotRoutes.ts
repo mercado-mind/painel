@@ -23,14 +23,14 @@ const fail = (res: any, e: any) => e instanceof BotError ? res.status(e.status).
 router.post("/context", async (req, res) => {
   try {
     const clients = await resolveClients(scopeOf(req.body));
-    return res.json({ clients: clients.map((c) => ({ client_name: c.client_name, clickup_folder_id: c.list_id, ml_user_id: c.ml_user_id })) });
+    return res.json({ clients: clients.map((c) => ({ owner_id: c.owner_id, client_name: c.client_name, clickup_folder_id: c.list_id, ml_user_id: c.ml_user_id })) });
   } catch (e) { return fail(res, e); }
 });
 
 /** Consulta ao Mercado Livre com o token do cliente do escopo (somente leitura). */
 router.post("/ml", async (req, res) => {
   try {
-    const data = await botMl(scopeOf(req.body), String(req.body?.path || ""), req.body?.account ? String(req.body.account) : undefined);
+    const data = await botMl(scopeOf(req.body), String(req.body?.path || ""), req.body?.account ? String(req.body.account) : undefined, req.body?.api_version ? String(req.body.api_version) : undefined);
     console.log(`[WA-BOT] ml ${String(req.body?.path || "").split("?")[0]} ok (${req.body?.mode || "grupo"})`);
     return res.json({ data });
   } catch (e) { return fail(res, e); }
