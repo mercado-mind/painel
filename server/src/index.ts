@@ -38,6 +38,7 @@ import iaRoutes from "./routes/iaRoutes";
 import canvaRoutes from "./routes/canvaRoutes";
 import clientOnboardingRoutes from "./routes/clientOnboardingRoutes";
 import whatsappRoutes from "./routes/whatsappRoutes";
+import whatsappBotRoutes from "./routes/whatsappBotRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
 // Notificações do Mercado Livre pausadas até a próxima etapa.
 // import { createMLNotificationRouter } from "./routes/mlNotificationRoutes";
@@ -136,6 +137,7 @@ mainRouter.use("/ia", iaRoutes);
 mainRouter.use("/canva", canvaRoutes);
 mainRouter.use("/client-onboarding", clientOnboardingRoutes);
 mainRouter.use("/whatsapp", whatsappRoutes);
+mainRouter.use("/whatsapp-bot", whatsappBotRoutes);
 
 
 mainRouter.get("/", (req, res) => {
