@@ -5,7 +5,9 @@ import { BotError, BotScope, botMl, resolveClients } from "../services/whatsappB
 /** Rotas usadas SÓ pela ponte do WhatsApp (wa-relay-claude). Autenticação por segredo compartilhado. */
 const router = Router();
 router.use((req, res, next) => {
-  const expected = (process.env.WHATSAPP_BOT_SECRET || "").trim();
+  // Segredo próprio (WHATSAPP_BOT_SECRET) ou, sem ele, derivado da chave da Evolution que painel e ponte já têm.
+  const evo = (process.env.EVOLUTION_API_KEY || "").trim();
+  const expected = (process.env.WHATSAPP_BOT_SECRET || "").trim() || (evo ? crypto.createHmac("sha256", evo).update("whatsapp-bot-v1").digest("hex") : "");
   if (!expected) return res.status(503).json({ error: "bot não configurado" });
   const got = Buffer.from(String(req.headers["x-bot-secret"] || ""));
   const exp = Buffer.from(expected);
