@@ -112,6 +112,8 @@ export class MLAccountController {
                     low_stock_threshold: acc.low_stock_threshold,
                     is_robot_active: acc.is_robot_active,
                     list_id: acc.list_id,
+                    whatsapp_group_jid: isStaff ? acc.whatsapp_group_jid ?? null : undefined,
+                    whatsapp_group_name: isStaff ? acc.whatsapp_group_name ?? null : undefined,
                     anuncios: acc.anuncios,
                     pesquisa_mercado: acc.pesquisa_mercado,
                     reunioes: acc.reunioes,
