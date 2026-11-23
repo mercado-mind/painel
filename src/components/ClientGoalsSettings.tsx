@@ -65,7 +65,7 @@ export default function ClientGoalsSettings() {
       <Card className="border-slate-200 shadow-sm">
         <CardHeader className="gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <CardTitle className="text-base">Metas por cliente</CardTitle>
+            <CardTitle className="text-base">Configurar metas</CardTitle>
             <p className="text-xs text-slate-500">Metas mensais de cada cliente ativo. Faturamento e investimento são valores do mês; ROAS é o mínimo desejado e TACOS o máximo aceito. Deixe em branco o que não tiver meta.</p>
           </div>
           <div className="relative w-full sm:w-[260px]">

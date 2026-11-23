@@ -162,7 +162,7 @@ const allItems = [
       { title: "Análise do cliente", url: "/controle-operacional/analise-cliente", value: "client_analysis" },
       { title: "Métricas do Cliente", url: "/controle-operacional/metricas-cliente", value: "client_metrics" },
       { title: "Evolução do cliente", url: "/controle-operacional/evolucao-cliente", value: "client_evolution" },
-      { title: "Metas do cliente", url: "/controle-operacional/metas-cliente", value: "client_goals" },
+      { title: "Metas por cliente", url: "/controle-operacional/metas-cliente", value: "client_goals" },
       { title: "Configurações", url: "/controle-operacional/configuracoes", value: "operational_settings" },
     ],
   },

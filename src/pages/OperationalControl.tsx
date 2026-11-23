@@ -668,7 +668,7 @@ function OperationalSettings() {
     <Tabs defaultValue={initial} className="space-y-5">
       <TabsList>
         <TabsTrigger value="responsaveis">Responsáveis</TabsTrigger>
-        <TabsTrigger value="metas">Metas por cliente</TabsTrigger>
+        <TabsTrigger value="metas">Configurar metas</TabsTrigger>
       </TabsList>
       <TabsContent value="responsaveis"><AssignmentSettings /></TabsContent>
       <TabsContent value="metas"><ClientGoalsSettings /></TabsContent>
@@ -686,7 +686,7 @@ export default function OperationalControl() {
   return (
     <div className="flex min-h-screen w-full flex-col bg-slate-50">
       <header className="sticky top-0 z-10 flex h-16 items-center border-b bg-white px-6">
-        <h1 className="text-lg font-bold text-slate-900">{isSettings ? "Configurações" : isGoals ? "Metas do cliente" : isEvolution ? "Evolução do cliente" : isClientMetrics ? "Métricas do Cliente" : isAnalysis ? "Análise do cliente" : "Tarefas internas"}</h1>
+        <h1 className="text-lg font-bold text-slate-900">{isSettings ? "Configurações" : isGoals ? "Metas por cliente" : isEvolution ? "Evolução do cliente" : isClientMetrics ? "Métricas do Cliente" : isAnalysis ? "Análise do cliente" : "Tarefas internas"}</h1>
       </header>
       <div className="mx-auto w-full max-w-[1500px] space-y-6 p-4 sm:p-6 lg:p-8">
         {isSettings ? <OperationalSettings /> : isGoals ? <ClientGoals /> : isEvolution ? <ClientEvolution /> : isClientMetrics ? <ClientMetricsDashboard /> : isAnalysis ? <ClientAnalysisDashboard /> : <InternalTasksDashboard />}

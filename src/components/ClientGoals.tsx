@@ -121,8 +121,8 @@ export default function ClientGoals() {
       <Card className="border-slate-200 shadow-sm">
         <CardContent className="flex flex-col gap-3 p-5 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-slate-900">Metas do cliente</p>
-            <p className="mt-1 text-xs text-slate-500">Faturamento, investimento em Ads, ROAS e TACOS do mês contra as metas definidas em Configurações › Metas por cliente. Visível só para o time.</p>
+            <p className="text-sm font-semibold text-slate-900">Metas por cliente</p>
+            <p className="mt-1 text-xs text-slate-500">Faturamento, investimento em Ads, ROAS e TACOS do mês contra as metas definidas em Configurações › Configurar metas. Visível só para o time.</p>
           </div>
           <div className="flex w-full flex-col gap-3 sm:flex-row lg:w-auto">
             <label className="w-full space-y-1 text-xs font-medium text-slate-500 sm:w-[200px]">
@@ -175,7 +175,7 @@ export default function ClientGoals() {
             <Card className="border-amber-200 bg-amber-50">
               <CardContent className="flex items-center gap-3 p-4 text-sm text-amber-900">
                 <Target className="h-4 w-4 shrink-0" />
-                <span>Este cliente ainda não tem metas. Defina em <Link className="font-semibold underline" to="/controle-operacional/configuracoes?aba=metas">Configurações › Metas por cliente</Link>.</span>
+                <span>Este cliente ainda não tem metas. Defina em <Link className="font-semibold underline" to="/controle-operacional/configuracoes?aba=metas">Configurações › Configurar metas</Link>.</span>
               </CardContent>
             </Card>
           )}
