@@ -27,31 +27,39 @@ const dateBr = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const monthLabel = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} de ${m.slice(0, 4)}`;
 
-type Tone = "good" | "warn" | "bad" | "none";
-const TONE: Record<Tone, { chip: string; bar: string }> = {
-  good: { chip: "bg-emerald-100 text-emerald-700", bar: "bg-emerald-500" },
-  warn: { chip: "bg-amber-100 text-amber-800", bar: "bg-amber-500" },
-  bad: { chip: "bg-red-100 text-red-700", bar: "bg-red-500" },
-  none: { chip: "bg-slate-100 text-slate-600", bar: "bg-slate-300" },
-};
+const pctOf = (v: number, g: number) => (g > 0 ? (v / g) * 100 : 0);
 
-function GoalCard({ title, value, goalLabel, pct, tone, status, detail }: { title: string; value: string; goalLabel: string; pct: number | null; tone: Tone; status: string; detail: string }) {
+/** Barra de meta: o valor alcançado fica em cima do ponto onde a barra chegou; a meta fica no fim. */
+function GoalBar({ value, goal, fmt, light = false }: { value: number; goal: number; fmt: (n: number) => string; light?: boolean }) {
+  const pct = Math.max(0, Math.min(100, pctOf(value, goal)));
+  const align = pct < 12 ? "translate-x-0" : pct > 88 ? "-translate-x-full" : "-translate-x-1/2";
+  return (
+    <div className="pt-8">
+      <div className="relative">
+        <span className={cn("absolute -top-8 whitespace-nowrap text-sm font-bold tabular-nums", align, light ? "text-white" : "text-slate-900")} style={{ left: `${pct}%` }}>{fmt(value)}</span>
+        <div className={cn("h-3 w-full overflow-hidden rounded-full", light ? "bg-white/25" : "bg-slate-100")}>
+          <div className={cn("h-full rounded-full", light ? "bg-white" : "bg-blue-600")} style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+      <div className={cn("mt-2 flex justify-between text-xs tabular-nums", light ? "text-blue-100" : "text-slate-500")}>
+        <span>0</span>
+        <span className="font-semibold">{fmt(goal)}</span>
+      </div>
+    </div>
+  );
+}
+
+function SmallGoal({ title, value, goalText, note, bar }: { title: string; value: string; goalText: string; note?: string; bar?: number | null }) {
   return (
     <Card className="border-slate-200 shadow-sm">
-      <CardContent className="space-y-3 p-5">
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-sm font-medium text-slate-500">{title}</p>
-          <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", TONE[tone].chip)}>{status}</span>
-        </div>
+      <CardContent className="space-y-2 p-5">
+        <p className="text-sm font-medium text-slate-500">{title}</p>
         <p className="text-2xl font-bold text-slate-950 tabular-nums">{value}</p>
-        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-          <div className={cn("h-full rounded-full", TONE[tone].bar)} style={{ width: `${Math.max(0, Math.min(100, pct ?? 0))}%` }} />
-        </div>
-        <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-          <span>{goalLabel}</span>
-          {pct !== null && <span className="font-semibold tabular-nums text-slate-700">{dec(pct, 0)}%</span>}
-        </div>
-        <p className="text-xs leading-relaxed text-slate-500">{detail}</p>
+        {bar !== undefined && bar !== null && (
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-600" style={{ width: `${Math.max(0, Math.min(100, bar))}%` }} /></div>
+        )}
+        <p className="text-xs text-slate-500">{goalText}</p>
+        {note && <p className="text-xs font-medium text-slate-600">{note}</p>}
       </CardContent>
     </Card>
   );
@@ -78,52 +86,11 @@ export default function ClientGoals() {
   const selected = clients.data?.find((c) => c.ownerId === ownerId);
   const p = progress.data?.client.ownerId === ownerId ? progress.data : undefined;
 
-  const cards = useMemo(() => {
-    if (!p) return [];
-    const g = p.goals || { revenue: null, ads_investment: null, roas: null, tacos: null };
-    const elapsed = p.daysElapsed / p.daysInMonth;
-    const proj = p.isCurrentMonth;
-    const ritmo = (actual: number, goal: number) => (proj ? actual / (goal * elapsed) : actual / goal);
-    const out = [];
-    // Faturamento: quanto mais, melhor. No mês corrente, compara com o esperado até o dia.
-    if (g.revenue) {
-      const r = ritmo(p.actual.revenue, g.revenue);
-      const tone: Tone = r >= 1 ? "good" : r >= 0.85 ? "warn" : "bad";
-      out.push({ title: "Faturamento total", value: brl(p.actual.revenue), goalLabel: `Meta do mês: ${brl(g.revenue)}`, pct: (p.actual.revenue / g.revenue) * 100, tone,
-        status: tone === "good" ? (proj ? "No ritmo" : "Batida") : tone === "warn" ? "Perto" : (proj ? "Abaixo do ritmo" : "Não batida"),
-        detail: proj ? `Projeção para o mês: ${brl(p.projection.revenue)}. Esperado até ${dateBr(p.period.to)}: ${brl(g.revenue * elapsed)}.` : `Fechou o mês com ${dec((p.actual.revenue / g.revenue) * 100, 0)}% da meta.` });
-    } else out.push({ title: "Faturamento total", value: brl(p.actual.revenue), goalLabel: "Sem meta definida", pct: null, tone: "none" as Tone, status: "Sem meta", detail: proj ? `Projeção para o mês: ${brl(p.projection.revenue)}.` : "" });
-    // Investimento em Ads: o ideal é ficar perto do planejado (nem muito abaixo, nem estourar).
-    if (g.ads_investment) {
-      const r = ritmo(p.actual.adsInvestment, g.ads_investment);
-      const tone: Tone = r > 1.1 ? "bad" : r >= 0.85 ? "good" : "warn";
-      out.push({ title: "Investimento em Ads", value: brl(p.actual.adsInvestment), goalLabel: `Planejado no mês: ${brl(g.ads_investment)}`, pct: (p.actual.adsInvestment / g.ads_investment) * 100, tone,
-        status: tone === "good" ? "Dentro do planejado" : tone === "bad" ? "Acima do planejado" : "Abaixo do planejado",
-        detail: proj ? `Projeção para o mês: ${brl(p.projection.adsInvestment)}.` : `Investiu ${dec((p.actual.adsInvestment / g.ads_investment) * 100, 0)}% do planejado.` });
-    } else out.push({ title: "Investimento em Ads", value: brl(p.actual.adsInvestment), goalLabel: "Sem meta definida", pct: null, tone: "none" as Tone, status: "Sem meta", detail: "" });
-    // ROAS: quanto maior, melhor (meta = mínimo).
-    if (g.roas) {
-      const r = p.actual.roas / g.roas;
-      const tone: Tone = r >= 1 ? "good" : r >= 0.85 ? "warn" : "bad";
-      out.push({ title: "ROAS", value: `${dec(p.actual.roas)}x`, goalLabel: `Meta: no mínimo ${dec(g.roas)}x`, pct: r * 100, tone, status: tone === "good" ? "Na meta" : tone === "warn" ? "Perto" : "Abaixo", detail: `Cada R$ 1 investido trouxe R$ ${dec(p.actual.roas)} em vendas pelos anúncios.` });
-    } else out.push({ title: "ROAS", value: `${dec(p.actual.roas)}x`, goalLabel: "Sem meta definida", pct: null, tone: "none" as Tone, status: "Sem meta", detail: "" });
-    // TACOS: quanto menor, melhor (meta = máximo).
-    if (g.tacos) {
-      const r = p.actual.tacos / g.tacos;
-      const tone: Tone = r <= 1 ? "good" : r <= 1.15 ? "warn" : "bad";
-      out.push({ title: "TACOS", value: `${dec(p.actual.tacos)}%`, goalLabel: `Meta: no máximo ${dec(g.tacos)}%`, pct: Math.min(100, r * 100), tone, status: tone === "good" ? "Na meta" : tone === "warn" ? "Perto do limite" : "Acima do limite", detail: "Quanto do faturamento foi gasto em Ads. Quanto menor, melhor." });
-    } else out.push({ title: "TACOS", value: `${dec(p.actual.tacos)}%`, goalLabel: "Sem meta definida", pct: null, tone: "none" as Tone, status: "Sem meta", detail: "" });
-    return out;
-  }, [p]);
-
   return (
     <div className="space-y-5">
       <Card className="border-slate-200 shadow-sm">
         <CardContent className="flex flex-col gap-3 p-5 lg:flex-row lg:items-end lg:justify-between">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-slate-900">Metas por cliente</p>
-            <p className="mt-1 text-xs text-slate-500">Faturamento, investimento em Ads, ROAS e TACOS do mês contra as metas definidas em Configurações › Configurar metas. Visível só para o time.</p>
-          </div>
+          <p className="text-sm font-semibold text-slate-900">Metas por cliente</p>
           <div className="flex w-full flex-col gap-3 sm:flex-row lg:w-auto">
             <label className="w-full space-y-1 text-xs font-medium text-slate-500 sm:w-[200px]">
               Mês
@@ -179,9 +146,46 @@ export default function ClientGoals() {
               </CardContent>
             </Card>
           )}
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {cards.map((c) => <GoalCard key={c.title} {...c} />)}
-          </div>
+          {(() => {
+            const g = p.goals || { revenue: null, ads_investment: null, roas: null, tacos: null };
+            const falta = g.revenue ? g.revenue - p.actual.revenue : 0;
+            return (
+              <>
+                <Card className="border-0 bg-gradient-to-br from-blue-700 to-blue-500 text-white shadow-md">
+                  <CardContent className="space-y-4 p-6 sm:p-8">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <p className="text-sm font-semibold uppercase tracking-wider text-blue-100">Meta de faturamento · {monthLabel(p.month)}</p>
+                      {g.revenue ? <p className="text-sm font-semibold text-blue-100 tabular-nums">{dec(pctOf(p.actual.revenue, g.revenue), 0)}% da meta</p> : null}
+                    </div>
+                    {g.revenue ? (
+                      <>
+                        <GoalBar value={p.actual.revenue} goal={g.revenue} fmt={brl} light />
+                        <p className="text-lg font-semibold tabular-nums">
+                          {falta > 0 ? <>Faltam <span className="font-bold">{brl(falta)}</span> para a meta</> : <>Meta batida, <span className="font-bold">{brl(-falta)}</span> acima</>}
+                        </p>
+                      </>
+                    ) : (
+                      <div className="space-y-1">
+                        <p className="text-4xl font-bold tabular-nums">{brl(p.actual.revenue)}</p>
+                        <p className="text-sm text-blue-100">Faturado no mês. Sem meta definida.</p>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <SmallGoal title="Investimento em Ads" value={brl(p.actual.adsInvestment)} bar={g.ads_investment ? pctOf(p.actual.adsInvestment, g.ads_investment) : null}
+                    goalText={g.ads_investment ? `Planejado no mês: ${brl(g.ads_investment)}` : "Sem meta definida"}
+                    note={g.ads_investment ? (g.ads_investment - p.actual.adsInvestment >= 0 ? `Restam ${brl(g.ads_investment - p.actual.adsInvestment)} do planejado` : `${brl(p.actual.adsInvestment - g.ads_investment)} acima do planejado`) : undefined} />
+                  <SmallGoal title="ROAS" value={`${dec(p.actual.roas)}x`} bar={g.roas ? pctOf(p.actual.roas, g.roas) : null}
+                    goalText={g.roas ? `Meta: no mínimo ${dec(g.roas)}x` : "Sem meta definida"}
+                    note={g.roas ? (p.actual.roas >= g.roas ? "Na meta" : `${dec(g.roas - p.actual.roas)}x abaixo da meta`) : undefined} />
+                  <SmallGoal title="TACOS" value={`${dec(p.actual.tacos)}%`} bar={g.tacos ? pctOf(p.actual.tacos, g.tacos) : null}
+                    goalText={g.tacos ? `Meta: no máximo ${dec(g.tacos)}%` : "Sem meta definida"}
+                    note={g.tacos ? (p.actual.tacos <= g.tacos ? "Dentro do limite" : `${dec(p.actual.tacos - g.tacos)} p.p. acima do limite`) : undefined} />
+                </div>
+              </>
+            );
+          })()}
           {!p.actual.adsAvailable && <p className="text-xs text-slate-500">Sem dados de publicidade neste período: investimento, ROAS e TACOS podem aparecer zerados.</p>}
         </>
       )}
