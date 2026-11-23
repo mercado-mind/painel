@@ -29,7 +29,7 @@ export class MLAccountController {
                 // Admin/funcionário veem todas as contas cadastradas para gerenciar
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao');
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, whatsapp_group_jid, whatsapp_group_name, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao');
             } else if (roleData && roleData.role === 'aluno_white_label') {
                 // Aluno White Label (Gestor) vê as contas de seus clientes vinculados
                 const { data: clients } = await supabase
@@ -42,7 +42,7 @@ export class MLAccountController {
 
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, whatsapp_group_jid, whatsapp_group_name, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
                     .in('owner_id', clientIds);
             } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_saas' || roleData.role === 'cliente_white_label')) {
                 // Ao ser cliente, vê sua própria conta
@@ -52,13 +52,13 @@ export class MLAccountController {
                 
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, whatsapp_group_jid, whatsapp_group_name, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
                     .eq('owner_id', ownerId);
             } else {
                 // Fallback: carregar pela própria ID
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, whatsapp_group_jid, whatsapp_group_name, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
                     .eq('owner_id', userId);
             }
 
