@@ -157,6 +157,7 @@ const App = () => (
                 <Route path="/controle-operacional/analise-cliente" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
                 <Route path="/controle-operacional/metricas-cliente" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
                 <Route path="/controle-operacional/evolucao-cliente" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
+                <Route path="/controle-operacional/metas-cliente" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
                 <Route path="/controle-operacional/configuracoes" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
                 <Route path="/checkout" element={<ProtectedRoute><Checkout /></ProtectedRoute>} />
                 <Route path="/checkout-licenca" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><LicenseCheckout /></ProtectedRoute>} />
