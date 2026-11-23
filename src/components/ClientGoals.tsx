@@ -38,10 +38,10 @@ function GoalBar({ value, goal, fmt, light = false }: { value: number; goal: num
       <div className="relative">
         <span className={cn("absolute -top-8 whitespace-nowrap text-sm font-bold tabular-nums", align, light ? "text-white" : "text-slate-900")} style={{ left: `${pct}%` }}>{fmt(value)}</span>
         <div className={cn("h-3 w-full overflow-hidden rounded-full", light ? "bg-white/25" : "bg-slate-100")}>
-          <div className={cn("h-full rounded-full", light ? "bg-white" : "bg-blue-600")} style={{ width: `${pct}%` }} />
+          <div className={cn("h-full rounded-full", light ? "bg-white" : "bg-primary")} style={{ width: `${pct}%` }} />
         </div>
       </div>
-      <div className={cn("mt-2 flex justify-between text-xs tabular-nums", light ? "text-blue-100" : "text-slate-500")}>
+      <div className={cn("mt-2 flex justify-between text-xs tabular-nums", light ? "text-white/75" : "text-slate-500")}>
         <span>0</span>
         <span className="font-semibold">{fmt(goal)}</span>
       </div>
@@ -56,7 +56,7 @@ function SmallGoal({ title, value, goalText, note, bar }: { title: string; value
         <p className="text-sm font-medium text-slate-500">{title}</p>
         <p className="text-2xl font-bold text-slate-950 tabular-nums">{value}</p>
         {bar !== undefined && bar !== null && (
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-600" style={{ width: `${Math.max(0, Math.min(100, bar))}%` }} /></div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(0, Math.min(100, bar))}%` }} /></div>
         )}
         <p className="text-xs text-slate-500">{goalText}</p>
         {note && <p className="text-xs font-medium text-slate-600">{note}</p>}
@@ -151,11 +151,11 @@ export default function ClientGoals() {
             const falta = g.revenue ? g.revenue - p.actual.revenue : 0;
             return (
               <>
-                <Card className="border-0 bg-gradient-to-br from-blue-700 to-blue-500 text-white shadow-md">
+                <Card className="border-0 bg-gradient-to-br from-primary to-[#124675] text-white shadow-md">
                   <CardContent className="space-y-4 p-6 sm:p-8">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <p className="text-sm font-semibold uppercase tracking-wider text-blue-100">Meta de faturamento · {monthLabel(p.month)}</p>
-                      {g.revenue ? <p className="text-sm font-semibold text-blue-100 tabular-nums">{dec(pctOf(p.actual.revenue, g.revenue), 0)}% da meta</p> : null}
+                      <p className="text-sm font-semibold uppercase tracking-wider text-white/75">Meta de faturamento · {monthLabel(p.month)}</p>
+                      {g.revenue ? <p className="text-sm font-semibold text-white/75 tabular-nums">{dec(pctOf(p.actual.revenue, g.revenue), 0)}% da meta</p> : null}
                     </div>
                     {g.revenue ? (
                       <>
@@ -167,7 +167,7 @@ export default function ClientGoals() {
                     ) : (
                       <div className="space-y-1">
                         <p className="text-4xl font-bold tabular-nums">{brl(p.actual.revenue)}</p>
-                        <p className="text-sm text-blue-100">Faturado no mês. Sem meta definida.</p>
+                        <p className="text-sm text-white/75">Faturado no mês. Sem meta definida.</p>
                       </div>
                     )}
                   </CardContent>
