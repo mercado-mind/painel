@@ -16,7 +16,14 @@ const FIELDS: Array<{ key: keyof GoalRow; label: string; hint: string; prefix?: 
   { key: "roas", label: "ROAS", hint: "mínimo", suffix: "x" },
   { key: "tacos", label: "TACOS", hint: "máximo", suffix: "%" },
 ];
-const toStr = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v).replace(".", ","));
+/** Formata enquanto digita: pontos de milhar e vírgula decimal (100000 -> 100.000; 1234,5 -> 1.234,5). */
+const fmtBR = (raw: string) => {
+  const clean = raw.replace(/[^\d,]/g, "");
+  const [intPart, ...rest] = clean.split(",");
+  const int = intPart.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return rest.length ? `${int || "0"},${rest.join("").slice(0, 2)}` : int;
+};
+const toStr = (v: number | null | undefined) => (v === null || v === undefined ? "" : fmtBR(String(v).replace(".", ",")));
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 export default function ClientGoalsSettings() {
@@ -40,7 +47,7 @@ export default function ClientGoalsSettings() {
 
   const list = useMemo(() => (clients.data || []).filter((c) => !search || norm(c.name).includes(norm(search))), [clients.data, search]);
   const changed = (id: string) => JSON.stringify(rows[id] || EMPTY) !== JSON.stringify(saved[id] || EMPTY);
-  const set = (id: string, key: keyof GoalRow, value: string) => setRows((r) => ({ ...r, [id]: { ...(r[id] || EMPTY), [key]: value.replace(/[^\d.,]/g, "") } }));
+  const set = (id: string, key: keyof GoalRow, value: string) => setRows((r) => ({ ...r, [id]: { ...(r[id] || EMPTY), [key]: fmtBR(key === "roas" || key === "tacos" ? value.replace(/\./g, ",") : value) } }));
 
   const save = async (c: GoalClient) => {
     const row = rows[c.ownerId] || EMPTY;
