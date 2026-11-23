@@ -2,7 +2,8 @@ import dotenv from "dotenv";
 import { DelayedError, Worker } from "bullmq";
 import { robotRequeueDelay } from "./services/robotJobRules";
 import { redis, redisConnection } from "./config/redis";
-import { COMERCIAL_SYNC_QUEUE, SDR_ROUND_QUEUE, registerComercialSchedule, registerSdrMonitorSchedule } from "./queues/comercialQueue";
+import { COMERCIAL_SYNC_QUEUE, SDR_ROUND_QUEUE, WHATSAPP_GRUPOS_QUEUE, registerComercialSchedule, registerSdrMonitorSchedule, registerWhatsappGruposSchedule } from "./queues/comercialQueue";
+import { evolutionCfg, sendWhatsappOutbox, syncWhatsappGroups } from "./services/whatsappGrupos";
 import { monitorEnabled, runSdrContextFor, runSdrMessagesFor, runSdrMonitor } from "./services/sdrMonitor";
 import { runSdrWrite } from "./services/sdrCrmWrite";
 import { runSdrNovos } from "./services/sdrNovos";
@@ -353,6 +354,15 @@ async function runWorker() {
             manageWorker(new Worker(MARKETING_FILL_QUEUE, async (job: any) => {
                 await runMarketingFill(job.data);
             }, { connection: redisConnection, concurrency: 1 }));
+            // WhatsApp em grupos (Evolution): só liga com WHATSAPP_GRUPOS_ENABLED=true e a URL/chave da Evolution.
+            if (evolutionCfg()) {
+                manageWorker(new Worker(WHATSAPP_GRUPOS_QUEUE, async (job: any) => {
+                    const r = job?.name === "wa-grupos" ? await syncWhatsappGroups() : await sendWhatsappOutbox();
+                    if (r !== "nada") console.log(job?.name === "wa-grupos" ? "[WA-GRUPOS]" : "[WA-ENVIO]", r);
+                }, { connection: redisConnection, concurrency: 1 }));
+                registerWhatsappGruposSchedule().then(() => console.log("[WORKER] WhatsApp em grupos ativo (fila a cada 30 s, grupos de hora em hora)."))
+                    .catch((error: any) => console.error("[WORKER] Falha ao agendar o WhatsApp em grupos:", error.message));
+            }
             registerComercialSchedule().then(() => console.log("[WORKER] Agenda do Comercial registrada (de hora em hora, minuto 7)."))
                 .catch((error: any) => console.error("[WORKER] Falha ao registrar a agenda do Comercial:", error.message));
         }

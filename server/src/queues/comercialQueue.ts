@@ -39,3 +39,15 @@ export async function registerSdrMonitorSchedule() {
     // Aprendizado semanal desativado (fora do foco): remove o agendamento antigo.
     await getSdrRoundQueue().removeJobScheduler("sdr-learning-v1").catch(() => undefined);
 }
+
+/** WhatsApp em grupos (Evolution): envia a fila a cada 30 s e sincroniza os grupos de hora em hora. Idempotente. */
+export const WHATSAPP_GRUPOS_QUEUE = scopedQueueName("whatsapp-grupos-v1");
+let waQueue: Queue | null = null;
+export const getWhatsappGruposQueue = () => (waQueue ??= new Queue(WHATSAPP_GRUPOS_QUEUE, { connection: redisConnection }));
+export async function registerWhatsappGruposSchedule() {
+    await getWhatsappGruposQueue().upsertJobScheduler("wa-envio-v1", { every: 30_000 },
+        { name: "wa-envio", data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 20 } });
+    await getWhatsappGruposQueue().upsertJobScheduler("wa-grupos-v1", { pattern: "13 * * * *", tz: "America/Sao_Paulo" },
+        { name: "wa-grupos", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
+    await getWhatsappGruposQueue().add("wa-grupos", {}, { removeOnComplete: 10, removeOnFail: 10 });
+}
