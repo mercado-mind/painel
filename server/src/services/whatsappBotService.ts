@@ -68,54 +68,52 @@ function cap(o: any) {
   return s.length <= MAX_BYTES ? o : { truncado: true, aviso: "resposta grande demais; refine a consulta (attributes=, limit=)", parcial: s.slice(0, MAX_BYTES) };
 }
 
-/** Executa uma consulta permitida. `path` como na API do ML; use "me" no lugar do seller (ex.: /users/me/items/search?q=...). */
-export async function botMl(scope: BotScope, rawPath: string, account?: string) {
+/** Contas (seller) de TODOS os clientes da Mercado Mind, para bloquear consulta a outro cliente. */
+let allSellers: { at: number; ids: Set<string> } | null = null;
+async function mmSellers(): Promise<Set<string>> {
+  if (allSellers && Date.now() - allSellers.at < 10 * 60_000) return allSellers.ids;
+  const { data } = await supabase.from("ml_tokens").select("ml_user_id").not("ml_user_id", "is", null);
+  allSellers = { at: Date.now(), ids: new Set((data || []).map((r: any) => String(r.ml_user_id))) };
+  return allSellers.ids;
+}
+
+/**
+ * Qualquer GET da API do Mercado Livre, com o token do cliente do escopo.
+ * "me" ou "{seller}" no caminho viram o seller da conta. Bloqueios de isolamento:
+ *  - número de conta (seller) de OUTRO cliente da Mercado Mind no caminho ou na consulta;
+ *  - anúncio (MLB) que pertença a OUTRO cliente da Mercado Mind.
+ * `apiVersion` vira o cabeçalho Api-Version (rotas de publicidade pedem 1 ou 2).
+ */
+export async function botMl(scope: BotScope, rawPath: string, account?: string, apiVersion?: string) {
   const clients = (await resolveClients(scope)).filter((c) => c.ml_user_id);
   if (!clients.length) throw new BotError(404, scope.mode === "grupo" ? "Este grupo não está vinculado a nenhuma conta." : "Cliente não encontrado.");
   if (scope.mode === "admin" && clients.length > 1 && !account) throw new BotError(409, `Mais de um cliente com esse nome: ${clients.map((c) => c.client_name).join(", ")}. Seja mais específico.`);
 
-  const path = String(rawPath || "").trim();
-  if (!path.startsWith("/") || path.includes("..") || /[\s#]/.test(path)) throw new BotError(400, "consulta inválida");
-  const url = new URL(`${ML}${path}`);
-  const p = url.pathname.replace(/\/+$/, "");
-  const qs = url.searchParams;
-  let m: RegExpMatchArray | null;
-
-  // Anúncio, descrição, visitas e perguntas de um anúncio: confere o dono.
-  if ((m = p.match(/^\/items\/(MLB\d+)(\/description|\/visits\/time_window)?$/)) && ITEM.test(m[1])) {
-    const { tok } = await ownerOfItem(clients, m[1]);
-    return cap(await mlGet(tok, `${p}${url.search}`));
-  }
-  if (p === "/questions/search" && ITEM.test(qs.get("item") || "")) {
-    const { tok } = await ownerOfItem(clients, qs.get("item")!);
-    return cap(await mlGet(tok, `/questions/search?${qs.toString()}`));
-  }
-  // Vários anúncios: devolve só os da conta.
-  if (p === "/items" && qs.get("ids")) {
-    const ids = qs.get("ids")!.split(",").filter((x) => ITEM.test(x)).slice(0, 20);
-    if (!ids.length) throw new BotError(400, "ids inválidos");
-    const c = pickAccount(clients, account);
-    const res = await mlGet(await token(c), `/items?ids=${ids.join(",")}${qs.get("attributes") ? `&attributes=${encodeURIComponent(qs.get("attributes")!)}` : ""}`);
-    const own = new Set(clients.map((x) => x.ml_user_id));
-    return cap((Array.isArray(res) ? res : []).filter((r: any) => own.has(sellerOf(r))));
-  }
-  if (p === "/visits/items" && qs.get("ids")) {
-    const ids = qs.get("ids")!.split(",").filter((x) => ITEM.test(x)).slice(0, 20);
-    const checked = await Promise.all(ids.map((id) => ownerOfItem(clients, id)));
-    return cap(await mlGet(checked[0].tok, `/visits/items?ids=${ids.join(",")}`));
-  }
-  // Rotas da conta: o seller é sempre o da conta, nunca o informado.
   const c = pickAccount(clients, account);
+  let path = String(rawPath || "").trim();
+  if (!path.startsWith("/") || path.includes("..") || /[\s#]/.test(path) || /^\/\//.test(path)) throw new BotError(400, "consulta inválida");
+  path = path.replace(/\{seller\}|\$SELLER/gi, c.ml_user_id!).replace(/\/users\/me(?=\/|\?|$)/, `/users/${c.ml_user_id}`);
+
+  const own = new Set(clients.map((x) => x.ml_user_id!));
+  const others = new Set([...(await mmSellers())].filter((id) => !own.has(id)));
+  const nums = path.match(/\d{6,}/g) || [];
+  if (nums.some((n) => others.has(n))) throw new BotError(403, "Essa consulta é de outra conta. Só consigo consultar a conta deste grupo.");
+
   const tok = await token(c);
-  if (p === "/users/me" || p === `/users/${c.ml_user_id}`) return cap(await mlGet(tok, `/users/${c.ml_user_id}`));
-  if (/^\/users\/(me|\d+)\/items\/search$/.test(p)) return cap(await mlGet(tok, `/users/${c.ml_user_id}/items/search${url.search}`));
-  if (p === "/orders/search") { qs.set("seller", c.ml_user_id!); return cap(await mlGet(tok, `/orders/search?${qs.toString()}`)); }
-  if ((m = p.match(/^\/orders\/(\d+)$/))) {
-    const o = await mlGet(tok, p);
-    if (String(o?.seller?.id || "") !== c.ml_user_id) throw new BotError(403, "Esse pedido não pertence à conta deste grupo.");
-    return cap(o);
+  const items = [...new Set(path.match(/MLB\d{6,13}/gi) || [])].map((x) => x.toUpperCase()).slice(0, 20);
+  if (items.length) {
+    const r = await mlGet(tok, `/items?ids=${items.join(",")}&attributes=id,seller_id`).catch(() => []);
+    for (const it of Array.isArray(r) ? r : []) {
+      const sid = sellerOf(it);
+      if (sid && others.has(sid)) throw new BotError(403, "Esse anúncio é de outra conta. Só consigo consultar a conta deste grupo.");
+    }
   }
-  if (p === "/questions/search" && !qs.get("item")) { qs.set("seller_id", c.ml_user_id!); return cap(await mlGet(tok, `/questions/search?${qs.toString()}`)); }
-  if (/^\/users\/(me|\d+)\/items_visits$/.test(p)) return cap(await mlGet(tok, `/users/${c.ml_user_id}/items_visits${url.search}`));
-  throw new BotError(400, "Consulta não permitida. Permitidas: /items/{MLB}, /items/{MLB}/description, /items/{MLB}/visits/time_window, /items?ids=, /visits/items?ids=, /questions/search, /users/me, /users/me/items/search, /users/me/items_visits, /orders/search, /orders/{id}.");
+
+  const headers: Record<string, string> = { Authorization: `Bearer ${tok}` };
+  if (apiVersion && /^\d{1,2}$/.test(apiVersion)) headers["Api-Version"] = apiVersion;
+  const res = await fetch(`${ML}${path}`, { headers, signal: AbortSignal.timeout(25_000) });
+  const txt = await res.text();
+  let body: any; try { body = JSON.parse(txt); } catch { body = txt.slice(0, 2000); }
+  if (!res.ok) throw new BotError(res.status >= 500 ? 502 : res.status, `Mercado Livre respondeu ${res.status}: ${String(body?.message || body?.error || body || "").slice(0, 300)}`);
+  return cap(body);
 }
