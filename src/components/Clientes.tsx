@@ -59,6 +59,8 @@ interface Client {
   plano: string | null;
   format_contrat: string | null;
   list_id: string | null;
+  whatsapp_group_jid?: string | null;
+  whatsapp_group_name?: string | null;
   is_active?: boolean;
   market_research_extra_access?: boolean;
   role?: string;
@@ -112,6 +114,11 @@ export function Clientes() {
   const [editDataInicio, setEditDataInicio] = useState("");
   const [editDataConclusao, setEditDataConclusao] = useState("");
   const [editIsActive, setEditIsActive] = useState(true);
+  const [waGroups, setWaGroups] = useState<{ jid: string; name: string | null; size: number | null; clients: string[] }[]>([]);
+  const [waConfigured, setWaConfigured] = useState(true);
+  const [waLoading, setWaLoading] = useState(false);
+  const [waError, setWaError] = useState<string | null>(null);
+  const [editWaGroup, setEditWaGroup] = useState<string>("none");
   const [editExtraAccess, setEditExtraAccess] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -256,6 +263,20 @@ export function Clientes() {
     }
   };
 
+  const loadWaGroups = async (fresh = false) => {
+    setWaLoading(true);
+    setWaError(null);
+    try {
+      const data = await apiGet(`/api/whatsapp/groups${fresh ? "?fresh=1" : ""}`, undefined);
+      setWaConfigured(data?.configured !== false);
+      setWaGroups(Array.isArray(data?.groups) ? data.groups : []);
+    } catch (error: any) {
+      setWaError(error?.message || "Não foi possível carregar os grupos do WhatsApp.");
+    } finally {
+      setWaLoading(false);
+    }
+  };
+
   const handleEdit = (client: Client) => {
     setSelectedClient(client);
     setEditName(client.client_name || client.ml_user_data?.nickname || "");
@@ -270,6 +291,8 @@ export function Clientes() {
     setEditDataConclusao(client.data_conclusao || "");
     setEditIsActive(client.is_active !== false);
     setEditExtraAccess(client.market_research_extra_access === true);
+    setEditWaGroup(client.whatsapp_group_jid || "none");
+    void loadWaGroups();
     setEditDialogOpen(true);
   };
 
@@ -317,6 +340,12 @@ export function Clientes() {
       });
 
       if (data.error) throw new Error(data.error);
+
+      const newWaGroup = editWaGroup === "none" ? null : editWaGroup;
+      if (newWaGroup !== (selectedClient.whatsapp_group_jid || null)) {
+        const wa = await apiPut('/api/whatsapp/client-group', { owner_id: selectedClient.owner_id, jid: newWaGroup });
+        if (wa?.error) throw new Error(wa.error);
+      }
 
       toast({
         title: "Sucesso!",
@@ -879,6 +908,7 @@ export function Clientes() {
                     <TableHead>Contrato</TableHead>
                     <TableHead>Vigência</TableHead>
                     <TableHead>Alíquota</TableHead>
+                    <TableHead>Grupo WhatsApp</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Ações</TableHead>
                   </TableRow>
@@ -941,6 +971,15 @@ export function Clientes() {
                       </TableCell>
                       <TableCell>
                         <span className="text-sm font-mono">{client.tax_rate?.toFixed(2) || "0.00"}%</span>
+                      </TableCell>
+                      <TableCell>
+                        {client.whatsapp_group_jid ? (
+                          <span className="text-xs max-w-[180px] inline-block truncate align-middle" title={client.whatsapp_group_name || client.whatsapp_group_jid}>
+                            {client.whatsapp_group_name || "Grupo ligado"}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">Sem grupo</span>
+                        )}
                       </TableCell>
                       <TableCell>
                         <Badge className={client.is_active !== false ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100" : "bg-red-100 text-red-700 hover:bg-red-100"}>
@@ -1167,6 +1206,42 @@ export function Clientes() {
                 />
               </div>
             )}
+
+            <div className="md:col-span-2 space-y-2 pt-6 border-t mt-4">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="wa-group">Grupo do WhatsApp</Label>
+                <Button type="button" variant="ghost" size="sm" onClick={() => loadWaGroups(true)} disabled={waLoading || saving}>
+                  {waLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  <span className="ml-1.5 text-xs">Atualizar lista</span>
+                </Button>
+              </div>
+              <Select value={editWaGroup} onValueChange={setEditWaGroup} disabled={saving || (!waConfigured && editWaGroup === "none")}>
+                <SelectTrigger id="wa-group">
+                  <SelectValue placeholder="Escolha o grupo do cliente" />
+                </SelectTrigger>
+                <SelectContent className="max-h-72">
+                  <SelectItem value="none">Sem grupo</SelectItem>
+                  {editWaGroup !== "none" && !waGroups.some((g) => g.jid === editWaGroup) && (
+                    <SelectItem value={editWaGroup}>{selectedClient?.whatsapp_group_name || editWaGroup} (atual)</SelectItem>
+                  )}
+                  {waGroups.map((g) => {
+                    const others = g.clients.filter((c) => c !== (selectedClient?.client_name || ""));
+                    return (
+                      <SelectItem key={g.jid} value={g.jid}>
+                        {g.name || g.jid}{others.length ? ` · já ligado a ${others.join(", ")}` : ""}
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {waError
+                  ? waError
+                  : !waConfigured
+                    ? "O WhatsApp ainda não está configurado no servidor do painel."
+                    : "É para este grupo que o relatório semanal do cliente é enviado. A lista mostra só os grupos em que o número da Mercado Mind está."}
+              </p>
+            </div>
 
             <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-6 pt-6 border-t mt-4">
               <div className="flex items-center justify-between space-x-4 border p-4 rounded-xl bg-slate-50/50">
