@@ -38,7 +38,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2, Info, RefreshCw, Link2, Search, CalendarClock, Clock3, ChevronLeft, ChevronRight } from "lucide-react";
+import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2, Info, RefreshCw, Link2, Search, CalendarClock, Clock3, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, ChevronsUpDown } from "lucide-react";
 import { BulkPricingUpload } from "./BulkPricingUpload";
 import { CreateClientDialog } from "./CreateClientDialog";
 import { GenerateClientOnboardingDialog } from "./GenerateClientOnboardingDialog";
@@ -96,6 +96,21 @@ interface OnboardingLinkStatus {
   sheets_access_synced_at?: string | null;
 }
 
+type ColKey = "cliente" | "plano" | "gestao" | "anuncios" | "pesquisa" | "contrato" | "vigencia" | "aliquota" | "grupo" | "status";
+/** Cabeçalhos clicáveis: 1º clique, 2º clique e o 3º volta ao normal. Ordenação ("sort") ou filtro ("filter"). */
+const COLS: Record<ColKey, { label: string; kind: "sort" | "filter"; steps: [string, string] }> = {
+  cliente: { label: "Cliente", kind: "sort", steps: ["A → Z", "Z → A"] },
+  plano: { label: "Plano", kind: "sort", steps: ["A → Z", "Z → A"] },
+  gestao: { label: "Gestão", kind: "sort", steps: ["Maior primeiro", "Menor primeiro"] },
+  anuncios: { label: "Anúncios", kind: "sort", steps: ["Maior primeiro", "Menor primeiro"] },
+  pesquisa: { label: "Pesquisa", kind: "sort", steps: ["Maior primeiro", "Menor primeiro"] },
+  contrato: { label: "Contrato", kind: "filter", steps: ["Contrato", "Mensal"] },
+  vigencia: { label: "Vigência", kind: "sort", steps: ["Vence antes", "Vence depois"] },
+  aliquota: { label: "Alíquota", kind: "sort", steps: ["Maior primeiro", "Menor primeiro"] },
+  grupo: { label: "Grupo WhatsApp", kind: "filter", steps: ["Com grupo", "Sem grupo"] },
+  status: { label: "Status", kind: "filter", steps: ["Ativos", "Inativos"] },
+};
+
 export function Clientes() {
   const { toast } = useToast();
   const { hasAccess, role, loading: authLoading } = useAuth();
@@ -136,6 +151,7 @@ export function Clientes() {
   const [currentPage, setCurrentPage] = useState(1);
   const [searchTerm, setSearchTerm] = useState("");
   const [planFilter, setPlanFilter] = useState("all");
+  const [colState, setColState] = useState<{ key: ColKey; step: 1 | 2 } | null>(null);
   const [contractFilter, setContractFilter] = useState<"all" | "active" | "next30" | "expired">("all");
   const [onboardingLinks, setOnboardingLinks] = useState<OnboardingLinkStatus[]>([]);
   const [loadingOnboardingLinks, setLoadingOnboardingLinks] = useState(false);
@@ -466,6 +482,51 @@ export function Clientes() {
     });
   }, [clients, contractFilter, planFilter, searchTerm]);
 
+  const viewClients = useMemo(() => {
+    if (!colState) return filteredClients;
+    const { key, step } = colState;
+    if (key === "status") return filteredClients.filter((c) => step === 1 ? c.is_active !== false : c.is_active === false);
+    if (key === "grupo") return filteredClients.filter((c) => step === 1 ? !!c.whatsapp_group_jid : !c.whatsapp_group_jid);
+    if (key === "contrato") return filteredClients.filter((c) => (c.format_contrat || "").toLowerCase() === (step === 1 ? "contrato" : "mensal"));
+    const dir = step === 1 ? 1 : -1;
+    const text = (c: Client) => key === "cliente" ? getDisplayName(c) : (c.plano || "");
+    const num = (c: Client) => key === "gestao" ? c.reunioes : key === "anuncios" ? c.anuncios : key === "pesquisa" ? c.pesquisa_mercado : c.tax_rate;
+    const end = (c: Client) => (c.data_conclusao ? new Date(`${c.data_conclusao}T00:00:00`).getTime() : NaN);
+    return [...filteredClients].sort((a, b) => {
+      if (key === "cliente" || key === "plano") return dir * text(a).localeCompare(text(b), "pt-BR");
+      if (key === "vigencia") {
+        const ea = end(a), eb = end(b);
+        if (Number.isNaN(ea) && Number.isNaN(eb)) return 0;
+        if (Number.isNaN(ea)) return 1; // sem data de fim fica sempre por último
+        if (Number.isNaN(eb)) return -1;
+        return dir * (ea - eb);
+      }
+      return -dir * ((num(a) ?? 0) - (num(b) ?? 0)); // passo 1: maior primeiro
+    });
+  }, [filteredClients, colState]);
+
+  const clickCol = (key: ColKey) => setColState((cur) => !cur || cur.key !== key ? { key, step: 1 } : cur.step === 1 ? { key, step: 2 } : null);
+
+  const ColHead = ({ k, className }: { k: ColKey; className?: string }) => {
+    const col = COLS[k];
+    const active = colState?.key === k ? colState.step : 0;
+    const Icon = !active ? ChevronsUpDown : col.kind === "sort" ? (active === 1 ? ArrowUp : ArrowDown) : null;
+    return (
+      <TableHead className={className} aria-sort={active && col.kind === "sort" ? (active === 1 ? "ascending" : "descending") : undefined}>
+        <button
+          type="button"
+          onClick={() => clickCol(k)}
+          className={cn("inline-flex items-center gap-1 rounded-md -ml-1 px-1 py-0.5 text-left hover:text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", active ? "text-foreground font-semibold" : "")}
+          title={active ? `${col.steps[active - 1]} · clique para ${active === 1 ? col.steps[1].toLowerCase() : "voltar ao normal"}` : `Clique para ${col.kind === "sort" ? "ordenar" : "filtrar"}: ${col.steps[0].toLowerCase()}`}
+        >
+          <span>{col.label}</span>
+          {Icon && <Icon className="h-3.5 w-3.5 opacity-60" />}
+        </button>
+        {active ? <span className="block text-[11px] font-normal text-primary leading-tight">{col.steps[active - 1]}</span> : null}
+      </TableHead>
+    );
+  };
+
   const contractOverview = useMemo(() => {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
@@ -488,7 +549,7 @@ export function Clientes() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, planFilter, contractFilter]);
+  }, [searchTerm, planFilter, contractFilter, colState]);
 
   const handleExportPricing = async (client: Client) => {
     setExporting(true);
@@ -900,21 +961,28 @@ export function Clientes() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Cliente</TableHead>
-                    <TableHead>Plano</TableHead>
-                    <TableHead>Gestão</TableHead>
-                    <TableHead>Anúncios</TableHead>
-                    <TableHead>Pesquisa</TableHead>
-                    <TableHead>Contrato</TableHead>
-                    <TableHead>Vigência</TableHead>
-                    <TableHead>Alíquota</TableHead>
-                    <TableHead>Grupo WhatsApp</TableHead>
-                    <TableHead>Status</TableHead>
+                    <ColHead k="cliente" />
+                    <ColHead k="plano" />
+                    <ColHead k="gestao" />
+                    <ColHead k="anuncios" />
+                    <ColHead k="pesquisa" />
+                    <ColHead k="contrato" />
+                    <ColHead k="vigencia" />
+                    <ColHead k="aliquota" />
+                    <ColHead k="grupo" />
+                    <ColHead k="status" />
                     <TableHead className="text-right">Ações</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredClients.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((client) => (
+                  {viewClients.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={11} className="py-10 text-center text-sm text-muted-foreground">
+                        Nenhum cliente neste filtro. Clique no título da coluna de novo para trocar ou voltar ao normal.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {viewClients.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((client) => (
                     <TableRow
                       key={client.owner_id}
                       className="cursor-pointer hover:bg-muted/50"
@@ -1034,7 +1102,7 @@ export function Clientes() {
                   ))}
                 </TableBody>
               </Table>
-              {Math.ceil(filteredClients.length / itemsPerPage) > 1 && (
+              {Math.ceil(viewClients.length / itemsPerPage) > 1 && (
                 <div className="flex items-center justify-center gap-2 mt-4 pt-4 border-t border-muted/50">
                   <Button
                     variant="outline"
@@ -1045,13 +1113,13 @@ export function Clientes() {
                     Anterior
                   </Button>
                   <span className="text-sm font-medium text-muted-foreground flex items-center justify-center px-4">
-                    Página {currentPage} de {Math.ceil(filteredClients.length / itemsPerPage)}
+                    Página {currentPage} de {Math.ceil(viewClients.length / itemsPerPage)}
                   </span>
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, Math.ceil(filteredClients.length / itemsPerPage)))}
-                    disabled={currentPage === Math.ceil(filteredClients.length / itemsPerPage)}
+                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, Math.ceil(viewClients.length / itemsPerPage)))}
+                    disabled={currentPage === Math.ceil(viewClients.length / itemsPerPage)}
                   >
                     Próxima
                   </Button>
