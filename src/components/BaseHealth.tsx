@@ -191,8 +191,8 @@ function Projection({ data }: { data: BaseHealthData }) {
             <Slider label="Renovação no 1º vencimento" value={p.renewal} display={`${p.renewal}%`} min={30} max={100} step={1} onChange={set("renewal")} />
             <Slider label="Saída mensal depois da 1ª renovação" value={p.tail} display={`${p.tail}%`} min={1} max={20} step={1} onChange={set("tail")} />
             <p className="text-xs text-slate-500">
-              Os controles começam nos números reais da base. A saída depois da renovação começa em {Math.round(data.projectionDefaults.tail * 100)}% por prudência
-              {data.projectionDefaults.observedTail !== null ? ` (observado até hoje: ${pct(data.projectionDefaults.observedTail)})` : ""}.
+              Os controles começam nos números reais da base
+              {data.projectionDefaults.observedTail !== null ? ` (saída observada depois da 1ª renovação: ${pct(data.projectionDefaults.observedTail)} ao mês)` : ""}.
             </p>
           </div>
           <div className="flex min-w-0 flex-[1_1_380px] flex-col gap-3">

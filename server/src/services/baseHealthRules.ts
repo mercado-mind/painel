@@ -128,7 +128,8 @@ export function baseHealth(contracts: HealthContract[], today: string, horizon =
         projectionDefaults: {
             early: round(early, 4),
             renewal: round(renewal, 4),
-            tail: DEFAULT_TAIL,
+            // Usa o observado quando já há histórico suficiente depois da 1ª renovação; senão, um padrão prudente.
+            tail: observedTail !== null && lateExposure >= 20 ? round(observedTail, 4) : DEFAULT_TAIL,
             observedTail: observedTail === null ? null : round(observedTail, 4),
         },
         rules: { minSample: MIN_SAMPLE, stableRate: STABLE_RATE },
