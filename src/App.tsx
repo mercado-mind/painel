@@ -31,6 +31,7 @@ const Contracts = lazy(() => import("./pages/Contracts"));
 const Finance = lazy(() => import("./pages/Finance"));
 const Marketing = lazy(() => import("./pages/Marketing"));
 const CentralMarketing = lazy(() => import("./pages/CentralMarketing"));
+const MarketingMetricas = lazy(() => import("./pages/CentralMarketing").then((m) => ({ default: m.MarketingMetricas })));
 const Comercial = lazy(() => import("./pages/Comercial"));
 const ComercialTrafego = lazy(() => import("./pages/ComercialTrafego"));
 const Goals = lazy(() => import("./pages/Goals"));
@@ -118,19 +119,20 @@ const App = () => (
                 <Route path="/gestao-operacional/dashboard" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
                 <Route path="/marketing/central/:view" element={<ProtectedRoute section="marketing"><CentralMarketing /></ProtectedRoute>} />
                 {/* Reorganização de 24/11: abas que saíram redirecionam para o novo lugar. */}
-                <Route path="/marketing/ads" element={<Navigate to="/comercial/trafego/campanhas" replace />} />
-                <Route path="/marketing" element={<Navigate to="/marketing/central/metricas" replace />} />
-                <Route path="/marketing/overview" element={<Navigate to="/marketing/central/metricas" replace />} />
-                <Route path="/marketing/instagram" element={<Navigate to="/marketing/central/metricas" replace />} />
-                <Route path="/marketing/leads" element={<Navigate to="/comercial/trafego/resultado" replace />} />
+                <Route path="/marketing/ads" element={<Navigate to="/comercial/trafego" replace />} />
+                <Route path="/marketing" element={<Navigate to="/marketing/metricas" replace />} />
+                <Route path="/marketing/metricas" element={<ProtectedRoute section="marketing"><MarketingMetricas /></ProtectedRoute>} />
+                <Route path="/marketing/overview" element={<Navigate to="/marketing/metricas" replace />} />
+                <Route path="/marketing/instagram" element={<Navigate to="/marketing/metricas" replace />} />
+                <Route path="/marketing/leads" element={<Navigate to="/comercial/trafego" replace />} />
                 <Route path="/comercial/funil" element={<Navigate to="/comercial/visao-geral" replace />} />
                 <Route path="/comercial/parados" element={<Navigate to="/comercial/operacao-sdr?aba=hoje" replace />} />
                 <Route path="/comercial/perdas" element={<Navigate to="/comercial/operacao-sdr?aba=hoje" replace />} />
-                <Route path="/comercial/origem" element={<Navigate to="/comercial/trafego/resultado" replace />} />
+                <Route path="/comercial/origem" element={<Navigate to="/comercial/trafego" replace />} />
                 <Route path="/comercial/atividade" element={<Navigate to="/comercial/operacao-sdr?aba=conversas" replace />} />
                 <Route path="/marketing/:view" element={<ProtectedRoute section="marketing"><Marketing /></ProtectedRoute>} />
-                <Route path="/comercial/trafego" element={<Navigate to="/comercial/trafego/resultado" replace />} />
-                <Route path="/comercial/trafego/:view" element={<ProtectedRoute section="comercial"><ComercialTrafego /></ProtectedRoute>} />
+                <Route path="/comercial/trafego" element={<ProtectedRoute section="comercial"><ComercialTrafego /></ProtectedRoute>} />
+                <Route path="/comercial/trafego/:view" element={<Navigate to="/comercial/trafego" replace />} />
                 <Route path="/comercial/operacao-sdr" element={<ProtectedRoute section="comercial"><ComercialSdr /></ProtectedRoute>} />
                 <Route path="/comercial/:view" element={<ProtectedRoute section="comercial"><Comercial /></ProtectedRoute>} />
                 <Route path="/comercial" element={<Navigate to="/comercial/visao-geral" replace />} />

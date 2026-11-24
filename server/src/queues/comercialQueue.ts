@@ -34,7 +34,7 @@ export async function registerSdrMonitorSchedule() {
     await q.upsertJobScheduler("sdr-agenda-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-agenda", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Robô da cadência D1-D7 e convite da aula (quarta 12:30): só na faixa dos lotes, 10h às 15h55, dias úteis.
-    await q.upsertJobScheduler("sdr-cadencia-v1", { pattern: "*/5 10-15 * * 1-5", tz: "America/Sao_Paulo" },
+    await q.upsertJobScheduler("sdr-cadencia-v1", { pattern: "*/5 7-20 * * 1-5", tz: "America/Sao_Paulo" },
         { name: "sdr-cadencia", data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 20 } });
     // Aprendizado semanal desativado (fora do foco): remove o agendamento antigo.
     await q.removeJobScheduler("sdr-learning-v1").catch(() => undefined);

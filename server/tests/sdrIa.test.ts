@@ -80,9 +80,14 @@ test("cleanIaCfg: faixas, ofertas, prompt, listas e horário ajustáveis com lim
 test("montarSistema: regras fixas sempre presentes e a oferta do caminho", async () => {
   const { montarSistema, IA_CFG_PADRAO, REGRAS_FIXAS } = await import("../src/services/sdrIa");
   const sys = montarSistema({ ...IA_CFG_PADRAO, regrasExtras: ["Fale da aula"] }, "publicidade", 0);
-  assert.ok(sys.includes(REGRAS_FIXAS[0]));
+  assert.ok(sys.includes(REGRAS_FIXAS[0].replace("{responsavel}", "o Henrique")));
   assert.ok(sys.includes("Fale da aula"));
   assert.ok(sys.includes("análise gratuita"));
+  // ordem de prioridade: regras absolutas antes do caminho, que vem antes das instruções do dono
+  assert.ok(sys.indexOf("1) REGRAS ABSOLUTAS") < sys.indexOf("2) CAMINHO DO LEAD") && sys.indexOf("2) CAMINHO") < sys.indexOf("3) INSTRUÇÕES DO DONO"));
+  // o nome de quem atende é trocado em tudo
+  const k = montarSistema({ ...IA_CFG_PADRAO, responsavel: "o Kaue" }, "descobrir", 0);
+  assert.ok(!k.includes("Henrique") && !k.includes("{responsavel}") && k.includes("o Kaue"));
 });
 test("dentroDoHorario respeita dias e horas de Brasília", async () => {
   const { dentroDoHorario } = await import("../src/services/sdrIa");

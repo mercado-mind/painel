@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import MarketingAccountFundsLazy from "@/components/marketing/MarketingAccountFunds";
 import { PeriodPicker, RefreshButton, UpdatedAgo, rangeParams, today, type RangeState } from "@/components/marketing/MarketingToolbar";
 
 type Step = { key: string; label: string; count: number; pct: number | null };
@@ -117,8 +118,8 @@ function OverviewView({ params, onMeta }: ViewProps) {
       const ate = d.spendUntil ? `gasto salvo até ${short(d.spendUntil)}` : "sem gasto salvo";
       return <div className="space-y-2"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Custo da aquisição</p>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(165px,1fr))]">
-          <Kpi help="mkt.spend" title="Investido (Meta)" value={money(d.spend)} sub={ate} to="/comercial/trafego/campanhas" />
-          <Kpi help="mkt.cpl" title="Custo por lead" value={per(leads)} sub={`investido ÷ ${int(leads)} leads`} to="/comercial/trafego/campanhas" />
+          <Kpi help="mkt.spend" title="Investido (Meta)" value={money(d.spend)} sub={ate} to="/comercial/trafego" />
+          <Kpi help="mkt.cpl" title="Custo por lead" value={per(leads)} sub={`investido ÷ ${int(leads)} leads`} to="/comercial/trafego" />
           <Kpi title="Custo por reunião" value={per(meetings)} sub={`investido ÷ ${int(meetings)} reuniões`} to="/comercial/trafego" />
           <Kpi title="Custo por venda" value={per(won)} sub={`investido ÷ ${int(won)} fechamentos`} to="/comercial/trafego" />
         </div></div>;
@@ -203,50 +204,61 @@ export function StalledView({ onMeta }: { onMeta: (m: Base) => void }) {
   </div>;
 }
 
-type TrafRow = { name: string; leads: number; meetings: number; won: number; wonValue: number; spend: number | null; costPerLead: number | null; costPerMeeting: number | null; costPerSale: number | null };
-type TrafCamp = TrafRow & { revenue: Record<string, number>; ads: TrafRow[]; list: { id: string; name: string; revenue: string; createdAt: string; ad: string | null; inPeriod: boolean; meeting: boolean; won: boolean; wonValue: number }[] };
+type TrafRow = { id: string | null; name: string; leads: number; meetings: number; won: number; wonValue: number; spend: number | null; costPerLead: number | null; costPerMeeting: number | null; costPerSale: number | null };
+type TrafCamp = TrafRow & { tipo: "meta" | "utm_quebrada" | "sem_anuncio"; revenue: Record<string, number>; ads: TrafRow[]; list: { id: string; name: string; revenue: string; createdAt: string; ad: string | null; inPeriod: boolean; meeting: boolean; won: boolean; wonValue: number }[] };
+type MetaLinha = { id: string; results: number; resultType: string | null; status: string; impressions: number; clicks: number };
 const brl0 = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }));
-/** Tráfego pago num lugar só (24/11): gasto, leads (com faixa), reuniões e vendas por campanha, abrindo para anúncios e leads. */
+/** Tráfego pago num lugar só: gasto e leads contados pela Meta ao lado dos leads, reuniões e vendas do CRM, por campanha → anúncio → lead. */
 export function TrafegoView({ params, onMeta }: ViewProps) {
   const q = useComercial<{ rows: TrafCamp[]; spendTotal: number; spendUntil: string | null }>("origin", { ...params, by: "campaign" });
+  // Contagem da própria Meta (pixel/formulário), no mesmo período. Só leitura do que o painel já guarda.
+  const meta = useQuery<{ campaigns: MetaLinha[]; ads: MetaLinha[]; accounts: MetaLinha[] }>({ queryKey: ["marketing", "overview", "ads", params], queryFn: () => apiRequest(`/api/marketing/overview?${new URLSearchParams({ ...params, view: "ads" })}`, { noCache: true }) as Promise<any>, staleTime: 300_000, retry: false, refetchOnWindowFocus: false });
   useMeta(q, onMeta);
   const [aberto, setAberto] = useState<string | null>(null);
   const [openLead, setOpenLead] = useState<string | null>(null);
   if (q.isLoading) return <Loading />;
   if (!q.data) return <ErrorBox error={q.error} />;
   const d = q.data;
-  const pagas = d.rows.filter((r) => r.name !== "Sem campanha/anúncio"), sem = d.rows.find((r) => r.name === "Sem campanha/anúncio");
-  const soma = (k: "leads" | "meetings" | "won" | "wonValue") => pagas.reduce((s, r) => s + r[k], 0);
+  const leadMeta = (x: MetaLinha | undefined) => (x && (x.resultType || "").includes("lead") ? x.results : null);
+  const mCamp = new Map((meta.data?.campaigns || []).map((c) => [c.id, c])), mAd = new Map((meta.data?.ads || []).map((c) => [c.id, c]));
+  const metaTotal = (meta.data?.accounts || []).filter((a) => (a.resultType || "").includes("lead")).reduce((s2, a) => s2 + a.results, 0);
+  const deAnuncio = d.rows.filter((r) => r.tipo !== "sem_anuncio"), soma = (k: "leads" | "meetings" | "won" | "wonValue", rs = deAnuncio) => rs.reduce((s2, r) => s2 + r[k], 0);
   const L = soma("leads"), M = soma("meetings"), W = soma("won"), spend = d.spendTotal;
   const per = (n: number) => (n && spend ? brl0(spend / n) : "—");
+  const sem = d.rows.find((r) => r.tipo === "sem_anuncio"), quebrada = d.rows.find((r) => r.tipo === "utm_quebrada");
   const faixas = (r: Record<string, number>) => Object.entries(r).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}: ${v}`).join(" · ");
-  const th = "px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500", td = "px-3 py-2 tabular-nums";
-  const linha = (r: TrafRow, extra?: React.ReactNode) => <>
-    <td className={cn(td, "text-right")}>{brl0(r.spend)}</td><td className={cn(td, "text-right")}>{r.leads}</td><td className={cn(td, "text-right")}>{brl0(r.costPerLead)}</td>
-    <td className={cn(td, "text-right")}>{r.meetings}</td><td className={cn(td, "text-right")}>{brl0(r.costPerMeeting)}</td><td className={cn(td, "text-right")}>{r.won}</td><td className={cn(td, "text-right")}>{brl0(r.costPerSale)}</td>{extra}</>;
+  const th = "px-3 py-2 text-right text-xs font-semibold uppercase tracking-wide text-slate-500", td = "px-3 py-2 text-right tabular-nums";
+  const linha = (r: TrafRow, metaN: number | null) => <>
+    <td className={td}>{brl0(r.spend)}</td><td className={cn(td, "text-slate-500")}>{metaN == null ? "—" : metaN}</td><td className={cn(td, "font-semibold")}>{r.leads}</td><td className={td}>{brl0(r.costPerLead)}</td>
+    <td className={td}>{r.meetings}</td><td className={td}>{brl0(r.costPerMeeting)}</td><td className={td}>{r.won}{r.wonValue ? <span className="block text-[11px] text-slate-500">{brl0(r.wonValue)}</span> : null}</td><td className={td}>{brl0(r.costPerSale)}</td></>;
+  const titulo = (r: TrafCamp) => r.tipo === "sem_anuncio" ? "Sem anúncio (orgânico, link da bio ou direto)" : r.tipo === "utm_quebrada" ? "Veio de anúncio, mas o link não diz qual campanha" : r.name;
   return <div className="space-y-4">
-    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
+    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(160px,1fr))]">
       <Kpi title="Investido na Meta" value={brl0(spend)} sub={d.spendUntil ? `dados até ${d.spendUntil.split("-").reverse().slice(0, 2).join("/")}` : "no período"} />
-      <Kpi title="Leads de tráfego" value={int(L)} sub={`custo por lead ${per(L)}`} />
+      <Kpi title="Leads de anúncio no CRM" value={int(L)} sub={`custo por lead ${per(L)}${meta.data ? ` · a Meta contou ${int(metaTotal)}` : ""}`} />
       <Kpi title="Reuniões" value={int(M)} sub={`custo por reunião ${per(M)}`} />
       <Kpi title="Vendas" value={int(W)} sub={`${brl0(soma("wonValue"))} · custo por venda ${per(W)}`} />
-      <Kpi title="Lead → reunião" value={L ? `${Math.round((M / L) * 100)}%` : "—"} sub={`reunião → venda ${M ? Math.round((W / M) * 100) + "%" : "—"}`} />
+      <Kpi title="Orgânico no mesmo período" value={int(sem?.leads || 0)} sub={`${sem?.meetings || 0} reuniões · ${sem?.won || 0} vendas · fora das contas de custo`} />
     </div>
+    <details className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"><summary className="cursor-pointer font-semibold text-slate-800">Por que a Meta conta um número e o CRM outro?</summary>
+      <p className="mt-1">A coluna <b>Leads (Meta)</b> é o que o pixel ou o formulário da Meta registrou e atribuiu ao anúncio. <b>Leads no CRM</b> são as pessoas que de fato chegaram ao CRM vindas de um link de anúncio. Os dois quase nunca batem: o pixel falha em alguns celulares e navegadores, a Meta só atribui dentro da janela dela, e algumas pessoas chegam pelo link do anúncio sem o pixel disparar. <b>Para custo por lead, reunião e venda vale o CRM</b>, que é gente de verdade.{quebrada?.leads ? ` ${quebrada.leads} lead(s) vieram com o parâmetro do link quebrado (ex.: “aberto”, “{{ad.id}}”): corrigir a URL desses anúncios faz eles aparecerem na campanha certa.` : ""}</p></details>
+    <MarketingAccountFundsLazy />
     <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="pb-2"><CardTitle className="text-sm">Resultado por campanha</CardTitle>
-      <p className="text-xs text-slate-500">Leads contam pela entrada no período; reuniões e vendas pela data em que aconteceram, na campanha do lead. Clique numa campanha para ver os anúncios e os leads.</p></CardHeader>
-      <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-slate-50"><tr><th className={th}>Campanha</th><th className={cn(th, "text-right")}>Gasto</th><th className={cn(th, "text-right")}>Leads</th><th className={cn(th, "text-right")}>R$/lead</th><th className={cn(th, "text-right")}>Reuniões</th><th className={cn(th, "text-right")}>R$/reunião</th><th className={cn(th, "text-right")}>Vendas</th><th className={cn(th, "text-right")}>R$/venda</th></tr></thead>
-        <tbody>{[...pagas, ...(sem ? [sem] : [])].map((r) => { const on = aberto === r.name; return <Fragment key={r.name}>
-          <tr key={r.name} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50" onClick={() => setAberto(on ? null : r.name)}>
-            <td className="px-3 py-2"><div className="flex items-start gap-1"><ChevronRight className={cn("mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition-transform", on && "rotate-90")} /><div className="min-w-0"><b className="block">{r.name === "Sem campanha/anúncio" ? "Sem campanha (orgânico ou sem UTM)" : r.name}</b><span className="text-xs text-slate-500">{faixas(r.revenue) || "nenhum lead novo no período"}</span></div></div></td>
-            {linha(r)}</tr>
-          {on && <tr key={r.name + ":x"} className="bg-slate-50/60"><td colSpan={8} className="px-3 py-3">
-            {r.ads.length > 1 || r.ads[0]?.name !== "Sem anúncio" ? <><p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Anúncios</p>
-              <table className="mb-3 w-full text-sm"><tbody>{r.ads.map((a) => <tr key={a.name} className="border-t border-slate-100"><td className="px-3 py-1.5">{a.name}</td>{linha(a)}</tr>)}</tbody></table></> : null}
+      <p className="text-xs text-slate-500">Leads contam pela entrada no período; reuniões e vendas pela data em que aconteceram, na campanha do lead. Clique para abrir os anúncios e os leads.</p></CardHeader>
+      <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-sm"><thead className="bg-slate-50"><tr><th className={cn(th, "text-left")}>Campanha</th><th className={th}>Gasto</th><th className={th}>Leads (Meta)</th><th className={th}>Leads no CRM</th><th className={th}>R$/lead</th><th className={th}>Reuniões</th><th className={th}>R$/reunião</th><th className={th}>Vendas</th><th className={th}>R$/venda</th></tr></thead>
+        <tbody>{d.rows.map((r) => { const k = r.id || r.tipo, on = aberto === k, mc = r.id ? mCamp.get(r.id) : undefined; return <Fragment key={k}>
+          <tr className={cn("cursor-pointer border-t border-slate-100 hover:bg-slate-50", r.tipo !== "meta" && "bg-slate-50/60")} onClick={() => setAberto(on ? null : k)}>
+            <td className="px-3 py-2"><div className="flex items-start gap-1"><ChevronRight className={cn("mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition-transform", on && "rotate-90")} /><div className="min-w-0"><b className="block">{titulo(r)}</b>
+              <span className="text-xs text-slate-500">{mc ? (mc.status === "ACTIVE" ? "ativa · " : "pausada · ") : ""}{faixas(r.revenue) || (r.tipo === "meta" && !r.leads ? "gastou e não trouxe lead no período" : "")}</span></div></div></td>
+            {linha(r, r.tipo === "meta" ? leadMeta(mc) : null)}</tr>
+          {on && <tr className="bg-slate-50/60"><td colSpan={9} className="px-3 py-3">
+            {r.tipo === "meta" && r.ads.length > 0 && <><p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Anúncios</p>
+              <table className="mb-3 w-full text-sm"><tbody>{r.ads.map((a) => <tr key={a.id || a.name} className="border-t border-slate-100"><td className="px-3 py-1.5 text-left">{a.name}</td>{linha(a, a.id ? leadMeta(mAd.get(a.id)) : null)}</tr>)}</tbody></table></>}
             <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Leads ({r.list.length})</p>
-            <div className="divide-y divide-slate-100 rounded border border-slate-200 bg-white">{r.list.slice(0, 50).map((l) => <button key={l.id} type="button" onClick={() => setOpenLead(l.id)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-1.5 text-left text-sm hover:bg-blue-50">
-              <b>{l.name}</b><span className="text-xs text-slate-500">{l.revenue} · entrou {l.createdAt.slice(8, 10)}/{l.createdAt.slice(5, 7)}{!l.inPeriod && " (antes do período)"}</span>
+            {r.list.length ? <div className="divide-y divide-slate-100 rounded border border-slate-200 bg-white">{r.list.slice(0, 50).map((l) => <button key={l.id} type="button" onClick={() => setOpenLead(l.id)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-1.5 text-left text-sm hover:bg-blue-50">
+              <b>{l.name}</b><span className="text-xs text-slate-500">{l.revenue} · entrou {l.createdAt.slice(8, 10)}/{l.createdAt.slice(5, 7)}{!l.inPeriod && " (antes do período)"}{l.ad ? ` · ${l.ad}` : ""}</span>
               {l.meeting && <span className="rounded bg-blue-50 px-1.5 text-xs font-semibold text-blue-800">reunião</span>}{l.won && <span className="rounded bg-emerald-50 px-1.5 text-xs font-semibold text-emerald-800">venda {brl0(l.wonValue)}</span>}</button>)}
-              {r.list.length > 50 && <p className="px-3 py-1.5 text-xs text-slate-500">Mostrando 50 de {r.list.length}.</p>}</div>
+              {r.list.length > 50 && <p className="px-3 py-1.5 text-xs text-slate-500">Mostrando 50 de {r.list.length}.</p>}</div> : <p className="text-xs text-slate-500">Nenhum lead no período.</p>}
           </td></tr>}</Fragment>; })}</tbody></table></div>
     </Card>
     <LeadDrawer id={openLead} onClose={() => setOpenLead(null)} />

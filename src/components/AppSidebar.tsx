@@ -98,14 +98,13 @@ const allItems = [
 
   {
     title: "Marketing",
-    url: "/marketing/central/hoje",
+    url: "/marketing/metricas",
     icon: Megaphone,
     value: "marketing",
     roles: ["admin"],
     children: [
-      { title: "Central @kaue.fontana", url: "/marketing/central/hoje", value: "marketing_central", activeWhen: (p: string) => p.startsWith("/marketing/central/") && !/\/(metricas|formatos|pago|metas)$/.test(p) },
-      { title: "Métricas", url: "/marketing/central/metricas", value: "marketing_metricas", activeWhen: (p: string) => /^\/marketing\/central\/(metricas|formatos|pago)$/.test(p) },
-      { title: "Metas", url: "/marketing/central/metas", value: "marketing_metas" },
+      { title: "Métricas", url: "/marketing/metricas", value: "marketing_metricas" },
+      { title: "Conteúdo", url: "/marketing/central/hoje", value: "marketing_central", activeWhen: (p: string) => p.startsWith("/marketing/central/") },
     ],
   },
   {
@@ -116,7 +115,7 @@ const allItems = [
     roles: ["admin"],
     children: [
       { title: "Visão geral", url: "/comercial/visao-geral", value: "comercial_overview" },
-      { title: "Tráfego pago", url: "/comercial/trafego/resultado", value: "comercial_traffic" },
+      { title: "Tráfego pago", url: "/comercial/trafego", value: "comercial_traffic" },
       { title: "Operação SDR · IA", url: "/comercial/operacao-sdr", value: "comercial_sdr" },
     ],
   },

@@ -28,9 +28,7 @@ const SINAL: Record<Sinal, [string, string]> = { verde: ["bg-emerald-500", "bate
 const GROUPS: Array<[string, Array<[string, string]>]> = [
   ["Operar", [["hoje", "Hoje"], ["planejar", "Planejar"], ["stories", "Stories"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
   ["Produzir", [["radar", "Radar"], ["videos3d", "Vídeos 3D"]]],
-  ["Métricas", [["metricas", "Conta e posts"], ["formatos", "Formatos"], ["pago", "Orgânico → Pago"]]],
-  ["Metas", [["metas", "Metas do mês"]]],
-  ["Ajustes", [["rotinas", "Configurações"], ["midia", "Banco de fotos"], ["automacoes", "Automações"]]],
+  ["Ajustes", [["rotinas", "Configurações"], ["pauta", "Regras da pauta"], ["metas", "Meta de publicação"], ["midia", "Banco de fotos"], ["automacoes", "Automações"]]],
 ];
 type Post = { id: string; data: string; tipo: "carrossel" | "reel" | "foto"; legenda: string; link: string; thumb: string | null; alcance: number; views: number; salvos: number; compart: number; coment: number; curtidas: number; salvosMil: number; enviosMil: number; forca?: number; selo?: "replicar" | "ajustar" | "parar" };
 type Formato28 = { tipo: Post["tipo"]; posts: number; alcanceMedio: number; salvosMil: number; enviosMil: number; leitura: "acima" | "na média" | "abaixo" };
@@ -1204,12 +1202,14 @@ export default function CentralMarketing() {
   const { search } = useLocation();
   // A aba Caixinhas foi para dentro de Stories; links antigos continuam funcionando.
   if (view === "caixinhas") return <Navigate to={`/marketing/central/stories${search}`} replace />;
+  // 24/11: Métricas, Formatos e Orgânico → Pago foram para Marketing › Métricas.
+  if (view === "metricas" || view === "formatos" || view === "pago") return <Navigate to="/marketing/metricas" replace />;
   const sub = { hoje: "O que falta para fechar o dia", planejar: "O Calendário em modo edição: preencha as vagas com ideias, arraste, troque, aprove e aplique", stories: "A sequência do dia, a frase e a fila de caixinhas", aprovar: "Fila de trabalho: o que vence primeiro no topo", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
     publicacao: "O que o publicador próprio vai mandar para o Instagram",
     midia: "Fotos do Drive por categoria: livres, em quarentena e onde cada uma foi usada", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias",
-    metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "Metas e regras: valem no painel e nas rotinas", videos3d: "Peça, aprove o roteiro e confira o vídeo pronto" } as Record<string, string>;
+    metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "Metas e regras: valem no painel e nas rotinas", pauta: "Regras que a geração de pauta segue, tiradas dos posts e as suas", metas: "Quantos posts saíram por dia contra a meta", videos3d: "Peça, aprove o roteiro e confira o vídeo pronto" } as Record<string, string>;
   return <div className="flex flex-col gap-4 p-4 md:p-6" onPlayCapture={pausarOutros}>
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-bold text-slate-900">Central de Marketing · @kaue.fontana</h1><p className="text-sm text-slate-500">{sub[view] || ""}</p></div><AtualizarBtn /></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-bold text-slate-900">Conteúdo · @kaue.fontana</h1><p className="text-sm text-slate-500">{sub[view] || ""}</p></div><AtualizarBtn /></div>
     <div className="flex flex-col gap-2 border-b border-slate-200 pb-2">
       <div className="flex gap-1 overflow-x-auto">{GROUPS.map(([g, tabs]) => {
         const on = tabs.some(([v]) => v === view);
@@ -1219,7 +1219,7 @@ export default function CentralMarketing() {
         <NavLink key={v} to={`/marketing/central/${v}`} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-1.5 text-sm font-semibold ${isActive ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-900"}`}>{l}</NavLink>)}</nav>
     </div>
     {(view === "hoje" || view === "aprovar" || view === "calendario") && <FaixaDatas />}
-    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <CalendarioView />, planejar: <PlanejarView />, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, metricas: <MetricasView />, metas: <MetasView />, pago: <PagoView />, rotinas: <RotinasView />, videos3d: <Videos3dView /> }[view] || <HojeView />}
+    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <CalendarioView />, planejar: <PlanejarView />, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, metas: <MetasView />, pauta: <DiretrizesPauta />, rotinas: <RotinasView />, videos3d: <Videos3dView /> }[view] || <HojeView />}
   </div>;
 }
 
@@ -1356,15 +1356,13 @@ function porqueSelo(p: Pick<Post, "alcance" | "salvos" | "compart">, selo: "repl
 }
 
 /** Formatos: cada formato contra a média da conta, com a leitura e o que fazer na semana. */
-function FormatosView() {
-  const q = useMetricas();
-  if (q.isLoading) return <Loading />;
-  if (q.isError || !q.data) return <Erro e={q.error} />;
-  const m = q.data, posts = m.posts;
+function FormatosView({ posts }: { posts: Post[] }) {
   if (!posts.length) return <p className="text-slate-500">Sem posts nos últimos 28 dias para comparar.</p>;
   const alcConta = posts.reduce((s2, p) => s2 + p.alcance, 0) / posts.length;
   const forcaConta = (posts.reduce((s2, p) => s2 + p.salvos + p.compart, 0) / Math.max(1, posts.reduce((s2, p) => s2 + p.alcance, 0))) * 1000;
-  const linhas = m.formatos.map((f) => {
+  const formatos = (["reel", "carrossel", "foto"] as const).map((tipo) => { const ps = posts.filter((p) => p.tipo === tipo), alc = ps.reduce((s2, p) => s2 + p.alcance, 0);
+    return { tipo, posts: ps.length, alcanceMedio: ps.length ? Math.round(alc / ps.length) : 0, salvosMil: alc ? Math.round((ps.reduce((s2, p) => s2 + p.salvos, 0) / alc) * 10000) / 10 : 0, enviosMil: alc ? Math.round((ps.reduce((s2, p) => s2 + p.compart, 0) / alc) * 10000) / 10 : 0 }; }).filter((f) => f.posts);
+  const linhas = formatos.map((f) => {
     const dA = pctDif(f.alcanceMedio, alcConta), forca = f.salvosMil + f.enviosMil, dF = pctDif(forca, forcaConta);
     const poucos = f.posts < 3;
     const acao = poucos ? "teste" : dA >= 30 || (dA >= 0 && dF >= 30) ? "replicar" : dA <= -30 && dF <= 0 ? "parar" : "ajustar";
@@ -1385,7 +1383,7 @@ function FormatosView() {
   return <div className="flex flex-col gap-4">
     {top && <Card className="border-blue-200 bg-blue-50/60"><CardContent className="p-4 text-sm text-slate-800"><b className="block text-base text-slate-900">Ação da semana</b>
       Mais {TIPO[top.tipo]} ({sinal(top.dA)} de alcance){pior && pior.dA < 0 ? <>, menos {TIPO[pior.tipo]} ({sinal(pior.dA)})</> : null}. Furar a bolha depende de alcance de quem ainda não segue; salvos e envios mostram se o conteúdo serve para o cliente ideal.
-      <span className="mt-1 block text-xs text-slate-500">Base: {posts.length} posts dos últimos 28 dias. Formato com menos de 3 posts fica fora da recomendação.</span></CardContent></Card>}
+      <span className="mt-1 block text-xs text-slate-500">Base: {posts.length} posts do período. Formato com menos de 3 posts fica fora da recomendação.</span></CardContent></Card>}
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{linhas.map((f) => <Card key={f.tipo}><CardContent className="flex flex-col gap-2 p-4">
       <div className="flex items-center justify-between"><b className="text-lg">{TIPO[f.tipo]}</b><span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${COR[f.acao]}`}>{ROT[f.acao]}</span></div>
       <p className="text-sm text-slate-500">{f.posts} posts em 28 dias</p>
@@ -2282,5 +2280,89 @@ function RotinasView() {
         <tbody>{SEMANA.map(([d, t, e]) => <tr key={d} className="border-b border-slate-100"><td className="py-2 font-semibold">{d}</td><td>{t}</td><td className="text-slate-600">{e}</td></tr>)}</tbody></table>
     </CardContent></Card>
     <p className="text-xs text-slate-500">Semana padrão definida pelo Kaue em 30/10/2026. Caixinha não tem dia fixo: as aprovadas preenchem os dias.</p>
+  </div>;
+}
+
+/* ---------- Marketing › Métricas (24/11, pedido do Kaue) ----------
+   Uma página para ver o caminho do marketing: a conta (seguidores, visitas), seguidores ao longo do tempo, os posts que mais
+   deram certo, os formatos e o que merece verba. Um período só para a página toda. O Instagram só devolve métricas de post
+   dos últimos 28 dias, por isso o período vai até 28 dias. */
+const PERIODOS_MET: [number, string][] = [[7, "7 dias"], [14, "14 dias"], [28, "28 dias"]];
+function GraficoSeguidores({ pontos }: { pontos: Array<{ dia: string; seguidores: number }> }) {
+  const [sel, setSel] = useState<number | null>(null);
+  if (pontos.length < 2) return <p className="rounded-md bg-slate-50 p-3 text-sm text-slate-600">Ainda há só {pontos.length} registro de seguidores. O painel grava um por dia quando a conta é lida; o gráfico aparece a partir do segundo.</p>;
+  const W = 640, H = 170, l = 46, b = 22, t = 14;
+  const vs = pontos.map((p) => p.seguidores), min = Math.min(...vs), max = Math.max(...vs), pad = Math.max(5, Math.round((max - min) * 0.15));
+  const lo = min - pad, hi = max + pad;
+  const t0 = Date.parse(pontos[0].dia), t1 = Date.parse(pontos[pontos.length - 1].dia);
+  const x = (d: string) => l + ((Date.parse(d) - t0) / Math.max(1, t1 - t0)) * (W - l - 10), y = (n: number) => t + (H - t - b) * (1 - (n - lo) / Math.max(1, hi - lo));
+  const p = sel === null ? null : pontos[sel];
+  return <div>
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full select-none" role="img" aria-label="Seguidores ao longo do tempo"
+      onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(), px = ((e.clientX - r.left) / r.width) * W; let best = 0; pontos.forEach((q, i) => { if (Math.abs(x(q.dia) - px) < Math.abs(x(pontos[best].dia) - px)) best = i; }); setSel(best); }} onMouseLeave={() => setSel(null)}>
+      {[lo + pad, (lo + hi) / 2, hi - pad].map((n) => <g key={n}><line x1={l} x2={W - 10} y1={y(n)} y2={y(n)} stroke="#e2e8f0" /><text x={l - 6} y={y(n) + 3} textAnchor="end" fontSize="10" fill="#64748b">{nf(Math.round(n))}</text></g>)}
+      <polyline points={pontos.map((q) => `${x(q.dia)},${y(q.seguidores)}`).join(" ")} fill="none" stroke="#1d4ed8" strokeWidth="2.5" />
+      {pontos.map((q, i) => <circle key={q.dia} cx={x(q.dia)} cy={y(q.seguidores)} r={sel === i ? 5 : 3} fill="#fff" stroke="#1d4ed8" strokeWidth="1.5" />)}
+      <text x={l} y={H - 5} fontSize="10" fill="#64748b">{ddmm(pontos[0].dia)}</text><text x={W - 10} y={H - 5} textAnchor="end" fontSize="10" fill="#64748b">{ddmm(pontos[pontos.length - 1].dia)}</text>
+    </svg>
+    <p className="min-h-[1.25rem] text-sm text-slate-700">{p ? <><b>{ddmm(p.dia)}</b> · {nf(p.seguidores)} seguidores</> : <span className="text-slate-400">Passe o mouse no gráfico para ver cada registro. Os pontos são os dias em que a conta foi lida.</span>}</p>
+  </div>;
+}
+function PostTop({ p, i, mediana, extra }: { p: Post; i: number; mediana: number; extra: string }) {
+  return <div className="grid grid-cols-[28px_56px_minmax(0,1fr)] items-start gap-3 border-t border-slate-100 py-2.5 first:border-t-0">
+    <b className="pt-1 text-blue-700">#{i + 1}</b>
+    {p.thumb ? <img src={p.thumb} alt="" className="h-16 w-14 rounded object-cover" loading="lazy" /> : <div className="h-16 w-14 rounded bg-slate-100" />}
+    <div className="min-w-0"><a href={p.link} target="_blank" rel="noreferrer" className="line-clamp-2 text-sm font-medium hover:text-blue-700">{p.legenda || "(sem legenda)"}</a>
+      <p className="text-xs text-slate-500">{TIPO[p.tipo]} · {ddmm(p.data)} · alcance {nf(p.alcance)} · {nf(p.salvos)} salvos · {nf(p.compart)} envios · {extra}</p>
+      {p.selo && <p className="mt-0.5 text-xs text-slate-700">{porqueSelo(p, p.selo, mediana)}</p>}</div>
+  </div>;
+}
+export function MarketingMetricas() {
+  const [dias, setDias] = useState(28);
+  const hojeIso = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  const since = new Date(Date.now() - 3 * 3600_000 - (dias - 1) * 86_400_000).toISOString().slice(0, 10);
+  const range = useMemo(() => ({ preset: "custom", since, until: hojeIso }), [since, hojeIso]);
+  const q = useMetricas();
+  const seg = useQuery<{ pontos: Array<{ dia: string; seguidores: number }> }>({ queryKey: ["central-marketing", "seguidores"], queryFn: () => apiRequest("/api/central-marketing/seguidores", { noCache: true }) as Promise<any>, staleTime: 600_000, retry: false });
+  const m = q.data;
+  const posts = (m?.posts || []).filter((p) => p.data.slice(0, 10) >= since);
+  const medAlc = med(posts.map((p) => p.alcance));
+  const alcTot = posts.reduce((s2, p) => s2 + p.alcance, 0), int2 = posts.reduce((s2, p) => s2 + p.salvos + p.compart, 0);
+  const porFmt = (["reel", "carrossel", "foto"] as const).map((t) => [t, posts.filter((p) => p.tipo === t).length] as const).filter(([, n]) => n);
+  const topAlc = [...posts].sort((a, b) => b.alcance - a.alcance).slice(0, 5);
+  const topForca = posts.filter((p) => p.alcance >= 100).sort((a, b) => forcaDe(b) - forcaDe(a)).slice(0, 5);
+  const pontosSeg = (seg.data?.pontos || []).filter((p) => p.dia >= new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10));
+  return <div className="flex flex-col gap-5 p-4 md:p-6">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h1 className="text-2xl font-bold text-slate-900">Marketing · Métricas</h1><p className="text-sm text-slate-500">O caminho do @kaue.fontana: quem chega, o que funciona e o que merece verba.</p></div>
+      <div className="flex gap-1">{PERIODOS_MET.map(([d, l]) => <Button key={d} size="sm" variant={dias === d ? "default" : "outline"} onClick={() => setDias(d)}>{l}</Button>)}</div>
+    </div>
+
+    <section className="flex flex-col gap-2"><h2 className="text-base font-bold text-slate-900">Conta no período</h2><InstagramContaView range={range} /></section>
+
+    <Card><CardHeader className="pb-1"><CardTitle className="text-base">Seguidores nos últimos 90 dias</CardTitle></CardHeader><CardContent>
+      {seg.isLoading ? <Loading /> : seg.isError ? <Erro e={seg.error} /> : <GraficoSeguidores pontos={pontosSeg} />}</CardContent></Card>
+
+    {q.isLoading ? <Loading /> : q.isError || !m ? <Erro e={q.error} /> : <>
+      {m.erro && <p className="text-sm text-amber-700">Instagram: {m.erro}</p>}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Kpi label="Posts publicados" value={String(posts.length)} hint={porFmt.map(([t, n]) => `${n} ${TIPO[t].toLowerCase()}`).join(" · ") || "nenhum no período"} />
+        <Kpi label="Alcance somado dos posts" value={nf(alcTot)} hint={`mediana por post: ${nf(Math.round(medAlc))}`} />
+        <Kpi label="Salvos + envios por mil" value={alcTot ? String(Math.round((int2 / alcTot) * 10000) / 10).replace(".", ",") : "—"} hint="quanto do que é visto é guardado ou mandado para alguém" />
+        <Kpi label="Melhor post do período" value={topAlc[0] ? nf(topAlc[0].alcance) : "—"} hint={topAlc[0] ? `${TIPO[topAlc[0].tipo]} de ${ddmm(topAlc[0].data)} · alcance` : ""} />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card><CardHeader className="pb-1"><CardTitle className="text-base">Os que mais alcançaram</CardTitle><p className="text-xs text-slate-500">Chegaram a mais gente: é o que fura a bolha.</p></CardHeader>
+          <CardContent>{topAlc.length ? topAlc.map((p, i) => <PostTop key={p.id} p={p} i={i} mediana={m.mediana} extra={`${medAlc ? Math.round((p.alcance / medAlc) * 10) / 10 : 0}× a mediana`.replace(".", ",")} />) : <p className="text-sm text-slate-500">Sem posts no período.</p>}</CardContent></Card>
+        <Card><CardHeader className="pb-1"><CardTitle className="text-base">Os que mais foram salvos e enviados</CardTitle><p className="text-xs text-slate-500">Quem viu guardou ou mandou para alguém: é conteúdo para o cliente ideal.</p></CardHeader>
+          <CardContent>{topForca.length ? topForca.map((p, i) => <PostTop key={p.id} p={p} i={i} mediana={m.mediana} extra={`${v1(forcaDe(p))} por mil`} />) : <p className="text-sm text-slate-500">Sem posts com alcance mínimo de 100.</p>}</CardContent></Card>
+      </div>
+      <section className="flex flex-col gap-2"><h2 className="text-base font-bold text-slate-900">Formatos</h2><FormatosView posts={posts} /></section>
+      <section className="flex flex-col gap-2"><h2 className="text-base font-bold text-slate-900">Orgânico → Pago <span className="text-sm font-normal text-slate-500">· últimos 14 dias</span></h2><PagoView /></section>
+      <details className="rounded-lg border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-sm font-bold text-slate-900">Todos os posts do período ({posts.length})</summary>
+        <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[900px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Data</th><th>Formato</th><th>Post</th><th className="text-right">Alcance</th><th className="text-right">Salvos</th><th className="text-right">Envios</th><th className="text-right">Coment.</th><th className="pl-3">Leitura</th></tr></thead>
+          <tbody>{[...posts].sort((a, b) => b.data.localeCompare(a.data)).map((p) => <tr key={p.id} className="border-b border-slate-100 align-top"><td className="py-2">{ddmm(p.data)}</td><td>{TIPO[p.tipo]}</td><td className="max-w-[300px] truncate"><a href={p.link} target="_blank" rel="noreferrer" className="hover:text-blue-700">{p.legenda || "(sem legenda)"}</a></td>
+            <td className="text-right">{nf(p.alcance)}</td><td className="text-right">{nf(p.salvos)}</td><td className="text-right">{nf(p.compart)}</td><td className="text-right">{nf(p.coment)}</td><td className="max-w-[320px] pl-3 text-xs text-slate-600">{p.selo ? porqueSelo(p, p.selo, m.mediana) : "—"}</td></tr>)}</tbody></table></div></details>
+    </>}
   </div>;
 }
