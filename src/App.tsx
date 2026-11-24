@@ -129,6 +129,7 @@ const App = () => (
                 <Route path="/juridico/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Contracts /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/financeiro" element={<Navigate to="/financeiro/dre" replace />} />
                 <Route path="/gestao-operacional/contratos" element={<Navigate to="/juridico/contratos" replace />} />
+                <Route path="/gestao-operacional/saude-base" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/aprovar-tarefas" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/configuracoes" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
                 <Route path="/white-label" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><WhiteLabelAdmin /></ProtectedRoute>} />
