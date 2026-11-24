@@ -142,7 +142,7 @@ export default function ClientGoals() {
             <Card className="border-amber-200 bg-amber-50">
               <CardContent className="flex items-center gap-3 p-4 text-sm text-amber-900">
                 <Target className="h-4 w-4 shrink-0" />
-                <span>Este cliente ainda não tem metas. Defina em <Link className="font-semibold underline" to="/controle-operacional/configuracoes?aba=metas">Configurações › Configurar metas</Link>.</span>
+                <span>Este cliente ainda não tem metas para {monthLabel(p.month)}. Defina em <Link className="font-semibold underline" to={`/controle-operacional/configuracoes?aba=metas&mes=${p.month}`}>Configurações › Configurar metas</Link>.</span>
               </CardContent>
             </Card>
           )}

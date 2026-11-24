@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Search } from "lucide-react";
-import { apiGet, apiPut } from "@/lib/api";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Copy, Loader2, Search } from "lucide-react";
+import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 
 interface GoalClient { ownerId: string; name: string; plan: string | null }
@@ -24,19 +25,37 @@ const fmtBR = (raw: string) => {
   return rest.length ? `${int || "0"},${rest.join("").slice(0, 2)}` : int;
 };
 const toStr = (v: number | null | undefined) => (v === null || v === undefined ? "" : fmtBR(String(v).replace(".", ",")));
+const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const monthLabel = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} de ${m.slice(0, 4)}`;
+const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+/** Mês anterior de um AAAA-MM. */
+const prevMonth = (m: string) => monthKey(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 2, 1));
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 export default function ClientGoalsSettings() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const clients = useQuery<GoalClient[]>({ queryKey: ["evolucao", "clientes"], queryFn: () => apiGet("/api/evolucao/clientes") as Promise<GoalClient[]>, staleTime: 5 * 60_000 });
-  const goals = useQuery<{ goals: Record<string, { revenue: number | null; ads_investment: number | null; roas: number | null; tacos: number | null }> }>({
-    queryKey: ["client-goals-list"], queryFn: () => apiGet("/api/client-goals") as any, staleTime: 60_000,
+  // Do mês corrente (São Paulo): 2 meses para trás e 12 para frente, para cadastrar metas futuras.
+  const months = useMemo(() => {
+    const now = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Sao_Paulo" }));
+    return Array.from({ length: 15 }, (_, i) => monthKey(new Date(now.getFullYear(), now.getMonth() - 2 + i, 1)));
+  }, []);
+  const [month, setMonth] = useState(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get("mes");
+    return fromUrl && /^\d{4}-(0[1-9]|1[0-2])$/.test(fromUrl) ? fromUrl : months[2];
   });
+  const monthOptions = months.includes(month) ? months : [month, ...months].sort();
+  const clients = useQuery<GoalClient[]>({ queryKey: ["evolucao", "clientes"], queryFn: () => apiGet("/api/evolucao/clientes") as Promise<GoalClient[]>, staleTime: 5 * 60_000 });
+  type GoalsResponse = { goals: Record<string, { revenue: number | null; ads_investment: number | null; roas: number | null; tacos: number | null }> };
+  const goals = useQuery<GoalsResponse>({
+    queryKey: ["client-goals-list", month], queryFn: () => apiGet("/api/client-goals", { month }) as Promise<GoalsResponse>, staleTime: 0, placeholderData: keepPreviousData,
+  });
+  const switching = goals.isFetching && goals.isPlaceholderData;
   const [rows, setRows] = useState<Record<string, GoalRow>>({});
   const [saved, setSaved] = useState<Record<string, GoalRow>>({});
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState<string | null>(null);
+  const [copying, setCopying] = useState(false);
 
   useEffect(() => {
     if (!goals.data) return;
@@ -54,13 +73,30 @@ export default function ClientGoalsSettings() {
     const body = Object.fromEntries(FIELDS.map((f) => [f.key, row[f.key] === "" ? null : row[f.key].replace(/\./g, "").replace(",", ".")]));
     setSaving(c.ownerId);
     try {
-      await apiPut(`/api/client-goals/${c.ownerId}`, body);
+      await apiPut(`/api/client-goals/${c.ownerId}`, { ...body, month });
       setSaved((s) => ({ ...s, [c.ownerId]: row }));
       queryClient.invalidateQueries({ queryKey: ["client-goals"] });
-      toast({ title: "Metas salvas", description: c.name });
+      toast({ title: "Metas salvas", description: `${c.name} · ${monthLabel(month)}` });
     } catch (error: unknown) {
       toast({ title: "Erro ao salvar", description: error instanceof Error ? error.message : "Não foi possível salvar.", variant: "destructive" });
     } finally { setSaving(null); }
+  };
+
+  const copyFromPrevious = async () => {
+    const from = prevMonth(month);
+    setCopying(true);
+    try {
+      const r = (await apiPost("/api/client-goals/copy", { from, to: month })) as { copied: number; skipped: number };
+      await goals.refetch();
+      toast({
+        title: r.copied ? `${r.copied} ${r.copied === 1 ? "cliente copiado" : "clientes copiados"}` : "Nada para copiar",
+        description: r.copied
+          ? `Metas de ${monthLabel(from)} copiadas para ${monthLabel(month)}.${r.skipped ? ` ${r.skipped} já tinham meta e foram mantidos.` : ""}`
+          : `${monthLabel(from)} não tem metas, ou todos os clientes já têm meta em ${monthLabel(month)}.`,
+      });
+    } catch (error: unknown) {
+      toast({ title: "Erro ao copiar", description: error instanceof Error ? error.message : "Não foi possível copiar.", variant: "destructive" });
+    } finally { setCopying(false); }
   };
 
   if (clients.isLoading || goals.isLoading) return <div className="flex min-h-[300px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>;
@@ -73,16 +109,28 @@ export default function ClientGoalsSettings() {
         <CardHeader className="gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <CardTitle className="text-base">Configurar metas</CardTitle>
-            <p className="text-xs text-slate-500">Metas mensais de cada cliente ativo. Faturamento e investimento são valores do mês; ROAS é o mínimo desejado e TACOS o máximo aceito. Deixe em branco o que não tiver meta.</p>
+            <p className="text-xs text-slate-500">Cada mês tem as suas metas. Escolha o mês e preencha os clientes. Faturamento e investimento são valores do mês; ROAS é o mínimo desejado e TACOS o máximo aceito. Deixe em branco o que não tiver meta.</p>
           </div>
-          <div className="relative w-full sm:w-[260px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <Input id="goals-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar cliente" className="pl-9" />
+          <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-end">
+            <label className="w-full space-y-1 text-xs font-medium text-slate-500 sm:w-[200px]">
+              Mês
+              <Select value={month} onValueChange={setMonth}>
+                <SelectTrigger id="goals-settings-month" className="h-10 bg-background"><SelectValue /></SelectTrigger>
+                <SelectContent>{monthOptions.map((m) => <SelectItem key={m} value={m}>{monthLabel(m)}</SelectItem>)}</SelectContent>
+              </Select>
+            </label>
+            <Button type="button" variant="outline" className="h-10" disabled={copying || switching} onClick={copyFromPrevious} title={`Copia as metas de ${monthLabel(prevMonth(month))} só para quem ainda não tem meta neste mês`}>
+              {copying ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Copy className="mr-1.5 h-4 w-4" />}Copiar de {MONTHS[Number(prevMonth(month).slice(5, 7)) - 1]}
+            </Button>
+            <div className="relative w-full sm:w-[220px]">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Input id="goals-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar cliente" className="h-10 pl-9" />
+            </div>
           </div>
         </CardHeader>
       </Card>
       <Card className="border-slate-200 shadow-sm">
-        <CardContent className="overflow-x-auto p-0">
+        <CardContent className={`overflow-x-auto p-0 ${switching ? "pointer-events-none opacity-50" : ""}`}>
           <table className="w-full min-w-[860px] text-sm">
             <thead>
               <tr className="border-b bg-slate-50 text-left text-xs font-semibold text-slate-500">
