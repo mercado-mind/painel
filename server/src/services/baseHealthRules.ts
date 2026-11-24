@@ -60,8 +60,12 @@ export function clientLives(contracts: HealthContract[], today: string): ClientL
         let revenue = 0;
         for (const c of list) {
             const stop = minDate(minDate(stopOf(c), until), today);
-            const span = Math.max(days(c.startDate, stop), 0) / MONTH_DAYS;
-            revenue += span * monthlyOf(c);
+            const elapsed = Math.max(days(c.startDate, stop), 0);
+            const period = days(c.startDate, c.endDate);
+            // Pré-pago: o total pago, proporcional ao tempo do contrato já corrido. Mensal: mensalidade × meses.
+            revenue += c.billing === "pre_pago" && c.totalValue && period > 0
+                ? c.totalValue * Math.min(elapsed / period, 1)
+                : (elapsed / MONTH_DAYS) * monthlyOf(c);
         }
         out.push({ key, start, end, tenure, revenue });
     }

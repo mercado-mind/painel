@@ -26,7 +26,7 @@ test("cliente com renovação é um cliente só; ativo não tem saída", () => {
 test("pré-pago: mensalidade = total ÷ meses; cancelado usa a data do cancelamento", () => {
   const [life] = clientLives([c(1, "x", "2026-01-01", "2026-07-01", "cancelado", 0, { billing: "pre_pago", totalValue: 6000, months: 3, cancelledAt: "2026-02-01" })], "2026-08-01");
   assert.equal(life.end, "2026-02-01");
-  assert.ok(Math.abs(life.revenue - 2000 * (31 / 30.4375)) < 1);
+  assert.ok(Math.abs(life.revenue - 6000 * (31 / 181)) < 1); // proporcional ao período do contrato
 });
 
 test("churn, LTV, pior mês e estabilidade", () => {
@@ -51,4 +51,10 @@ test("sem saídas: churn zero e LTV indefinido", () => {
   assert.equal(h.lifeMonths, null);
   assert.equal(h.ltv, null);
   assert.equal(h.worstMonth, null);
+});
+
+test("pré-pago que terminou: receita = total pago, mesmo com meses quebrados", () => {
+  const [life] = clientLives([c(1, "m", "2026-07-10", "2026-08-25", "encerrado", 0, { billing: "pre_pago", totalValue: 2300, months: 2 })], "2026-11-01");
+  assert.ok(Math.abs(life.revenue - 2300) < 0.01);
+  assert.ok(life.tenure > 1.4 && life.tenure < 1.6);
 });
