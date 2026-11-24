@@ -2,15 +2,15 @@ import { Queue } from "bullmq";
 import { redisConnection } from "../config/redis";
 import { scopedQueueName } from "./queueNames";
 
-/** Sincronização do Comercial (DataCrazy, só leitura), de hora em hora. */
+/** Sincronização do Comercial (DataCrazy, só leitura), 1 vez por dia. */
 export const COMERCIAL_SYNC_QUEUE = scopedQueueName("comercial-sync-v1");
 export const COMERCIAL_SYNC_SCHEDULER_ID = "comercial-sync-hourly-v1";
 let queue: Queue | null = null;
 export const getComercialSyncQueue = () => (queue ??= new Queue(COMERCIAL_SYNC_QUEUE, { connection: redisConnection }));
 
-/** Registra a agenda: minuto 7 de cada hora, horário de São Paulo. Idempotente. */
+/** Registra a agenda: 1 vez por dia, 06:30 (São Paulo). As conversas novas chegam pelo aviso do DataCrazy (webhook). Idempotente. */
 export async function registerComercialSchedule() {
-    await getComercialSyncQueue().upsertJobScheduler(COMERCIAL_SYNC_SCHEDULER_ID, { pattern: "7 * * * *", tz: "America/Sao_Paulo" },
+    await getComercialSyncQueue().upsertJobScheduler(COMERCIAL_SYNC_SCHEDULER_ID, { pattern: "30 6 * * *", tz: "America/Sao_Paulo" },
         { name: "comercial-sync", data: {}, opts: { attempts: 1, removeOnComplete: 50, removeOnFail: 50 } });
 }
 
@@ -21,15 +21,14 @@ export const getSdrRoundQueue = () => (sdrQueue ??= new Queue(SDR_ROUND_QUEUE, {
 
 /** Monitor da Operação SDR: a cada 10 min, de 7h às 19h, segunda a sábado (horário de São Paulo). Idempotente. */
 export async function registerSdrMonitorSchedule() {
-    await getSdrRoundQueue().upsertJobScheduler("sdr-monitor-v1", { pattern: "*/10 7-19 * * 1-6", tz: "America/Sao_Paulo" },
-        { name: "sdr-monitor", data: {}, opts: { attempts: 1, removeOnComplete: 50, removeOnFail: 50 } });
+    await getSdrRoundQueue().removeJobScheduler("sdr-monitor-v1").catch(() => undefined); // desligado desde 09/11
     // "Acabou de chegar": leads das últimas 24 h e o primeiro contato, a cada 30 s, o dia todo (a tela confere o pulso a cada 4 s).
-    await getSdrRoundQueue().upsertJobScheduler("sdr-novos-v1", { every: 30_000 },
-        { name: "sdr-novos", data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 20 } });
+    await getSdrRoundQueue().removeJobScheduler("sdr-novos-v1").catch(() => undefined); // desligada desde 09/11 (estourava o limite do DataCrazy)
     // Agenda de ligações: lembretes (30 min, 5 min, "já tô te ligando") e horários escolhidos pelos botões, a cada minuto, o dia todo (o horário que o lead escolhe pode chegar à noite ou no fim de semana).
     await getSdrRoundQueue().upsertJobScheduler("sdr-fecha-dia-v1", { pattern: "10 19 * * 1-5", tz: "America/Sao_Paulo" },
         { name: "sdr-fecha-dia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
-    await getSdrRoundQueue().upsertJobScheduler("sdr-ia-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
+    // IA: quem dispara é o aviso do DataCrazy (webhook). Esta rodada é só a reserva, caso um aviso se perca: a cada 15 min, 8h às 20h, seg a sáb.
+    await getSdrRoundQueue().upsertJobScheduler("sdr-ia-v1", { pattern: "*/15 8-19 * * 1-6", tz: "America/Sao_Paulo" },
         { name: "sdr-ia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     await getSdrRoundQueue().upsertJobScheduler("sdr-agenda-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-agenda", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
