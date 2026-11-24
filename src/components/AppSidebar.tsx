@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import {
   Package,
   Settings,
-  ScrollText,
   LayoutDashboard,
   DollarSign,
   FileSignature,
@@ -99,13 +98,14 @@ const allItems = [
 
   {
     title: "Marketing",
-    url: "/marketing/overview",
+    url: "/marketing/central/hoje",
     icon: Megaphone,
     value: "marketing",
     roles: ["admin"],
     children: [
-      { title: "Visão geral", url: "/marketing/overview", value: "marketing_overview" },
-      { title: "Central @kaue.fontana", url: "/marketing/central/hoje", value: "marketing_central" },
+      { title: "Central @kaue.fontana", url: "/marketing/central/hoje", value: "marketing_central", activeWhen: (p: string) => p.startsWith("/marketing/central/") && !/\/(metricas|formatos|pago|metas)$/.test(p) },
+      { title: "Métricas", url: "/marketing/central/metricas", value: "marketing_metricas", activeWhen: (p: string) => /^\/marketing\/central\/(metricas|formatos|pago)$/.test(p) },
+      { title: "Metas", url: "/marketing/central/metas", value: "marketing_metas" },
     ],
   },
   {
@@ -116,7 +116,7 @@ const allItems = [
     roles: ["admin"],
     children: [
       { title: "Visão geral", url: "/comercial/visao-geral", value: "comercial_overview" },
-      { title: "Tráfego pago", url: "/comercial/trafego/campanhas", value: "comercial_traffic" },
+      { title: "Tráfego pago", url: "/comercial/trafego/resultado", value: "comercial_traffic" },
       { title: "Operação SDR · IA", url: "/comercial/operacao-sdr", value: "comercial_sdr" },
     ],
   },
@@ -156,6 +156,7 @@ const allItems = [
       { title: "Análise do cliente", url: "/controle-operacional/analise-cliente", value: "client_analysis" },
       { title: "Métricas do Cliente", url: "/controle-operacional/metricas-cliente", value: "client_metrics" },
       { title: "Evolução do cliente", url: "/controle-operacional/evolucao-cliente", value: "client_evolution" },
+      { title: "Metas por cliente", url: "/controle-operacional/metas-cliente", value: "client_goals" },
       { title: "Configurações", url: "/controle-operacional/configuracoes", value: "operational_settings" },
     ],
   },
@@ -170,7 +171,6 @@ const allItems = [
   { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
 
   // Other items
-  { title: "Logs de Uso", url: "/log", icon: ScrollText, value: "log", roles: ["funcionario"] },
   // Base de Conhecimento: abre em área própria (sem este menu). O time vê tudo; o cliente ativo vê o que é para clientes.
   { title: "Base de Conhecimento", url: "/base-de-conhecimento", icon: BookOpen, value: "kb", roles: ["admin", "funcionario", "acessos", "cliente", "cliente_saas", "cliente_white_label"] },
 ];
@@ -363,7 +363,7 @@ export function AppSidebar() {
                               to={child.url}
                               className={({ isActive: childActive }) => cn(
                                 "block rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
-                                childActive ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
+                                ((child as { activeWhen?: (p: string) => boolean }).activeWhen?.(location.pathname) ?? childActive) ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
                               )}
                             >
                               {child.title}

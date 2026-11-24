@@ -16,10 +16,11 @@ import { AgendaTab } from "@/components/sdr/AgendaTab";
 import { FocoView , FocoErro } from "@/components/sdr/FocoTab";
 import { MudancasTab } from "@/components/sdr/MudancasTab";
 import { AvisoLigacao } from "@/components/sdr/AvisoLigacao";
-import { CadenciaTab } from "@/components/sdr/CadenciaTab";
+import { CadenciaTab, HojeCard } from "@/components/sdr/CadenciaTab";
+import { IaTab } from "@/components/sdr/IaTab";
 import { EmContatoPainel } from "@/components/sdr/EmContato";
 import { montarFluxo, relogioDesde } from "@/components/sdr/fluxo";
-import { ActivityView, FunnelView, LossesView, StalledView, useDefaultComercialParams } from "./Comercial";
+import { ActivityView, useDefaultComercialParams } from "./Comercial";
 
 /* ---------- tipos da API (/api/comercial/sdr) ---------- */
 type Config = Record<string, any> & { ordem: string[]; grupos: Record<string, boolean> };
@@ -69,8 +70,9 @@ export type SdrData = {
 /* Reorganização de 24/11: a Operação SDR vira a gestão do atendimento por IA. Saíram Primeiro contato, Em contato, Mudanças e Rodadas
    (atendimento manual e rodadas que consultavam o DataCrazy). Os componentes ficam no arquivo para voltar, se preciso. */
 const GROUPS: [string, [string, string][]][] = [
-  ["Acompanhar", [["jornada", "Jornada"], ["conversas", "Conversas"], ["agenda", "Agenda de ligações"]]],
+  ["Acompanhar", [["hoje", "Hoje"], ["conversas", "Conversas"], ["agenda", "Agenda de ligações"]]],
   ["Automatizar", [["cadencia", "Cadência"], ["automacoes", "Automações"]]],
+  ["IA", [["ia", "IA"]]],
   ["Ajustes", [["custos", "Custos"], ["config", "Configurações"]]],
 ];
 const TABS: [string, string][] = GROUPS.flatMap(([, t]) => t);
@@ -123,8 +125,8 @@ const TEMPLATES: Tpl[] = [
   { id: "mm_contato_100k_v1", nome: "1º contato · 100k+", etapa: "NOVO LEAD", quando: "Lead que declara faturamento de R$ 100 mil ou mais (assina o Kaue)",
     objetivo: "Tratar o lead grande com prioridade e levar a reunião presencial ou por vídeo", texto: "Reconhece o faturamento e o formulário, diz que esse perfil recebe prioridade porque pede diagnóstico mais profundo e pergunta se pode explicar. Depois, em texto livre: visita, escritório ou vídeo.",
     botoes: "Pode explicar · Prefiro por ligação", metrica: "% que vai para reunião (presencial ou vídeo) e vendas desse grupo" },
-  { id: "mm_cadencia_d1_v1", nome: "D1 · tentei te ligar", etapa: "D1", quando: "Dia seguinte, quando a ligação não foi atendida",
-    objetivo: "Converter a ligação perdida em horário marcado", texto: "Oi {nome}, tentei te ligar agora há pouco e não consegui falar. Qual horário é melhor pra eu te ligar?",
+  { id: "mm_cadencia_d1_v1", nome: "D1 · lembrete de ligação", etapa: "D1", quando: "Dia seguinte, quando a ligação não foi atendida",
+    objetivo: "Converter a ligação perdida em horário marcado", texto: "Oi {nome}, aqui é o Henrique, da Mercado Mind. Tentei te ligar agora há pouco e não consegui falar contigo. Qual horário fica melhor pra eu te ligar? (Já existe a v2 aprovada: “Ontem tentei falar contigo por telefone…”, ainda fora do fluxo.)",
     botoes: "Pode ligar agora · Mais tarde hoje · Amanhã cedo", metrica: "% que responde no D1 e % que vira reunião" },
   { id: "mm_cadencia_d2_v1", nome: "D2 · vídeo do Kaue", etapa: "D2", quando: "Segundo dia sem resposta",
     objetivo: "Dar valor antes de pedir de novo: vídeo recente do Kaue", texto: "Oi {nome}! Saiu um vídeo novo no perfil do Kaue que tem tudo a ver com quem vende no Mercado Livre: {link}. Dá uma olhada e me conta o que achou.",
@@ -198,7 +200,7 @@ export function useSdrData() {
 export default function ComercialSdr() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const tab = TABS.some(([k]) => k === params.get("aba")) ? params.get("aba")! : "jornada";
+  const tab = TABS.some(([k]) => k === params.get("aba")) ? params.get("aba")! : "hoje";
   const group = GROUPS.find(([, t]) => t.some(([k]) => k === tab)) || GROUPS[0];
   const goTab = (k: string) => setParams({ aba: k }, { replace: true });
   const q = useSdrData();
@@ -222,16 +224,6 @@ export default function ComercialSdr() {
   }, [d]);
   const espera = useEspera(d, rows);
 
-  // Transcrição dos áudios: enquanto a tela está aberta e há áudio na fila, a API transcreve 2 por vez com a chave do painel.
-  const audioPending = d?.audio?.pending || 0, audioReady = !!d?.audio?.ready;
-  useEffect(() => {
-    if (!audioPending || !audioReady) return;
-    let alive = true;
-    const tick = async () => { try { await apiPost("/api/comercial/sdr/transcrever"); if (alive) qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); } catch { /* tenta no próximo ciclo */ } };
-    tick();
-    const t = setInterval(tick, 40_000);
-    return () => { alive = false; clearInterval(t); };
-  }, [audioPending > 0, audioReady]);
 
   return (
     <FichaProvider value={setFicha}>
@@ -243,11 +235,9 @@ export default function ComercialSdr() {
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <span className="inline-flex items-center gap-1 font-semibold text-emerald-700" title="O CRM é sincronizado uma vez por dia, às 06:30, para não estourar o limite do DataCrazy."><span className="h-2 w-2 rounded-full bg-emerald-600" />
             {d?.updatedAt ? `Dados do CRM de ${ddmmhh(d.updatedAt)}` : "Dados do CRM"} · atualiza 1 vez por dia, 06:30</span>
-          {audioPending > 0 && <Pill className={audioReady ? "bg-sky-50 text-sky-800" : "bg-amber-50 text-amber-800"}>{audioReady ? <><Loader2 className="h-3 w-3 animate-spin" />transcrevendo {audioPending} áudio(s)</> : `${audioPending} áudio(s) aguardando transcrição`}</Pill>}
         </div>
       </div>
 
-      {d && <AvisoLigacao d={d} rows={rows} verTodos={() => goTab("agenda")} />}
       <div className="flex flex-col gap-2 border-b border-slate-200 pb-1">
         <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Grupos">{GROUPS.map(([g, t]) => <button key={g} type="button" onClick={() => goTab(t[0][0])}
           className={cn("whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-semibold", group[0] === g ? "bg-blue-700 text-white" : "text-slate-600 hover:bg-slate-100")}>{g}</button>)}</div>
@@ -261,11 +251,12 @@ export default function ComercialSdr() {
       {q.isLoading ? <div className="flex min-h-[220px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>
         : q.error ? <Card className="border-amber-200 bg-amber-50"><CardContent className="p-4 text-sm text-amber-800">{(q.error as Error).message || "Erro ao carregar."}</CardContent></Card>
         : d && <>
-          {tab === "jornada" && <JornadaTab params={comercialParams} />}
+          {tab === "hoje" && <HojeTab d={d} />}
           {tab === "conversas" && <div className="space-y-5"><ActivityView params={comercialParams} onMeta={() => undefined} compact /><ConversasTab d={d} /></div>}
           {tab === "agenda" && <AgendaTab />}
           {tab === "cadencia" && <CadenciaTab isAdmin={!!d.isAdmin} />}
-          {tab === "automacoes" && <AutomacoesTab d={d} />}
+          {tab === "ia" && <IaTab isAdmin={!!d.isAdmin} />}
+          {tab === "automacoes" && <AutomacoesTab d={d} irPara={goTab} />}
           {tab === "custos" && <CustosTab d={d} />}
           {tab === "config" && <ConfigTab cfg={d.config} history={d.history} isAdmin={!!d.isAdmin} />}
         </>}
@@ -274,15 +265,23 @@ export default function ComercialSdr() {
   );
 }
 
-/* ---------- Jornada ---------- */
-/** Quem está na operação, há quanto tempo e quem saiu por quê. Junta as antigas abas Parados e Perdas do Comercial. */
-function JornadaTab({ params }: { params: Record<string, string> }) {
-  const noop = () => undefined;
-  return <div className="space-y-5">
-    <p className="text-sm text-slate-500">Leads abertos por etapa, quem está parado acima do limite da etapa e quem saiu, com o motivo. Últimos 30 dias; dados do CRM sincronizados uma vez por dia.</p>
-    <FunnelView params={params} onMeta={noop} part="open" />
-    <div className="space-y-2"><h2 className="text-base font-bold text-slate-900">Tempo na operação</h2><StalledView onMeta={noop} /></div>
-    <div className="space-y-2"><h2 className="text-base font-bold text-slate-900">Saíram por motivo</h2><LossesView params={params} onMeta={noop} /></div>
+/* ---------- Hoje ---------- */
+/** O que a operação fez e vai fazer hoje: disparos da cadência (quem, qual passo, quantos), o que a IA respondeu e as ligações marcadas. */
+function HojeTab({ d }: { d: SdrData }) {
+  const ia = useQuery<{ cfg: { ativa: boolean; escopo: string }; log: { at: string; bloqueada: boolean; ligacao?: string | null }[] }>({ queryKey: ["sdr-ia"], queryFn: () => apiRequest("/api/comercial/sdr/ia/config", { noCache: true }) as Promise<any>, retry: false, refetchOnWindowFocus: false });
+  const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  const logHoje = (ia.data?.log || []).filter((l) => new Date(Date.parse(l.at) - 3 * 3600_000).toISOString().slice(0, 10) === hoje);
+  const ag = useQuery<{ items: { at: string; status: string }[] }>({ queryKey: ["sdr-agenda"], queryFn: () => apiRequest("/api/comercial/sdr/agenda", { noCache: true }) as Promise<any>, retry: false, refetchOnWindowFocus: false });
+  const ligHoje = (ag.data?.items || []).filter((x) => x.status === "agendada" && new Date(Date.parse(x.at) - 3 * 3600_000).toISOString().slice(0, 10) === hoje).length;
+  const iaTxt = !ia.data ? "…" : !ia.data.cfg.ativa ? "desligada" : ia.data.cfg.escopo === "teste" ? "só telefone de teste" : "atendendo todos";
+  return <div className="space-y-4">
+    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
+      <Kpi title="IA" value={iaTxt} sub="liga, desliga e ajusta na aba IA" />
+      <Kpi title="Respostas da IA hoje" value={String(logHoje.length)} sub={`${logHoje.filter((l) => l.bloqueada).length} barradas pelo filtro`} />
+      <Kpi title="Ligações marcadas hoje" value={String(ligHoje)} sub="na Agenda de ligações" />
+      <Kpi title="Esperando a gente" value={String((d.conversations || []).filter((c) => c.lastFrom === "lead").length)} sub="lead falou por último · ver Conversas" />
+    </div>
+    <HojeCard />
   </div>;
 }
 
@@ -851,29 +850,21 @@ function GravacoesCrm({ d, names }: { d: SdrData; names: Map<string, string> }) 
 
 /* ---------- Automações ---------- */
 /** Rotinas do servidor e a frequência de cada uma (24/11: menos de 10 leituras do DataCrazy por dia, fora a IA em teste). */
-const ROTINAS: [string, string, string][] = [
-  ["Sincronizar leads, negócios e conversas do CRM", "1 vez por dia, 06:30", "Lê o DataCrazy e grava no banco do painel. Todas as telas leem o banco."],
-  ["Agenda de ligações (avisos de 30 e 5 min)", "a cada minuto", "Lê só o banco do painel. Fala com o WhatsApp apenas quando há aviso para mandar."],
-  ["Robô da cadência e convite da aula", "a cada 5 min, das 10h às 15h, dias úteis", "Só entra lead nos horários de lote configurados na aba Cadência."],
+const ROTINAS: [string, string, string, string | null][] = [
+  ["Sincronizar leads, negócios e conversas do CRM", "1 vez por dia, 06:30", "Lê o DataCrazy e grava no banco do painel. Todas as telas leem o banco.", null],
+  ["Agenda de ligações (avisos de 30 e 5 min)", "a cada minuto", "Lê só o banco do painel. Fala com o WhatsApp apenas quando há aviso para mandar.", "agenda"],
+  ["Robô da cadência e convite da aula", "nos horários dos lotes, dias úteis", "Horários, dias, teto por lote e modo (simulação ou real) são ajustados em Cadência › Robô e lotes.", "cadencia"],
+  ["IA respondendo no WhatsApp", "no horário da aba IA", "Ligar, desligar, liberar para todos, horário e dias são ajustados na aba IA.", "ia"],
 ];
-function AutomacoesTab({ d }: { d: SdrData }) {
-  const qc = useQueryClient();
-  const [fluxo, setFluxo] = useState(false);
+/** Automações: o que roda sozinho, onde cada coisa é ajustada, e os templates da Meta. */
+function AutomacoesTab({ d, irPara }: { d: SdrData; irPara: (aba: string) => void }) {
   return <div className="space-y-4">
-    <Box title="Rotinas do servidor" sub="O que roda sozinho e com que frequência. As rotinas em tempo real foram desligadas para não estourar o limite do DataCrazy.">
-      {ROTINAS.map(([n, f, x]) => <div key={n} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0">
+    <Box title="Rotinas do servidor" sub="O que roda sozinho e com que frequência. As consultas em tempo real ao DataCrazy foram desligadas para não estourar o limite.">
+      {ROTINAS.map(([n, f, x, aba]) => <div key={n} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0">
         <div className="min-w-0"><b className="block text-sm">{n}</b><span className="text-xs text-slate-500">{x}</span></div>
-        <Pill className="border border-slate-200 bg-slate-100 text-slate-600">{f}</Pill></div>)}
+        <div className="flex items-center gap-2"><Pill className="border border-slate-200 bg-slate-100 text-slate-600">{f}</Pill>{aba && <Button size="sm" variant="outline" onClick={() => irPara(aba)}>Ajustar</Button>}</div></div>)}
     </Box>
     <TemplatesMeta d={d} />
-    <Box title="Fluxos no DataCrazy" right={<Button size="sm" onClick={() => setFluxo(true)}>+ Novo fluxo</Button>}>
-      {d.flows.length ? d.flows.map((f) => <div key={f.id} className="grid grid-cols-[62px_minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0">
-        <span className="font-mono text-xs text-slate-500">{ddmmhh(f.at).slice(0, 5)}</span>
-        <div className="min-w-0"><b className="block text-sm">{f.nome}</b><span className="text-xs text-slate-500">{f.gatilho} {f.etapa} · {f.condicao} · espera {f.espera} d → {f.mensagem} → {f.depois}</span></div>
-        <Pill className="bg-amber-50 text-amber-800">Rascunho · inativo</Pill></div>) : <p className="p-4 text-sm text-slate-500">Nenhum rascunho de fluxo salvo.</p>}
-      <p className="px-4 py-3 text-xs text-slate-500">Os fluxos em tempo real rodam no DataCrazy e ainda não informam o painel. Rascunho novo fica guardado e só passa a valer depois de montado e aprovado.</p>
-    </Box>
-    <NovoFluxo open={fluxo} onClose={() => setFluxo(false)} onSaved={() => { setFluxo(false); qc.invalidateQueries({ queryKey: ["comercial-sdr"] }); }} />
   </div>;
 }
 
@@ -995,7 +986,7 @@ export function TrafegoMes({ d }: { d: SdrData }) {
 function CustosTab({ d }: { d: SdrData }) {
   const cfg = d.config;
   return <div className="space-y-4">
-    <p className="text-sm text-slate-500">O custo do tráfego pago, das reuniões e das vendas está em <a className="font-semibold text-blue-700 hover:underline" href="/comercial/trafego/vendas">Comercial › Tráfego pago</a>.</p>
+    <p className="text-sm text-slate-500">O custo do tráfego pago, das reuniões e das vendas está em <a className="font-semibold text-blue-700 hover:underline" href="/comercial/trafego/resultado">Comercial › Tráfego pago</a>.</p>
     <div className="grid gap-4 lg:grid-cols-2">
       <Box title="Templates" sub={`Teto aprovado: ${brl(cfg.teto)} por mês · alerta em ${cfg.tetoal}%`}><SemFonte>O gasto com templates vem da cobrança da conta do WhatsApp Business na Meta, que o painel ainda não lê. Quando ler, este bloco mostra o gasto contra o teto e o custo por resposta de cada template.</SemFonte></Box>
       <ConsumoIA d={d} />
@@ -1046,6 +1037,7 @@ function ConsumoIA({ d }: { d: SdrData }) {
 /* ---------- Conversas ---------- */
 const CONV_FILTROS: [string, string][] = [["todas", "Todas"], ["nos", "Esperando a gente"], ["lead", "Esperando o lead"], ["hoje", "Com mensagem hoje"], ["parado", "Sem resposta 3+ dias"], ["nunca", "Nunca respondeu"], ["fila", "Na lista de hoje"]];
 function ConversasTab({ d }: { d: SdrData }) {
+  const [mostrar, setMostrar] = useState(15);
   const cv = d.metrics.conversations;
   const [f, setF] = useState("nos");
   const [busca, setBusca] = useState("");
@@ -1086,12 +1078,12 @@ function ConversasTab({ d }: { d: SdrData }) {
     </div>
 
     <div id="conv-lista" />
-    <Box title="Conversas" sub="Últimos 30 dias, atualizadas de hora em hora pelo CRM (os leads da lista de hoje, a cada 10 min)"
+    <Box title="Conversas" sub="Últimos 30 dias, do CRM sincronizado uma vez por dia (06:30)"
       right={<input aria-label="Buscar lead" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar lead pelo nome" className="w-56 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm" />}>
       <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-4 py-2.5">{CONV_FILTROS.map(([k, t]) => <Chip key={k} on={f === k} onClick={() => setF(k)}>{t} <span className="opacity-60">{all.filter((c) => match(k, c)).length}</span></Chip>)}</div>
       <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 px-4 py-2 text-xs"><span className="mr-1 font-semibold text-slate-500">Grupo:</span>{["todos", "100k+", "Grupo A", "Grupo B", "Sem dado"].map((g) => <Chip key={g} on={grupo === g} onClick={() => setGrupo(g)}>{g === "todos" ? "Todos" : g} <span className="opacity-60">{all.filter((c) => match(f, c) && (g === "todos" || c.group === g)).length}</span></Chip>)}</div>
-      {lista.length ? <div>{lista.slice(0, 400).map((c) => <ConvRow key={c.leadId} c={c} ctx={d.context?.[c.leadId]} cor={d.corrections[c.leadId]} inFila={filaIds.has(c.leadId)} open={aberto === c.leadId} toggle={() => setAberto(aberto === c.leadId ? null : c.leadId)} />)}
-        {lista.length > 150 && <p className="px-4 py-2 text-xs text-slate-500">Mostrando 150 de {lista.length}. Use a busca para achar um lead.</p>}</div>
+      {lista.length ? <div>{lista.slice(0, mostrar).map((c) => <ConvRow key={c.leadId} c={c} ctx={d.context?.[c.leadId]} cor={d.corrections[c.leadId]} inFila={filaIds.has(c.leadId)} open={aberto === c.leadId} toggle={() => setAberto(aberto === c.leadId ? null : c.leadId)} />)}
+        {lista.length > mostrar && <div className="flex items-center justify-between gap-2 px-4 py-2 text-xs text-slate-500"><span>Mostrando {mostrar} de {lista.length}. Use a busca ou os filtros para achar um lead.</span><Button size="sm" variant="outline" onClick={() => setMostrar((n) => n + 15)}>Ver mais 15</Button></div>}</div>
         : <p className="p-4 text-sm text-slate-500">Nenhuma conversa neste filtro.</p>}
     </Box>
 
@@ -1148,6 +1140,7 @@ function MelhoresHorarios({ d }: { d: SdrData }) {
 function Travas({ d }: { d: SdrData }) {
   const v = d.stalls || [];
   const [f, setF] = useState("Todas");
+  const [todas, setTodas] = useState(false);
   const tipos = [...new Set(v.map((x) => x.tipo))];
   const porTipo = tipos.map((t) => ({ label: t, count: v.filter((x) => x.tipo === t).length, note: `${Math.round((v.filter((x) => x.tipo === t).length / Math.max(1, v.length)) * 100)}%` })).sort((a, b) => b.count - a.count);
   return <div className="grid gap-4 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
@@ -1155,12 +1148,13 @@ function Travas({ d }: { d: SdrData }) {
       {porTipo.length ? <div className="p-4"><Bars rows={porTipo} color={() => "#f59e0b"} /></div> : <SemFonte>Nenhuma conversa parada entre as que a IA leu.</SemFonte>}
     </Box>
     <Box title="Conversas que não avançaram" right={tipos.length ? <div className="flex flex-wrap gap-1.5">{["Todas", ...tipos].map((t) => <Chip key={t} on={f === t} onClick={() => setF(t)}>{t}</Chip>)}</div> : undefined}>
-      {v.length ? v.filter((x) => f === "Todas" || x.tipo === f).map((x) => <div key={x.leadId} className="grid gap-3 border-b border-slate-100 px-4 py-3 last:border-0 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+      {v.length ? v.filter((x) => f === "Todas" || x.tipo === f).slice(0, todas ? undefined : 5).map((x) => <div key={x.leadId} className="grid gap-3 border-b border-slate-100 px-4 py-3 last:border-0 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
         <div><b>{x.name}</b> {x.lastAt && <span className="text-xs text-slate-500">· última msg {ddmmhh(x.lastAt)}</span>}<div className="mt-0.5"><Pill className="bg-amber-50 text-amber-800">{x.tipo}</Pill></div>
           {x.trecho && <div className="mt-1 border-l-2 border-slate-200 pl-2 text-xs text-slate-500">"{x.trecho}"</div>}
           <a href={x.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-blue-700">Abrir no DataCrazy <ExternalLink className="h-3 w-3" /></a></div>
         <div className="space-y-1.5 text-[13px]"><div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Onde travou</p>{x.onde}</div><div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">O que fazer diferente</p>{x.fazer}</div></div>
       </div>) : <p className="p-4 text-sm text-slate-500">Aparece conforme a IA lê as conversas (a visão é refeita quando chega mensagem nova ou a cada 24 h).</p>}
+      {v.filter((x) => f === "Todas" || x.tipo === f).length > 5 && <div className="px-4 py-2"><Button size="sm" variant="outline" onClick={() => setTodas((t) => !t)}>{todas ? "Mostrar só 5" : `Ver todas (${v.filter((x) => f === "Todas" || x.tipo === f).length})`}</Button></div>}
     </Box>
   </div>;
 }

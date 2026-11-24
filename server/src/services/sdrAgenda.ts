@@ -91,6 +91,17 @@ export async function sendLeadText(leadId: string, text: string): Promise<{ ok: 
   return { ok: true };
 }
 
+/** Manda texto numa conversa já conhecida (a IA lê a conversa direto e não precisa procurá-la pelo lead). */
+export async function sendConversationText(convId: string, leadId: string, text: string): Promise<{ ok: boolean; error?: string }> {
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (!key) return { ok: false, error: "Sem chave do DataCrazy." };
+  const body = messageSafe(text);
+  if (!body) return { ok: false, error: "Mensagem vazia." };
+  await post(`conversations/${convId}/messages`, { body }, key);
+  try { const fresh = listOf(await dcGet(`conversations/${convId}/messages`, { take: "40", skip: "0" }, key, Date.now() + 40_000)); await cacheMessages(leadId, fresh); } catch { /* a ficha atualiza no próximo ciclo */ }
+  return { ok: true };
+}
+
 type Row = { id: number; lead_id: string; lead_name: string | null; at: string; status: string; remind30_at: string | null; remind5_at: string | null; calling_at: string | null; approx?: boolean };
 /** Última resposta do lead já examinada por lead (evita reler a mesma conversa a cada minuto). */
 const lidoAte = new Map<string, string>();

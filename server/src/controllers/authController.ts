@@ -1159,7 +1159,8 @@ export class AuthController {
                 supabase.from('subscriptions' as any).select('*'),
                 supabase.from('ml_listings').select('id', { count: 'exact', head: true }),
                 supabase.from('item_pricing').select('id', { count: 'exact', head: true }),
-                supabase.from('system_logs').select('id', { count: 'exact', head: true }).eq('level', 'error'),
+                // Só os últimos 7 dias (índice level+created_at): contar a tabela inteira lia ~1 GB do disco a cada abertura.
+                supabase.from('system_logs').select('id', { count: 'exact', head: true }).eq('level', 'error').gte('created_at', new Date(Date.now() - 7 * 86_400_000).toISOString()),
                 supabase.auth.admin.listUsers({ perPage: 1000 })
             ]);
 

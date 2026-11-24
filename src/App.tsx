@@ -119,15 +119,17 @@ const App = () => (
                 <Route path="/marketing/central/:view" element={<ProtectedRoute section="marketing"><CentralMarketing /></ProtectedRoute>} />
                 {/* Reorganização de 24/11: abas que saíram redirecionam para o novo lugar. */}
                 <Route path="/marketing/ads" element={<Navigate to="/comercial/trafego/campanhas" replace />} />
+                <Route path="/marketing" element={<Navigate to="/marketing/central/metricas" replace />} />
+                <Route path="/marketing/overview" element={<Navigate to="/marketing/central/metricas" replace />} />
                 <Route path="/marketing/instagram" element={<Navigate to="/marketing/central/metricas" replace />} />
-                <Route path="/marketing/leads" element={<Navigate to="/comercial/trafego/origem" replace />} />
+                <Route path="/marketing/leads" element={<Navigate to="/comercial/trafego/resultado" replace />} />
                 <Route path="/comercial/funil" element={<Navigate to="/comercial/visao-geral" replace />} />
-                <Route path="/comercial/parados" element={<Navigate to="/comercial/operacao-sdr?aba=jornada" replace />} />
-                <Route path="/comercial/perdas" element={<Navigate to="/comercial/operacao-sdr?aba=jornada" replace />} />
-                <Route path="/comercial/origem" element={<Navigate to="/comercial/trafego/origem" replace />} />
+                <Route path="/comercial/parados" element={<Navigate to="/comercial/operacao-sdr?aba=hoje" replace />} />
+                <Route path="/comercial/perdas" element={<Navigate to="/comercial/operacao-sdr?aba=hoje" replace />} />
+                <Route path="/comercial/origem" element={<Navigate to="/comercial/trafego/resultado" replace />} />
                 <Route path="/comercial/atividade" element={<Navigate to="/comercial/operacao-sdr?aba=conversas" replace />} />
                 <Route path="/marketing/:view" element={<ProtectedRoute section="marketing"><Marketing /></ProtectedRoute>} />
-                <Route path="/comercial/trafego" element={<Navigate to="/comercial/trafego/campanhas" replace />} />
+                <Route path="/comercial/trafego" element={<Navigate to="/comercial/trafego/resultado" replace />} />
                 <Route path="/comercial/trafego/:view" element={<ProtectedRoute section="comercial"><ComercialTrafego /></ProtectedRoute>} />
                 <Route path="/comercial/operacao-sdr" element={<ProtectedRoute section="comercial"><ComercialSdr /></ProtectedRoute>} />
                 <Route path="/comercial/:view" element={<ProtectedRoute section="comercial"><Comercial /></ProtectedRoute>} />
@@ -169,6 +171,7 @@ const App = () => (
                 <Route path="/controle-operacional/analise-cliente" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
                 <Route path="/controle-operacional/metricas-cliente" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
                 <Route path="/controle-operacional/evolucao-cliente" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
+                <Route path="/controle-operacional/metas-cliente" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
                 <Route path="/controle-operacional/configuracoes" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
                 <Route path="/checkout" element={<ProtectedRoute><Checkout /></ProtectedRoute>} />
                 <Route path="/checkout-licenca" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><LicenseCheckout /></ProtectedRoute>} />
