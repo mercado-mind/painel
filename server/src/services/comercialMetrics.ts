@@ -16,7 +16,7 @@ export const DEFAULT_STALL_LIMITS: Record<string, number> = {
 };
 
 const spDay = (iso: string) => new Date(Date.parse(iso) - 3 * 3_600_000).toISOString().slice(0, 10);
-const inPeriod = (iso: string | null, p: Period) => !!iso && spDay(iso) >= p.since && spDay(iso) <= p.until;
+export const inPeriod = (iso: string | null, p: Period) => !!iso && spDay(iso) >= p.since && spDay(iso) <= p.until;
 export function median(values: number[]): number | null {
     if (!values.length) return null;
     const s = [...values].sort((a, b) => a - b), m = Math.floor(s.length / 2);
@@ -109,7 +109,7 @@ function funnelOf(leads: Lead[], ix: Index, p: Period) {
     return {
         steps: [
             { key: "lead", label: "Lead entrou", count: n, pct: n ? 100 : null },
-            { key: "responded", label: "Respondeu", count: responded, pct: pct(responded, n) },
+            { key: "responded", label: "Responderam no período (inclui leads antigos)", count: responded, pct: pct(responded, n) },
             { key: "meeting", label: "Reunião agendada", count: meeting, pct: pct(meeting, n) },
             { key: "attended", label: "Compareceu", count: attended, pct: pct(attended, n) },
             { key: "won", label: "Fechou", count: won, pct: pct(won, n) },

@@ -19,7 +19,7 @@ import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, REGRAS_
 import { PRICES, sdrApiKey } from "../services/sdrRobot";
 import { SDR_IA_LOG_KEY, SDR_IA_DIAG_KEY, type IaLog } from "../services/sdrIaRunner";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
-import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
+import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, inPeriod, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin). Lê o CRM; a única gravação no DataCrazy é a da Operação SDR (sdrCrmWrite, após clique humano). */
 const router = Router();
@@ -63,8 +63,13 @@ router.get("/overview", withPeriod(async (p) => {
         supabase.from("marketing_meta_daily").select("day").eq("level", "campaign").order("day", { ascending: false }).limit(1).then((r: any) => r.data || [], () => []),
     ]);
     const spend = spendRows ? Math.round(spendRows.reduce((sum: number, r: any) => sum + Number(r.spend || 0), 0) * 100) / 100 : null;
+    // Custo de aquisição usa só leads que vieram de anúncio (mesma regra de Tráfego pago): quem tem campanha ou anúncio no link, menos o link da bio.
+    const ix = indexByLead(d.businesses, d.events, []);
+    const deAnuncio = d.leads.filter((l: any) => [l.campaign, l.ad].some((x: any) => x && String(x).trim() && String(x).trim() !== "link_in_bio"));
+    const fatos = deAnuncio.map((l: any) => ({ l, f: leadFacts(l, ix) }));
+    const pago = { leads: fatos.filter((x) => inPeriod(x.l.created_at, p)).length, meetings: fatos.filter((x) => inPeriod(x.f.meetingAt, p)).length, won: fatos.filter((x) => inPeriod(x.f.wonAt, p)).length };
     return { ...overview(p, d.leads, d.businesses, d.events, d.messages), stalledDeals: stalled(d.businesses, await stallLimits()).filter((b) => b.days > 3).length,
-        spend, spendUntil: (lastDay as any[])[0]?.day ?? null };
+        spend, spendUntil: (lastDay as any[])[0]?.day ?? null, pago };
 }));
 router.get("/funnel", withPeriod(async (p) => { const d = await loadAll(); return funnelByOwner(p, d.leads, d.businesses, d.events, d.messages); }));
 router.get("/activity", withPeriod(async (p) => { const d = await loadAll(); return activity(p, d.leads, d.businesses, d.messages); }));
