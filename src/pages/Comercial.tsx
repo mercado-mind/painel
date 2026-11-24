@@ -17,7 +17,8 @@ type Step = { key: string; label: string; count: number; pct: number | null };
 type Funnel = { steps: Step[]; leadToMeeting: number | null; meetingToWon: number | null; leadToWon: number | null; respondedPct: number | null; respondedBase: number };
 type Base = { updatedAt?: string | null; refreshAvailableIn?: number; caveats: string[] };
 
-const VIEWS: Record<string, string> = { "visao-geral": "Visão geral", funil: "Funil", parados: "Parados", origem: "Origem", atividade: "Atividade/SDR", perdas: "Perdas" };
+// Reorganização de 24/11: o Comercial tem só a Visão geral aqui. Funil por responsável entra nela; Origem vai para Tráfego pago;
+// Parados, Perdas e Atividade vão para a Operação SDR (os componentes são exportados e reaproveitados lá).
 const C = { lead: "#2563eb", meeting: "#7c3aed", won: "#16a34a", inbound: "#0891b2", outbound: "#f59e0b" };
 const tick = { fontSize: 11, fill: "#64748b" };
 const int = (v: number | null | undefined) => (v == null ? "—" : v.toLocaleString("pt-BR"));
@@ -58,33 +59,33 @@ function useComercial<T>(path: string, params: Record<string, string> = {}) {
   });
 }
 
-/** Comercial (somente admin): números do DataCrazy, sincronizados de hora em hora. */
+/** Comercial (somente admin) › Visão geral: os 4 números, o custo da aquisição e a conversão por responsável. */
 export default function Comercial() {
-  const { view = "visao-geral" } = useParams();
   const [range, setRange] = useState<RangeState>(() => ({ preset: "30", since: new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10), until: today() }));
   const params = rangeParams(range);
   const [meta, setMeta] = useState<Base | null>(null);
-  const withPeriod = view !== "parados";
   return (
     <div className="space-y-5 p-4 md:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-lg font-bold text-slate-900">Comercial · {VIEWS[view] || "Visão geral"}</h1>
+        <h1 className="text-lg font-bold text-slate-900">Comercial · Visão geral</h1>
         <div className="flex flex-wrap items-center gap-2">
-          {withPeriod && <PeriodPicker value={range} onChange={setRange} />}
+          <PeriodPicker value={range} onChange={setRange} />
           <UpdatedAgo at={meta?.updatedAt} />
           <RefreshButton tab="comercial" endpoint="/api/comercial/refresh" queryKey="comercial" availableIn={meta?.refreshAvailableIn} />
         </div>
       </div>
-      {view === "funil" ? <FunnelView params={params} onMeta={setMeta} /> :
-        view === "parados" ? <StalledView onMeta={setMeta} /> :
-        view === "origem" ? <OriginView params={params} onMeta={setMeta} /> :
-        view === "atividade" ? <ActivityView params={params} onMeta={setMeta} /> :
-        view === "perdas" ? <LossesView params={params} onMeta={setMeta} /> :
-        <OverviewView params={params} onMeta={setMeta} />}
+      <OverviewView params={params} onMeta={setMeta} />
+      <FunnelView params={params} onMeta={() => undefined} part="owners" />
     </div>
   );
 }
-type ViewProps = { params: Record<string, string>; onMeta: (m: Base) => void };
+/** Período padrão (30 dias) para quando estes blocos aparecem fora do Comercial, sem seletor de período. */
+export function useDefaultComercialParams() {
+  const [range] = useState<RangeState>(() => ({ preset: "30", since: new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10), until: today() }));
+  return rangeParams(range);
+}
+export type ComercialBase = Base;
+export type ViewProps = { params: Record<string, string>; onMeta: (m: Base) => void };
 function useMeta<T extends Base>(q: { data?: T }, onMeta: (m: Base) => void) {
   const d = q.data;
   useEffect(() => { if (d) onMeta({ updatedAt: d.updatedAt, refreshAvailableIn: d.refreshAvailableIn, caveats: d.caveats }); }, [d?.updatedAt, d?.refreshAvailableIn]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -93,7 +94,7 @@ function useMeta<T extends Base>(q: { data?: T }, onMeta: (m: Base) => void) {
 function OverviewView({ params, onMeta }: ViewProps) {
   const q = useComercial<{ funnel: Funnel; cycleDays: number | null; cycleBase: number; speedToLeadMinutes: number | null; speedBase: number; under5min: number | null; daily: Array<{ day: string; leads: number; meetings: number; won: number }>;
     closings: Array<{ leadId: string; name: string | null; owner: string | null; value: number | null; leadAt: string; wonAt: string; days: number; campaign: string | null }>; wonValue: number;
-    notResponded: number; notRespondedPct: number | null; withConversation: number; waitingLead3d: number; awaitingUs: number; stalledDeals: number }>("overview", params);
+    notResponded: number; notRespondedPct: number | null; withConversation: number; waitingLead3d: number; awaitingUs: number; stalledDeals: number; spend: number | null; spendUntil: string | null }>("overview", params);
   useMeta(q, onMeta);
   if (q.isLoading) return <Loading />;
   if (!q.data) return <ErrorBox error={q.error} />;
@@ -107,10 +108,22 @@ function OverviewView({ params, onMeta }: ViewProps) {
       <Kpi help="com.responded" title="Respondeu" value={pctTxt(f.respondedPct)} sub={`Speed to lead: ${duration(d.speedToLeadMinutes)} (mediana)`} />
     </div>
     <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
-      <Kpi help="com.notRespondedOv" title="Não responderam" value={int(d.notResponded)} tone={d.notResponded ? "text-amber-700" : undefined} sub={`${pctTxt(d.notRespondedPct)} dos ${int(d.withConversation)} com conversa · ver lista`} to="/comercial/atividade?filtro=nao_respondeu" />
-      <Kpi help="com.waiting3d" title="Parados +3 dias sem retorno" value={int(d.waitingLead3d)} tone={d.waitingLead3d ? "text-red-600" : undefined} sub={`Negócios parados +3 dias na etapa: ${int(d.stalledDeals)} · ver lista`} to="/comercial/atividade?filtro=aguardando_lead_3d" />
-      <Kpi help="com.awaitingUs" title="Aguardando nós" value={int(d.awaitingUs)} tone={d.awaitingUs ? "text-red-600" : undefined} sub="Lead falou por último · ver lista" to="/comercial/atividade?filtro=aguardando_nos" />
+      <Kpi help="com.notRespondedOv" title="Não responderam" value={int(d.notResponded)} tone={d.notResponded ? "text-amber-700" : undefined} sub={`${pctTxt(d.notRespondedPct)} dos ${int(d.withConversation)} com conversa · ver lista`} to="/comercial/operacao-sdr?aba=conversas&filtro=nao_respondeu" />
+      <Kpi help="com.waiting3d" title="Parados +3 dias sem retorno" value={int(d.waitingLead3d)} tone={d.waitingLead3d ? "text-red-600" : undefined} sub={`Negócios parados +3 dias na etapa: ${int(d.stalledDeals)} · ver lista`} to="/comercial/operacao-sdr?aba=conversas&filtro=aguardando_lead_3d" />
+      <Kpi help="com.awaitingUs" title="Aguardando nós" value={int(d.awaitingUs)} tone={d.awaitingUs ? "text-red-600" : undefined} sub="Lead falou por último · ver lista" to="/comercial/operacao-sdr?aba=conversas&filtro=aguardando_nos" />
     </div>
+    {(() => {
+      const leads = f.steps.find((x) => x.key === "lead")?.count || 0, meetings = f.steps.find((x) => x.key === "meeting")?.count || 0, won = f.steps.find((x) => x.key === "won")?.count || 0;
+      const per = (n: number) => (d.spend != null && n ? money(d.spend / n) : "—");
+      const ate = d.spendUntil ? `gasto salvo até ${short(d.spendUntil)}` : "sem gasto salvo";
+      return <div className="space-y-2"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Custo da aquisição</p>
+        <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(165px,1fr))]">
+          <Kpi help="mkt.spend" title="Investido (Meta)" value={money(d.spend)} sub={ate} to="/comercial/trafego/campanhas" />
+          <Kpi help="mkt.cpl" title="Custo por lead" value={per(leads)} sub={`investido ÷ ${int(leads)} leads`} to="/comercial/trafego/campanhas" />
+          <Kpi title="Custo por reunião" value={per(meetings)} sub={`investido ÷ ${int(meetings)} reuniões`} to="/comercial/trafego/vendas" />
+          <Kpi title="Custo por venda" value={per(won)} sub={`investido ÷ ${int(won)} fechamentos`} to="/comercial/trafego/vendas" />
+        </div></div>;
+    })()}
     <div className="grid gap-5 lg:grid-cols-2">
       <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="pb-2"><CardTitle className="flex items-center gap-1 text-sm">Funil do período<HelpButton title="Funil do período" help={HELP["com.funnel"]} /></CardTitle><p className="text-xs text-slate-500">Cada etapa conta no dia em que aconteceu, mesmo que o lead tenha entrado antes. % sobre os leads que entraram no período.</p></CardHeader>
         <CardContent><FunnelBars steps={f.steps} /></CardContent></Card>
@@ -135,27 +148,27 @@ function OverviewView({ params, onMeta }: ViewProps) {
   </div>;
 }
 
-function FunnelView({ params, onMeta }: ViewProps) {
+export function FunnelView({ params, onMeta, part }: ViewProps & { part?: "owners" | "open" }) {
   const q = useComercial<{ total: Funnel; owners: Array<Funnel & { owner: string }>; openByStage: Array<{ stage: string; count: number }> }>("funnel", params);
   useMeta(q, onMeta);
   if (q.isLoading) return <Loading />;
   if (!q.data) return <ErrorBox error={q.error} />;
   const d = q.data;
   return <div className="space-y-5">
-    <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="pb-2"><CardTitle className="flex items-center gap-1 text-sm">Conversão etapa a etapa, por responsável<HelpButton title="Conversão etapa a etapa, por responsável" help={HELP["com.byOwner"]} /></CardTitle></CardHeader>
+    {part !== "open" && <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="pb-2"><CardTitle className="flex items-center gap-1 text-sm">Conversão etapa a etapa, por responsável<HelpButton title="Conversão etapa a etapa, por responsável" help={HELP["com.byOwner"]} /></CardTitle></CardHeader>
       <CardContent className="overflow-x-auto"><table className="w-full min-w-[720px] text-sm">
         <thead className="border-b text-xs uppercase tracking-wide text-slate-400"><tr><th className="pb-2 text-left">Responsável</th>{d.total.steps.map((s) => <th key={s.key} className="pb-2 text-right">{s.label}</th>)}<th className="pb-2 text-right">Lead → Reunião</th><th className="pb-2 text-right">Reunião → Fech.</th></tr></thead>
         <tbody className="divide-y divide-slate-100">
           {[{ owner: "Total", ...d.total }, ...d.owners].map((o) => <tr key={o.owner} className={cn(o.owner === "Total" && "font-semibold")}>
             <td className="py-2">{o.owner}</td>{o.steps.map((s) => <td key={s.key} className="py-2 text-right tabular-nums">{int(s.count)} <span className="text-xs font-normal text-slate-400">{s.key === "lead" ? "" : pctTxt(s.pct)}</span></td>)}
             <td className="py-2 text-right">{pctTxt(o.leadToMeeting)}</td><td className="py-2 text-right">{pctTxt(o.meetingToWon)}</td></tr>)}
-        </tbody></table></CardContent></Card>
-    <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="pb-2"><CardTitle className="flex items-center gap-1 text-sm">Negócios abertos por etapa (hoje)<HelpButton title="Negócios abertos por etapa (hoje)" help={HELP["com.openByStage"]} /></CardTitle></CardHeader>
-      <CardContent><ul className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">{d.openByStage.map((s) => <li key={s.stage} className="flex justify-between border-b border-slate-100 py-1"><span className="truncate text-slate-700">{s.stage}</span><b className="tabular-nums">{int(s.count)}</b></li>)}</ul></CardContent></Card>
+        </tbody></table></CardContent></Card>}
+    {part !== "owners" && <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="pb-2"><CardTitle className="flex items-center gap-1 text-sm">Negócios abertos por etapa (hoje)<HelpButton title="Negócios abertos por etapa (hoje)" help={HELP["com.openByStage"]} /></CardTitle></CardHeader>
+      <CardContent><ul className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">{d.openByStage.map((s) => <li key={s.stage} className="flex justify-between border-b border-slate-100 py-1"><span className="truncate text-slate-700">{s.stage}</span><b className="tabular-nums">{int(s.count)}</b></li>)}</ul></CardContent></Card>}
   </div>;
 }
 
-function StalledView({ onMeta }: { onMeta: (m: Base) => void }) {
+export function StalledView({ onMeta }: { onMeta: (m: Base) => void }) {
   const qc = useQueryClient();
   const q = useComercial<{ limits: Record<string, number>; rows: Array<{ id: string; lead_name: string | null; pipeline_name: string | null; stage_name: string; attendant_name: string | null; days: number; limit: number; last_moved_at: string; url: string }> }>("stalled");
   useMeta(q, onMeta);
@@ -191,7 +204,7 @@ function StalledView({ onMeta }: { onMeta: (m: Base) => void }) {
   </div>;
 }
 
-function OriginView({ params, onMeta }: ViewProps) {
+export function OriginView({ params, onMeta }: ViewProps) {
   const [by, setBy] = useState<"campaign" | "ad">("campaign");
   const q = useComercial<{ rows: Array<{ name: string; leads: number; meetings: number; won: number; revenue: Record<string, number>; spend: number | null; costPerLead: number | null; costPerMeeting: number | null }> }>("origin", { ...params, by });
   useMeta(q, onMeta);
@@ -215,7 +228,7 @@ function OriginView({ params, onMeta }: ViewProps) {
   </div>;
 }
 
-function ActivityView({ params, onMeta }: ViewProps) {
+export function ActivityView({ params, onMeta, compact }: ViewProps & { compact?: boolean }) {
   type Row = { id: string; name: string | null; createdAt: string; owner: string; responded: boolean; hasConversation: boolean; speedMinutes: number | null; inbound: number; outbound: number; state: State; waitingSince: string | null; lastDirection: "lead" | "nos" | null };
   const q = useComercial<{ speedMedian: number | null; under5min: number | null; responded: number; notResponded: number; noConversation: number; awaitingUs: number; awaitingLead: number;
     messagesPerDay: Array<{ day: string; inbound: number; outbound: number }>; leads: Row[] }>("activity", params);
@@ -242,10 +255,10 @@ function ActivityView({ params, onMeta }: ViewProps) {
   return <div className="space-y-5">
     <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(160px,1fr))]">
       <Kpi help="com.speed" title="Speed to lead" value={duration(d.speedMedian)} sub={`Mediana · ${pctTxt(d.under5min)} em até 5 min`} />
-      <Kpi help="com.respondedCount" title="Responderam" value={int(d.responded)} tone="text-emerald-700" />
-      <Kpi help="com.notResponded" title="Não responderam" value={int(d.notResponded)} tone="text-amber-700" />
+      {!compact && <Kpi help="com.respondedCount" title="Responderam" value={int(d.responded)} tone="text-emerald-700" />}
+      {!compact && <Kpi help="com.notResponded" title="Não responderam" value={int(d.notResponded)} tone="text-amber-700" />}
       <Kpi help="com.noConversation" title="Sem conversa ligada" value={int(d.noConversation)} sub="Telefone errado ou sem WhatsApp" />
-      <Kpi help="com.awaitingUs" title="Aguardando nós" value={int(d.awaitingUs)} tone={d.awaitingUs ? "text-red-600" : undefined} sub="Lead falou por último" />
+      {!compact && <Kpi help="com.awaitingUs" title="Aguardando nós" value={int(d.awaitingUs)} tone={d.awaitingUs ? "text-red-600" : undefined} sub="Lead falou por último" />}
     </div>
     <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 pb-1"><CardTitle className="flex items-center gap-1 text-sm">Mensagens por dia (WhatsApp Coex)<HelpButton title="Mensagens por dia (WhatsApp Coex)" help={HELP["com.messages"]} /></CardTitle>
         <span className="text-xs text-slate-500">Só conversas com os leads do período</span></CardHeader>
@@ -316,7 +329,7 @@ function LeadDrawer({ id, onClose }: { id: string | null; onClose: () => void })
   </Sheet>;
 }
 
-function LossesView({ params, onMeta }: ViewProps) {
+export function LossesView({ params, onMeta }: ViewProps) {
   const q = useComercial<{ total: number; needsReasons: boolean; reasons: Array<{ name: string; count: number }>; stages: Array<{ name: string; count: number }>; list: Array<{ id: string; lead: string | null; stage: string | null; reason: string | null; owner: string | null; lastMovedAt: string | null }> }>("losses", params);
   useMeta(q, onMeta);
   if (q.isLoading) return <Loading />;

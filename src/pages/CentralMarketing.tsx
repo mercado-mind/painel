@@ -1,3 +1,4 @@
+import { InstagramContaView } from "./Marketing";
 import { alertaTextoInterno, itensPadrao, montarPedidoRevisao, ROTULO_REVISAO, SELO, type RevisaoItem, type Sugestao } from "@/lib/revisaoIA";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, NavLink, useLocation, useParams, useSearchParams } from "react-router-dom";
@@ -1264,11 +1265,7 @@ function AprenderInsights() {
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const a = q.data, cor = { dado: "bg-emerald-100 text-emerald-800", sinal: "bg-amber-100 text-amber-800", "sem medição": "bg-slate-100 text-slate-600" };
   return <div className="flex flex-col gap-3">
-    {a.revisao && <Card><CardHeader className="pb-2"><CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">Revisão da semana{a.revisao.criado > 0 && <span className="text-xs font-normal text-slate-500">{quandoFoi(a.revisao.criado)}</span>}</CardTitle></CardHeader><CardContent className="max-h-96 overflow-y-auto whitespace-pre-line break-words text-sm [overflow-wrap:anywhere]">{a.revisao.texto}</CardContent></Card>}
-    <div className="grid gap-3 sm:grid-cols-2">
-      <Kpi label="Rodadas de correção por post" value={String(a.rodadas.rodadasPorPost).replace(".", ",")} hint={`${a.rodadas.pedidos} pedidos em ${a.rodadas.postsCorrigidos} posts, 6 semanas`} />
-      <Kpi label="Posts com 2 pedidos ou mais" value={String(a.rodadas.comDuasOuMais)} hint={`medição congelada em D+7: ${a.medidos} posts`} />
-    </div>
+    {/* Revisão da semana e os números de rodadas de correção saíram da tela em 24/11 (pedido do Kaue): a leitura não virava ação. Os dados continuam no servidor. */}
     <div className="grid gap-3 lg:grid-cols-2">{a.insights.map((i) => <Card key={i.id}><CardHeader className="pb-1"><CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">{i.titulo}<span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${cor[i.confianca]}`}>{i.confianca === "sinal" ? `sinal, n=${i.n}` : i.confianca === "dado" ? `n=${i.n}` : "sem medição"}</span></CardTitle></CardHeader>
       <CardContent className="text-sm text-slate-700"><p>{i.texto}</p>{i.linhas.length > 0 && <ul className="mt-2 flex flex-col gap-1 text-xs text-slate-600">{i.linhas.map((l) => <li key={l.rotulo} className="flex justify-between gap-2"><span className="min-w-0 truncate">{l.rotulo}</span><span className="shrink-0">{l.valor}{l.n < i.minimo ? ` · sinal, n=${l.n}` : ` · n=${l.n}`}</span></li>)}</ul>}</CardContent></Card>)}</div>
   </div>;
@@ -1320,6 +1317,7 @@ function MetricasView() {
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const m = q.data, salvos = m.posts.reduce((s, p) => s + p.salvos, 0), alc = m.posts.reduce((s, p) => s + p.alcance, 0);
   return <div className="flex flex-col gap-4">
+    <section className="flex flex-col gap-2"><h2 className="text-base font-bold text-slate-900">Conta do Instagram</h2><InstagramContaView /></section>
     <DiretrizesPauta />
     <AprenderInsights />
     {m.erro && <p className="text-sm text-amber-700">Instagram: {m.erro}</p>}
