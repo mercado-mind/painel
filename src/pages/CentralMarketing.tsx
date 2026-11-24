@@ -27,8 +27,9 @@ const SINAL: Record<Sinal, [string, string]> = { verde: ["bg-emerald-500", "bate
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
   ["Operar", [["hoje", "Hoje"], ["planejar", "Planejar"], ["stories", "Stories"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
-  ["Produzir", [["videos3d", "Vídeos 3D"]]],
-    ["Aprender", [["metas", "Metas do mês"], ["metricas", "Métricas"], ["formatos", "Formatos"], ["radar", "Radar"], ["pago", "Orgânico → Pago"]]],
+  ["Produzir", [["radar", "Radar"], ["videos3d", "Vídeos 3D"]]],
+  ["Métricas", [["metricas", "Conta e posts"], ["formatos", "Formatos"], ["pago", "Orgânico → Pago"]]],
+  ["Metas", [["metas", "Metas do mês"]]],
   ["Ajustes", [["rotinas", "Configurações"], ["midia", "Banco de fotos"], ["automacoes", "Automações"]]],
 ];
 type Post = { id: string; data: string; tipo: "carrossel" | "reel" | "foto"; legenda: string; link: string; thumb: string | null; alcance: number; views: number; salvos: number; compart: number; coment: number; curtidas: number; salvosMil: number; enviosMil: number; forca?: number; selo?: "replicar" | "ajustar" | "parar" };
@@ -215,7 +216,8 @@ function HojeView() {
         <Card><CardHeader className="pb-2"><CardTitle className="text-base">Melhor post de ontem</CardTitle></CardHeader><CardContent className="text-sm">
           {melhorOntem ? <div className="flex flex-col gap-2"><a href={melhorOntem.link} target="_blank" rel="noreferrer" className="font-medium hover:text-blue-700">{melhorOntem.legenda || "(sem legenda)"}</a>
             <p className="text-slate-500">{TIPO[melhorOntem.tipo]} · alcance {nf(melhorOntem.alcance)} · mediana 28 dias {nf(Math.round(melhorOntem.mediana))} · {nf(melhorOntem.salvos)} salvos</p>
-            <span className={`w-fit rounded-full px-2.5 py-0.5 text-xs font-semibold ${SELO[melhorOntem.selo]}`}>{melhorOntem.selo === "replicar" ? "Replicar" : melhorOntem.selo === "ajustar" ? "Ajustar" : "Parar"}</span></div>
+            <span className={`w-fit rounded-full px-2.5 py-0.5 text-xs font-semibold ${SELO[melhorOntem.selo]}`}>{melhorOntem.selo === "replicar" ? "Replicar" : melhorOntem.selo === "ajustar" ? "Ajustar" : "Parar"}</span>
+            <p className="text-xs text-slate-600">{porqueSelo(melhorOntem, melhorOntem.selo, melhorOntem.mediana)}</p></div>
             : <p className="text-slate-500">Sem post de ontem com dado.</p>}
         </CardContent></Card>
       </div>
@@ -1331,38 +1333,96 @@ function MetricasView() {
       {m.alcanceDia.length ? <Linha pontos={m.alcanceDia} /> : <p className="rounded-md bg-slate-50 p-4 text-sm text-slate-600">Sem dados para o gráfico. {m.erro ? `O Instagram respondeu com erro: ${m.erro}. Tente de novo em alguns minutos.` : "O Instagram não devolveu alcance diário nem posts nos últimos 28 dias."}</p>}
     </CardContent></Card>
     <Card><CardHeader className="pb-2"><CardTitle className="text-base">Posts dos últimos 28 dias</CardTitle></CardHeader><CardContent className="overflow-x-auto">
-      <table className="w-full min-w-[720px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Data</th><th>Formato</th><th>Post</th><th className="text-right">Alcance</th><th className="text-right">Salvos</th><th className="text-right">Envios</th><th className="text-right">Coment.</th><th className="text-right">Salvos/mil</th><th className="text-right">Leitura</th></tr></thead>
+      <table className="w-full min-w-[1000px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Data</th><th>Formato</th><th>Post</th><th className="text-right">Alcance</th><th className="text-right">Salvos</th><th className="text-right">Envios</th><th className="text-right">Coment.</th><th className="text-right">Salvos/mil</th><th className="text-right">Leitura</th><th className="pl-3">Por quê e próximo passo</th></tr></thead>
         <tbody>{m.posts.map((p) => <tr key={p.id} className="border-b border-slate-100"><td className="py-2">{ddmm(p.data)}</td><td>{TIPO[p.tipo]}</td><td className="max-w-[320px] truncate"><a href={p.link} target="_blank" rel="noreferrer" className="hover:text-blue-700">{p.legenda || "(sem legenda)"}</a></td>
-          <td className="text-right">{nf(p.alcance)}</td><td className="text-right">{nf(p.salvos)}</td><td className="text-right">{nf(p.compart)}</td><td className="text-right">{nf(p.coment)}</td><td className="text-right">{String(p.salvosMil).replace(".", ",")}</td><td className="text-right"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${p.selo === "replicar" ? "bg-emerald-100 text-emerald-800" : p.selo === "parar" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}>{p.selo === "replicar" ? "Replicar" : p.selo === "parar" ? "Parar" : "Ajustar"}</span></td></tr>)}</tbody></table>
+          <td className="text-right">{nf(p.alcance)}</td><td className="text-right">{nf(p.salvos)}</td><td className="text-right">{nf(p.compart)}</td><td className="text-right">{nf(p.coment)}</td><td className="text-right">{String(p.salvosMil).replace(".", ",")}</td><td className="text-right"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${p.selo === "replicar" ? "bg-emerald-100 text-emerald-800" : p.selo === "parar" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}>{p.selo === "replicar" ? "Replicar" : p.selo === "parar" ? "Parar" : "Ajustar"}</span></td><td className="max-w-[300px] pl-3 text-xs text-slate-600">{p.selo && porqueSelo(p, p.selo, m.mediana)}</td></tr>)}</tbody></table>
     </CardContent></Card>
   </div>;
 }
 
+const forcaDe = (p: Pick<Post, "salvos" | "compart" | "alcance">) => (p.alcance ? ((p.salvos + p.compart) / p.alcance) * 1000 : 0);
+const med = (v: number[]) => { const o = [...v].sort((x, y) => x - y); return o.length ? (o.length % 2 ? o[(o.length - 1) / 2] : (o[o.length / 2 - 1] + o[o.length / 2]) / 2) : 0; };
+const pctDif = (v: number, base: number) => (base ? Math.round(((v - base) / base) * 100) : 0);
+const sinal = (n: number) => (n > 0 ? `+${n}%` : `${n}%`);
+const v1 = (n: number) => String(Math.round(n * 10) / 10).replace(".", ",");
+
+/** Por que o post levou Replicar, Ajustar ou Parar (alcance contra a mediana de 28 dias) e o que fazer com ele. */
+function porqueSelo(p: Pick<Post, "alcance" | "salvos" | "compart">, selo: "replicar" | "ajustar" | "parar", mediana: number): string {
+  const d = mediana ? Math.round(((p.alcance - mediana) / mediana) * 100) : 0, f = String(Math.round(forcaDe(p) * 10) / 10).replace(".", ",");
+  const base = `alcance ${d > 0 ? "+" : ""}${d}% da mediana (${nf(Math.round(mediana))}), ${f} salvos + envios/mil.`;
+  return selo === "replicar" ? `${base} Grave uma variação com o mesmo gancho e formato nesta semana e veja se merece verba em Orgânico → Pago.`
+    : selo === "parar" ? `${base} Não repita esse tema neste formato; se o assunto é bom, teste em outro formato.`
+    : forcaDe(p) >= 10 ? `${base} Quem viu guardou: mantenha o tema e troque gancho e capa para chegar a mais gente.` : `${base} Mantenha o formato e teste outro gancho nos 3 primeiros segundos.`;
+}
+
+/** Formatos: cada formato contra a média da conta, com a leitura e o que fazer na semana. */
 function FormatosView() {
   const q = useMetricas();
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
-  const cor = { acima: "bg-emerald-100 text-emerald-800", "na média": "bg-slate-100 text-slate-700", abaixo: "bg-red-100 text-red-700" };
-  return <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{q.data.formatos.map((f) => <Card key={f.tipo}><CardContent className="flex flex-col gap-2 p-4">
-    <div className="flex items-center justify-between"><b className="text-lg">{TIPO[f.tipo]}</b><span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${cor[f.leitura]}`}>{f.leitura === "na média" ? "Ajustar" : f.leitura === "acima" ? "Replicar" : "Parar"}</span></div>
-    <p className="text-sm text-slate-500">{f.posts} posts em 28 dias{f.posts < 3 ? " · menos de 3 posts, ainda sem conclusão" : ""}</p>
-    <div className="grid grid-cols-3 gap-2 pt-1 text-center"><div><b className="block text-lg">{nf(f.alcanceMedio)}</b><span className="text-xs text-slate-500">alcance médio</span></div>
-      <div><b className="block text-lg">{String(f.salvosMil).replace(".", ",")}</b><span className="text-xs text-slate-500">salvos/mil</span></div>
-      <div><b className="block text-lg">{String(f.enviosMil).replace(".", ",")}</b><span className="text-xs text-slate-500">envios/mil</span></div></div>
-  </CardContent></Card>)}</div>;
+  const m = q.data, posts = m.posts;
+  if (!posts.length) return <p className="text-slate-500">Sem posts nos últimos 28 dias para comparar.</p>;
+  const alcConta = posts.reduce((s2, p) => s2 + p.alcance, 0) / posts.length;
+  const forcaConta = (posts.reduce((s2, p) => s2 + p.salvos + p.compart, 0) / Math.max(1, posts.reduce((s2, p) => s2 + p.alcance, 0))) * 1000;
+  const linhas = m.formatos.map((f) => {
+    const dA = pctDif(f.alcanceMedio, alcConta), forca = f.salvosMil + f.enviosMil, dF = pctDif(forca, forcaConta);
+    const poucos = f.posts < 3;
+    const acao = poucos ? "teste" : dA >= 30 || (dA >= 0 && dF >= 30) ? "replicar" : dA <= -30 && dF <= 0 ? "parar" : "ajustar";
+    return { ...f, dA, dF, forca, acao, poucos };
+  });
+  const COR: Record<string, string> = { replicar: "bg-emerald-100 text-emerald-800", ajustar: "bg-amber-100 text-amber-800", parar: "bg-red-100 text-red-700", teste: "bg-slate-100 text-slate-600" };
+  const ROT: Record<string, string> = { replicar: "Replicar", ajustar: "Ajustar", parar: "Reduzir", teste: "Pouco dado" };
+  const leitura = (l: typeof linhas[number]) => {
+    const a = `alcance ${sinal(l.dA)} da média da conta (${nf(l.alcanceMedio)} × ${nf(Math.round(alcConta))})`;
+    const f = `salvos + envios ${v1(l.forca)}/mil, ${sinal(l.dF)} da conta (${v1(forcaConta)})`;
+    return `${a}; ${f}.`;
+  };
+  const passo = (l: typeof linhas[number]) => l.acao === "replicar" ? (l.dA >= 30 ? "É o que leva o perfil a gente nova. Suba a parte deste formato na semana e use nele os temas que mais venderam." : "Alcança na média mas quem vê guarda e manda. Use para conteúdo de meio de funil com CTA para a comunidade.")
+    : l.acao === "parar" ? "Chega a menos gente e não gera salvamento. Reduza na semana e use a vaga no formato que está puxando."
+    : l.acao === "ajustar" ? (l.dA < 0 ? "O conteúdo segura quem vê, mas chega a pouca gente: teste gancho e capa mais fortes nos 3 primeiros segundos." : "Chega a gente, mas pouca gente salva: feche com um passo prático ou uma lista para guardar.")
+    : "Menos de 3 posts em 28 dias. Poste mais 2 ou 3 antes de decidir.";
+  const top = linhas.filter((l) => !l.poucos).sort((x, y) => y.dA - x.dA)[0], pior = linhas.filter((l) => !l.poucos && l !== top).sort((x, y) => x.dA - y.dA)[0];
+  return <div className="flex flex-col gap-4">
+    {top && <Card className="border-blue-200 bg-blue-50/60"><CardContent className="p-4 text-sm text-slate-800"><b className="block text-base text-slate-900">Ação da semana</b>
+      Mais {TIPO[top.tipo]} ({sinal(top.dA)} de alcance){pior && pior.dA < 0 ? <>, menos {TIPO[pior.tipo]} ({sinal(pior.dA)})</> : null}. Furar a bolha depende de alcance de quem ainda não segue; salvos e envios mostram se o conteúdo serve para o cliente ideal.
+      <span className="mt-1 block text-xs text-slate-500">Base: {posts.length} posts dos últimos 28 dias. Formato com menos de 3 posts fica fora da recomendação.</span></CardContent></Card>}
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{linhas.map((f) => <Card key={f.tipo}><CardContent className="flex flex-col gap-2 p-4">
+      <div className="flex items-center justify-between"><b className="text-lg">{TIPO[f.tipo]}</b><span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${COR[f.acao]}`}>{ROT[f.acao]}</span></div>
+      <p className="text-sm text-slate-500">{f.posts} posts em 28 dias</p>
+      <div className="grid grid-cols-3 gap-2 pt-1 text-center"><div><b className="block text-lg">{nf(f.alcanceMedio)}</b><span className="text-xs text-slate-500">alcance médio</span></div>
+        <div><b className="block text-lg">{v1(f.salvosMil)}</b><span className="text-xs text-slate-500">salvos/mil</span></div>
+        <div><b className="block text-lg">{v1(f.enviosMil)}</b><span className="text-xs text-slate-500">envios/mil</span></div></div>
+      <p className="text-xs text-slate-600"><b>Leitura:</b> {leitura(f)}</p>
+      <p className="text-xs text-slate-800"><b>Próximo passo:</b> {passo(f)}</p>
+    </CardContent></Card>)}</div>
+  </div>;
 }
 
+/** Orgânico → Pago: por que este post merece verba (o número) e qual objetivo escolher no impulsionamento. */
 function PagoView() {
   const q = useMetricas();
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
-  if (!q.data.candidatos.length) return <p className="text-slate-500">Nenhum post dos últimos 14 dias com alcance suficiente para comparar.</p>;
-  return <Card><CardHeader className="pb-2"><CardTitle className="text-base">Candidatos a impulsionar</CardTitle><p className="text-sm text-slate-500">Últimos 14 dias, alcance mínimo de 100, ordenados por salvos + envios por mil de alcance. Nada é gasto sem você decidir no Gerenciador de Anúncios.</p></CardHeader>
-    <CardContent>{q.data.candidatos.map((p, i) => <div key={p.id} className="grid grid-cols-[32px_1fr_auto] items-center gap-3 border-t border-slate-100 py-3 first:border-t-0">
+  const m = q.data;
+  if (!m.candidatos.length) return <p className="text-slate-500">Nenhum post dos últimos 14 dias com alcance suficiente para comparar.</p>;
+  const fMed = med(m.posts.map(forcaDe)), aMed = m.mediana;
+  const objetivo = (p: Post) => {
+    const envios = p.alcance ? (p.compart / p.alcance) * 1000 : 0, salvos = p.alcance ? (p.salvos / p.alcance) * 1000 : 0;
+    if (envios >= salvos && p.alcance < aMed) return ["Alcance", "Muita gente manda para outra pessoa, mas o post chegou a pouca gente. Verba em alcance coloca na frente de quem ainda não segue."];
+    if (salvos > envios) return ["Visitas ao perfil", "Quem vê guarda para usar depois: é conteúdo de cliente ideal. Leve essa pessoa ao perfil, onde está o link da comunidade."];
+    return ["Alcance", "Já circula sozinho; a verba amplia para gente nova parecida com quem mandou."];
+  };
+  return <div className="flex flex-col gap-3">
+    <Card className="bg-slate-50"><CardContent className="p-4 text-sm text-slate-700">Régua: <b>salvos + envios por mil de alcance</b> (mediana da conta: {v1(fMed)}). Post bem acima da mediana já provou que o conteúdo serve; a verba só leva ele a mais gente. Público sugerido em todos: <b>35 a 60 anos, interesse em Mercado Livre, e-commerce e empreendedorismo</b>, para fugir do público jovem que os vídeos de frase trazem. Comece com um teste curto (3 dias) e compare custo por visita ou por mil pessoas. Nada é gasto sem você decidir no Gerenciador de Anúncios.</CardContent></Card>
+    {m.candidatos.map((p, i) => { const f = p.forca ?? forcaDe(p), [obj, porque] = objetivo(p), x = fMed ? f / fMed : 0; return <Card key={p.id}><CardContent className="grid gap-3 p-4 sm:grid-cols-[32px_1fr_auto]">
       <b className="text-blue-700">#{i + 1}</b>
-      <div className="min-w-0"><p className="truncate font-medium">{p.legenda || "(sem legenda)"}</p><p className="text-xs text-slate-500">{TIPO[p.tipo]} · {ddmm(p.data)} · alcance {nf(p.alcance)} · {nf(p.salvos)} salvos · {nf(p.compart)} envios · força {String(p.forca).replace(".", ",")}</p></div>
+      <div className="min-w-0 space-y-1"><p className="truncate font-medium">{p.legenda || "(sem legenda)"}</p>
+        <p className="text-xs text-slate-500">{TIPO[p.tipo]} · {ddmm(p.data)} · alcance {nf(p.alcance)} · {nf(p.salvos)} salvos · {nf(p.compart)} envios</p>
+        <p className="text-sm"><b>Por que impulsionar:</b> {v1(f)} salvos + envios por mil, {x >= 1 ? `${v1(x)}× a mediana da conta` : "abaixo da mediana"}{p.alcance < aMed ? `, com alcance abaixo da mediana (${nf(Math.round(aMed))}): o conteúdo é bom e chegou a pouca gente` : ""}.</p>
+        <p className="text-sm"><b>Objetivo:</b> <span className="rounded bg-blue-50 px-1.5 font-semibold text-blue-800">{obj}</span> {porque}</p></div>
       <Button size="sm" variant="outline" asChild><a href={p.link} target="_blank" rel="noreferrer">Ver post</a></Button>
-    </div>)}</CardContent></Card>;
+    </CardContent></Card>; })}
+  </div>;
 }
 
 type AcaoProblema = { problema: string; onde: "card" | "publicador"; acao: string; correcao: string | null };
@@ -1436,7 +1496,8 @@ function MidiaView() {
     <p className="text-xs text-slate-500">Os arquivos ficam no Drive e não são copiados para o painel; aqui aparecem só código, descrição e uso. O Mac atualiza este resumo a cada rodada do botão Atualizar.</p>
   </div>;
 }
-type RadarItem = { id: string; titulo: string; tipo: string; fato: string; fonte: string; acao: string; status: string; url: string };
+type RadarItem = { id: string; titulo: string; tipo: string; fato: string; fonte: string; acao: string; status: string; url: string; criado?: number };
+const QUENTE_MS = 48 * 3600_000;
 function RadarView() {
   const qc = useQueryClient();
   const [ver, setVer] = useState("aberto");
@@ -1450,9 +1511,12 @@ function RadarView() {
   return <div className="flex flex-col gap-3">
     <div className="flex gap-1">{[["aberto", "Novas"], ["pauta", "Viraram pauta"], ["guardado", "Guardadas"], ["descartado", "Descartadas"]].map(([k, l]) =>
       <Button key={k} size="sm" variant={ver === k ? "default" : "outline"} onClick={() => setVer(k)}>{l} ({q.data!.itens.filter((i) => i.status === k).length})</Button>)}</div>
-    {!itens.length && <p className="text-sm text-slate-500">Nada aqui. A varredura do Vigia roda toda segunda.</p>}
+    {!itens.length && <p className="text-sm text-slate-500">Nada aqui. A varredura do Vigia roda todo dia de manhã.</p>}
+    {ver === "aberto" && itens.some((i) => i.criado && Date.now() - i.criado < QUENTE_MS) && <p className="text-sm text-red-700"><b>Quente</b> = entrou nas últimas 48 h. Assunto novo perde força rápido: se virar pauta, grave hoje ou amanhã.</p>}
     <div className="grid gap-3 md:grid-cols-2">{itens.map((i) => <Card key={i.id}><CardContent className="flex flex-col gap-2 p-4">
-      <span className="w-fit rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-800">{TIPO_R[i.tipo] || i.tipo}</span>
+      <div className="flex flex-wrap items-center gap-2"><span className="w-fit rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-800">{TIPO_R[i.tipo] || i.tipo}</span>
+        {i.criado ? <span className="text-xs text-slate-500">{new Date(i.criado).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" })}</span> : null}
+        {i.criado && Date.now() - i.criado < QUENTE_MS ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">🔥 quente</span> : null}</div>
       <b>{i.titulo}</b>{i.fato && <p className="text-sm text-slate-600">{i.fato}</p>}
       {i.acao && <p className="text-sm"><span className="text-slate-500">Ação sugerida:</span> {i.acao}</p>}
       {i.fonte && <p className="truncate text-xs text-slate-500">Fonte: {i.fonte}</p>}
@@ -1465,7 +1529,7 @@ function AutomacoesView() {
   const p = useQuery<{ modo: string }>({ queryKey: ["central-marketing", "publicador"], queryFn: () => apiRequest("/api/central-marketing/publicador", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
   const linhas: Array<[string, string, string]> = [
     ["Publicador próprio", p.isLoading ? "…" : p.data?.modo === "real" ? "Publicando" : "Parado", "Publica no Instagram os cards aprovados, no horário do card."],
-        ["Radar (segunda)", "Ligado", "A rotina de segunda grava as oportunidades do Vigia na lista Central — Sistema; o Radar mostra e você decide."],
+        ["Radar (todo dia)", "Ligado", "A rotina diária grava as oportunidades do Vigia na lista Central — Sistema; o Radar mostra com data e selo de quente (48 h) e você decide."],
     ["Alertas no celular (Pushover)", "Testado, a agendar", "Os 5 alertas do plano, pelo formatador padrão, de hora em hora das 9h às 21h."],
   ];
   return <Card><CardContent className="overflow-x-auto p-4"><table className="w-full min-w-[620px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Automação</th><th>Estado</th><th>O que faz</th></tr></thead>

@@ -27,8 +27,8 @@ export async function registerSdrMonitorSchedule() {
     await q.removeJobScheduler("sdr-novos-v1").catch(() => undefined);
     await q.upsertJobScheduler("sdr-fecha-dia-v1", { pattern: "10 19 * * 1-5", tz: "America/Sao_Paulo" },
         { name: "sdr-fecha-dia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
-    // IA respondendo no WhatsApp: a cada minuto, das 8h às 19h59, segunda a sábado (fora disso o lead recebe resposta no dia seguinte).
-    await q.upsertJobScheduler("sdr-ia-v1", { pattern: "* 8-19 * * 1-6", tz: "America/Sao_Paulo" },
+    // IA respondendo no WhatsApp: acorda a cada minuto, mas só lê o DataCrazy com a IA ligada e dentro do horário da aba IA (padrão 8h–20h, seg–sáb).
+    await q.upsertJobScheduler("sdr-ia-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-ia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Agenda de ligações: avisos de 30 e 5 min a partir do banco do painel; só fala com o WhatsApp quando há aviso a mandar.
     await q.upsertJobScheduler("sdr-agenda-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },

@@ -98,13 +98,14 @@ const allItems = [
 
   {
     title: "Marketing",
-    url: "/marketing/overview",
+    url: "/marketing/central/hoje",
     icon: Megaphone,
     value: "marketing",
     roles: ["admin"],
     children: [
-      { title: "Visão geral", url: "/marketing/overview", value: "marketing_overview" },
-      { title: "Central @kaue.fontana", url: "/marketing/central/hoje", value: "marketing_central" },
+      { title: "Central @kaue.fontana", url: "/marketing/central/hoje", value: "marketing_central", activeWhen: (p: string) => p.startsWith("/marketing/central/") && !/\/(metricas|formatos|pago|metas)$/.test(p) },
+      { title: "Métricas", url: "/marketing/central/metricas", value: "marketing_metricas", activeWhen: (p: string) => /^\/marketing\/central\/(metricas|formatos|pago)$/.test(p) },
+      { title: "Metas", url: "/marketing/central/metas", value: "marketing_metas" },
     ],
   },
   {
@@ -115,7 +116,7 @@ const allItems = [
     roles: ["admin"],
     children: [
       { title: "Visão geral", url: "/comercial/visao-geral", value: "comercial_overview" },
-      { title: "Tráfego pago", url: "/comercial/trafego/campanhas", value: "comercial_traffic" },
+      { title: "Tráfego pago", url: "/comercial/trafego/resultado", value: "comercial_traffic" },
       { title: "Operação SDR · IA", url: "/comercial/operacao-sdr", value: "comercial_sdr" },
     ],
   },
@@ -362,7 +363,7 @@ export function AppSidebar() {
                               to={child.url}
                               className={({ isActive: childActive }) => cn(
                                 "block rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
-                                childActive ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
+                                ((child as { activeWhen?: (p: string) => boolean }).activeWhen?.(location.pathname) ?? childActive) ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
                               )}
                             >
                               {child.title}
