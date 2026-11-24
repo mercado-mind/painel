@@ -81,7 +81,7 @@ export function LeadFicha({ lead, onClose }: { lead: { id: string; name: string 
   const q = useQuery<FichaData>({
     queryKey: ["sdr-ficha", id], enabled: !!id, retry: false, refetchOnWindowFocus: false,
     queryFn: () => apiRequest(`/api/comercial/sdr/lead/${id}`, { noCache: true }) as Promise<FichaData>,
-    refetchInterval: (query) => (query.state.data && !query.state.data.fresh && tries < 12 ? 3000 : 20_000),
+    refetchInterval: (query) => (query.state.data && !query.state.data.fresh && tries < 12 ? 3000 : false), // sem leitura repetida a cada 20 s (24/11: limite do DataCrazy)
   });
   const conv = useConversa(id);
   const asked = useRef<string | null>(null);

@@ -347,13 +347,13 @@ async function runWorker() {
                 if (job?.name === "sdr-context") { console.log("[SDR-CONTEXT]", (await runSdrContextFor(String(job?.data?.leadId || ""))).summary); return; }
                 await runSdrRound(String(job?.data?.roundId || ""));
             }, { connection: redisConnection, concurrency: 1 }));
-            registerSdrMonitorSchedule().then(() => console.log("[WORKER] Monitor da Operação SDR agendado (a cada 10 min)."))
+            registerSdrMonitorSchedule().then(() => console.log("[WORKER] Rotinas da Operação SDR agendadas (agenda, IA no horário comercial, cadência na faixa dos lotes)."))
                 .catch((error: any) => console.error("[WORKER] Falha ao agendar o monitor da Operação SDR:", error.message));
             // Marketing: só o worker chama Meta (Ads/Instagram) e DataCrazy; a API só enfileira. Uma busca por vez.
             manageWorker(new Worker(MARKETING_FILL_QUEUE, async (job: any) => {
                 await runMarketingFill(job.data);
             }, { connection: redisConnection, concurrency: 1 }));
-            registerComercialSchedule().then(() => console.log("[WORKER] Agenda do Comercial registrada (de hora em hora, minuto 7)."))
+            registerComercialSchedule().then(() => console.log("[WORKER] Agenda do Comercial registrada (1 vez por dia, 06:30)."))
                 .catch((error: any) => console.error("[WORKER] Falha ao registrar a agenda do Comercial:", error.message));
         }
     }

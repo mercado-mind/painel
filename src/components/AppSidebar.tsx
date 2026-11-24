@@ -105,9 +105,6 @@ const allItems = [
     children: [
       { title: "Visão geral", url: "/marketing/overview", value: "marketing_overview" },
       { title: "Central @kaue.fontana", url: "/marketing/central/hoje", value: "marketing_central" },
-      { title: "Meta Ads", url: "/marketing/ads", value: "marketing_ads" },
-      { title: "Instagram", url: "/marketing/instagram", value: "marketing_instagram" },
-      { title: "Leads", url: "/marketing/leads", value: "marketing_leads" },
     ],
   },
   {
@@ -118,12 +115,8 @@ const allItems = [
     roles: ["admin"],
     children: [
       { title: "Visão geral", url: "/comercial/visao-geral", value: "comercial_overview" },
-      { title: "Funil", url: "/comercial/funil", value: "comercial_funnel" },
-      { title: "Parados", url: "/comercial/parados", value: "comercial_stalled" },
-      { title: "Origem", url: "/comercial/origem", value: "comercial_origin" },
-      { title: "Atividade/SDR", url: "/comercial/atividade", value: "comercial_activity" },
-      { title: "Perdas", url: "/comercial/perdas", value: "comercial_losses" },
-      { title: "Operação SDR", url: "/comercial/operacao-sdr", value: "comercial_sdr" },
+      { title: "Tráfego pago", url: "/comercial/trafego/campanhas", value: "comercial_traffic" },
+      { title: "Operação SDR · IA", url: "/comercial/operacao-sdr", value: "comercial_sdr" },
     ],
   },
   // Configurações da Central: por último, abaixo do Comercial (Financeiro e Meta separados).
