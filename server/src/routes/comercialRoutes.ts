@@ -55,8 +55,15 @@ function withPeriod(handler: (p: Period, req: any) => Promise<unknown>) {
 }
 
 router.get("/overview", withPeriod(async (p) => {
-    const d = await loadAll();
-    return { ...overview(p, d.leads, d.businesses, d.events, d.messages), stalledDeals: stalled(d.businesses, await stallLimits()).filter((b) => b.days > 3).length };
+    const [d, spendRows, lastDay] = await Promise.all([
+        loadAll(),
+        // Gasto Meta do período (só o banco do painel; nenhuma chamada à Meta nem ao DataCrazy aqui).
+        readAll("marketing_meta_daily", "spend", (q) => q.eq("level", "campaign").gte("day", p.since).lte("day", p.until)).catch(() => null),
+        supabase.from("marketing_meta_daily").select("day").eq("level", "campaign").order("day", { ascending: false }).limit(1).then((r: any) => r.data || [], () => []),
+    ]);
+    const spend = spendRows ? Math.round(spendRows.reduce((sum: number, r: any) => sum + Number(r.spend || 0), 0) * 100) / 100 : null;
+    return { ...overview(p, d.leads, d.businesses, d.events, d.messages), stalledDeals: stalled(d.businesses, await stallLimits()).filter((b) => b.days > 3).length,
+        spend, spendUntil: (lastDay as any[])[0]?.day ?? null };
 }));
 router.get("/funnel", withPeriod(async (p) => { const d = await loadAll(); return funnelByOwner(p, d.leads, d.businesses, d.events, d.messages); }));
 router.get("/activity", withPeriod(async (p) => { const d = await loadAll(); return activity(p, d.leads, d.businesses, d.messages); }));
