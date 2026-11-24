@@ -73,6 +73,7 @@ export function HojeCard() {
   // Estado de verdade = o que o robô de fundo informou nos últimos 12 min (a API não enxerga as variáveis do robô).
   const estado: "real" | "sim" | "sem_sinal" = !r?.vivo ? "sem_sinal" : r.modo === "real" && r.gravacao ? "real" : "sim";
   const custoHoje = (d.custo ?? 0) * total;
+  const sim = estado !== "real";
   return <div className="rounded-lg border-2 border-blue-200 bg-white p-4">
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h2 className="text-base font-extrabold text-slate-900">Disparos de hoje</h2>
@@ -81,14 +82,14 @@ export function HojeCard() {
     </div>
     <p className="mt-1 text-xs text-slate-600">{estado === "real" ? `O robô confirmou às ${r!.at ? hm(r!.at) : "?"} que está em modo real e gravando no CRM. Cada lead que entra recebe a mensagem do fluxo no DataCrazy e é contado aqui. Custo estimado de hoje: ${custoHoje.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}.` : estado === "sim" ? "O robô respondeu, mas está em simulação (modo ou gravação desligados no servidor dele): nenhum lead entra e nada é enviado." : `O robô da cadência roda no servidor a cada 5 minutos, em dias úteis das 7h às 20h, e a cada rodada deixa um sinal de vida. O último sinal foi ${r?.at ? `às ${hm(r.at)}` : "nunca"}${r?.idadeMin != null ? ` (há ${r.idadeMin} min)` : ""}. Sem sinal recente, o servidor do robô está parado ou com erro, e os números abaixo são só a previsão.`}</p>
     <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <Kpi t="Disparos hoje (total)" n={total} sub={`${feitos} já foram · ${total - feitos} faltam`} />
+      <Kpi t={sim ? "Disparos hoje (simulação)" : "Disparos hoje (total)"} n={total} sub={sim ? "nenhuma mensagem saiu de verdade" : `${feitos} já foram · ${total - feitos} faltam`} />
       <Kpi t="Novos (D1)" n={d1} sub={`${d1Fal} ainda vão entrar`} />
       <Kpi t="Continuação (D2 a D7)" n={outrosTot} sub={`${outrosEnv} já enviados`} />
       <Kpi t="Aptos esperando" n={d.aptos ?? 0} sub={`teto ${d.teto} por lote`} />
     </div>
     <div className="mt-3 grid gap-3 lg:grid-cols-2">
       <div><div className="mb-1 text-xs font-bold text-slate-600">Lotes de entrada hoje</div>
-        {h.lotes.length ? <ul className="space-y-1 text-sm">{h.lotes.map((l) => <li key={l.janela} className="flex justify-between rounded bg-slate-50 px-2 py-1"><span className="font-bold">{l.janela}</span><span>{l.perdeu ? "janela passou sem lote" : l.rodou ? `${l.qtd} entraram` : `${l.qtd} vão entrar`}</span></li>)}</ul> : <p className="text-sm text-slate-500">Hoje não tem lote (fora dos dias configurados).</p>}
+        {h.lotes.length ? <ul className="space-y-1 text-sm">{h.lotes.map((l) => <li key={l.janela} className="flex justify-between rounded bg-slate-50 px-2 py-1"><span className="font-bold">{l.janela}</span><span>{l.perdeu ? "janela passou sem lote" : l.rodou ? (sim ? `${l.qtd} simulados (ninguém recebeu)` : `${l.qtd} entraram`) : sim ? `${l.qtd} seriam simulados` : `${l.qtd} vão entrar`}</span></li>)}</ul> : <p className="text-sm text-slate-500">Hoje não tem lote (fora dos dias configurados).</p>}
         {Object.keys(d.fora).length > 0 && <div className="mt-2 text-xs text-slate-500">Fora do lote: {Object.entries(d.fora).map(([k, v]) => `${v} ${k}`).join(" · ")}</div>}
       </div>
       <div><div className="mb-1 text-xs font-bold text-slate-600">Em cada grupo (quem está na cadência: {h.ativos})</div>
@@ -168,7 +169,7 @@ function Geral({ q, loading, erro }: { q?: Resp; loading: boolean; erro: boolean
             {p.nova && <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900"><b>Versão nova aprovada e ainda fora do fluxo:</b> {p.nova.tpl} · {p.nova.texto}</p>}
             <p className="mt-0.5 text-xs text-slate-500">Botões: {p.botoes}</p>
             <p className="mt-0.5 text-xs text-slate-500">Se responder: {p.depois}</p>
-            {n.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{n.map((i) => <button key={i.leadId} onClick={() => abrirFicha({ id: i.leadId, name: i.name })} className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-700 hover:border-blue-300">{i.name}</button>)}</div>}
+            {n.length > 0 && <details className="mt-2"><summary className="cursor-pointer text-xs font-semibold text-blue-700">Ver os {n.length} leads</summary><div className="mt-1.5 flex flex-wrap gap-1.5">{n.map((i) => <button key={i.leadId} onClick={() => abrirFicha({ id: i.leadId, name: i.name })} className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-700 hover:border-blue-300">{i.name}</button>)}</div></details>}
           </div>
         </div></li>; })}
     </ol>
@@ -220,7 +221,7 @@ function Resultados({ r }: { r?: Res }) {
     </div>}
 
     <div className="rounded-lg border border-slate-200 bg-white p-4">
-      <h3 className="text-sm font-extrabold text-slate-900">Lead por lead</h3>
+      <details><summary className="cursor-pointer text-sm font-extrabold text-slate-900">Lead por lead ({r.leads.length})</summary>
       <ul className="mt-2 divide-y divide-slate-100">{[...r.leads].sort((a, b) => b.entrouEm.localeCompare(a.entrouEm)).slice(0, 60).map((l) => <li key={l.leadId} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-1.5 text-sm">
         <button onClick={() => abrirFicha({ id: l.leadId, name: l.name })} className="font-semibold text-slate-800 hover:underline">{l.name}</button>
         <span className="text-xs text-slate-500">entrou {quando(l.entrouEm)} · {l.envios} msg</span>
@@ -228,7 +229,7 @@ function Resultados({ r }: { r?: Res }) {
           {l.venda > 0 && <span className="rounded bg-emerald-600 px-1.5 text-white">venda</span>}
           {l.agendou && <span className="rounded bg-emerald-100 px-1.5 text-emerald-800">ligação marcada</span>}
           {l.respondeu ? <span className="rounded bg-blue-100 px-1.5 text-blue-800">respondeu</span> : <span className="rounded bg-slate-100 px-1.5 text-slate-500">{l.ativo ? "sem resposta" : "saiu"}</span>}
-        </span></li>)}</ul>
+        </span></li>)}</ul></details>
     </div>
   </div>;
 }

@@ -39,7 +39,7 @@ function AjustesIa({ cfg, isAdmin, salvar, salvando, regrasFixas, historico, con
   const salvo = JSON.stringify(cfg);
   useEffect(() => setF(JSON.parse(salvo)), [salvo]);
   const [verCaminho, setVerCaminho] = useState<Caminho>("descobrir");
-  const nome = (t: string) => t.replace(/\{responsavel\}/g, f.responsavel || "…");
+  const nome = (t: string) => t.replace(/\{responsavel\}/g, f.responsavel || "…").replace(/(^|[.!?]\s+)([a-zà-ú])/g, (_m, x, y) => x + y.toUpperCase());
   const dirty = JSON.stringify(f) !== JSON.stringify(cfg);
   const inp = "w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm disabled:bg-slate-50";
   const linhas = (v: string) => v.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -140,7 +140,8 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
           salvar({ ativa: !d.cfg.ativa }, d.cfg.ativa ? "IA desativada." : "IA ativada.");
         }}>{d.cfg.ativa ? "Desativar" : "Ativar IA"}</Button>
       </>}
-      <span className="ml-auto text-xs text-slate-500">Hoje: {d.uso.tokens.toLocaleString("pt-BR")} de {d.cfg.tetoTokensDia.toLocaleString("pt-BR")} tokens{!d.chave && " · chave da IA não configurada neste ambiente"}</span>
+      {!d.chave && <p className="w-full rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900"><b>Este servidor não tem a chave da IA</b> (variável ANTHROPIC_API_KEY_SDR). Sem ela o simulador só responde as perguntas tratadas por regra (preço e bastidores). Para testar aqui, copie a chave de produção para a Vercel (ambiente Preview, ramo homologacao-2) e para o worker de homologação no Railway.</p>}
+      <span className="ml-auto text-xs text-slate-500">Hoje: {d.uso.tokens.toLocaleString("pt-BR")} de {d.cfg.tetoTokensDia.toLocaleString("pt-BR")} tokens</span>
     </div>
     <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
       <div className="flex flex-col rounded-lg border border-slate-200 bg-white">
@@ -184,8 +185,6 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="mb-2 flex items-center gap-1.5 text-sm font-bold text-slate-900"><ShieldCheck className="h-4 w-4 text-emerald-600" />Como ela funciona</div>
           <ul className="list-disc space-y-1 pl-4 text-xs text-slate-600">{REGRAS.map((r) => <li key={r}>{r}</li>)}</ul>
-          <div className="mb-1 mt-3 text-xs font-bold text-slate-900">O que ela sabe (básico)</div>
-          <ul className="list-disc space-y-1 pl-4 text-xs text-slate-600">{[...d.conhecimento, ...d.cfg.conhecimento].map((r) => <li key={r}>{r}</li>)}</ul>
         </div>
       </div>
     </div>
