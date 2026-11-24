@@ -1340,6 +1340,8 @@ function MetricasView() {
   </div>;
 }
 
+/** Título legível do post: a primeira linha que não seja só a chamada "siga @...". */
+const tituloPost = (legenda: string) => (legenda || "").split("\n").map((x) => x.trim()).find((x) => x && !/^siga\s+@/i.test(x)) || legenda || "(sem legenda)";
 const forcaDe = (p: Pick<Post, "salvos" | "compart" | "alcance">) => (p.alcance ? ((p.salvos + p.compart) / p.alcance) * 1000 : 0);
 const med = (v: number[]) => { const o = [...v].sort((x, y) => x - y); return o.length ? (o.length % 2 ? o[(o.length - 1) / 2] : (o[o.length / 2 - 1] + o[o.length / 2]) / 2) : 0; };
 const pctDif = (v: number, base: number) => (base ? Math.round(((v - base) / base) * 100) : 0);
@@ -1349,7 +1351,8 @@ const v1 = (n: number) => String(Math.round(n * 10) / 10).replace(".", ",");
 /** Por que o post levou Replicar, Ajustar ou Parar (alcance contra a mediana de 28 dias) e o que fazer com ele. */
 function porqueSelo(p: Pick<Post, "alcance" | "salvos" | "compart">, selo: "replicar" | "ajustar" | "parar", mediana: number): string {
   const d = mediana ? Math.round(((p.alcance - mediana) / mediana) * 100) : 0, f = String(Math.round(forcaDe(p) * 10) / 10).replace(".", ",");
-  const base = `alcance ${d > 0 ? "+" : ""}${d}% da mediana (${nf(Math.round(mediana))}), ${f} salvos + envios/mil.`;
+  const vezes = mediana ? p.alcance / mediana : 0;
+  const base = `alcance ${vezes >= 2 ? `${String(Math.round(vezes * 10) / 10).replace(".", ",")}× a mediana` : `${d > 0 ? "+" : ""}${d}% da mediana`} (${nf(Math.round(mediana))}), ${f} salvos + envios/mil.`;
   return selo === "replicar" ? `${base} Grave uma variação com o mesmo gancho e formato nesta semana e veja se merece verba em Orgânico → Pago.`
     : selo === "parar" ? `${base} Não repita esse tema neste formato; se o assunto é bom, teste em outro formato.`
     : forcaDe(p) >= 10 ? `${base} Quem viu guardou: mantenha o tema e troque gancho e capa para chegar a mais gente.` : `${base} Mantenha o formato e teste outro gancho nos 3 primeiros segundos.`;
@@ -1386,7 +1389,7 @@ function FormatosView({ posts }: { posts: Post[] }) {
       <span className="mt-1 block text-xs text-slate-500">Base: {posts.length} posts do período. Formato com menos de 3 posts fica fora da recomendação.</span></CardContent></Card>}
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{linhas.map((f) => <Card key={f.tipo}><CardContent className="flex flex-col gap-2 p-4">
       <div className="flex items-center justify-between"><b className="text-lg">{TIPO[f.tipo]}</b><span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${COR[f.acao]}`}>{ROT[f.acao]}</span></div>
-      <p className="text-sm text-slate-500">{f.posts} posts em 28 dias</p>
+      <p className="text-sm text-slate-500">{f.posts} posts no período</p>
       <div className="grid grid-cols-3 gap-2 pt-1 text-center"><div><b className="block text-lg">{nf(f.alcanceMedio)}</b><span className="text-xs text-slate-500">alcance médio</span></div>
         <div><b className="block text-lg">{v1(f.salvosMil)}</b><span className="text-xs text-slate-500">salvos/mil</span></div>
         <div><b className="block text-lg">{v1(f.enviosMil)}</b><span className="text-xs text-slate-500">envios/mil</span></div></div>
@@ -1403,7 +1406,8 @@ function PagoView() {
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const m = q.data;
   if (!m.candidatos.length) return <p className="text-slate-500">Nenhum post dos últimos 14 dias com alcance suficiente para comparar.</p>;
-  const fMed = med(m.posts.map(forcaDe)), aMed = m.mediana;
+  const alcConta = m.posts.reduce((s2, p) => s2 + p.alcance, 0);
+  const fMed = alcConta ? (m.posts.reduce((s2, p) => s2 + p.salvos + p.compart, 0) / alcConta) * 1000 : 0, aMed = m.mediana;
   const objetivo = (p: Post) => {
     const envios = p.alcance ? (p.compart / p.alcance) * 1000 : 0, salvos = p.alcance ? (p.salvos / p.alcance) * 1000 : 0;
     if (envios >= salvos && p.alcance < aMed) return ["Alcance", "Muita gente manda para outra pessoa, mas o post chegou a pouca gente. Verba em alcance coloca na frente de quem ainda não segue."];
@@ -1411,12 +1415,12 @@ function PagoView() {
     return ["Alcance", "Já circula sozinho; a verba amplia para gente nova parecida com quem mandou."];
   };
   return <div className="flex flex-col gap-3">
-    <Card className="bg-slate-50"><CardContent className="p-4 text-sm text-slate-700">Régua: <b>salvos + envios por mil de alcance</b> (mediana da conta: {v1(fMed)}). Post bem acima da mediana já provou que o conteúdo serve; a verba só leva ele a mais gente. Público sugerido em todos: <b>35 a 60 anos, interesse em Mercado Livre, e-commerce e empreendedorismo</b>, para fugir do público jovem que os vídeos de frase trazem. Comece com um teste curto (3 dias) e compare custo por visita ou por mil pessoas. Nada é gasto sem você decidir no Gerenciador de Anúncios.</CardContent></Card>
+    <Card className="bg-slate-50"><CardContent className="p-4 text-sm text-slate-700">Régua: <b>salvos + envios por mil de alcance</b> (média da conta nos últimos 28 dias: {v1(fMed)}). Post bem acima da mediana já provou que o conteúdo serve; a verba só leva ele a mais gente. Público sugerido em todos: <b>35 a 60 anos, interesse em Mercado Livre, e-commerce e empreendedorismo</b>, para fugir do público jovem que os vídeos de frase trazem. Comece com um teste curto (3 dias) e compare custo por visita ou por mil pessoas. Nada é gasto sem você decidir no Gerenciador de Anúncios.</CardContent></Card>
     {m.candidatos.map((p, i) => { const f = p.forca ?? forcaDe(p), [obj, porque] = objetivo(p), x = fMed ? f / fMed : 0; return <Card key={p.id}><CardContent className="grid gap-3 p-4 sm:grid-cols-[32px_1fr_auto]">
       <b className="text-blue-700">#{i + 1}</b>
-      <div className="min-w-0 space-y-1"><p className="truncate font-medium">{p.legenda || "(sem legenda)"}</p>
+      <div className="min-w-0 space-y-1"><p className="truncate font-medium">{tituloPost(p.legenda)}</p>
         <p className="text-xs text-slate-500">{TIPO[p.tipo]} · {ddmm(p.data)} · alcance {nf(p.alcance)} · {nf(p.salvos)} salvos · {nf(p.compart)} envios</p>
-        <p className="text-sm"><b>Por que impulsionar:</b> {v1(f)} salvos + envios por mil, {x >= 1 ? `${v1(x)}× a mediana da conta` : "abaixo da mediana"}{p.alcance < aMed ? `, com alcance abaixo da mediana (${nf(Math.round(aMed))}): o conteúdo é bom e chegou a pouca gente` : ""}.</p>
+        <p className="text-sm"><b>Por que impulsionar:</b> {v1(f)} salvos + envios por mil, {x >= 1 ? `${v1(x)}× a média da conta` : "abaixo da média da conta"}{p.alcance < aMed ? `, com alcance abaixo da mediana (${nf(Math.round(aMed))}): o conteúdo é bom e chegou a pouca gente` : ""}.</p>
         <p className="text-sm"><b>Objetivo:</b> <span className="rounded bg-blue-50 px-1.5 font-semibold text-blue-800">{obj}</span> {porque}</p></div>
       <Button size="sm" variant="outline" asChild><a href={p.link} target="_blank" rel="noreferrer">Ver post</a></Button>
     </CardContent></Card>; })}
@@ -2312,7 +2316,7 @@ function PostTop({ p, i, mediana, extra }: { p: Post; i: number; mediana: number
   return <div className="grid grid-cols-[28px_56px_minmax(0,1fr)] items-start gap-3 border-t border-slate-100 py-2.5 first:border-t-0">
     <b className="pt-1 text-blue-700">#{i + 1}</b>
     {p.thumb ? <img src={p.thumb} alt="" className="h-16 w-14 rounded object-cover" loading="lazy" /> : <div className="h-16 w-14 rounded bg-slate-100" />}
-    <div className="min-w-0"><a href={p.link} target="_blank" rel="noreferrer" className="line-clamp-2 text-sm font-medium hover:text-blue-700">{p.legenda || "(sem legenda)"}</a>
+    <div className="min-w-0"><a href={p.link} target="_blank" rel="noreferrer" className="line-clamp-2 text-sm font-medium hover:text-blue-700">{tituloPost(p.legenda)}</a>
       <p className="text-xs text-slate-500">{TIPO[p.tipo]} · {ddmm(p.data)} · alcance {nf(p.alcance)} · {nf(p.salvos)} salvos · {nf(p.compart)} envios · {extra}</p>
       {p.selo && <p className="mt-0.5 text-xs text-slate-700">{porqueSelo(p, p.selo, mediana)}</p>}</div>
   </div>;
@@ -2321,7 +2325,6 @@ export function MarketingMetricas() {
   const [dias, setDias] = useState(28);
   const hojeIso = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
   const since = new Date(Date.now() - 3 * 3600_000 - (dias - 1) * 86_400_000).toISOString().slice(0, 10);
-  const range = useMemo(() => ({ preset: "custom", since, until: hojeIso }), [since, hojeIso]);
   const q = useMetricas();
   const seg = useQuery<{ pontos: Array<{ dia: string; seguidores: number }> }>({ queryKey: ["central-marketing", "seguidores"], queryFn: () => apiRequest("/api/central-marketing/seguidores", { noCache: true }) as Promise<any>, staleTime: 600_000, retry: false });
   const m = q.data;
@@ -2332,20 +2335,21 @@ export function MarketingMetricas() {
   const topAlc = [...posts].sort((a, b) => b.alcance - a.alcance).slice(0, 5);
   const topForca = posts.filter((p) => p.alcance >= 100).sort((a, b) => forcaDe(b) - forcaDe(a)).slice(0, 5);
   const pontosSeg = (seg.data?.pontos || []).filter((p) => p.dia >= new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10));
+  const noPeriodo = (seg.data?.pontos || []).filter((p) => p.dia >= since), segIni = noPeriodo[0], segFim = noPeriodo[noPeriodo.length - 1];
+  const varSeg = noPeriodo.length >= 2 ? (m?.seguidores ?? segFim.seguidores) - segIni.seguidores : null;
   return <div className="flex flex-col gap-5 p-4 md:p-6">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h1 className="text-2xl font-bold text-slate-900">Marketing · Métricas</h1><p className="text-sm text-slate-500">O caminho do @kaue.fontana: quem chega, o que funciona e o que merece verba.</p></div>
       <div className="flex gap-1">{PERIODOS_MET.map(([d, l]) => <Button key={d} size="sm" variant={dias === d ? "default" : "outline"} onClick={() => setDias(d)}>{l}</Button>)}</div>
     </div>
 
-    <section className="flex flex-col gap-2"><h2 className="text-base font-bold text-slate-900">Conta no período</h2><InstagramContaView range={range} /></section>
-
     <Card><CardHeader className="pb-1"><CardTitle className="text-base">Seguidores nos últimos 90 dias</CardTitle></CardHeader><CardContent>
       {seg.isLoading ? <Loading /> : seg.isError ? <Erro e={seg.error} /> : <GraficoSeguidores pontos={pontosSeg} />}</CardContent></Card>
 
     {q.isLoading ? <Loading /> : q.isError || !m ? <Erro e={q.error} /> : <>
       {m.erro && <p className="text-sm text-amber-700">Instagram: {m.erro}</p>}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Kpi label="Seguidores hoje" value={m.seguidores == null ? "—" : nf(m.seguidores)} hint={varSeg == null ? "variação aparece com 2 registros no período" : `${varSeg >= 0 ? "+" : ""}${nf(varSeg)} desde ${ddmm(segIni!.dia)}`} />
         <Kpi label="Posts publicados" value={String(posts.length)} hint={porFmt.map(([t, n]) => `${n} ${TIPO[t].toLowerCase()}`).join(" · ") || "nenhum no período"} />
         <Kpi label="Alcance somado dos posts" value={nf(alcTot)} hint={`mediana por post: ${nf(Math.round(medAlc))}`} />
         <Kpi label="Salvos + envios por mil" value={alcTot ? String(Math.round((int2 / alcTot) * 10000) / 10).replace(".", ",") : "—"} hint="quanto do que é visto é guardado ou mandado para alguém" />
@@ -2361,7 +2365,7 @@ export function MarketingMetricas() {
       <section className="flex flex-col gap-2"><h2 className="text-base font-bold text-slate-900">Orgânico → Pago <span className="text-sm font-normal text-slate-500">· últimos 14 dias</span></h2><PagoView /></section>
       <details className="rounded-lg border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-sm font-bold text-slate-900">Todos os posts do período ({posts.length})</summary>
         <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[900px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Data</th><th>Formato</th><th>Post</th><th className="text-right">Alcance</th><th className="text-right">Salvos</th><th className="text-right">Envios</th><th className="text-right">Coment.</th><th className="pl-3">Leitura</th></tr></thead>
-          <tbody>{[...posts].sort((a, b) => b.data.localeCompare(a.data)).map((p) => <tr key={p.id} className="border-b border-slate-100 align-top"><td className="py-2">{ddmm(p.data)}</td><td>{TIPO[p.tipo]}</td><td className="max-w-[300px] truncate"><a href={p.link} target="_blank" rel="noreferrer" className="hover:text-blue-700">{p.legenda || "(sem legenda)"}</a></td>
+          <tbody>{[...posts].sort((a, b) => b.data.localeCompare(a.data)).map((p) => <tr key={p.id} className="border-b border-slate-100 align-top"><td className="py-2">{ddmm(p.data)}</td><td>{TIPO[p.tipo]}</td><td className="max-w-[300px] truncate"><a href={p.link} target="_blank" rel="noreferrer" className="hover:text-blue-700">{tituloPost(p.legenda)}</a></td>
             <td className="text-right">{nf(p.alcance)}</td><td className="text-right">{nf(p.salvos)}</td><td className="text-right">{nf(p.compart)}</td><td className="text-right">{nf(p.coment)}</td><td className="max-w-[320px] pl-3 text-xs text-slate-600">{p.selo ? porqueSelo(p, p.selo, m.mediana) : "—"}</td></tr>)}</tbody></table></div></details>
     </>}
   </div>;
