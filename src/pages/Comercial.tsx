@@ -105,7 +105,7 @@ function OverviewView({ params, onMeta }: ViewProps) {
       <Kpi help="com.meetingWon" title="Reunião → Fechamento" value={pctTxt(f.meetingToWon)} sub={`Lead → Fechamento: ${pctTxt(f.leadToWon)}`} />
       <Kpi help="com.cycle" title="Ciclo de venda" value={d.cycleDays == null ? "—" : `${d.cycleDays.toLocaleString("pt-BR")} dias`} sub={`Mediana, ${d.cycleBase} venda(s) no período`} />
       <Kpi help="com.closings" title="Fechamentos no período" value={int(d.closings.length)} sub={`${d.wonValue.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 })} fechados`} />
-      <Kpi help="com.responded" title="Respondeu" value={pctTxt(f.respondedPct)} sub={`Speed to lead: ${duration(d.speedToLeadMinutes)} (mediana)`} />
+      <Kpi help="com.responded" title="Leads novos que responderam" value={pctTxt(f.respondedPct)} sub={`dos que entraram no período · 1ª resposta nossa em ${duration(d.speedToLeadMinutes)} (mediana)`} />
     </div>
     <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
       <Kpi help="com.notRespondedOv" title="Não responderam" value={int(d.notResponded)} tone={d.notResponded ? "text-amber-700" : undefined} sub={`${pctTxt(d.notRespondedPct)} dos ${int(d.withConversation)} com conversa · ver lista`} to="/comercial/operacao-sdr?aba=conversas&filtro=nao_respondeu" />
@@ -113,15 +113,17 @@ function OverviewView({ params, onMeta }: ViewProps) {
       <Kpi help="com.awaitingUs" title="Aguardando nós" value={int(d.awaitingUs)} tone={d.awaitingUs ? "text-red-600" : undefined} sub="Lead falou por último · ver lista" to="/comercial/operacao-sdr?aba=conversas&filtro=aguardando_nos" />
     </div>
     {(() => {
-      const leads = f.steps.find((x) => x.key === "lead")?.count || 0, meetings = f.steps.find((x) => x.key === "meeting")?.count || 0, won = f.steps.find((x) => x.key === "won")?.count || 0;
+      // Só o que veio de anúncio (mesma regra de Tráfego pago); orgânico fica fora da conta de custo.
+      const pg = (d as any).pago as { leads: number; meetings: number; won: number } | undefined;
+      const leads = pg?.leads ?? 0, meetings = pg?.meetings ?? 0, won = pg?.won ?? 0;
       const per = (n: number) => (d.spend != null && n ? money(d.spend / n) : "—");
       const ate = d.spendUntil ? `gasto salvo até ${short(d.spendUntil)}` : "sem gasto salvo";
       return <div className="space-y-2"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Custo da aquisição</p>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(165px,1fr))]">
           <Kpi help="mkt.spend" title="Investido (Meta)" value={money(d.spend)} sub={ate} to="/comercial/trafego" />
-          <Kpi help="mkt.cpl" title="Custo por lead" value={per(leads)} sub={`investido ÷ ${int(leads)} leads`} to="/comercial/trafego" />
-          <Kpi title="Custo por reunião" value={per(meetings)} sub={`investido ÷ ${int(meetings)} reuniões`} to="/comercial/trafego" />
-          <Kpi title="Custo por venda" value={per(won)} sub={`investido ÷ ${int(won)} fechamentos`} to="/comercial/trafego" />
+          <Kpi help="mkt.cpl" title="Custo por lead" value={per(leads)} sub={`investido ÷ ${int(leads)} leads de anúncio`} to="/comercial/trafego" />
+          <Kpi title="Custo por reunião" value={per(meetings)} sub={`investido ÷ ${int(meetings)} reuniões de leads de anúncio`} to="/comercial/trafego" />
+          <Kpi title="Custo por venda" value={per(won)} sub={`investido ÷ ${int(won)} vendas de leads de anúncio`} to="/comercial/trafego" />
         </div></div>;
     })()}
     <div className="grid gap-5 lg:grid-cols-2">
