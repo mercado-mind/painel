@@ -52,7 +52,9 @@ export function indexByLead(businesses: Business[], events: StageEvent[], messag
         mark(lead, e.from_stage, e.observed_at); // saiu dessa etapa aqui: se não sabemos quando entrou, vale como "até esta data"
     }
     // Sem histórico (antes do registro de etapas começar): usa a última movimentação do negócio na etapa atual.
-    for (const b of businesses) if (!enteredAt.get(b.lead_id || "")?.has(b.stage_name || "")) mark(b.lead_id, b.stage_name, b.last_moved_at);
+    // A última movimentação do negócio é quando ele entrou na etapa atual. Vale sempre que for mais antiga que o evento registrado:
+    // em 29/10 uma reorganização do funil gerou eventos "→ Fechado" para vendas antigas, e elas apareciam como fechadas naquele dia.
+    for (const b of businesses) mark(b.lead_id, b.stage_name, b.last_moved_at);
     return { stages, byLead, msgs, enteredAt };
 }
 type Index = ReturnType<typeof indexByLead>;
@@ -181,25 +183,36 @@ export function stalled(businesses: Business[], limits: Record<string, number>, 
 }
 
 /** Origem: Campanha/Anúncio × faixa de faturamento, com custo da Meta por campanha. */
-export function origin(p: Period, leads: Lead[], businesses: Business[], events: StageEvent[], spendByCampaign: Record<string, number>, by: "campaign" | "ad" = "campaign") {
+export function origin(p: Period, leads: Lead[], businesses: Business[], events: StageEvent[], spendByCampaign: Record<string, number>, by: "campaign" | "ad" = "campaign", spendByAd: Record<string, number> = {}) {
     const ix = indexByLead(businesses, events, []);
     // Leads pela entrada no período; reuniões e vendas pela data em que aconteceram no período (na campanha do lead).
-    const rows = new Map<string, { name: string; revenue: Record<string, number>; leads: number; meetings: number; won: number }>();
+    type Sub = { name: string; leads: number; meetings: number; won: number; wonValue: number };
+    type LeadRow = { id: string; name: string; revenue: string; createdAt: string; ad: string | null; inPeriod: boolean; meeting: boolean; won: boolean; wonValue: number };
+    const rows = new Map<string, Sub & { revenue: Record<string, number>; ads: Map<string, Sub>; list: LeadRow[] }>();
+    const bump = (r: Sub, isLead: boolean, isMeeting: boolean, isWon: boolean, value: number) => { if (isLead) r.leads++; if (isMeeting) r.meetings++; if (isWon) { r.won++; r.wonValue += value; } };
     for (const l of leads) {
         const f = leadFacts(l, ix);
         const isLead = inPeriod(l.created_at, p), isMeeting = inPeriod(f.meetingAt, p), isWonNow = inPeriod(f.wonAt, p);
         if (!isLead && !isMeeting && !isWonNow) continue;
         const name = (by === "ad" ? l.ad : l.campaign) || "Sem campanha/anúncio";
-        const r = rows.get(name) || { name, revenue: {}, leads: 0, meetings: 0, won: 0 };
-        if (isLead) { r.leads++; const rev = l.revenue || "Não informado"; r.revenue[rev] = (r.revenue[rev] || 0) + 1; }
-        if (isMeeting) r.meetings++;
-        if (isWonNow) r.won++;
+        const value = isWonNow ? Number(f.wonValue || 0) : 0;
+        const r = rows.get(name) || { name, revenue: {}, leads: 0, meetings: 0, won: 0, wonValue: 0, ads: new Map(), list: [] };
+        bump(r, isLead, isMeeting, isWonNow, value);
+        if (isLead) { const rev = l.revenue || "Não informado"; r.revenue[rev] = (r.revenue[rev] || 0) + 1; }
+        const adName = l.ad || "Sem anúncio";
+        const a = r.ads.get(adName) || { name: adName, leads: 0, meetings: 0, won: 0, wonValue: 0 };
+        bump(a, isLead, isMeeting, isWonNow, value); r.ads.set(adName, a);
+        r.list.push({ id: l.id, name: l.name, revenue: l.revenue || "Não informado", createdAt: l.created_at, ad: l.ad || null, inPeriod: isLead, meeting: isMeeting, won: isWonNow, wonValue: value });
         rows.set(name, r);
     }
     const spend = new Map(Object.entries(spendByCampaign).map(([k, v]) => [fold(k), v]));
-    return [...rows.values()].map((r) => {
-        const s = by === "campaign" ? spend.get(fold(r.name)) ?? null : null;
-        return { ...r, spend: s, costPerLead: s !== null && r.leads ? Math.round((s / r.leads) * 100) / 100 : null, costPerMeeting: s !== null && r.meetings ? Math.round((s / r.meetings) * 100) / 100 : null };
+    const adSpend = new Map(Object.entries(spendByAd).map(([k, v]) => [fold(k), v]));
+    const per = (s: number | null, n: number) => (s !== null && n ? Math.round((s / n) * 100) / 100 : null);
+    return [...rows.values()].map(({ ads, list, ...r }) => {
+        const s = by === "campaign" ? spend.get(fold(r.name)) ?? null : adSpend.get(fold(r.name)) ?? null;
+        return { ...r, spend: s, costPerLead: per(s, r.leads), costPerMeeting: per(s, r.meetings), costPerSale: per(s, r.won),
+            ads: [...ads.values()].map((a) => { const sa = adSpend.get(fold(a.name)) ?? null; return { ...a, spend: sa, costPerLead: per(sa, a.leads), costPerMeeting: per(sa, a.meetings), costPerSale: per(sa, a.won) }; }).sort((x, y) => y.leads - x.leads),
+            list: list.sort((x, y) => y.createdAt.localeCompare(x.createdAt)) };
     }).sort((a, b) => b.leads - a.leads);
 }
 
