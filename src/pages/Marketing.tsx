@@ -36,14 +36,15 @@ export function MetaAdsView() {
   return <MarketingOverview forceView="ads" embedded />;
 }
 /** Números da conta do Instagram (ganhos, perdas, views, toques), usados em Central › Métricas. */
-export function InstagramContaView() {
-  return <MarketingOverview forceView="instagram" embedded />;
+export function InstagramContaView({ range }: { range?: RangeState } = {}) {
+  return <MarketingOverview forceView="instagram" embedded range={range} />;
 }
 
-function MarketingOverview({ forceView, embedded }: { forceView?: "ads" | "instagram"; embedded?: boolean }) {
+function MarketingOverview({ forceView, embedded, range }: { forceView?: "ads" | "instagram"; embedded?: boolean; range?: RangeState }) {
   const params = useParams();
   const view = forceView || params.view || "ads";
-  const [rangeState, setRangeState] = useState<RangeState>(() => ({ preset: "30", since: dateString(new Date(Date.now() - 29 * 86400000)), until: today() }));
+  const [rangeLocal, setRangeState] = useState<RangeState>(() => ({ preset: "30", since: dateString(new Date(Date.now() - 29 * 86400000)), until: today() }));
+  const rangeState = range || rangeLocal; // quando a página manda o período, o seletor daqui some
   const [activeOnly, setActiveOnly] = useState(true);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const validRange = rangeState.preset !== "custom" || (Boolean(rangeState.since && rangeState.until) && rangeState.since <= rangeState.until);
@@ -91,7 +92,7 @@ function MarketingOverview({ forceView, embedded }: { forceView?: "ads" | "insta
   return <div className={embedded ? "space-y-5" : "space-y-5 p-4 md:p-6"}>
     <div className="flex flex-wrap items-center justify-between gap-3">{embedded ? <span /> : <h1 className="text-lg font-bold text-slate-900">Marketing · {LABELS[view] || "Visão geral"}</h1>}
       <div className="flex flex-wrap items-center gap-2">
-        <PeriodPicker value={rangeState} onChange={setRangeState} />
+        {!range && <PeriodPicker value={rangeState} onChange={setRangeState} />}
         <UpdatedAgo at={query.data?.updatedAt} />
         <RefreshButton tab={view} range={rangeState} availableIn={query.data?.refreshAvailableIn} />
       </div>

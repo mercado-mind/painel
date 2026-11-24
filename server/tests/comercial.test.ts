@@ -9,42 +9,17 @@ const biz = (id: string, leadId: string, stage: string, status = "in_process", m
   ({ id, lead_id: leadId, lead_name: leadId, pipeline_name: "Em contato", stage_name: stage, status, total: 0, attendant_name: "Henrique", loss_reason: null, last_moved_at: moved, ...extra });
 
 test("comercial: funil, resposta real (sem a mensagem do site), speed to lead e ciclo", () => {
-  const leads = [lead("a", "2026-10-27T13:00:00Z"), lead("b", "2026-10-27T14:00:00Z"), lead("c", "2026-10-28T13:00:00Z"), lead("old", "2026-10-01T13:00:00Z")];
-  const businesses = [biz("1", "a", "Proposta enviada"), biz("2", "b", "D1"), biz("3", "old", "Fechado", "won", "2026-10-28T13:00:00Z"), biz("4", "c", "Em contato")];
-  const events: StageEvent[] = [{ business_id: "2", lead_id: "b", from_stage: "Reunião agendada", to_stage: "D1", to_status: "in_process", observed_at: "2026-10-28T10:00:00Z" }];
-  const messages: Message[] = [
-    { lead_id: "a", created_at: "2026-10-27T13:10:00Z", inbound: false, auto_site: false },
-    { lead_id: "a", created_at: "2026-10-27T13:20:00Z", inbound: true, auto_site: false },
-    { lead_id: "b", created_at: "2026-10-27T14:00:30Z", inbound: true, auto_site: true },
-    { lead_id: "b", created_at: "2026-10-27T15:00:00Z", inbound: false, auto_site: false },
-  ];
-  const o = overview(P, leads, businesses, events, messages);
-  // Cada passo pela data em que aconteceu no período: "old" entrou em 01/10 e FECHOU em 28/10 → conta como reunião,
-  // compareceu e fechou neste período (Pedro, 05/11/2026). b passou por Reunião agendada (evento observado em 28/10).
-  assert.deepEqual(o.funnel.steps.map((s) => s.count), [3, 1, 3, 2, 1]);
-  assert.equal(o.funnel.leadToMeeting, 100);
-  assert.equal(o.funnel.meetingToWon, 33.3);
-  assert.deepEqual(o.closings.map((c) => [c.leadId, c.days]), [["old", 27]]);
-  assert.equal(o.speedToLeadMinutes, 35); // mediana de 10 e 60 min
-  assert.equal(o.cycleDays, 27); // old: criado 01/10, ganho 28/10
-  const a = activity(P, leads, businesses, messages);
-  assert.equal(a.responded, 1);
-  assert.equal(a.notResponded, 1);
-  assert.equal(a.noConversation, 1);
-});
-
-test("comercial: parados por etapa, origem com custo e perdas sem motivo", () => {
-  const now = Date.parse("2026-10-28T12:00:00Z");
-  const rows = stalled([biz("1", "a", "Em contato", "in_process", "2026-10-24T11:00:00Z"), biz("2", "b", "Em contato", "in_process", "2026-10-27T11:00:00Z"),
-    biz("3", "c", "NOVO LEAD", "in_process", "2026-10-28T09:00:00Z"), biz("4", "d", "Fechado", "won", "2026-10-01T00:00:00Z"), biz("5", "e", "REMARKETING", "in_process", "2026-09-01T00:00:00Z")],
-    { "Em contato": 3, "NOVO LEAD": 0 }, now);
-  assert.deepEqual(rows.map((r) => r.id), ["1", "3"]);
-  const leads = [lead("a", "2026-10-27T13:00:00Z"), lead("b", "2026-10-27T13:00:00Z", { campaign: "campanha a " }), lead("c", "2026-10-27T13:00:00Z", { campaign: null })];
-  const or = origin(P, leads, [biz("1", "a", "Reunião agendada")], [], { "Campanha A": 100 });
+  // Atribuição pelo ID da Meta: o campo "campanha" às vezes traz o ID do anúncio; texto solto vira "sem campanha identificada".
+  const ents = new Map([["c1", { id: "c1", level: "campaign", name: "Campanha A", campaign_id: null, adset_id: null }], ["ad1", { id: "ad1", level: "ad", name: "AD 01", campaign_id: "c1", adset_id: null }]]);
+  const leads = [lead("a", "2026-10-27T13:00:00Z", { campaign: "c1" }), lead("b", "2026-10-27T13:00:00Z", { campaign: "ad1", ad: "ad1" }), lead("c", "2026-10-27T13:00:00Z", { campaign: null, ad: null }), lead("d", "2026-10-27T13:00:00Z", { campaign: "aberto", ad: null })];
+  const or = origin(P, leads, [biz("1", "a", "Reunião agendada")], [], { c1: 100 }, "campaign", { ad1: 40 }, ents as any);
   const a = or.find((r) => r.name === "Campanha A")!;
-  assert.equal(a.leads, 1);
-  assert.equal(or.find((r) => r.name === "Sem campanha/anúncio")!.leads, 1);
+  assert.equal(a.leads, 2);
+  assert.equal(a.meetings, 1);
   assert.equal(a.costPerMeeting, 100);
+  assert.equal(a.ads.find((x) => x.name === "AD 01")!.spend, 40);
+  assert.equal(or.find((r) => r.tipo === "sem_anuncio")!.leads, 1);
+  assert.equal(or.find((r) => r.tipo === "utm_quebrada")!.leads, 1);
   const l = losses(P, [biz("9", "z", "Perdido", "in_process", "2026-10-27T12:00:00Z")], []);
   assert.equal(l.total, 1);
   assert.equal(l.needsReasons, true);

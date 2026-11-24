@@ -1,3 +1,4 @@
+import { type MetaEnt } from "../services/comercialMetrics";
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { isActiveAdmin, requireSection } from "../middlewares/requireAdmin";
@@ -14,7 +15,7 @@ import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPu
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
 import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, jobIdSeguro, PASSOS, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
-import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, REGRAS_FIXAS, cleanIaCfg, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, REGRAS_FIXAS, cleanIaCfg, montarSistema, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
 import { PRICES, sdrApiKey } from "../services/sdrRobot";
 import { SDR_IA_LOG_KEY, SDR_IA_DIAG_KEY, type IaLog } from "../services/sdrIaRunner";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
@@ -71,20 +72,20 @@ router.get("/losses", withPeriod(async (p) => { const d = await loadAll(); retur
 router.get("/origin", withPeriod(async (p, req) => {
     const d = await loadAll();
     const [entities, daily, lastDay] = await Promise.all([
-        readAll("marketing_meta_entities", "id, name, level", (q) => q.in("level", ["campaign", "ad"])),
+        readAll("marketing_meta_entities", "id, name, level, campaign_id, adset_id", (q) => q.in("level", ["campaign", "adset", "ad"])),
         readAll("marketing_meta_daily", "entity_id, level, spend", (q) => q.in("level", ["campaign", "ad"]).gte("day", p.since).lte("day", p.until)),
         supabase.from("marketing_meta_daily").select("day").eq("level", "campaign").order("day", { ascending: false }).limit(1).then((r: any) => r.data || [], () => []),
     ]);
-    const names = new Map(entities.map((e: any) => [`${e.level}:${e.id}`, String(e.name)]));
+    const ents = new Map<string, MetaEnt>(entities.map((e: any) => [String(e.id), { id: String(e.id), level: e.level, name: String(e.name), campaign_id: e.campaign_id ? String(e.campaign_id) : null, adset_id: e.adset_id ? String(e.adset_id) : null }]));
+    // Gasto somado por ID (nome se repete entre cópias de campanha).
     const spend: Record<string, number> = {}, adSpend: Record<string, number> = {};
     let spendTotal = 0;
     for (const r of daily) {
-        const n = names.get(`${r.level}:${r.entity_id}`), v = Number(r.spend || 0);
-        if (r.level === "campaign") spendTotal += v;
-        const bag = r.level === "ad" ? adSpend : spend;
-        if (n) bag[n] = Math.round(((bag[n] || 0) + v) * 100) / 100;
+        const v = Number(r.spend || 0), id = String(r.entity_id);
+        if (r.level === "campaign") { spendTotal += v; spend[id] = Math.round(((spend[id] || 0) + v) * 100) / 100; }
+        else adSpend[id] = Math.round(((adSpend[id] || 0) + v) * 100) / 100;
     }
-    return { rows: origin(p, d.leads, d.businesses, d.events, spend, req.query.by === "ad" ? "ad" : "campaign", adSpend), spendTotal: Math.round(spendTotal * 100) / 100, spendUntil: lastDay[0]?.day ?? null };
+    return { rows: origin(p, d.leads, d.businesses, d.events, spend, req.query.by === "ad" ? "ad" : "campaign", adSpend, ents), spendTotal: Math.round(spendTotal * 100) / 100, spendUntil: lastDay[0]?.day ?? null };
 }));
 router.get("/stalled", async (_req, res) => {
     try {
@@ -924,7 +925,7 @@ router.get("/sdr/ia/config", async (req, res) => {
     try {
         const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
         const uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
-        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, regrasFixas: REGRAS_FIXAS, historico: (await readCfg<any[]>("sdr_ia_historico", [])).slice(-20).reverse(), chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
+        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, regrasFixas: REGRAS_FIXAS, previa: Object.fromEntries((["descobrir", "comunidade", "publicidade", "diagnostico_presencial"] as const).map((k) => [k, montarSistema(cfg, k)])), historico: (await readCfg<any[]>("sdr_ia_historico", [])).slice(-20).reverse(), chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
     } catch { return res.status(503).json({ error: "Não foi possível ler a IA." }); }
 });
 router.put("/sdr/ia/config", async (req, res) => {

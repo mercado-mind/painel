@@ -9,9 +9,9 @@ import { cn } from "@/lib/utils";
 type Caminho = "comunidade" | "publicidade" | "diagnostico_presencial" | "descobrir";
 type Cfg = { ativa: boolean; tetoTokensDia: number; escopo: "teste" | "todos"; telefonesTeste: string[];
   faixas: { comunidadeAte: number; presencialDesde: number }; ofertas: Record<Caminho, string>; prompt: string; regrasExtras: string[]; conhecimento: string[];
-  horario: { ini: string; fim: string; dias: number[] } };
+  horario: { ini: string; fim: string; dias: number[] }; responsavel: string };
 type Log = { at: string; nome: string; lead: string; ia: string; bloqueada: boolean; motivos: string[]; intencao: string; ligacao?: string | null; erro?: string };
-type Resp = { cfg: Cfg; conhecimento: string[]; regrasFixas?: string[]; historico?: { at: string; by: string; campos: string[] }[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean; log: Log[]; diag?: { at: string; lidas: number; respondidas: number; motivos: string[] } | null };
+type Resp = { cfg: Cfg; conhecimento: string[]; regrasFixas?: string[]; previa?: Record<Caminho, string>; historico?: { at: string; by: string; campos: string[] }[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean; log: Log[]; diag?: { at: string; lidas: number; respondidas: number; motivos: string[] } | null };
 type Turno = { resposta: string; bloqueada: boolean; motivos: string[]; origem: "regra" | "ia"; intencao: string; faturamento: number | null; caminho: Caminho; horario: string | null; tokens: number; ligacao?: { label: string } | null };
 type Msg = { de: "lead" | "ia"; texto: string; turno?: Turno };
 
@@ -30,12 +30,16 @@ const caminhos = (f: Cfg["faixas"]): Record<Caminho, string> => ({
   comunidade: `Comunidade (abaixo de ${brl0(f.comunidadeAte)})`, publicidade: `Gestão de publicidade (${brl0(f.comunidadeAte)} a ${brl0(f.presencialDesde)})`,
   diagnostico_presencial: `Diagnóstico presencial (${brl0(f.presencialDesde)} ou mais)`, descobrir: "Ainda descobrindo o faturamento" });
 const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
-const CAMPO: Record<string, string> = { ativa: "IA ligada", escopo: "quem recebe", telefonesTeste: "telefones de teste", tetoTokensDia: "teto de tokens", faixas: "faixas", ofertas: "ofertas", prompt: "prompt", regrasExtras: "regras do time", conhecimento: "o que a IA sabe", horario: "horário" };
+const CAMPO: Record<string, string> = { ativa: "IA ligada", escopo: "quem recebe", telefonesTeste: "telefones de teste", tetoTokensDia: "teto de tokens", faixas: "faixas", ofertas: "ofertas", responsavel: "quem atende", prompt: "prompt", regrasExtras: "regras do time", conhecimento: "o que a IA sabe", horario: "horário" };
 
 /** Tudo que é ajustável na IA, explícito (24/11). As regras fixas de segurança aparecem, mas só mudam no código. */
-function AjustesIa({ cfg, isAdmin, salvar, salvando, regrasFixas, historico }: { cfg: Cfg; isAdmin: boolean; salvar: (p: Partial<Cfg>, msg: string) => Promise<void>; salvando: boolean; regrasFixas: string[]; historico: Resp["historico"] }) {
+function AjustesIa({ cfg, isAdmin, salvar, salvando, regrasFixas, historico, conhecimentoBase, previa }: { cfg: Cfg; isAdmin: boolean; salvar: (p: Partial<Cfg>, msg: string) => Promise<void>; salvando: boolean; regrasFixas: string[]; historico: Resp["historico"]; conhecimentoBase: string[]; previa?: Record<Caminho, string> }) {
   const [f, setF] = useState<Cfg>(cfg);
-  useEffect(() => setF(cfg), [cfg]);
+  // Só recarrega o formulário quando o que está salvo muda de verdade (antes, cada atualização apagava o que estava sendo digitado).
+  const salvo = JSON.stringify(cfg);
+  useEffect(() => setF(JSON.parse(salvo)), [salvo]);
+  const [verCaminho, setVerCaminho] = useState<Caminho>("descobrir");
+  const nome = (t: string) => t.replace(/\{responsavel\}/g, f.responsavel || "…");
   const dirty = JSON.stringify(f) !== JSON.stringify(cfg);
   const inp = "w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm disabled:bg-slate-50";
   const linhas = (v: string) => v.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -44,35 +48,45 @@ function AjustesIa({ cfg, isAdmin, salvar, salvando, regrasFixas, historico }: {
   return <div className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
     <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-sm font-bold text-slate-900">Ajustes da IA</h3><p className="text-xs text-slate-500">Valem na próxima mensagem. Cada mudança fica no histórico abaixo.{!isAdmin && " Só administrador altera."}</p></div>
       <div className="flex gap-2"><Button size="sm" variant="outline" disabled={!dirty || salvando} onClick={() => setF(cfg)}>Desfazer</Button><Button size="sm" disabled={!dirty || salvando || !isAdmin} onClick={() => salvar(f, "Ajustes da IA salvos.")}>{salvando && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}Salvar</Button></div></div>
-    <div className="grid gap-4 lg:grid-cols-2">
-      <div className="space-y-3">
-        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Faixas de oferta (faturamento por mês)</p>
-        <div className="grid grid-cols-2 gap-2">
-          <label className={lab}>Comunidade abaixo de (R$)<input type="number" min={0} className={inp} disabled={!isAdmin} value={f.faixas.comunidadeAte} onChange={(e) => setF({ ...f, faixas: { ...f.faixas, comunidadeAte: Number(e.target.value) } })} /></label>
-          <label className={lab}>Presencial a partir de (R$)<input type="number" min={0} className={inp} disabled={!isAdmin} value={f.faixas.presencialDesde} onChange={(e) => setF({ ...f, faixas: { ...f.faixas, presencialDesde: Number(e.target.value) } })} /></label>
-        </div>
-        <p className="text-xs text-slate-500">Entre as duas faixas: gestão de publicidade. Quem decide o caminho é o código, pelo faturamento que o lead disser.</p>
-        <p className="pt-1 text-xs font-bold uppercase tracking-wide text-slate-500">O que oferecer em cada caminho</p>
-        {(Object.keys(cam) as Caminho[]).map((k) => <label key={k} className={lab}>{cam[k]}<textarea rows={2} className={inp} disabled={!isAdmin} value={f.ofertas[k]} onChange={(e) => setF({ ...f, ofertas: { ...f.ofertas, [k]: e.target.value } })} /></label>)}
+    <p className="rounded-md bg-blue-50 px-3 py-2 text-xs text-blue-900">A IA segue os blocos na ordem abaixo. Se dois blocos disserem coisas diferentes, vale o de número menor. O texto completo que ela recebe está no fim.</p>
+    <label className={cn(lab, "max-w-md")}>Quem faz a ligação ou a reunião com o lead<input className={inp} disabled={!isAdmin} value={f.responsavel} onChange={(e) => setF({ ...f, responsavel: e.target.value })} placeholder="o Kaue" />
+      <span className="font-normal text-slate-500">Aparece nas respostas e nas regras (ex.: “o Kaue explica tudo na conversa”). Escreva com o artigo: “o Kaue”, “a Ana”, “nosso especialista”.</span></label>
+
+    <section className="space-y-1.5"><h4 className="text-sm font-bold text-slate-900">1. Regras absolutas <span className="text-xs font-normal text-slate-500">· segurança, só mudam no código</span></h4>
+      <ol className="list-decimal space-y-1 rounded-md bg-slate-50 py-2 pl-8 pr-3 text-xs text-slate-700">{regrasFixas.map((r) => <li key={r}>{nome(r)}</li>)}</ol></section>
+
+    <section className="space-y-2"><h4 className="text-sm font-bold text-slate-900">2. Caminho do lead <span className="text-xs font-normal text-slate-500">· o código decide pelo faturamento que o lead disser</span></h4>
+      <div className="grid max-w-md grid-cols-2 gap-2">
+        <label className={lab}>Comunidade abaixo de (R$)<input type="number" min={0} className={inp} disabled={!isAdmin} value={f.faixas.comunidadeAte} onChange={(e) => setF({ ...f, faixas: { ...f.faixas, comunidadeAte: Number(e.target.value) } })} /></label>
+        <label className={lab}>Diagnóstico presencial a partir de (R$)<input type="number" min={0} className={inp} disabled={!isAdmin} value={f.faixas.presencialDesde} onChange={(e) => setF({ ...f, faixas: { ...f.faixas, presencialDesde: Number(e.target.value) } })} /></label>
       </div>
-      <div className="space-y-3">
-        <label className={lab}>Prompt: objetivo e jeito de conduzir<textarea rows={6} className={inp} disabled={!isAdmin} value={f.prompt} onChange={(e) => setF({ ...f, prompt: e.target.value })} /></label>
-        <label className={lab}>Regras do time (uma por linha)<textarea rows={3} className={inp} disabled={!isAdmin} value={f.regrasExtras.join("\n")} onChange={(e) => setF({ ...f, regrasExtras: linhas(e.target.value) })} placeholder="Ex.: sempre citar a aula de quinta às 14h para quem não quiser agora" /></label>
-        <label className={lab}>O que a IA sabe, além do básico (uma por linha)<textarea rows={3} className={inp} disabled={!isAdmin} value={f.conhecimento.join("\n")} onChange={(e) => setF({ ...f, conhecimento: linhas(e.target.value) })} placeholder="Ex.: a comunidade tem materiais por tema, como fotos que vendem" /></label>
-        <div className="grid grid-cols-2 gap-2">
-          <label className={lab}>Responde a partir de<input className={inp} disabled={!isAdmin} value={f.horario.ini} onChange={(e) => setF({ ...f, horario: { ...f.horario, ini: e.target.value } })} placeholder="08:00" /></label>
-          <label className={lab}>Até<input className={inp} disabled={!isAdmin} value={f.horario.fim} onChange={(e) => setF({ ...f, horario: { ...f.horario, fim: e.target.value } })} placeholder="20:00" /></label>
-        </div>
-        <div className="flex flex-wrap gap-1">{DIAS.map((d, i) => <button key={d} type="button" disabled={!isAdmin} onClick={() => setF({ ...f, horario: { ...f.horario, dias: f.horario.dias.includes(i) ? f.horario.dias.filter((x) => x !== i) : [...f.horario.dias, i].sort() } })}
-          className={cn("rounded-full border px-2.5 py-1 text-xs", f.horario.dias.includes(i) ? "border-blue-700 bg-blue-700 text-white" : "border-slate-200 text-slate-600")}>{d}</button>)}</div>
-        <div className="grid grid-cols-2 gap-2">
-          <label className={lab}>Meu WhatsApp para teste<input className={inp} disabled={!isAdmin} value={f.telefonesTeste.join(", ")} onChange={(e) => setF({ ...f, telefonesTeste: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} placeholder="19 99999-9999" /></label>
-          <label className={lab}>Teto de tokens por dia<input type="number" className={inp} disabled={!isAdmin} value={f.tetoTokensDia} onChange={(e) => setF({ ...f, tetoTokensDia: Number(e.target.value) })} /></label>
-        </div>
+      <p className="text-xs text-slate-500">Entre as duas: gestão de publicidade. Enquanto o lead não disser quanto fatura, o caminho é “descobrir”.</p>
+      <div className="grid gap-2 lg:grid-cols-2">{(Object.keys(cam) as Caminho[]).map((k) => <label key={k} className={lab}>O que oferecer · {cam[k]}<textarea rows={2} className={inp} disabled={!isAdmin} value={f.ofertas[k]} onChange={(e) => setF({ ...f, ofertas: { ...f.ofertas, [k]: e.target.value } })} /></label>)}</div></section>
+
+    <section className="space-y-1.5"><h4 className="text-sm font-bold text-slate-900">3. Suas instruções <span className="text-xs font-normal text-slate-500">· objetivo e jeito de conduzir a conversa</span></h4>
+      <textarea rows={6} className={inp} disabled={!isAdmin} value={f.prompt} onChange={(e) => setF({ ...f, prompt: e.target.value })} />
+      <p className="text-xs text-slate-500">Pode usar {"{responsavel}"} no texto: vira o nome acima.</p></section>
+
+    <section className="space-y-1.5"><h4 className="text-sm font-bold text-slate-900">4. Regras do time <span className="text-xs font-normal text-slate-500">· uma por linha</span></h4>
+      <textarea rows={3} className={inp} disabled={!isAdmin} value={f.regrasExtras.join("\n")} onChange={(e) => setF({ ...f, regrasExtras: linhas(e.target.value) })} placeholder="Ex.: para quem não quiser agora, sempre citar a aula de quinta às 14h" /></section>
+
+    <section className="space-y-1.5"><h4 className="text-sm font-bold text-slate-900">5. O que a IA sabe <span className="text-xs font-normal text-slate-500">· ela só pode afirmar o que está aqui</span></h4>
+      <ul className="list-disc space-y-0.5 pl-5 text-xs text-slate-600">{conhecimentoBase.map((c) => <li key={c}>{nome(c)}</li>)}</ul>
+      <label className={lab}>Acrescentar (uma por linha)<textarea rows={3} className={inp} disabled={!isAdmin} value={f.conhecimento.join("\n")} onChange={(e) => setF({ ...f, conhecimento: linhas(e.target.value) })} placeholder="Ex.: a comunidade tem materiais por tema, como fotos que vendem" /></label></section>
+
+    <section className="space-y-2"><h4 className="text-sm font-bold text-slate-900">Quando e para quem responde</h4>
+      <div className="grid max-w-xl grid-cols-2 gap-2 sm:grid-cols-4">
+        <label className={lab}>A partir de<input className={inp} disabled={!isAdmin} value={f.horario.ini} onChange={(e) => setF({ ...f, horario: { ...f.horario, ini: e.target.value } })} placeholder="08:00" /></label>
+        <label className={lab}>Até<input className={inp} disabled={!isAdmin} value={f.horario.fim} onChange={(e) => setF({ ...f, horario: { ...f.horario, fim: e.target.value } })} placeholder="20:00" /></label>
+        <label className={lab}>WhatsApp de teste<input className={inp} disabled={!isAdmin} value={f.telefonesTeste.join(", ")} onChange={(e) => setF({ ...f, telefonesTeste: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} placeholder="19 99999-9999" /></label>
+        <label className={lab}>Teto de tokens/dia<input type="number" className={inp} disabled={!isAdmin} value={f.tetoTokensDia} onChange={(e) => setF({ ...f, tetoTokensDia: Number(e.target.value) })} /></label>
       </div>
-    </div>
-    <details className="rounded-md bg-slate-50 p-3 text-xs text-slate-600"><summary className="cursor-pointer font-bold text-slate-900">Regras fixas de segurança (só mudam no código)</summary>
-      <ul className="mt-2 list-disc space-y-1 pl-4">{regrasFixas.map((r) => <li key={r}>{r}</li>)}</ul></details>
+      <div className="flex flex-wrap gap-1">{DIAS.map((d, i) => <button key={d} type="button" disabled={!isAdmin} onClick={() => setF({ ...f, horario: { ...f.horario, dias: f.horario.dias.includes(i) ? f.horario.dias.filter((x) => x !== i) : [...f.horario.dias, i].sort() } })}
+        className={cn("rounded-full border px-2.5 py-1 text-xs", f.horario.dias.includes(i) ? "border-blue-700 bg-blue-700 text-white" : "border-slate-200 text-slate-600")}>{d}</button>)}</div></section>
+
+    {previa && <details className="rounded-md border border-slate-200 p-3 text-xs"><summary className="cursor-pointer font-bold text-slate-900">Ver o texto completo que a IA recebe{dirty ? " (do que está salvo; salve para ver as mudanças)" : ""}</summary>
+      <div className="mt-2 flex flex-wrap gap-1">{(Object.keys(cam) as Caminho[]).map((k) => <button key={k} type="button" onClick={() => setVerCaminho(k)} className={cn("rounded-full border px-2.5 py-1", verCaminho === k ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 text-slate-600")}>{cam[k]}</button>)}</div>
+      <pre className="mt-2 max-h-[420px] overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 font-mono text-[11px] leading-relaxed text-slate-700">{previa[verCaminho]}</pre></details>}
     {historico?.length ? <details className="text-xs text-slate-600"><summary className="cursor-pointer font-bold text-slate-900">Histórico de mudanças</summary>
       <ul className="mt-2 space-y-1">{historico.map((h, i) => <li key={i}>{new Date(h.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })} · {h.by} · {h.campos.map((c) => CAMPO[c] || c).join(", ")}</li>)}</ul></details> : null}
   </div>;
@@ -82,7 +96,7 @@ const SUGESTOES = ["Oi, vi o perfil do Kaue", "Quanto custa?", "Fico em uns 60 m
 
 export function IaTab({ isAdmin }: { isAdmin: boolean }) {
   const qc = useQueryClient();
-  const q = useQuery<Resp>({ queryKey: ["sdr-ia"], queryFn: () => apiRequest("/api/comercial/sdr/ia/config", { noCache: true }) as Promise<Resp>, retry: false, refetchOnWindowFocus: false, refetchInterval: 5_000 });
+  const q = useQuery<Resp>({ queryKey: ["sdr-ia"], queryFn: () => apiRequest("/api/comercial/sdr/ia/config", { noCache: true }) as Promise<Resp>, retry: false, refetchOnWindowFocus: false, refetchInterval: 30_000 });
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [txt, setTxt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -175,6 +189,6 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
         </div>
       </div>
     </div>
-    <AjustesIa cfg={d.cfg} isAdmin={isAdmin} salvar={salvar} salvando={salvando} regrasFixas={d.regrasFixas || []} historico={d.historico} />
+    <AjustesIa cfg={d.cfg} isAdmin={isAdmin} salvar={salvar} salvando={salvando} regrasFixas={d.regrasFixas || []} historico={d.historico} conhecimentoBase={d.conhecimento || []} previa={d.previa} />
   </div>;
 }

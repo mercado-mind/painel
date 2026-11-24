@@ -268,20 +268,35 @@ export default function ComercialSdr() {
 /* ---------- Hoje ---------- */
 /** O que a operação fez e vai fazer hoje: disparos da cadência (quem, qual passo, quantos), o que a IA respondeu e as ligações marcadas. */
 function HojeTab({ d }: { d: SdrData }) {
-  const ia = useQuery<{ cfg: { ativa: boolean; escopo: string }; log: { at: string; bloqueada: boolean; ligacao?: string | null }[] }>({ queryKey: ["sdr-ia"], queryFn: () => apiRequest("/api/comercial/sdr/ia/config", { noCache: true }) as Promise<any>, retry: false, refetchOnWindowFocus: false });
-  const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
-  const logHoje = (ia.data?.log || []).filter((l) => new Date(Date.parse(l.at) - 3 * 3600_000).toISOString().slice(0, 10) === hoje);
+  const ia = useQuery<{ cfg: { ativa: boolean; escopo: string; horario?: { ini: string; fim: string } }; log: { at: string; leadId?: string; bloqueada: boolean; ligacao?: string | null }[] }>({ queryKey: ["sdr-ia"], queryFn: () => apiRequest("/api/comercial/sdr/ia/config", { noCache: true }) as Promise<any>, retry: false, refetchOnWindowFocus: false });
+  const diaSP = (iso: string) => new Date(Date.parse(iso) - 3 * 3600_000).toISOString().slice(0, 10);
+  const hoje = diaSP(new Date().toISOString());
+  const logHoje = (ia.data?.log || []).filter((l) => diaSP(l.at) === hoje);
+  const conversasIa = new Set(logHoje.map((l) => l.leadId).filter(Boolean)).size;
   const ag = useQuery<{ items: { at: string; status: string }[] }>({ queryKey: ["sdr-agenda"], queryFn: () => apiRequest("/api/comercial/sdr/agenda", { noCache: true }) as Promise<any>, retry: false, refetchOnWindowFocus: false });
-  const ligHoje = (ag.data?.items || []).filter((x) => x.status === "agendada" && new Date(Date.parse(x.at) - 3 * 3600_000).toISOString().slice(0, 10) === hoje).length;
-  const iaTxt = !ia.data ? "…" : !ia.data.cfg.ativa ? "desligada" : ia.data.cfg.escopo === "teste" ? "só telefone de teste" : "atendendo todos";
+  const ligHoje = (ag.data?.items || []).filter((x) => x.status === "agendada" && diaSP(x.at) === hoje).length;
+  const c = ia.data?.cfg;
+  const iaTxt = !c ? "…" : !c.ativa ? "Desligada" : c.escopo === "teste" ? "Só no WhatsApp de teste" : "Atendendo todos";
+  const semResposta = (d.conversations || []).filter((x) => x.lastFrom === "lead").length;
   return <div className="space-y-4">
-    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
-      <Kpi title="IA" value={iaTxt} sub="liga, desliga e ajusta na aba IA" />
-      <Kpi title="Respostas da IA hoje" value={String(logHoje.length)} sub={`${logHoje.filter((l) => l.bloqueada).length} barradas pelo filtro`} />
-      <Kpi title="Ligações marcadas hoje" value={String(ligHoje)} sub="na Agenda de ligações" />
-      <Kpi title="Esperando a gente" value={String((d.conversations || []).filter((c) => c.lastFrom === "lead").length)} sub="lead falou por último · ver Conversas" />
+    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(190px,1fr))]">
+      <Kpi title="IA no WhatsApp" value={iaTxt} sub={c?.horario ? `responde das ${c.horario.ini} às ${c.horario.fim} · ajuste na aba IA` : "ajuste na aba IA"} />
+      <Kpi title="Conversas que a IA atendeu hoje" value={String(conversasIa)} sub={`${logHoje.length} mensagens enviadas · ${logHoje.filter((l) => l.bloqueada).length} trocadas pelo filtro de segurança`} />
+      <Kpi title="Ligações marcadas para hoje" value={String(ligHoje)} sub="na aba Agenda de ligações" />
+      <Kpi title="Lead falou e ficou sem resposta" value={String(semResposta)} sub="a última mensagem é do lead (CRM de hoje 06:30) · ver em Conversas" />
     </div>
     <HojeCard />
+    <details className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700">
+      <summary className="cursor-pointer text-sm font-bold text-slate-900">Como o atendimento anda sem SDR (o que é automático e o que ainda falta)</summary>
+      <ol className="mt-2 list-decimal space-y-1.5 pl-5">
+        <li><b>Lead preenche o quiz</b>: o fluxo do DataCrazy manda o 1º contato na hora (template da Meta). Automático.</li>
+        <li><b>Lead responde</b>: a IA conversa, descobre quanto ele fatura e o código escolhe o caminho pela faixa (comunidade, publicidade ou diagnóstico). Quando o lead confirma dia e hora, a IA marca na Agenda, que manda os avisos de 30 e 5 minutos. Automático, hoje só no WhatsApp de teste.</li>
+        <li><b>Lead não responde</b>: entra na cadência D1 a D7 em lotes, nos horários da aba Cadência. Cada dia sai um template pelo fluxo do DataCrazy. Quem responde sai da cadência e volta para a IA. Automático.</li>
+        <li><b>Ligação ou reunião</b>: quem faz é a pessoa configurada na aba IA. Isso continua humano.</li>
+        <li><b>Mudança de etapa no CRM</b>: <span className="text-amber-800">ainda não é automática por completo.</span> A cadência marca a etiqueta do passo, mas mover para “Reunião agendada”, “Em contato” ou “Perdido” ainda depende de alguém. É o próximo passo: a IA mover a etapa quando marcar a ligação ou quando o lead recusar.</li>
+        <li><b>Atraso dos dados</b>: o CRM é copiado para o painel uma vez por dia (06:30), para não estourar o limite do DataCrazy. Para a IA e a cadência reagirem na hora, falta o gatilho “mensagem recebida → painel” no DataCrazy (precisa do seu ok para ligar).</li>
+      </ol>
+    </details>
   </div>;
 }
 
@@ -986,7 +1001,7 @@ export function TrafegoMes({ d }: { d: SdrData }) {
 function CustosTab({ d }: { d: SdrData }) {
   const cfg = d.config;
   return <div className="space-y-4">
-    <p className="text-sm text-slate-500">O custo do tráfego pago, das reuniões e das vendas está em <a className="font-semibold text-blue-700 hover:underline" href="/comercial/trafego/resultado">Comercial › Tráfego pago</a>.</p>
+    <p className="text-sm text-slate-500">O custo do tráfego pago, das reuniões e das vendas está em <a className="font-semibold text-blue-700 hover:underline" href="/comercial/trafego">Comercial › Tráfego pago</a>.</p>
     <div className="grid gap-4 lg:grid-cols-2">
       <Box title="Templates" sub={`Teto aprovado: ${brl(cfg.teto)} por mês · alerta em ${cfg.tetoal}%`}><SemFonte>O gasto com templates vem da cobrança da conta do WhatsApp Business na Meta, que o painel ainda não lê. Quando ler, este bloco mostra o gasto contra o teto e o custo por resposta de cada template.</SemFonte></Box>
       <ConsumoIA d={d} />
@@ -1035,9 +1050,11 @@ function ConsumoIA({ d }: { d: SdrData }) {
 }
 
 /* ---------- Conversas ---------- */
-const CONV_FILTROS: [string, string][] = [["todas", "Todas"], ["nos", "Esperando a gente"], ["lead", "Esperando o lead"], ["hoje", "Com mensagem hoje"], ["parado", "Sem resposta 3+ dias"], ["nunca", "Nunca respondeu"], ["fila", "Na lista de hoje"]];
+const CONV_FILTROS: [string, string][] = [["todas", "Todas"], ["ia", "Atendidas pela IA"], ["nos", "Lead falou por último"], ["lead", "Esperando o lead"], ["hoje", "Com mensagem hoje"], ["parado", "Lead sumiu há 3+ dias"], ["nunca", "Nunca respondeu"]];
 function ConversasTab({ d }: { d: SdrData }) {
   const [mostrar, setMostrar] = useState(15);
+  const iaQ = useQuery<{ log: { leadId?: string }[] }>({ queryKey: ["sdr-ia"], queryFn: () => apiRequest("/api/comercial/sdr/ia/config", { noCache: true }) as Promise<any>, retry: false, refetchOnWindowFocus: false });
+  const comIa = new Set((iaQ.data?.log || []).map((l) => l.leadId).filter(Boolean) as string[]);
   const cv = d.metrics.conversations;
   const [f, setF] = useState("nos");
   const [busca, setBusca] = useState("");
@@ -1056,7 +1073,7 @@ function ConversasTab({ d }: { d: SdrData }) {
   }, [d.conversations, d.chegando]);
   const hoje = all.filter((c) => c.inToday + c.outToday > 0);
   const match = (k: string, c: Conv) => k === "todas" ? true : k === "nos" ? c.lastFrom === "lead" : k === "lead" ? c.lastFrom === "nos" : k === "hoje" ? c.inToday + c.outToday > 0
-    : k === "parado" ? c.lastFrom === "nos" && Date.now() - Date.parse(c.lastAt) > 3 * 86_400_000 : k === "nunca" ? !c.responded : filaIds.has(c.leadId);
+    : k === "parado" ? c.lastFrom === "nos" && Date.now() - Date.parse(c.lastAt) > 3 * 86_400_000 : k === "nunca" ? !c.responded : k === "ia" ? comIa.has(c.leadId) : filaIds.has(c.leadId);
   const passa = (c: Conv) => match(f, c) && (grupo === "todos" || c.group === grupo);
   const termo = busca.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const lista = all.filter(passa).filter((c) => !termo || c.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(termo))
@@ -1078,7 +1095,7 @@ function ConversasTab({ d }: { d: SdrData }) {
     </div>
 
     <div id="conv-lista" />
-    <Box title="Conversas" sub="Últimos 30 dias, do CRM sincronizado uma vez por dia (06:30)"
+    <Box title="Conversas" sub="Últimos 30 dias. A lista vem do CRM, copiado uma vez por dia às 06:30: o que aconteceu hoje aparece amanhã. As respostas da IA aparecem na hora, na aba IA."
       right={<input aria-label="Buscar lead" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar lead pelo nome" className="w-56 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm" />}>
       <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-4 py-2.5">{CONV_FILTROS.map(([k, t]) => <Chip key={k} on={f === k} onClick={() => setF(k)}>{t} <span className="opacity-60">{all.filter((c) => match(k, c)).length}</span></Chip>)}</div>
       <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 px-4 py-2 text-xs"><span className="mr-1 font-semibold text-slate-500">Grupo:</span>{["todos", "100k+", "Grupo A", "Grupo B", "Sem dado"].map((g) => <Chip key={g} on={grupo === g} onClick={() => setGrupo(g)}>{g === "todos" ? "Todos" : g} <span className="opacity-60">{all.filter((c) => match(f, c) && (g === "todos" || c.group === g)).length}</span></Chip>)}</div>

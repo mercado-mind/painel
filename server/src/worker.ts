@@ -337,9 +337,11 @@ async function runWorker() {
                 }
                 if (job?.name === "sdr-novos") { if (monitorEnabled()) console.log("[SDR-NOVOS]", (await runSdrNovos()).summary); return; }
                 if (job?.name === "sdr-fecha-dia") { const { fecharODiaAutomatico } = await import("./routes/comercialRoutes"); console.log("[SDR-FECHA-DIA]", await fecharODiaAutomatico()); return; }
-                if (job?.name === "sdr-cadencia") { if (monitorEnabled()) { const { rodarCadencia, rodarConviteAula } = await import("./routes/comercialRoutes"); console.log("[SDR-CADENCIA]", await rodarCadencia()); console.log("[SDR-AULA]", await rodarConviteAula()); } return; }
+                // 24/11: a cadência e a agenda não dependem mais do "monitor" (desligado em 09/11 por causa do limite do DataCrazy, o que parou
+                // a cadência junto). Quem liga e desliga a cadência é o modo da aba Cadência (simulação ou real).
+                if (job?.name === "sdr-cadencia") { const { rodarCadencia, rodarConviteAula } = await import("./routes/comercialRoutes"); console.log("[SDR-CADENCIA]", await rodarCadencia()); console.log("[SDR-AULA]", await rodarConviteAula()); return; }
                 if (job?.name === "sdr-ia") { const r = await runSdrIa(); if (r.summary !== "IA inativa") console.log("[SDR-IA]", r.summary); return; }
-                if (job?.name === "sdr-agenda") { if (monitorEnabled()) console.log("[SDR-AGENDA]", (await runSdrAgenda()).summary); return; }
+                if (job?.name === "sdr-agenda") { console.log("[SDR-AGENDA]", (await runSdrAgenda()).summary); return; }
                 if (job?.name === "sdr-ficha") { console.log("[SDR-FICHA]", (await runSdrFicha(String(job?.data?.leadId || ""))).summary); return; }
                 if (job?.name === "sdr-learning") { console.log("[SDR-LEARNING]", (await runWeeklyLearning()).summary); return; }
                 if (job?.name === "sdr-write") { console.log("[SDR-WRITE]", (await runSdrWrite(job.data)).summary); return; }

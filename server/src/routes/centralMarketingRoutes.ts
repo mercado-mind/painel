@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { supabase } from "../config/supabase";
 import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireSection } from "../middlewares/requireAdmin";
@@ -185,6 +186,15 @@ router.get("/indicadores", async (_req, res) => {
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os indicadores." }); }
 });
 
+// Seguidores ao longo do tempo: fotos diárias que o painel já grava (marketing_instagram_followers). Só banco, sem chamada à Meta.
+router.get("/seguidores", async (_req, res) => {
+  try {
+    const desde = new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10);
+    const { data, error } = await supabase.from("marketing_instagram_followers").select("day, followers").gte("day", desde).order("day");
+    if (error) throw error;
+    res.json({ pontos: (data || []).map((r: any) => ({ dia: String(r.day), seguidores: Number(r.followers) })) });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os seguidores." }); }
+});
 router.get("/aprender", acao(() => aprender(), "Não foi possível ler os aprendizados."));
 router.get("/metricas", async (_req, res) => {
   try {

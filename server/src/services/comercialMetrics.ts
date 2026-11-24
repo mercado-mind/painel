@@ -183,37 +183,53 @@ export function stalled(businesses: Business[], limits: Record<string, number>, 
 }
 
 /** Origem: Campanha/Anúncio × faixa de faturamento, com custo da Meta por campanha. */
-export function origin(p: Period, leads: Lead[], businesses: Business[], events: StageEvent[], spendByCampaign: Record<string, number>, by: "campaign" | "ad" = "campaign", spendByAd: Record<string, number> = {}) {
+export type MetaEnt = { id: string; level: string; name: string; campaign_id: string | null; adset_id: string | null };
+/** Liga o lead ao anúncio e à campanha da Meta pelo ID. O campo "campanha" do CRM às vezes traz o ID da campanha e às vezes o do anúncio
+ *  (o parâmetro da URL de alguns anúncios manda {{ad.id}}); há também textos soltos ("aberto", "material-full"). */
+export function atribuirMeta(l: Pick<Lead, "campaign" | "ad">, ents: Map<string, MetaEnt>) {
+    const tenta = [l.ad, l.campaign].map((x) => String(x || "").trim()).filter(Boolean);
+    let ad: MetaEnt | null = null, camp: MetaEnt | null = null;
+    for (const id of tenta) { const e = ents.get(id); if (!e) continue; if (e.level === "ad" && !ad) ad = e; if (e.level === "campaign" && !camp) camp = e; if (e.level === "adset" && !camp && e.campaign_id) camp = ents.get(e.campaign_id) || null; }
+    if (!camp && ad?.campaign_id) camp = ents.get(ad.campaign_id) || null;
+    const temUtm = tenta.length > 0 && !tenta.every((x) => x === "link_in_bio");
+    return { ad, camp, tipo: camp ? "meta" as const : temUtm ? "utm_quebrada" as const : "sem_anuncio" as const };
+}
+export const SEM_ANUNCIO = "Sem anúncio (orgânico, bio ou direto)", UTM_QUEBRADA = "Veio de anúncio, sem campanha identificada";
+
+export function origin(p: Period, leads: Lead[], businesses: Business[], events: StageEvent[], spendByCampaign: Record<string, number>, by: "campaign" | "ad" = "campaign", spendByAd: Record<string, number> = {}, ents: Map<string, MetaEnt> = new Map()) {
     const ix = indexByLead(businesses, events, []);
     // Leads pela entrada no período; reuniões e vendas pela data em que aconteceram no período (na campanha do lead).
-    type Sub = { name: string; leads: number; meetings: number; won: number; wonValue: number };
+    type Sub = { id: string | null; name: string; leads: number; meetings: number; won: number; wonValue: number };
     type LeadRow = { id: string; name: string; revenue: string; createdAt: string; ad: string | null; inPeriod: boolean; meeting: boolean; won: boolean; wonValue: number };
-    const rows = new Map<string, Sub & { revenue: Record<string, number>; ads: Map<string, Sub>; list: LeadRow[] }>();
+    const rows = new Map<string, Sub & { tipo: string; revenue: Record<string, number>; ads: Map<string, Sub>; list: LeadRow[] }>();
     const bump = (r: Sub, isLead: boolean, isMeeting: boolean, isWon: boolean, value: number) => { if (isLead) r.leads++; if (isMeeting) r.meetings++; if (isWon) { r.won++; r.wonValue += value; } };
     for (const l of leads) {
         const f = leadFacts(l, ix);
         const isLead = inPeriod(l.created_at, p), isMeeting = inPeriod(f.meetingAt, p), isWonNow = inPeriod(f.wonAt, p);
         if (!isLead && !isMeeting && !isWonNow) continue;
-        const name = (by === "ad" ? l.ad : l.campaign) || "Sem campanha/anúncio";
+        const at = atribuirMeta(l, ents);
+        const key = by === "ad" ? (at.ad?.id || at.tipo) : (at.camp?.id || at.tipo);
+        const name = by === "ad" ? (at.ad?.name || (at.tipo === "sem_anuncio" ? SEM_ANUNCIO : UTM_QUEBRADA)) : (at.camp?.name || (at.tipo === "sem_anuncio" ? SEM_ANUNCIO : UTM_QUEBRADA));
         const value = isWonNow ? Number(f.wonValue || 0) : 0;
-        const r = rows.get(name) || { name, revenue: {}, leads: 0, meetings: 0, won: 0, wonValue: 0, ads: new Map(), list: [] };
+        const r = rows.get(key) || { id: (by === "ad" ? at.ad?.id : at.camp?.id) || null, tipo: at.tipo, name, revenue: {}, leads: 0, meetings: 0, won: 0, wonValue: 0, ads: new Map(), list: [] };
         bump(r, isLead, isMeeting, isWonNow, value);
         if (isLead) { const rev = l.revenue || "Não informado"; r.revenue[rev] = (r.revenue[rev] || 0) + 1; }
-        const adName = l.ad || "Sem anúncio";
-        const a = r.ads.get(adName) || { name: adName, leads: 0, meetings: 0, won: 0, wonValue: 0 };
-        bump(a, isLead, isMeeting, isWonNow, value); r.ads.set(adName, a);
-        r.list.push({ id: l.id, name: l.name, revenue: l.revenue || "Não informado", createdAt: l.created_at, ad: l.ad || null, inPeriod: isLead, meeting: isMeeting, won: isWonNow, wonValue: value });
-        rows.set(name, r);
+        const adKey = at.ad?.id || "sem", adName = at.ad?.name || "Anúncio não identificado";
+        const a = r.ads.get(adKey) || { id: at.ad?.id || null, name: adName, leads: 0, meetings: 0, won: 0, wonValue: 0 };
+        bump(a, isLead, isMeeting, isWonNow, value); r.ads.set(adKey, a);
+        r.list.push({ id: l.id, name: l.name, revenue: l.revenue || "Não informado", createdAt: l.created_at, ad: at.ad?.name || l.ad || null, inPeriod: isLead, meeting: isMeeting, won: isWonNow, wonValue: value });
+        rows.set(key, r);
     }
-    const spend = new Map(Object.entries(spendByCampaign).map(([k, v]) => [fold(k), v]));
-    const adSpend = new Map(Object.entries(spendByAd).map(([k, v]) => [fold(k), v]));
+    // Campanhas que gastaram no período e não trouxeram ninguém também aparecem (é verba sem retorno).
+    if (by === "campaign") for (const [id, v] of Object.entries(spendByCampaign)) if (v > 0 && !rows.has(id)) rows.set(id, { id, tipo: "meta", name: ents.get(id)?.name || id, revenue: {}, leads: 0, meetings: 0, won: 0, wonValue: 0, ads: new Map(), list: [] });
     const per = (s: number | null, n: number) => (s !== null && n ? Math.round((s / n) * 100) / 100 : null);
+    const ordem = (t: string) => (t === "meta" ? 0 : t === "utm_quebrada" ? 1 : 2);
     return [...rows.values()].map(({ ads, list, ...r }) => {
-        const s = by === "campaign" ? spend.get(fold(r.name)) ?? null : adSpend.get(fold(r.name)) ?? null;
+        const s = r.id ? (by === "campaign" ? spendByCampaign[r.id] ?? 0 : spendByAd[r.id] ?? 0) : null;
         return { ...r, spend: s, costPerLead: per(s, r.leads), costPerMeeting: per(s, r.meetings), costPerSale: per(s, r.won),
-            ads: [...ads.values()].map((a) => { const sa = adSpend.get(fold(a.name)) ?? null; return { ...a, spend: sa, costPerLead: per(sa, a.leads), costPerMeeting: per(sa, a.meetings), costPerSale: per(sa, a.won) }; }).sort((x, y) => y.leads - x.leads),
+            ads: [...ads.values()].map((a) => { const sa = a.id ? spendByAd[a.id] ?? 0 : null; return { ...a, spend: sa, costPerLead: per(sa, a.leads), costPerMeeting: per(sa, a.meetings), costPerSale: per(sa, a.won) }; }).sort((x, y) => y.leads - x.leads),
             list: list.sort((x, y) => y.createdAt.localeCompare(x.createdAt)) };
-    }).sort((a, b) => b.leads - a.leads);
+    }).sort((a, b) => ordem(a.tipo) - ordem(b.tipo) || (b.spend ?? 0) - (a.spend ?? 0) || b.leads - a.leads);
 }
 
 /** Atividade/SDR: speed to lead, mensagens e quem respondeu (com nomes). */
