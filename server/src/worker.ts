@@ -338,6 +338,11 @@ async function runWorker() {
                 if (job?.name === "sdr-novos") { if (monitorEnabled()) console.log("[SDR-NOVOS]", (await runSdrNovos()).summary); return; }
                 if (job?.name === "sdr-fecha-dia") { const { fecharODiaAutomatico } = await import("./routes/comercialRoutes"); console.log("[SDR-FECHA-DIA]", await fecharODiaAutomatico()); return; }
                 if (job?.name === "sdr-cadencia") { if (monitorEnabled()) { const { rodarCadencia, rodarConviteAula } = await import("./routes/comercialRoutes"); console.log("[SDR-CADENCIA]", await rodarCadencia()); console.log("[SDR-AULA]", await rodarConviteAula()); } return; }
+                if (job?.name === "sdr-hook") { // aviso do DataCrazy: mensagem nova chegou
+                    const key = process.env.DATACRAZY_API_KEY?.trim(); let conv = "sem chave";
+                    if (key) { try { const { syncConversations } = await import("./services/comercialSync"); const r = await syncConversations(key, {}, true); conv = `${r.conversations} conversa(s) atualizada(s)`; } catch (e: any) { conv = `erro: ${String(e?.message || e).slice(0, 80)}`; } }
+                    const r = await runSdrIa(); console.log("[SDR-HOOK]", conv, "·", r.summary); return;
+                }
                 if (job?.name === "sdr-ia") { const r = await runSdrIa(); if (r.summary !== "IA inativa") console.log("[SDR-IA]", r.summary); return; }
                 if (job?.name === "sdr-agenda") { if (monitorEnabled()) console.log("[SDR-AGENDA]", (await runSdrAgenda()).summary); return; }
                 if (job?.name === "sdr-ficha") { console.log("[SDR-FICHA]", (await runSdrFicha(String(job?.data?.leadId || ""))).summary); return; }
