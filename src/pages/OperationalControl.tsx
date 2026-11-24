@@ -469,7 +469,7 @@ const clientMetricAvailable = (data: Pick<ClientCommerceMetricsResponse, 'compar
 
 const normalizeSearch = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
-function ClientMetricsDashboard() {
+export function ClientMetricsDashboard() {
   const [sorts, setSorts] = useState<ClientMetricSort[]>([]);
   const [search, setSearch] = useState('');
   // null = padrão: os 7 dias mais recentes de cada cliente × os 7 anteriores

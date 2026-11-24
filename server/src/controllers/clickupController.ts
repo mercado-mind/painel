@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
+import { isActiveAdmin } from "../middlewares/requireAdmin";
 import { ClickUpService } from "../services/clickupService";
 import { ClickUpTaskStore } from "../services/clickupTaskStore";
 import { ClickUpFolderStore } from "../services/clickupFolderStore";
@@ -22,7 +23,7 @@ function parseOperationalListKind(value: unknown): "anuncio" | "gerais" | undefi
 export class ClickUpController {
     async getClientCommerceMetrics(req: AuthenticatedRequest, res: Response) {
         try {
-            if (req.user?.role !== "funcionario") return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
+            if (req.user?.role !== "funcionario" && !isActiveAdmin(req.user)) return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
             const mlUserId = String(req.query.ml_user_id || '').trim();
             const period = parseMetricsPeriod(req.query.from, req.query.to);
             return res.json(mlUserId
