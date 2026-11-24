@@ -1341,7 +1341,7 @@ function MetricasView() {
 }
 
 /** Título legível do post: a primeira linha que não seja só a chamada "siga @...". */
-const tituloPost = (legenda: string) => (legenda || "").split("\n").map((x) => x.trim()).find((x) => x && !/^siga\s+@/i.test(x)) || legenda || "(sem legenda)";
+const tituloPost = (legenda: string, p?: Pick<Post, "tipo" | "data">) => (legenda || "").split("\n").map((x) => x.trim()).find((x) => x && !/^siga\s+@\S+\s*$/i.test(x)) || (p ? `${TIPO[p.tipo]} de ${ddmm(p.data)} (legenda só com “siga”)` : "(sem legenda)");
 const forcaDe = (p: Pick<Post, "salvos" | "compart" | "alcance">) => (p.alcance ? ((p.salvos + p.compart) / p.alcance) * 1000 : 0);
 const med = (v: number[]) => { const o = [...v].sort((x, y) => x - y); return o.length ? (o.length % 2 ? o[(o.length - 1) / 2] : (o[o.length / 2 - 1] + o[o.length / 2]) / 2) : 0; };
 const pctDif = (v: number, base: number) => (base ? Math.round(((v - base) / base) * 100) : 0);
@@ -1418,7 +1418,7 @@ function PagoView() {
     <Card className="bg-slate-50"><CardContent className="p-4 text-sm text-slate-700">Régua: <b>salvos + envios por mil de alcance</b> (média da conta nos últimos 28 dias: {v1(fMed)}). Post bem acima da mediana já provou que o conteúdo serve; a verba só leva ele a mais gente. Público sugerido em todos: <b>35 a 60 anos, interesse em Mercado Livre, e-commerce e empreendedorismo</b>, para fugir do público jovem que os vídeos de frase trazem. Comece com um teste curto (3 dias) e compare custo por visita ou por mil pessoas. Nada é gasto sem você decidir no Gerenciador de Anúncios.</CardContent></Card>
     {m.candidatos.map((p, i) => { const f = p.forca ?? forcaDe(p), [obj, porque] = objetivo(p), x = fMed ? f / fMed : 0; return <Card key={p.id}><CardContent className="grid gap-3 p-4 sm:grid-cols-[32px_1fr_auto]">
       <b className="text-blue-700">#{i + 1}</b>
-      <div className="min-w-0 space-y-1"><p className="truncate font-medium">{tituloPost(p.legenda)}</p>
+      <div className="min-w-0 space-y-1"><p className="truncate font-medium">{tituloPost(p.legenda, p)}</p>
         <p className="text-xs text-slate-500">{TIPO[p.tipo]} · {ddmm(p.data)} · alcance {nf(p.alcance)} · {nf(p.salvos)} salvos · {nf(p.compart)} envios</p>
         <p className="text-sm"><b>Por que impulsionar:</b> {v1(f)} salvos + envios por mil, {x >= 1 ? `${v1(x)}× a média da conta` : "abaixo da média da conta"}{p.alcance < aMed ? `, com alcance abaixo da mediana (${nf(Math.round(aMed))}): o conteúdo é bom e chegou a pouca gente` : ""}.</p>
         <p className="text-sm"><b>Objetivo:</b> <span className="rounded bg-blue-50 px-1.5 font-semibold text-blue-800">{obj}</span> {porque}</p></div>
@@ -2316,7 +2316,7 @@ function PostTop({ p, i, mediana, extra }: { p: Post; i: number; mediana: number
   return <div className="grid grid-cols-[28px_56px_minmax(0,1fr)] items-start gap-3 border-t border-slate-100 py-2.5 first:border-t-0">
     <b className="pt-1 text-blue-700">#{i + 1}</b>
     {p.thumb ? <img src={p.thumb} alt="" className="h-16 w-14 rounded object-cover" loading="lazy" /> : <div className="h-16 w-14 rounded bg-slate-100" />}
-    <div className="min-w-0"><a href={p.link} target="_blank" rel="noreferrer" className="line-clamp-2 text-sm font-medium hover:text-blue-700">{tituloPost(p.legenda)}</a>
+    <div className="min-w-0"><a href={p.link} target="_blank" rel="noreferrer" className="line-clamp-2 text-sm font-medium hover:text-blue-700">{tituloPost(p.legenda, p)}</a>
       <p className="text-xs text-slate-500">{TIPO[p.tipo]} · {ddmm(p.data)} · alcance {nf(p.alcance)} · {nf(p.salvos)} salvos · {nf(p.compart)} envios · {extra}</p>
       {p.selo && <p className="mt-0.5 text-xs text-slate-700">{porqueSelo(p, p.selo, mediana)}</p>}</div>
   </div>;
@@ -2365,7 +2365,7 @@ export function MarketingMetricas() {
       <section className="flex flex-col gap-2"><h2 className="text-base font-bold text-slate-900">Orgânico → Pago <span className="text-sm font-normal text-slate-500">· últimos 14 dias</span></h2><PagoView /></section>
       <details className="rounded-lg border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-sm font-bold text-slate-900">Todos os posts do período ({posts.length})</summary>
         <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[900px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Data</th><th>Formato</th><th>Post</th><th className="text-right">Alcance</th><th className="text-right">Salvos</th><th className="text-right">Envios</th><th className="text-right">Coment.</th><th className="pl-3">Leitura</th></tr></thead>
-          <tbody>{[...posts].sort((a, b) => b.data.localeCompare(a.data)).map((p) => <tr key={p.id} className="border-b border-slate-100 align-top"><td className="py-2">{ddmm(p.data)}</td><td>{TIPO[p.tipo]}</td><td className="max-w-[300px] truncate"><a href={p.link} target="_blank" rel="noreferrer" className="hover:text-blue-700">{tituloPost(p.legenda)}</a></td>
+          <tbody>{[...posts].sort((a, b) => b.data.localeCompare(a.data)).map((p) => <tr key={p.id} className="border-b border-slate-100 align-top"><td className="py-2">{ddmm(p.data)}</td><td>{TIPO[p.tipo]}</td><td className="max-w-[300px] truncate"><a href={p.link} target="_blank" rel="noreferrer" className="hover:text-blue-700">{tituloPost(p.legenda, p)}</a></td>
             <td className="text-right">{nf(p.alcance)}</td><td className="text-right">{nf(p.salvos)}</td><td className="text-right">{nf(p.compart)}</td><td className="text-right">{nf(p.coment)}</td><td className="max-w-[320px] pl-3 text-xs text-slate-600">{p.selo ? porqueSelo(p, p.selo, m.mediana) : "—"}</td></tr>)}</tbody></table></div></details>
     </>}
   </div>;
