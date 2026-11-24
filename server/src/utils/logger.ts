@@ -45,6 +45,27 @@ export function sanitizeLogContext(value: any, depth = 0): any {
     return String(value);
 }
 
+/** Requisição acima disso conta como lenta e é guardada mesmo sem erro. */
+export const SLOW_REQUEST_MS = 5_000;
+
+/**
+ * Guardar no banco só o que serve depois (09/11/2026: os logs de toda requisição esgotaram a cota de disco
+ * do banco de produção). system_logs: só erro. request_observations: erro, requisição lenta ou passo de
+ * operação do robô (alimenta o relatório de operações do admin). Requisição normal que deu certo não é gravada.
+ */
+export function shouldPersistSystemLog(level: LogLevel, context: Record<string, any> = {}): boolean {
+    if (context?.observability !== true) return true; // logSystemEvent já filtra (erros e eventos da lista)
+    return level === 'error' || level === 'critical';
+}
+
+export function shouldPersistRequestObservation(level: LogLevel, context: Record<string, any> = {}): boolean {
+    if (context?.observability !== true || !['api_request', 'backend_request'].includes(context?.event_type)) return false;
+    if (level !== 'info' || context?.success === false) return true;
+    if (context?.operation_id) return true;
+    const duration = Number(context?.duration_ms);
+    return Number.isFinite(duration) && duration >= SLOW_REQUEST_MS;
+}
+
 async function writeSystemLog(
     level: LogLevel,
     message: string,
@@ -52,28 +73,30 @@ async function writeSystemLog(
     stack_trace?: string
 ) {
     try {
+        const persistLog = shouldPersistSystemLog(level, context);
+        const persistObservation = shouldPersistRequestObservation(level, context);
+        if (!persistLog && !persistObservation) return;
         const sourceEventId = randomUUID();
         const sanitizedContext = sanitizeLogContext(context);
         const createdAt = new Date().toISOString();
-        const { error } = await supabase
-            .from('system_logs')
-            .insert([{
-                id: sourceEventId,
-                level: mapLevel(level),
-                message,
-                context: sanitizedContext,
-                stack_trace: stack_trace || null,
-                created_at: createdAt,
-            }]);
+        if (persistLog) {
+            const { error } = await supabase
+                .from('system_logs')
+                .insert([{
+                    id: sourceEventId,
+                    level: mapLevel(level),
+                    message,
+                    context: sanitizedContext,
+                    stack_trace: stack_trace || null,
+                    created_at: createdAt,
+                }]);
 
-        if (error) {
-            console.error("Critical error writing to system_logs:", error.message || error);
+            if (error) {
+                console.error("Critical error writing to system_logs:", error.message || error);
+            }
         }
 
-        if (
-            sanitizedContext?.observability === true &&
-            ['api_request', 'backend_request'].includes(sanitizedContext?.event_type)
-        ) {
+        if (persistObservation) {
             await persistRequestObservation({
                 sourceEventId,
                 createdAt,
@@ -190,8 +213,8 @@ export async function logSystemEvent(
 }
 
 /**
- * Logger de observabilidade. Diferente do logSystemEvent, eventos estruturados
- * de request/integração são sempre persistidos para alimentar o Admin.
+ * Logger de observabilidade (requisições e integrações). Só vai para o banco o que
+ * shouldPersistSystemLog / shouldPersistRequestObservation aceitam: erro, lentidão ou operação do robô.
  */
 export async function logStructuredEvent(
     level: LogLevel,

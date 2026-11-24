@@ -17,6 +17,7 @@ import { FocoView , FocoErro } from "@/components/sdr/FocoTab";
 import { MudancasTab } from "@/components/sdr/MudancasTab";
 import { AvisoLigacao } from "@/components/sdr/AvisoLigacao";
 import { CadenciaTab } from "@/components/sdr/CadenciaTab";
+import { IaTab } from "@/components/sdr/IaTab";
 import { EmContatoPainel } from "@/components/sdr/EmContato";
 import { montarFluxo, relogioDesde } from "@/components/sdr/fluxo";
 
@@ -65,7 +66,7 @@ export type SdrData = {
   rounds: Round[]; updatedAt?: string | null; isAdmin?: boolean; crmWrites?: CrmWrite[]; chegando?: Chegou[]; chegandoAt?: string | null;
 };
 
-const TABS: [string, string][] = [["fila", "Primeiro contato"], ["contato", "Em contato"], ["mudancas", "Mudanças"], ["agenda", "Agenda de ligações"], ["cadencia", "Cadência"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
+const TABS: [string, string][] = [["fila", "Primeiro contato"], ["contato", "Em contato"], ["mudancas", "Mudanças"], ["agenda", "Agenda de ligações"], ["cadencia", "Cadência"], ["ia", "IA (inativa)"], ["automacoes", "Automações"], ["custos", "Custos"], ["conversas", "Conversas"], ["rodadas", "Rodadas"], ["config", "Configurações"]];
 const ST: Record<string, [string, string]> = {
   aligar: ["A ligar", "bg-slate-100 text-slate-600 border border-slate-200"], naoatendeu: ["Não atendeu", "bg-amber-50 text-amber-800"],
   atendeu: ["Atendeu", "bg-indigo-50 text-indigo-700"], reuniao: ["Reunião agendada", "bg-emerald-100 text-emerald-800"], venda: ["Venda", "bg-emerald-600 text-white"], perdido: ["Perdido", "bg-red-50 text-red-700"],
@@ -290,6 +291,7 @@ export default function ComercialSdr() {
           {tab === "mudancas" && <MudancasTab rows={rows} d={d} />}
           {tab === "agenda" && <AgendaTab />}
           {tab === "cadencia" && <CadenciaTab isAdmin={!!d.isAdmin} />}
+          {tab === "ia" && <IaTab isAdmin={!!d.isAdmin} />}
           {tab === "automacoes" && <AutomacoesTab d={d} />}
           {tab === "custos" && <CustosTab d={d} />}
           {tab === "conversas" && <ConversasTab d={d} />}

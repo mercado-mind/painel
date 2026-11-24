@@ -12,8 +12,11 @@ import { enqueueMarketingFill } from "../queues/marketingQueue";
 import { SDR_AUDIO_QUEUE_KEY, hasTranscriber, processAudioQueue } from "../services/sdrTranscribe";
 import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPulse, cleanAnswers, qualificationNote, noteSafe, type Ficha } from "../services/sdrLead";
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
-import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, type CadenciaCfg } from "../services/sdrCadencia";
+import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, jobIdSeguro, PASSOS, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, cleanIaCfg, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
+import { PRICES, sdrApiKey } from "../services/sdrRobot";
+import { SDR_IA_LOG_KEY, SDR_IA_DIAG_KEY, type IaLog } from "../services/sdrIaRunner";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
@@ -274,7 +277,7 @@ async function requestCrmWrite(req: any, job: NewCrmJob, jobKey?: string): Promi
     if (job.kind !== "desfazer" && (ofToday.filter((w) => w.leadId === leadId).length >= (job.kind === "nota" ? 30 : CRM_LIMIT_LEAD_DAY) || ofToday.filter((w) => w.by === who(req)).length >= CRM_LIMIT_USER_DAY)) throw Object.assign(new Error("limite"), { limit: true });
     const entry: CrmWrite = { id, at: new Date().toISOString(), by: who(req), leadId: (job as any).leadId || "", kind: job.kind, status: "pedido", mode: "simulado", sig, ...(job.kind === "desfazer" ? { undoOf: job.undoOf } : {}) } as CrmWrite;
     await writeCfg(SDR_CRM_WRITES_KEY, [...log, entry].slice(-500));
-    try { await getSdrRoundQueue().add("sdr-write", { ...job, writeId: id }, { jobId: jobKey || id, attempts: 1, removeOnComplete: 100, removeOnFail: 100 }); }
+    try { await getSdrRoundQueue().add("sdr-write", { ...job, writeId: id }, { jobId: jobKey ? jobIdSeguro(jobKey) : id, attempts: 1, removeOnComplete: 100, removeOnFail: 100 }); }
     catch (error: any) {
         console.error("[SDR] Não foi possível enfileirar a gravação no CRM:", error?.message);
         const cur = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
@@ -728,12 +731,20 @@ router.get("/sdr/revisao", async (_req, res) => {
 });
 
 /* ---------- Robô da cadência D1–D7: coloca a tag em lotes, nas janelas de horário escolhidas ---------- */
-const CAD_CFG_KEY = "sdr_cadencia_cfg", CAD_LOTES_KEY = "sdr_cadencia_lotes";
+const CAD_CFG_KEY = "sdr_cadencia_cfg", CAD_LOTES_KEY = "sdr_cadencia_lotes", CAD_STATUS_KEY = "sdr_cadencia_status";
+/** Sinal do robô de fundo (worker): a API da Vercel não enxerga as variáveis do worker, então quem diz se está gravando de verdade é o próprio robô, a cada 5 min. */
+const roboStatus = async () => {
+    const r = await readCfg<{ at?: string; modo?: string; gravacao?: boolean } | null>(CAD_STATUS_KEY, null);
+    const idadeMin = r?.at ? Math.round((Date.now() - Date.parse(r.at)) / 60_000) : null;
+    return { at: r?.at || null, modo: r?.modo || null, gravacao: !!r?.gravacao, idadeMin, vivo: idadeMin != null && idadeMin <= 12 };
+};
 type CadLote = { chave?: string; at: string; janela: string; modo: "simulacao" | "real"; manual: boolean; candidatos: number; entraram: { id: string; name: string }[]; saidas: { id: string; name: string; motivo: string }[]; fora: Record<string, number>; aviso?: string };
 const cadCfg = async () => cleanCadenciaCfg(await readCfg<any>(CAD_CFG_KEY, {}));
 /** Quem entraria agora: negócios na etapa D1 do funil SDR (ligou e não atendeu) que passam em todas as regras. */
-async function cadCandidatos(now = Date.now()) {
-    const { data: bs } = await supabase.from("crm_businesses").select("lead_id, last_moved_at").eq("stage_id", STAGE_IDS.D1).eq("status", "in_process").order("last_moved_at", { ascending: true }).limit(600);
+async function cadCandidatos(now = Date.now(), idadeMaxDias = 7) {
+    // Mais novos primeiro (o D1 vale mais quanto mais perto da ligação) e só até `idadeMaxDias` na etapa; os mais antigos ficam para o Henrique ligar.
+    const desde = new Date(now - idadeMaxDias * 86_400_000).toISOString();
+    const { data: bs } = await supabase.from("crm_businesses").select("lead_id, last_moved_at").eq("stage_id", STAGE_IDS.D1).eq("status", "in_process").gte("last_moved_at", desde).order("last_moved_at", { ascending: false }).limit(600);
     const ids = [...new Set((bs || []).map((b: any) => b.lead_id).filter(Boolean))] as string[];
     if (!ids.length) return { aptos: [] as { id: string; name: string }[], fora: {} as Record<string, number>, total: 0 };
     const since = new Date(now - 48 * 3600_000).toISOString();
@@ -755,17 +766,31 @@ async function cadCandidatos(now = Date.now()) {
     return { aptos, fora, total: ids.length };
 }
 const cadWho = { user: { email: "robo-cadencia" } };
+/** Lead marcado como "em cadência" mas cuja etiqueta o CRM recusou (o último pedido do robô deu erro): sai da lista de ativos e volta a ser candidato no próximo lote. */
+async function limpaEntradasSemTag(): Promise<number> {
+    const { data: ativos } = await supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em").is("saiu_em", null).limit(500);
+    if (!ativos?.length) return 0;
+    const log = await readCfg<CrmWrite[]>(SDR_CRM_WRITES_KEY, []);
+    const fantasmas = ativos.filter((a: any) => {
+        const ult = log.filter((w) => w.leadId === a.lead_id && w.kind === "tags" && w.by === "robo-cadencia").sort((x, y) => x.at.localeCompare(y.at)).at(-1);
+        return ult?.status === "erro" && Date.parse(ult.at) >= Date.parse(a.entrou_em) - 60_000;
+    }).map((a: any) => a.lead_id);
+    if (fantasmas.length) { await supabase.from("sdr_cadencia_leads").delete().in("lead_id", fantasmas); console.log(`[SDR-CADENCIA] ${fantasmas.length} lead(s) sem etiqueta voltaram a ser candidatos`); }
+    return fantasmas.length;
+}
 /** Roda um lote. Sem `manual`, só dentro da janela e uma vez por janela. `manual` (botão da tela) é SEMPRE simulação. */
 export async function rodarCadencia(opts: { manual?: boolean } = {}): Promise<string> {
     assertMarketingDevelopment();
     const now = Date.now(), cfg = await cadCfg(), janela = janelaAberta(cfg, now);
+    if (!opts.manual) await writeCfg(CAD_STATUS_KEY, { at: new Date(now).toISOString(), modo: cfg.modo, gravacao: crmWriteEnabled() }).catch(() => undefined); // sinal de vida do robô (só o worker escreve)
+    if (!opts.manual) await limpaEntradasSemTag().catch(() => 0);
     if (!opts.manual && !janela) return "cadência: fora da janela";
     const lotes = await readCfg<CadLote[]>(CAD_LOTES_KEY, []);
     const chave = `${new Date(now - 3 * 3600_000).toISOString().slice(0, 10)} ${janela}`;
     if (!opts.manual && lotes.some((l) => !l.manual && l.chave === chave)) return "cadência: lote desta janela já rodou";
     const real = !opts.manual && cfg.modo === "real" && crmWriteEnabled();
     const aviso = !opts.manual && cfg.modo === "real" && !crmWriteEnabled() ? "Modo real pedido, mas a gravação no CRM está desligada no servidor: o lote foi só simulado." : undefined;
-    const { aptos, fora, total } = await cadCandidatos(now);
+    const { aptos, fora, total } = await cadCandidatos(now, cfg.idadeMaxDias);
     const escolhidos = aptos.slice(0, cfg.teto);
     // Saídas: quem respondeu a uma pessoa depois de entrar, ou já virou reunião/perdido, perde a tag.
     const { data: ativos } = await supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em").is("saiu_em", null).limit(500);
@@ -834,7 +859,7 @@ export async function rodarConviteAula(): Promise<string> {
 router.get("/sdr/cadencia/config", async (_req, res) => {
     try {
         const cfg = await cadCfg(), now = Date.now();
-        return res.json({ cfg, gravacaoLigada: crmWriteEnabled(), proxima: proximaJanela(cfg, now), lotes: (await readCfg<CadLote[]>(CAD_LOTES_KEY, [])).slice(-15).reverse(), convites: (await readCfg<CadConvite[]>(CAD_AULA_KEY, [])).slice(-20).reverse() });
+        return res.json({ cfg, robo: await roboStatus(), gravacaoLigada: crmWriteEnabled(), proxima: proximaJanela(cfg, now), lotes: (await readCfg<CadLote[]>(CAD_LOTES_KEY, [])).slice(-15).reverse(), convites: (await readCfg<CadConvite[]>(CAD_AULA_KEY, [])).slice(-20).reverse() });
     } catch { return res.status(503).json({ error: "Não foi possível ler a configuração da cadência." }); }
 });
 router.put("/sdr/cadencia/config", async (req, res) => {
@@ -849,13 +874,72 @@ router.put("/sdr/cadencia/config", async (req, res) => {
 router.get("/sdr/cadencia/previa", async (_req, res) => {
     try {
         assertMarketingDevelopment();
-        const cfg = await cadCfg(), c = await cadCandidatos();
-        return res.json({ total: c.total, entram: c.aptos.slice(0, cfg.teto), esperam: Math.max(0, c.aptos.length - cfg.teto), fora: c.fora, teto: cfg.teto, proxima: proximaJanela(cfg, Date.now()) });
+        const cfg = await cadCfg(), c = await cadCandidatos(Date.now(), cfg.idadeMaxDias);
+        const now = Date.now(), p = cadBrParts(now), hojeDia = p.dia;
+        const [{ data: ativos }, lotes] = await Promise.all([supabase.from("sdr_cadencia_leads").select("lead_id, entrou_em").is("saiu_em", null).limit(1000), readCfg<CadLote[]>(CAD_LOTES_KEY, [])]);
+        const ch = cadenciaHoje((ativos || []).map((a: any) => Date.parse(a.entrou_em)).filter(Number.isFinite), now);
+        // Lotes de hoje: o que já rodou (entraram) e o que ainda vai rodar (estimativa: aptos agora, até o teto, repartidos pelas janelas que faltam).
+        let sobra = c.aptos.length;
+        const lotesHoje = cfg.dias.includes(p.dow) ? cfg.janelas.map((j) => {
+            const rodou = lotes.find((l) => !l.manual && l.chave === `${hojeDia} ${j}`);
+            if (rodou) return { janela: j, rodou: true, qtd: rodou.entraram.length };
+            const passou = p.min >= Number(j.slice(0, 2)) * 60 + Number(j.slice(3)) + 10;
+            if (passou) return { janela: j, rodou: true, qtd: 0, perdeu: true };
+            const qtd = Math.min(cfg.teto, sobra); sobra -= qtd; return { janela: j, rodou: false, qtd };
+        }) : [];
+        // Quem está em cada passo e a que horas sai o próximo disparo (uma mensagem a cada 24 h da entrada; o D5 é o convite da aula, fora do fluxo).
+        const idsAt = (ativos || []).map((a: any) => a.lead_id);
+        const { data: nomes } = idsAt.length ? await supabase.from("crm_leads").select("id, name").in("id", idsAt) : { data: [] as any[] };
+        const nm = new Map<string, string>((nomes || []).map((n: any) => [n.id, n.name || "Lead"]));
+        const lista = (ativos || []).map((a: any) => {
+            const e = Date.parse(a.entrou_em), idade = Math.floor((now - e) / 86_400_000), k = Math.min(idade, 5);
+            const prox = idade < 5 ? e + (idade + 1) * 86_400_000 : null; // depois do D7 não sai mais nada
+            return { id: a.lead_id, name: nm.get(a.lead_id) || "Lead", passo: PASSOS[k], proximo: prox ? PASSOS[idade + 1] : null, proximoEm: prox ? new Date(prox).toISOString() : null };
+        }).sort((x: any, y: any) => String(x.proximoEm || "z").localeCompare(String(y.proximoEm || "z")));
+        const pend = lotesHoje.filter((l: any) => !l.rodou), novos: { id: string; name: string; janela: string }[] = []; let ix = 0;
+        for (const l of pend) for (let n = 0; n < l.qtd && ix < c.aptos.length; n++, ix++) novos.push({ id: c.aptos[ix].id, name: c.aptos[ix].name, janela: l.janela });
+        return res.json({ total: c.total, entram: c.aptos.slice(0, cfg.teto), esperam: Math.max(0, c.aptos.length - cfg.teto), fora: c.fora, teto: cfg.teto, aptos: c.aptos.length, modo: cfg.modo, gravacaoLigada: crmWriteEnabled(), robo: await roboStatus(), custo: cfg.custo, proxima: proximaJanela(cfg, now), hoje: { lista, novos, lotes: lotesHoje, passos: ch.hoje, porPasso: ch.porPasso, ativos: (ativos || []).length } });
     } catch { return res.status(503).json({ error: "Não foi possível montar a pré-visualização." }); }
 });
 router.post("/sdr/cadencia/simular", async (req, res) => {
     if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador roda o robô." });
     try { return res.json({ resumo: await rodarCadencia({ manual: true }) }); } catch { return res.status(503).json({ error: "Não foi possível simular agora." }); }
+});
+/** IA de qualificação (INATIVA): só o simulador do painel fala com ela; não está ligada ao WhatsApp. Admin. */
+router.get("/sdr/ia/config", async (req, res) => {
+    try {
+        const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+        const uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
+        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
+    } catch { return res.status(503).json({ error: "Não foi possível ler a IA." }); }
+});
+router.put("/sdr/ia/config", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador muda a IA." });
+    try {
+        const cfg = cleanIaCfg({ ...(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), ...(req.body || {}) });
+        if (cfg.ativa && !sdrApiKey()) return res.status(409).json({ error: "Falta a chave da IA (ANTHROPIC_API_KEY_SDR) no servidor." });
+        await writeCfg(SDR_IA_CFG_KEY, cfg); return res.json({ cfg });
+    }
+    catch { return res.status(503).json({ error: "Não foi possível salvar." }); }
+});
+router.post("/sdr/ia/simular", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador usa o simulador." });
+    try {
+        const hist: Msg[] = Array.isArray(req.body?.historico) ? req.body.historico.slice(-16) : [];
+        if (!hist.length || hist[hist.length - 1]?.de !== "lead") return res.status(400).json({ error: "Escreva uma mensagem como se fosse o lead." });
+        const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+        let uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
+        if (uso.dia !== dia) uso = { dia, tokens: 0, usd: 0 };
+        if (uso.tokens >= cfg.tetoTokensDia) return res.status(429).json({ error: "O limite diário de testes da IA acabou. Amanhã volta, ou aumente o teto." });
+        const key = sdrApiKey();
+        const wanted = process.env.SDR_IA_MODEL?.trim() || "claude-sonnet-5-5", model = wanted in PRICES ? wanted : "claude-sonnet-5-5";
+        const ultimo = String(hist[hist.length - 1]?.texto || "");
+        // Preço e bastidores respondem por regra, sem chamar a IA; só as outras mensagens precisam da chave.
+        if (!key && !(/valor|preço|preco|custa|mensalidade|cérebro|prompt|instru/i.test(ultimo))) return res.status(503).json({ error: "A chave da IA (ANTHROPIC_API_KEY_SDR) não está configurada neste ambiente." });
+        const t = await turnoSimulado(hist, key, model, PRICES[model]);
+        if (t.tokens) await writeCfg(SDR_IA_USO_KEY, { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 });
+        return res.json({ turno: t, modelo: model });
+    } catch (e: any) { return res.status(503).json({ error: "A IA não respondeu agora. Tente de novo." }); }
 });
 /** Cadência D1–D7: quem está nela agora + resultados (respostas por dia, ligações agendadas, vendas). O histórico de entrada/saída fica em sdr_cadencia_leads. Só leitura do CRM. */
 router.get("/sdr/cadencia", async (_req, res) => {

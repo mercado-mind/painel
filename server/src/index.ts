@@ -37,6 +37,9 @@ import mindxExtensionRoutes from "./routes/mindxExtensionRoutes";
 import iaRoutes from "./routes/iaRoutes";
 import canvaRoutes from "./routes/canvaRoutes";
 import clientOnboardingRoutes from "./routes/clientOnboardingRoutes";
+import whatsappRoutes from "./routes/whatsappRoutes";
+import clientGoalsRoutes from "./routes/clientGoalsRoutes";
+import whatsappBotRoutes from "./routes/whatsappBotRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
 // Notificações do Mercado Livre pausadas até a próxima etapa.
 // import { createMLNotificationRouter } from "./routes/mlNotificationRoutes";
@@ -87,7 +90,7 @@ app.use(globalLimiter);
 app.use(cors({
     origin: '*',
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-client-info', 'apikey', 'DNT', 'User-Agent', 'X-Requested-With', 'If-Modified-Since', 'Cache-Control', 'Range', 'ngrok-skip-browser-warning', 'x-extension-api-key'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-client-info', 'apikey', 'DNT', 'User-Agent', 'X-Requested-With', 'If-Modified-Since', 'Cache-Control', 'Range', 'ngrok-skip-browser-warning', 'x-extension-api-key', 'x-mindx-session'],
     optionsSuccessStatus: 200
 }));
 app.use(express.json({
@@ -134,6 +137,9 @@ mainRouter.use("/mindx-extension", mindxExtensionRoutes);
 mainRouter.use("/ia", iaRoutes);
 mainRouter.use("/canva", canvaRoutes);
 mainRouter.use("/client-onboarding", clientOnboardingRoutes);
+mainRouter.use("/whatsapp", whatsappRoutes);
+mainRouter.use("/client-goals", clientGoalsRoutes);
+mainRouter.use("/whatsapp-bot", whatsappBotRoutes);
 
 
 mainRouter.get("/", (req, res) => {

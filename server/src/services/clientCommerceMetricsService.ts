@@ -10,6 +10,7 @@ type DailyRow = {
 };
 type CommerceAccount = { owner_id: string; ml_user_id: string; client_name: string | null; plano: string | null };
 
+export const sumCommerceDaily = (rows: DailyRow[]) => sum(rows);
 const sum = (rows: DailyRow[]) => {
     const revenue = rows.reduce((total, row) => total + Number(row.total_revenue || 0), 0);
     const visits = rows.reduce((total, row) => total + Number(row.visits || 0), 0);

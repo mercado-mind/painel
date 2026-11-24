@@ -11,10 +11,12 @@ import { useFicha } from "@/components/sdr/LeadFicha";
 type Item = { leadId: string; name: string; revenue?: string | null; phone?: string | null; entrouEm: string; respondeu?: boolean };
 type LeadRes = { leadId: string; name: string; entrouEm: string; ativo: boolean; respondeu: boolean; respondeuEm: string | null; agendou: boolean; venda: number; lote: string | null; envios: number };
 type Res = { entraram: number; responderam: number; agendaram: number; vendas: number; valor: number; respostasPorDia: number[]; leads: LeadRes[]; envios: number; enviosMes: number; custoUnit: number; custoMes: number; orcamento: number; porLote: { lote: string; entraram: number; responderam: number; agendaram: number }[] };
-type Cfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number; aula: boolean };
+type Cfg = { modo: "simulacao" | "real"; janelas: string[]; dias: number[]; teto: number; custo: number; orcamento: number; aula: boolean; idadeMaxDias: number };
 type Lote = { chave?: string; at: string; janela: string; modo: string; manual: boolean; candidatos: number; entraram: { id: string; name: string }[]; saidas: { id: string; name: string; motivo: string }[]; fora: Record<string, number>; aviso?: string };
-type CfgResp = { cfg: Cfg; gravacaoLigada: boolean; proxima: { dia: string; hora: string; emMin: number } | null; lotes: Lote[]; convites?: { at: string; leadId: string; name: string; modo: string }[] };
-type Previa = { total: number; entram: { id: string; name: string }[]; esperam: number; fora: Record<string, number>; teto: number; proxima: { dia: string; hora: string; emMin: number } | null };
+type Robo = { at: string | null; modo: string | null; gravacao: boolean; idadeMin: number | null; vivo: boolean };
+type CfgResp = { robo?: Robo; cfg: Cfg; gravacaoLigada: boolean; proxima: { dia: string; hora: string; emMin: number } | null; lotes: Lote[]; convites?: { at: string; leadId: string; name: string; modo: string }[] };
+type HojeP = { lotes: { janela: string; rodou: boolean; qtd: number; perdeu?: boolean }[]; passos: { passo: string; total: number; enviados: number }[]; porPasso: { passo: string; leads: number }[]; ativos: number; lista?: { id: string; name: string; passo: string; proximo: string | null; proximoEm: string | null }[]; novos?: { id: string; name: string; janela: string }[] };
+type Previa = { robo?: Robo; custo?: number; aptos?: number; modo?: string; gravacaoLigada?: boolean; hoje?: HojeP; total: number; entram: { id: string; name: string }[]; esperam: number; fora: Record<string, number>; teto: number; proxima: { dia: string; hora: string; emMin: number } | null };
 type Resp = { items: Item[]; molho: number; revisar: number; resultado?: Res };
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "–");
 
@@ -44,6 +46,7 @@ export function CadenciaTab({ isAdmin = false }: { isAdmin?: boolean }) {
   const q = useQuery<Resp>({ queryKey: ["sdr-cadencia"], queryFn: () => apiRequest("/api/comercial/sdr/cadencia", { noCache: true }) as Promise<Resp>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
   const c = useQuery<CfgResp>({ queryKey: ["sdr-cadencia-cfg"], queryFn: () => apiRequest("/api/comercial/sdr/cadencia/config", { noCache: true }) as Promise<CfgResp>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
   return <div className="space-y-4">
+    <HojeCard />
     <Estado cfg={c.data} q={q.data} />
     <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-slate-200">
       {SUBS.map(([k, t]) => <button key={k} role="tab" aria-selected={sub === k} onClick={() => setSub(k)} className={cn("whitespace-nowrap border-b-2 px-3 py-2 text-sm font-bold", sub === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>{t}</button>)}
@@ -56,13 +59,74 @@ export function CadenciaTab({ isAdmin = false }: { isAdmin?: boolean }) {
 }
 
 /** Faixa de estado: o que está ligado e o que não está, sem o Kaue precisar adivinhar. */
+function HojeCard() {
+  const p = useQuery<Previa>({ queryKey: ["sdr-cadencia-previa"], queryFn: () => apiRequest("/api/comercial/sdr/cadencia/previa", { noCache: true }) as Promise<Previa>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
+  const d = p.data, h = d?.hoje;
+  if (!d || !h) return <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500">{p.isError ? "Não foi possível montar a visão de hoje." : "Calculando os disparos de hoje…"}</div>;
+  const d1 = h.lotes.reduce((a, l) => a + l.qtd, 0), d1Fal = h.lotes.filter((l) => !l.rodou).reduce((a, l) => a + l.qtd, 0);
+  const outros = h.passos.slice(1), outrosTot = outros.reduce((a, x) => a + x.total, 0), outrosEnv = outros.reduce((a, x) => a + x.enviados, 0);
+  const total = d1 + outrosTot, feitos = (d1 - d1Fal) + outrosEnv;
+  const r = d.robo;
+  // Estado de verdade = o que o robô de fundo informou nos últimos 12 min (a API não enxerga as variáveis do robô).
+  const estado: "real" | "sim" | "sem_sinal" = !r?.vivo ? "sem_sinal" : r.modo === "real" && r.gravacao ? "real" : "sim";
+  const custoHoje = (d.custo ?? 0) * total;
+  return <div className="rounded-lg border-2 border-blue-200 bg-white p-4">
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <h2 className="text-base font-extrabold text-slate-900">Disparos de hoje</h2>
+      <span className={cn("rounded-full px-2 py-0.5 text-xs font-bold", estado === "real" ? "bg-emerald-100 text-emerald-800" : estado === "sim" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-800")}>{estado === "real" ? "REAL: os disparos saem de verdade" : estado === "sim" ? "SIMULAÇÃO: o robô não grava nada" : "Sem confirmação do robô"}</span>
+    </div>
+    <p className="mt-1 text-xs text-slate-600">{estado === "real" ? `O robô confirmou às ${r!.at ? hm(r!.at) : "?"} que está em modo real e gravando no CRM. Cada lead que entra recebe a mensagem do fluxo no DataCrazy e é contado aqui. Custo estimado de hoje: ${custoHoje.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}.` : estado === "sim" ? "O robô respondeu, mas está em simulação (modo ou gravação desligados no servidor dele): nenhum lead entra e nada é enviado." : `O robô de fundo não deu sinal ${r?.idadeMin != null ? `há ${r.idadeMin} min` : "ainda"}. Enquanto não der, não dá para garantir que o lote das 10:00 vai rodar. Os números abaixo são a previsão, não uma garantia.`}</p>
+    <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <Kpi t="Disparos hoje (total)" n={total} sub={`${feitos} já foram · ${total - feitos} faltam`} />
+      <Kpi t="Novos (D1)" n={d1} sub={`${d1Fal} ainda vão entrar`} />
+      <Kpi t="Continuação (D2 a D7)" n={outrosTot} sub={`${outrosEnv} já enviados`} />
+      <Kpi t="Aptos esperando" n={d.aptos ?? 0} sub={`teto ${d.teto} por lote`} />
+    </div>
+    <div className="mt-3 grid gap-3 lg:grid-cols-2">
+      <div><div className="mb-1 text-xs font-bold text-slate-600">Lotes de entrada hoje</div>
+        {h.lotes.length ? <ul className="space-y-1 text-sm">{h.lotes.map((l) => <li key={l.janela} className="flex justify-between rounded bg-slate-50 px-2 py-1"><span className="font-bold">{l.janela}</span><span>{l.perdeu ? "janela passou sem lote" : l.rodou ? `${l.qtd} entraram` : `${l.qtd} vão entrar`}</span></li>)}</ul> : <p className="text-sm text-slate-500">Hoje não tem lote (fora dos dias configurados).</p>}
+        {Object.keys(d.fora).length > 0 && <div className="mt-2 text-xs text-slate-500">Fora do lote: {Object.entries(d.fora).map(([k, v]) => `${v} ${k}`).join(" · ")}</div>}
+      </div>
+      <div><div className="mb-1 text-xs font-bold text-slate-600">Em cada grupo (quem está na cadência: {h.ativos})</div>
+        <div className="grid grid-cols-6 gap-1 text-center">{h.passos.map((x, i) => <div key={x.passo} className="rounded bg-slate-50 p-1.5"><div className="text-xs font-bold text-slate-500">{x.passo}</div><div className="text-lg font-extrabold tabular-nums">{h.porPasso[i].leads}</div><div className="text-[11px] text-blue-700">{i === 0 ? "" : `hoje ${x.total}`}</div></div>)}</div>
+        <div className="mt-1 text-[11px] text-slate-500">Número grande = leads naquele passo agora. “hoje” = mensagens do fluxo que saem hoje (todas, sem tirar quem responder).</div>
+      </div>
+    </div>
+    <ListaPorGrupo h={h} />
+  </div>;
+}
+const hm = (iso: string) => new Date(iso).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+const diaTxt = (iso: string) => { const t = new Date(iso).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }), h = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }); return t === h ? "hoje" : new Date(iso).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" }); };
+/** Quem está em cada grupo (D1 a D7) e a que horas sai o próximo disparo de cada lead. */
+function ListaPorGrupo({ h }: { h: HojeP }) {
+  const abrirFicha = useFicha();
+  const lista = h.lista || [], novos = h.novos || [];
+  const grupos: { k: string; titulo: string; linhas: { id: string; name: string; txt: string }[] }[] = [];
+  if (novos.length) {
+    const porJ = new Map<string, typeof novos>(); for (const n of novos) porJ.set(n.janela, [...(porJ.get(n.janela) || []), n]);
+    for (const [j, ns] of porJ) grupos.push({ k: `novo${j}`, titulo: `Entram hoje às ${j} (D1)`, linhas: ns.map((n) => ({ id: n.id, name: n.name, txt: `D1 sai hoje ~${j}` })) });
+  }
+  for (const passo of ["D1", "D2", "D3", "D4", "D6", "D7"]) {
+    const ls = lista.filter((l) => l.passo === passo);
+    if (ls.length) grupos.push({ k: passo, titulo: `Já estão no ${passo}`, linhas: ls.map((l) => ({ id: l.id, name: l.name, txt: l.proximo && l.proximoEm ? `${l.proximo} sai ${diaTxt(l.proximoEm)} ${hm(l.proximoEm)}` : "fim da cadência (sem mais disparos)" })) });
+  }
+  if (!grupos.length) return null;
+  return <div className="mt-4 space-y-1">
+    <div className="text-xs font-bold text-slate-600">Quem está em cada grupo e quando sai o próximo disparo</div>
+    {grupos.map((g) => <details key={g.k} className="rounded border border-slate-200 bg-slate-50">
+      <summary className="cursor-pointer px-2 py-1.5 text-sm font-bold text-slate-800">{g.titulo} <span className="font-normal text-slate-500">· {g.linhas.length}</span></summary>
+      <ul className="max-h-60 divide-y divide-slate-200 overflow-y-auto bg-white text-sm">{g.linhas.map((l) => <li key={l.id} className="flex items-center justify-between gap-2 px-2 py-1"><button type="button" onClick={() => abrirFicha(l.id, l.name)} className="truncate text-left font-semibold text-blue-700 hover:underline">{l.name}</button><span className="shrink-0 text-xs text-slate-600">{l.txt}</span></li>)}</ul>
+    </details>)}
+  </div>;
+}
+
 function Estado({ cfg, q }: { cfg?: CfgResp; q?: Resp }) {
   if (!cfg) return null;
   const real = cfg.cfg.modo === "real";
   const prox = cfg.proxima;
   const itens: [string, string, "ok" | "aviso" | "off"][] = [
-    ["Robô de lotes", real ? (cfg.gravacaoLigada ? "ligado (grava as tags no CRM)" : "pediu real, mas a gravação no CRM está desligada no servidor") : "em simulação (só mostra o que faria)", real && cfg.gravacaoLigada ? "ok" : "aviso"],
-    ["Mensagens automáticas", "dependem do fluxo no DataCrazy, que você liga na tela de lá", "off"],
+    ["Robô de lotes", !cfg.robo?.vivo ? `sem sinal ${cfg.robo?.idadeMin != null ? `há ${cfg.robo.idadeMin} min` : "do robô ainda"}` : real && cfg.robo.gravacao ? "ligado e gravando no CRM (confirmado pelo robô)" : "o robô está em simulação", cfg.robo?.vivo && real && cfg.robo.gravacao ? "ok" : "aviso"],
+    ["Mensagens automáticas", "saem pelos fluxos D1–D7 do DataCrazy (ativos desde 08/11); o painel não consegue ler se estão ligados agora", "off"],
     ["Próximo lote", prox ? `${DOW[new Date(prox.dia + "T12:00:00Z").getUTCDay()]} ${prox.hora} (${emTxt(prox.emMin)})` : "nenhuma janela configurada", "ok"],
   ];
   return <div className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-3">
@@ -200,7 +264,7 @@ function Robo({ c, isAdmin }: { c?: CfgResp; isAdmin: boolean }) {
       <div className="mt-3 space-y-3 text-sm">
         <div><div className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-600">Modo<Ajuda titulo="Simulação x real"><p><b>Simulação</b> (recomendado até testar): nada é gravado, o painel só mostra quem entraria.</p><p><b>Real</b>: coloca a tag nos leads do lote. O fluxo no DataCrazy só dispara se estiver ligado.</p></Ajuda></div>
           <div className="inline-flex overflow-hidden rounded-md border border-slate-300">{(["simulacao", "real"] as const).map((m) => <button key={m} disabled={!isAdmin} onClick={() => set({ modo: m })} className={cn("px-3 py-1.5 text-sm font-bold", cfg.modo === m ? (m === "real" ? "bg-red-600 text-white" : "bg-blue-700 text-white") : "bg-white text-slate-600")}>{m === "simulacao" ? "Simulação" : "Real"}</button>)}</div>
-          {cfg.modo === "real" && !c.gravacaoLigada && <p className="mt-1 text-xs text-amber-700">A gravação no CRM está desligada no servidor: mesmo em “Real” o robô só simula.</p>}</div>
+          {cfg.modo === "real" && !c.robo?.gravacao && <p className="mt-1 text-xs text-amber-700">A gravação no CRM está desligada no servidor: mesmo em “Real” o robô só simula.</p>}</div>
         <div><div className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-600">Horários de entrada<Ajuda titulo="Janelas"><p>A cada horário o robô roda um lote. Como cada passo espera 24 h, as mensagens daquele lote sempre saem nesse mesmo horário. Escolha os horários em que seus leads mais respondem.</p></Ajuda></div>
           <div className="flex flex-wrap items-center gap-1.5">{cfg.janelas.map((j) => <span key={j} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-sm font-semibold">{j}{isAdmin && cfg.janelas.length > 1 && <button aria-label={`Remover ${j}`} onClick={() => set({ janelas: cfg.janelas.filter((x) => x !== j) })} className="text-slate-400 hover:text-red-600">×</button>}</span>)}
             {isAdmin && cfg.janelas.length < 4 && <><input type="time" value={novaJanela} onChange={(e) => setNovaJanela(e.target.value)} className={inp} /><Button size="sm" variant="outline" disabled={!novaJanela} onClick={() => { if (!cfg.janelas.includes(novaJanela)) set({ janelas: [...cfg.janelas, novaJanela].sort() }); setNovaJanela(""); }}>Adicionar</Button></>}</div></div>
@@ -209,6 +273,7 @@ function Robo({ c, isAdmin }: { c?: CfgResp; isAdmin: boolean }) {
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={!isAdmin} checked={cfg.aula} onChange={(e) => set({ aula: e.target.checked })} className="mt-1" />
           <span><b className="text-slate-800">Convite da aula de quinta (quarta às 12:30)</b><Ajuda titulo="Convite da aula"><p>Uma vez por lead, na quarta às 12:30, quem está na cadência e ainda não respondeu recebe o convite da aula de quinta. Esse é o único dia em que um lead pode receber duas mensagens (o passo da cadência e o convite). Desmarque se quiser manter uma só por dia.</p></Ajuda></span></label>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <label className="text-xs font-bold text-slate-600"><span className="flex items-center gap-1">Idade máx. na etapa D1 (dias)<Ajuda titulo="Por que limitar a idade"><p>O robô pega primeiro os leads mais novos da etapa D1 e ignora os que estão parados há mais que isso. Os mais antigos ficam para o Henrique ligar antes.</p></Ajuda></span><input type="number" min={1} max={60} disabled={!isAdmin} value={cfg.idadeMaxDias ?? 7} onChange={(e) => set({ idadeMaxDias: Number(e.target.value) })} className={cn(inp, "mt-1 w-full")} /></label>
           <label className="text-xs font-bold text-slate-600"><span className="flex items-center gap-1">Teto por lote<Ajuda titulo="Por que limitar"><p>Máximo de leads que entram em cada lote. Protege a qualidade do número no Meta e o seu orçamento. Comece baixo (15) e suba se as respostas forem boas.</p></Ajuda></span><input type="number" min={1} max={60} disabled={!isAdmin} value={cfg.teto} onChange={(e) => set({ teto: Number(e.target.value) })} className={cn(inp, "mt-1 w-full")} /></label>
           <label className="text-xs font-bold text-slate-600"><span className="flex items-center gap-1">Custo por mensagem (R$)<Ajuda titulo="Custo"><p>Valor de um template de marketing na sua fatura do Meta. Usado só para estimar o custo na aba Resultados.</p></Ajuda></span><input type="number" step="0.01" min={0} disabled={!isAdmin} value={cfg.custo} onChange={(e) => set({ custo: Number(e.target.value) })} className={cn(inp, "mt-1 w-full")} /></label>
           <label className="text-xs font-bold text-slate-600"><span className="flex items-center gap-1">Orçamento do mês (R$)</span><input type="number" min={0} disabled={!isAdmin} value={cfg.orcamento} onChange={(e) => set({ orcamento: Number(e.target.value) })} className={cn(inp, "mt-1 w-full")} /></label>
