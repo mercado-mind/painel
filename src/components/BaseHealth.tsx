@@ -22,7 +22,13 @@ export type BaseHealthData = {
   byMonth: Array<{ month: number; reached: number; exits: number; rate: number; enoughData: boolean }>;
   projectionDefaults: { early: number; renewal: number; tail: number; observedTail: number | null };
   rules: { minSample: number; stableRate: number };
+  cost: {
+    month: string; total: number; perClient: number | null; taxRate: number;
+    byCategory: Array<{ category: string; value: number }>;
+    leftPerClientMonth: number | null; leftPct: number | null; ltvNet: number | null;
+  };
 };
+const monthName = (ym: string) => new Date(`${ym}-15T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long" });
 
 const brl = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }));
 const pct = (n: number, d = 1) => `${(n * 100).toFixed(d).replace(".", ",")}%`;
@@ -56,13 +62,18 @@ export function BaseHealthCards({ data, full = false }: { data: BaseHealthData; 
           <p className="text-sm font-medium text-white/75">Quanto cada cliente deixa para nós ao longo da vida (LTV)</p>
           <p className="mt-1 text-4xl font-bold tabular-nums">{brl(data.ltv)}</p>
         </div>
-        <p className="text-sm text-white/80 sm:text-right">{brl(data.ticket)} por mês × {months(data.lifeMonths)}</p>
+        <div className="text-sm text-white/80 sm:text-right">
+          <p>{brl(data.ticket)} por mês × {months(data.lifeMonths)}</p>
+          {data.cost.ltvNet !== null && <p>Depois do imposto e do custo de manter: <b className="text-white">{brl(data.cost.ltvNet)}</b></p>}
+        </div>
       </div>
       <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(190px,1fr))]">
         <Stat label="Ticket médio" value={brl(data.ticket)} hint="Quanto cada cliente paga por mês" />
         <Stat label="Tempo médio que fica" value={months(data.lifeMonths)} hint="Da entrada até a saída" />
         <Stat label="Churn mensal" value={pct(data.churnMonthly)} hint="Dos clientes ativos saem por mês" />
         <Stat tone="warn" label="Mês em que mais sai" value={data.worstMonth ? `${data.worstMonth.month}º mês` : "—"} hint={data.worstMonth ? `${pct(data.worstMonth.rate, 0)} dos que chegam nele saem` : "Ainda sem saídas suficientes"} />
+        <Stat label="Custo para manter um cliente" value={data.cost.perClient === null ? "—" : `${brl(data.cost.perClient)}/mês`} hint={`Custos de ${monthName(data.cost.month)} sem marketing ÷ ${data.active} ativos`} />
+        <Stat tone={data.cost.leftPct !== null && data.cost.leftPct < 50 ? "warn" : "good"} label="Sobra por cliente" value={data.cost.leftPerClientMonth === null ? "—" : `${brl(data.cost.leftPerClientMonth)}/mês`} hint={data.cost.leftPct === null ? undefined : `${String(data.cost.leftPct).replace(".", ",")}% do ticket · ticket − ${pct(data.cost.taxRate, 0)} de imposto − custo`} />
         {full && <Stat tone="good" label="Depois daqui é difícil sair" value={data.stableFrom ? `${data.stableFrom}º mês` : "—"} hint={data.stableFrom ? `Saída abaixo de ${pct(data.rules.stableRate, 0)} ao mês` : "Ainda sem dados suficientes"} />}
       </div>
     </div>
@@ -100,6 +111,31 @@ function ExitChart({ data }: { data: BaseHealthData }) {
           <span className="flex items-center gap-1.5"><span aria-hidden="true" className="w-4 border-t-2 border-dashed border-emerald-600" />Linha de estabilidade ({pct(data.rules.stableRate, 0)})</span>
           <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-3 w-3 rounded-sm bg-slate-200" />Poucos dados (menos de {data.rules.minSample} clientes)</span>
         </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function CostBreakdown({ data }: { data: BaseHealthData }) {
+  const c = data.cost;
+  return (
+    <Card className="border-slate-200 shadow-sm">
+      <CardContent className="space-y-3 p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-base font-bold text-primary">Custo para manter um cliente</h2>
+          <span className="text-xs text-slate-500">Custos de {monthName(c.month)} lançados no financeiro, sem marketing e comercial</span>
+        </div>
+        <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
+          <Stat label="Custo total para operar" value={brl(c.total)} hint="no mês" />
+          <Stat label="Clientes ativos" value={String(data.active)} />
+          <Stat label="Por cliente" value={c.perClient === null ? "—" : `${brl(c.perClient)}/mês`} hint="custo ÷ clientes ativos" />
+          <Stat label="Para sobrar 50%" value={c.perClient === null ? "—" : `${brl(c.perClient / (1 - 0.5 - c.taxRate))}/mês`} hint={`ticket mínimo = custo ÷ (1 − 50% − ${pct(c.taxRate, 0)} de imposto)`} />
+        </div>
+        <ul className="divide-y divide-slate-100 text-sm">
+          {c.byCategory.map((row) => (
+            <li key={row.category} className="flex justify-between py-2"><span className="text-slate-700">{row.category}</span><span className="font-semibold tabular-nums text-slate-900">{brl(row.value)}</span></li>
+          ))}
+        </ul>
       </CardContent>
     </Card>
   );
@@ -198,6 +234,7 @@ export default function BaseHealthPage() {
           <p className="text-sm text-slate-500">Base analisada: {data.clients} clientes ({data.active} ativos, {data.churned} saíram) · {String(data.clientMonths).replace(".", ",")} meses-cliente</p>
           <BaseHealthCards data={data} full />
           <ExitChart data={data} />
+          <CostBreakdown data={data} />
           <Projection data={data} />
           <details className="rounded-xl border border-slate-200 bg-white p-5 text-sm">
             <summary className="cursor-pointer font-bold text-primary">Como calculamos</summary>
@@ -207,6 +244,8 @@ export default function BaseHealthPage() {
               <li>Taxa de saída do mês N = saídas no mês N ÷ clientes que chegaram ao mês N. Saída até 7 dias depois do vencimento conta no mês do vencimento.</li>
               <li>Mês em que mais sai = maior taxa entre os meses com pelo menos {data.rules.minSample} clientes.</li>
               <li>Depois daqui é difícil sair = primeiro mês, depois do pior, a partir do qual todos os meses com dados suficientes ficam abaixo de {pct(data.rules.stableRate, 0)}.</li>
+              <li>Custo para manter um cliente = custos do mês no financeiro, sem marketing, comercial e imposto sobre faturamento, ÷ clientes ativos.</li>
+              <li>Sobra por cliente = ticket − imposto − custo para manter. LTV líquido = sobra por mês × tempo médio.</li>
               <li>Fonte: contratos cadastrados no painel. Um cliente com renovação conta como um cliente só.</li>
             </ul>
           </details>
