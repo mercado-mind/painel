@@ -143,6 +143,8 @@ export async function runSdrAgenda(now = Date.now()): Promise<{ ok: boolean; sum
   let reads = 0;
   for (const it of cheg.items) {
     if (reads >= 4) break;
+    // Só leads das últimas 24 h: a lista "chegando" deixou de ser renovada em 24/11, e item antigo não pode virar leitura no DataCrazy a cada minuto.
+    if (!it.createdAt || Date.parse(it.createdAt) < now - 24 * 3600_000) continue;
     if (!it.convId || it.inCount === 0) continue; // sem resposta do lead não há horário a ler
     const open = openBy.get(it.leadId);
     if (!open && hadAny.has(it.leadId)) continue; // já teve ligação e o Henrique a fechou (feita, cancelada…): não recria sozinho

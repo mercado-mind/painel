@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { supabase } from "../config/supabase";
 import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireSection } from "../middlewares/requireAdmin";
@@ -185,14 +186,25 @@ router.get("/indicadores", async (_req, res) => {
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os indicadores." }); }
 });
 
+// Seguidores ao longo do tempo: fotos diárias que o painel já grava (marketing_instagram_followers). Só banco, sem chamada à Meta.
+router.get("/seguidores", async (_req, res) => {
+  try {
+    const desde = new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10);
+    const { data, error } = await supabase.from("marketing_instagram_followers").select("day, followers").gte("day", desde).order("day");
+    if (error) throw error;
+    res.json({ pontos: (data || []).map((r: any) => ({ dia: String(r.day), seguidores: Number(r.followers) })) });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os seguidores." }); }
+});
 router.get("/aprender", acao(() => aprender(), "Não foi possível ler os aprendizados."));
 router.get("/metricas", async (_req, res) => {
   try {
     const m = await metricas();
     const med = mediana(m.posts.map((p) => p.alcance));
     const desde = localDay(Date.now() - 7 * 86_400_000), hoje = localDay(Date.now());
-    const previstos = (await listCards(desde, 7).catch(() => [])).filter((c) => c.day && c.day < hoje && c.state !== "standby").length;
-    const publicados = m.posts.filter((p) => Date.parse(p.data) > Date.now() - 7 * 86_400_000).length;
+    // Execução compara a mesma coisa dos dois lados: cards de feed/Reels com data nos últimos 7 dias × quantos deles foram postados.
+    // Antes contava todo post do Instagram contra só os cards do calendário e dava "60 de 7".
+    const doCalendario = (await listCards(desde, 7).catch(() => [])).filter((c) => c.day && c.day >= desde && c.day < hoje && c.state !== "standby" && c.formato !== "story");
+    const previstos = doCalendario.length, publicados = doCalendario.filter((c) => c.state === "postado" || c.state === "fechado").length;
     const alc = m.posts.reduce((s, p) => s + p.alcance, 0), interacoes = m.posts.reduce((s, p) => s + p.salvos + p.compart, 0);
     res.json({ ...m, mediana: med, posts: m.posts.map((p) => ({ ...p, selo: selo(p.alcance, med) })), formatos: porFormato(m.posts), candidatos: candidatosPago(m.posts),
       execucao: { publicados, previstos }, meioPorMil: alc ? Math.round((interacoes / alc) * 10000) / 10 : 0 });

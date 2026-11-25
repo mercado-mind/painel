@@ -8,7 +8,6 @@ import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { PeriodPicker, RefreshButton, UpdatedAgo, rangeParams, today, type RangeState } from "@/components/marketing/MarketingToolbar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import MarketingLeads from "@/components/marketing/MarketingLeads";
 import MarketingSummary from "@/components/marketing/MarketingSummary";
 import MarketingAccountFunds from "@/components/marketing/MarketingAccountFunds";
 
@@ -27,14 +26,25 @@ const LABELS: Record<string, string> = { overview: "Visão geral", ads: "Meta Ad
 function Kpi({ title, value, hint, help }: { title: string; value: string; hint?: string; help?: string }) {
   return <Card className="border-slate-200 shadow-sm"><CardContent className="p-4"><div className="flex items-start justify-between gap-1"><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{title}</p><HelpButton title={title} help={help ? HELP[help] : undefined} className="-mr-2 -mt-1" /></div><p className="mt-1 text-xl font-bold text-slate-900">{value}</p>{hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}</CardContent></Card>;
 }
+/** Marketing (orgânico): só a Visão geral aqui; Meta Ads e Leads foram para Comercial › Tráfego pago (24/11). */
 export default function Marketing() {
-  const { view = "overview" } = useParams();
-  return view === "leads" ? <MarketingLeads /> : view === "ads" || view === "instagram" ? <MarketingOverview /> : <MarketingSummary />;
+  return <MarketingSummary />;
 }
 
-function MarketingOverview() {
-  const { view = "ads" } = useParams();
-  const [rangeState, setRangeState] = useState<RangeState>(() => ({ preset: "30", since: dateString(new Date(Date.now() - 29 * 86400000)), until: today() }));
+/** Campanhas da Meta (antiga aba Marketing › Meta Ads), usada em Comercial › Tráfego pago › Campanhas. */
+export function MetaAdsView() {
+  return <MarketingOverview forceView="ads" embedded />;
+}
+/** Números da conta do Instagram (ganhos, perdas, views, toques), usados em Central › Métricas. */
+export function InstagramContaView({ range }: { range?: RangeState } = {}) {
+  return <MarketingOverview forceView="instagram" embedded range={range} />;
+}
+
+function MarketingOverview({ forceView, embedded, range }: { forceView?: "ads" | "instagram"; embedded?: boolean; range?: RangeState }) {
+  const params = useParams();
+  const view = forceView || params.view || "ads";
+  const [rangeLocal, setRangeState] = useState<RangeState>(() => ({ preset: "30", since: dateString(new Date(Date.now() - 29 * 86400000)), until: today() }));
+  const rangeState = range || rangeLocal; // quando a página manda o período, o seletor daqui some
   const [activeOnly, setActiveOnly] = useState(true);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const validRange = rangeState.preset !== "custom" || (Boolean(rangeState.since && rangeState.until) && rangeState.since <= rangeState.until);
@@ -79,10 +89,10 @@ function MarketingOverview() {
     <td className="px-3 py-3 text-right whitespace-nowrap">{item.costPerResult === null ? "—" : money(item.costPerResult, item.currency)}</td>
     <td className="px-3 py-3 text-right whitespace-nowrap">{item.budget == null ? "—" : money(item.budget, item.currency) + "/dia"}</td>
   </tr>;
-  return <div className="space-y-5 p-4 md:p-6">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-lg font-bold text-slate-900">Marketing · {LABELS[view] || "Visão geral"}</h1>
+  return <div className={embedded ? "space-y-5" : "space-y-5 p-4 md:p-6"}>
+    <div className="flex flex-wrap items-center justify-between gap-3">{embedded ? <span /> : <h1 className="text-lg font-bold text-slate-900">Marketing · {LABELS[view] || "Visão geral"}</h1>}
       <div className="flex flex-wrap items-center gap-2">
-        <PeriodPicker value={rangeState} onChange={setRangeState} />
+        {!range && <PeriodPicker value={rangeState} onChange={setRangeState} />}
         <UpdatedAgo at={query.data?.updatedAt} />
         <RefreshButton tab={view} range={rangeState} availableIn={query.data?.refreshAvailableIn} />
       </div>
@@ -116,9 +126,9 @@ function MarketingOverview() {
         </CardContent></Card>
       </>}
       {view === "instagram" && <div className="space-y-3">
-        <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
+        {!embedded && <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
           {FORMATS.map(([k, name]) => <Kpi key={k} help="mkt.ig.format" title={name} value={int(posts.filter((p) => (p.format || "foto") === k).length)} hint={k === "story" ? "Gravados enquanto estão no ar (24h)" : "Publicados no período"} />)}
-        </div>
+        </div>}
         {(data.instagramAccount || []).map((acc) => <div key={acc.profileId} className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
           <Kpi help="mkt.ig.account" title="Seguidores hoje" value={acc.followers === null ? "—" : int(acc.followers)} hint={acc.followers === null ? acc.unavailable.followers || NA : `@${acc.username}`} />
           <Kpi help="mkt.ig.account" title="Ganhamos" value={acc.gained === null ? "—" : `+${int(acc.gained)}`} hint={acc.gained === null ? acc.unavailable.follows || NA : "Novos seguidores no período"} />
@@ -128,7 +138,7 @@ function MarketingOverview() {
           <Kpi help="mkt.ig.account" title="Visualizações totais" value={acc.views === null ? "—" : int(acc.views)} hint={acc.views === null ? acc.unavailable.views || NA : "Views de todo o conteúdo"} />
         </div>)}
       </div>}
-      {view === "instagram" && <Card className="border-slate-200 shadow-sm"><CardHeader><CardTitle className="flex items-center gap-1 text-base">Instagram · {posts.length} publicações<HelpButton title="Publicações do Instagram" help={HELP["mkt.posts"]} /></CardTitle><p className="text-xs text-slate-500">Perfis encontrados: {data.diagnostics.instagramUsernames.join(", ") || "nenhum"}.</p></CardHeader><CardContent className="overflow-x-auto">
+      {view === "instagram" && !embedded && <Card className="border-slate-200 shadow-sm"><CardHeader><CardTitle className="flex items-center gap-1 text-base">Instagram · {posts.length} publicações<HelpButton title="Publicações do Instagram" help={HELP["mkt.posts"]} /></CardTitle><p className="text-xs text-slate-500">Perfis encontrados: {data.diagnostics.instagramUsernames.join(", ") || "nenhum"}.</p></CardHeader><CardContent className="overflow-x-auto">
         {data.diagnostics.instagramHint && <p className="mb-3 text-sm text-amber-700">{data.diagnostics.instagramHint}</p>}
         <table className="w-full text-sm"><thead><tr className="border-b text-left text-slate-500"><th className="py-2 pr-4">Publicação</th><th className="pr-4">Formato</th><th className="pr-4">Data</th><th className="text-right">Curtidas / comentários</th></tr></thead><tbody>
           {posts.map((post) => <tr className="border-b border-slate-100" key={post.id}><td className="max-w-[320px] truncate py-3 pr-4"><a className="text-blue-700 hover:underline" target="_blank" rel="noopener noreferrer" href={post.permalink}>@{post.username}: {post.caption || "Ver publicação"}</a></td><td className="pr-4">{FORMAT_NAME[post.format || ""] || post.type}</td><td className="pr-4">{new Date(post.date).toLocaleDateString("pt-BR")}</td><td className="text-right">{post.likes} / {post.comments}</td></tr>)}

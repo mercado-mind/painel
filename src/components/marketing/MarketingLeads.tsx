@@ -48,7 +48,7 @@ export default function MarketingLeads() {
   const options = data?.filters || savedOptions;
   return <div className="min-w-0 space-y-5 p-4 md:p-6">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 className="text-lg font-bold text-slate-900">Marketing · Leads</h1><p className="mt-1 text-sm text-slate-500">Somente leads com UTM. Clique no nome para ver os detalhes.</p></div>
+      <div><h2 className="text-base font-bold text-slate-900">Leads com UTM</h2><p className="mt-1 text-sm text-slate-500">Clique no nome para ver os detalhes.</p></div>
       <div className="flex flex-wrap items-center gap-2">
         <UpdatedAgo at={data?.updatedAt} />
         <RefreshButton tab="leads" range={rangeState} availableIn={data?.refreshAvailableIn} />

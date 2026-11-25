@@ -9,7 +9,7 @@ import { readCfg, writeCfg } from "./comercialData";
 import { sendConversationText, parseSlot } from "./sdrAgenda";
 import { bumpPulse } from "./sdrLead";
 import { PRICES, sdrApiKey } from "./sdrRobot";
-import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, turnoSimulado, type IaCfg, type Msg } from "./sdrIa";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, type IaCfg, type Msg } from "./sdrIa";
 
 export const SDR_IA_LOG_KEY = "sdr_ia_log", SDR_IA_DIAG_KEY = "sdr_ia_diag";
 const ESTADO_KEY = "sdr_ia_estado";
@@ -28,6 +28,7 @@ export function humanoFalou(msgs: { m: any; r: any }[], enviados: string[], now:
 export async function runSdrIa(now = Date.now()): Promise<{ ok: boolean; summary: string }> {
   const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
   if (!cfg.ativa) return { ok: true, summary: "IA inativa" };
+  if (!dentroDoHorario(cfg, now)) return { ok: true, summary: "IA inativa" }; // fora do horário configurado no painel: não lê o DataCrazy
   const key = process.env.DATACRAZY_API_KEY?.trim(), apiKey = sdrApiKey();
   if (!key || !apiKey) return { ok: false, summary: "sem chave do DataCrazy ou da IA" };
   const dia = new Date(now - 3 * 3600_000).toISOString().slice(0, 10);
@@ -63,9 +64,9 @@ export async function runSdrIa(now = Date.now()): Promise<{ ok: boolean; summary
       const corpo = String(ultima.m.body ?? "").trim();
       if (corpo.length <= 40 && parseSlot(corpo, at)) { diag.push(`${lead.name}: resposta de botão de horário (agenda trata)`); continue; } // botão de horário: quem trata é a agenda por botões
       const hist: Msg[] = msgs.slice(-12).filter((x: any) => String(x.m.body ?? "").trim()).map((x: any) => ({ de: x.r.inbound ? "lead" : "ia", texto: String(x.m.body) }));
-      const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now);
+      const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now, cfg);
       let resposta = t.resposta, ligacaoTxt: string | null = null;
-      if (t.ligacaoInvalida) resposta = "Esse horário eu não consigo marcar. Me diz outro dia útil entre 8h30 e 17h30 que o Henrique te liga?";
+      if (t.ligacaoInvalida) resposta = respostasFixas(cfg).horarioInvalido;
       const out = await sendConversationText(String(c.id), lead.id, resposta);
       uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
       if (!out.ok) { logs.push({ at: new Date(now).toISOString(), leadId: lead.id, nome: lead.name, lead: corpo.slice(0, 300), ia: resposta, bloqueada: t.bloqueada, motivos: t.motivos, intencao: t.intencao, erro: String(out.error || "falha").slice(0, 160) }); estado[lead.id] = { ...st, ate: ultima.r.created_at }; continue; } // não tenta de novo a mesma mensagem (gastaria token a cada minuto)

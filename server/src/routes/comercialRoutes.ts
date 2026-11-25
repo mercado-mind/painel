@@ -1,3 +1,4 @@
+import { type MetaEnt } from "../services/comercialMetrics";
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { isActiveAdmin, requireSection } from "../middlewares/requireAdmin";
@@ -14,11 +15,11 @@ import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPu
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
 import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, jobIdSeguro, PASSOS, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
-import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, cleanIaCfg, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, REGRAS_FIXAS, cleanIaCfg, montarSistema, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
 import { PRICES, sdrApiKey } from "../services/sdrRobot";
 import { SDR_IA_LOG_KEY, SDR_IA_DIAG_KEY, type IaLog } from "../services/sdrIaRunner";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
-import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
+import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, inPeriod, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin). Lê o CRM; a única gravação no DataCrazy é a da Operação SDR (sdrCrmWrite, após clique humano). */
 const router = Router();
@@ -55,22 +56,41 @@ function withPeriod(handler: (p: Period, req: any) => Promise<unknown>) {
 }
 
 router.get("/overview", withPeriod(async (p) => {
-    const d = await loadAll();
-    return { ...overview(p, d.leads, d.businesses, d.events, d.messages), stalledDeals: stalled(d.businesses, await stallLimits()).filter((b) => b.days > 3).length };
+    const [d, spendRows, lastDay] = await Promise.all([
+        loadAll(),
+        // Gasto Meta do período (só o banco do painel; nenhuma chamada à Meta nem ao DataCrazy aqui).
+        readAll("marketing_meta_daily", "spend", (q) => q.eq("level", "campaign").gte("day", p.since).lte("day", p.until)).catch(() => null),
+        supabase.from("marketing_meta_daily").select("day").eq("level", "campaign").order("day", { ascending: false }).limit(1).then((r: any) => r.data || [], () => []),
+    ]);
+    const spend = spendRows ? Math.round(spendRows.reduce((sum: number, r: any) => sum + Number(r.spend || 0), 0) * 100) / 100 : null;
+    // Custo de aquisição usa só leads que vieram de anúncio (mesma regra de Tráfego pago): quem tem campanha ou anúncio no link, menos o link da bio.
+    const ix = indexByLead(d.businesses, d.events, []);
+    const deAnuncio = d.leads.filter((l: any) => [l.campaign, l.ad].some((x: any) => x && String(x).trim() && String(x).trim() !== "link_in_bio"));
+    const fatos = deAnuncio.map((l: any) => ({ l, f: leadFacts(l, ix) }));
+    const pago = { leads: fatos.filter((x) => inPeriod(x.l.created_at, p)).length, meetings: fatos.filter((x) => inPeriod(x.f.meetingAt, p)).length, won: fatos.filter((x) => inPeriod(x.f.wonAt, p)).length };
+    return { ...overview(p, d.leads, d.businesses, d.events, d.messages), stalledDeals: stalled(d.businesses, await stallLimits()).filter((b) => b.days > 3).length,
+        spend, spendUntil: (lastDay as any[])[0]?.day ?? null, pago };
 }));
 router.get("/funnel", withPeriod(async (p) => { const d = await loadAll(); return funnelByOwner(p, d.leads, d.businesses, d.events, d.messages); }));
 router.get("/activity", withPeriod(async (p) => { const d = await loadAll(); return activity(p, d.leads, d.businesses, d.messages); }));
 router.get("/losses", withPeriod(async (p) => { const d = await loadAll(); return losses(p, d.businesses, d.events); }));
 router.get("/origin", withPeriod(async (p, req) => {
     const d = await loadAll();
-    const [entities, daily] = await Promise.all([
-        readAll("marketing_meta_entities", "id, name", (q) => q.eq("level", "campaign")),
-        readAll("marketing_meta_daily", "entity_id, spend", (q) => q.eq("level", "campaign").gte("day", p.since).lte("day", p.until)),
+    const [entities, daily, lastDay] = await Promise.all([
+        readAll("marketing_meta_entities", "id, name, level, campaign_id, adset_id", (q) => q.in("level", ["campaign", "adset", "ad"])),
+        readAll("marketing_meta_daily", "entity_id, level, spend", (q) => q.in("level", ["campaign", "ad"]).gte("day", p.since).lte("day", p.until)),
+        supabase.from("marketing_meta_daily").select("day").eq("level", "campaign").order("day", { ascending: false }).limit(1).then((r: any) => r.data || [], () => []),
     ]);
-    const names = new Map(entities.map((e: any) => [String(e.id), String(e.name)]));
-    const spend: Record<string, number> = {};
-    for (const r of daily) { const n = names.get(String(r.entity_id)); if (n) spend[n] = Math.round(((spend[n] || 0) + Number(r.spend || 0)) * 100) / 100; }
-    return { rows: origin(p, d.leads, d.businesses, d.events, spend, req.query.by === "ad" ? "ad" : "campaign") };
+    const ents = new Map<string, MetaEnt>(entities.map((e: any) => [String(e.id), { id: String(e.id), level: e.level, name: String(e.name), campaign_id: e.campaign_id ? String(e.campaign_id) : null, adset_id: e.adset_id ? String(e.adset_id) : null }]));
+    // Gasto somado por ID (nome se repete entre cópias de campanha).
+    const spend: Record<string, number> = {}, adSpend: Record<string, number> = {};
+    let spendTotal = 0;
+    for (const r of daily) {
+        const v = Number(r.spend || 0), id = String(r.entity_id);
+        if (r.level === "campaign") { spendTotal += v; spend[id] = Math.round(((spend[id] || 0) + v) * 100) / 100; }
+        else adSpend[id] = Math.round(((adSpend[id] || 0) + v) * 100) / 100;
+    }
+    return { rows: origin(p, d.leads, d.businesses, d.events, spend, req.query.by === "ad" ? "ad" : "campaign", adSpend, ents), spendTotal: Math.round(spendTotal * 100) / 100, spendUntil: lastDay[0]?.day ?? null };
 }));
 router.get("/stalled", async (_req, res) => {
     try {
@@ -910,7 +930,7 @@ router.get("/sdr/ia/config", async (req, res) => {
     try {
         const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
         const uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
-        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
+        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, regrasFixas: REGRAS_FIXAS, previa: Object.fromEntries((["descobrir", "comunidade", "publicidade", "diagnostico_presencial"] as const).map((k) => [k, montarSistema(cfg, k)])), historico: (await readCfg<any[]>("sdr_ia_historico", [])).slice(-20).reverse(), chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
     } catch { return res.status(503).json({ error: "Não foi possível ler a IA." }); }
 });
 router.put("/sdr/ia/config", async (req, res) => {
@@ -918,7 +938,11 @@ router.put("/sdr/ia/config", async (req, res) => {
     try {
         const cfg = cleanIaCfg({ ...(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), ...(req.body || {}) });
         if (cfg.ativa && !sdrApiKey()) return res.status(409).json({ error: "Falta a chave da IA (ANTHROPIC_API_KEY_SDR) no servidor." });
-        await writeCfg(SDR_IA_CFG_KEY, cfg); return res.json({ cfg });
+        const antes = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
+        const mudou = (Object.keys(cfg) as (keyof IaCfg)[]).filter((k) => JSON.stringify(cfg[k]) !== JSON.stringify(antes[k]));
+        await writeCfg(SDR_IA_CFG_KEY, cfg);
+        if (mudou.length) { const h = await readCfg<any[]>("sdr_ia_historico", []); await writeCfg("sdr_ia_historico", [...h, { at: new Date().toISOString(), by: String((req as any).user?.email || "admin"), campos: mudou }].slice(-100)); }
+        return res.json({ cfg });
     }
     catch { return res.status(503).json({ error: "Não foi possível salvar." }); }
 });
@@ -936,7 +960,7 @@ router.post("/sdr/ia/simular", async (req, res) => {
         const ultimo = String(hist[hist.length - 1]?.texto || "");
         // Preço e bastidores respondem por regra, sem chamar a IA; só as outras mensagens precisam da chave.
         if (!key && !(/valor|preço|preco|custa|mensalidade|cérebro|prompt|instru/i.test(ultimo))) return res.status(503).json({ error: "A chave da IA (ANTHROPIC_API_KEY_SDR) não está configurada neste ambiente." });
-        const t = await turnoSimulado(hist, key, model, PRICES[model]);
+        const t = await turnoSimulado(hist, key, model, PRICES[model], Date.now(), cfg);
         if (t.tokens) await writeCfg(SDR_IA_USO_KEY, { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 });
         return res.json({ turno: t, modelo: model });
     } catch (e: any) { return res.status(503).json({ error: "A IA não respondeu agora. Tente de novo." }); }
