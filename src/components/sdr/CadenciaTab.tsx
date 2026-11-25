@@ -62,10 +62,32 @@ export function CadenciaTab({ isAdmin = false }: { isAdmin?: boolean }) {
 }
 
 /** Faixa de estado: o que está ligado e o que não está, sem o Kaue precisar adivinhar. */
-export function HojeCard() {
+/** Liga e desliga a cadência num clique. "Desligada" = simulação: o robô calcula, mas nenhum lead entra e nada é enviado. */
+function BotaoCadencia({ isAdmin }: { isAdmin: boolean }) {
+  const qc = useQueryClient();
+  const c = useQuery<CfgResp>({ queryKey: ["sdr-cadencia-cfg"], queryFn: () => apiRequest("/api/comercial/sdr/cadencia/config", { noCache: true }) as Promise<CfgResp>, retry: false, refetchOnWindowFocus: false });
+  const [salvando, setSalvando] = useState(false);
+  if (!c.data) return null;
+  const ligada = c.data.cfg.modo === "real";
+  const trocar = async () => {
+    const vai = ligada ? "simulacao" : "real";
+    if (vai === "real" && !window.confirm("Ligar a cadência? A partir do próximo lote, os leads entram e recebem as mensagens de verdade pelo DataCrazy.")) return;
+    setSalvando(true);
+    try { await apiPut("/api/comercial/sdr/cadencia/config", { modo: vai }); await qc.invalidateQueries({ queryKey: ["sdr-cadencia-cfg"] }); await qc.invalidateQueries({ queryKey: ["sdr-cadencia-previa"] }); toast.success(vai === "real" ? "Cadência ligada." : "Cadência desligada: nada é enviado."); }
+    catch (e: any) { toast.error(e?.message || "Não foi possível mudar."); } finally { setSalvando(false); }
+  };
+  return <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3">
+    <div className="min-w-0 flex-1"><b className="text-sm text-slate-900">Cadência: {ligada ? "Ligada" : "Desligada"}</b>
+      <p className="text-xs text-slate-500">{ligada ? "Nos horários dos lotes, os leads entram e recebem as mensagens de verdade." : "Nenhum lead entra e nada é enviado. Os números abaixo são só a simulação."}</p></div>
+    <Button size="sm" variant={ligada ? "outline" : "default"} disabled={!isAdmin || salvando} onClick={trocar}>{salvando ? <Loader2 className="h-4 w-4 animate-spin" /> : ligada ? "Desligar" : "Ligar"}</Button>
+    {!isAdmin && <span className="text-xs text-amber-700">Só administrador liga ou desliga.</span>}
+  </div>;
+}
+
+export function HojeCard({ isAdmin = false }: { isAdmin?: boolean }) {
   const p = useQuery<Previa>({ queryKey: ["sdr-cadencia-previa"], queryFn: () => apiRequest("/api/comercial/sdr/cadencia/previa", { noCache: true }) as Promise<Previa>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
   const d = p.data, h = d?.hoje;
-  if (!d || !h) return <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500">{p.isError ? "Não foi possível montar a visão de hoje." : "Calculando os disparos de hoje…"}</div>;
+  if (!d || !h) return <div className="space-y-3"><BotaoCadencia isAdmin={isAdmin} /><div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500">{p.isError ? "Não foi possível montar a visão de hoje." : "Calculando os disparos de hoje…"}</div></div>;
   const d1 = h.lotes.reduce((a, l) => a + l.qtd, 0), d1Fal = h.lotes.filter((l) => !l.rodou).reduce((a, l) => a + l.qtd, 0);
   const outros = h.passos.slice(1), outrosTot = outros.reduce((a, x) => a + x.total, 0), outrosEnv = outros.reduce((a, x) => a + x.enviados, 0);
   const total = d1 + outrosTot, feitos = (d1 - d1Fal) + outrosEnv;
@@ -74,7 +96,7 @@ export function HojeCard() {
   const estado: "real" | "sim" | "sem_sinal" = !r?.vivo ? "sem_sinal" : r.modo === "real" && r.gravacao ? "real" : "sim";
   const custoHoje = (d.custo ?? 0) * total;
   const sim = estado !== "real";
-  return <div className="rounded-lg border-2 border-blue-200 bg-white p-4">
+  return <div className="space-y-3"><BotaoCadencia isAdmin={isAdmin} /><div className="rounded-lg border-2 border-blue-200 bg-white p-4">
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h2 className="text-base font-extrabold text-slate-900">Disparos de hoje</h2>
       <span className={cn("rounded-full px-2 py-0.5 text-xs font-bold", estado === "real" ? "bg-emerald-100 text-emerald-800" : estado === "sim" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-800")}>{estado === "real" ? "REAL: os disparos saem de verdade" : estado === "sim" ? "SIMULAÇÃO: o robô não grava nada" : "Robô sem sinal"}</span>
@@ -98,7 +120,7 @@ export function HojeCard() {
       </div>
     </div>
     <ListaPorGrupo h={h} />
-  </div>;
+  </div></div>;
 }
 const hm = (iso: string) => new Date(iso).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 const diaTxt = (iso: string) => { const t = new Date(iso).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }), h = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }); return t === h ? "hoje" : new Date(iso).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" }); };

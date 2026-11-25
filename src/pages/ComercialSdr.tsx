@@ -285,7 +285,7 @@ function HojeTab({ d }: { d: SdrData }) {
       <Kpi title="Ligações marcadas para hoje" value={String(ligHoje)} sub="na aba Agenda de ligações" />
       <Kpi title="Lead falou e ficou sem resposta" value={String(semResposta)} sub="a última mensagem é do lead (CRM de hoje 06:30) · ver em Conversas" />
     </div>
-    <HojeCard />
+    <HojeCard isAdmin={!!d.isAdmin} />
     <details className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700">
       <summary className="cursor-pointer text-sm font-bold text-slate-900">Como o atendimento anda sem SDR (o que é automático e o que ainda falta)</summary>
       <ol className="mt-2 list-decimal space-y-1.5 pl-5">
