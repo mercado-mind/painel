@@ -337,14 +337,16 @@ async function runWorker() {
                 }
                 if (job?.name === "sdr-novos") { if (monitorEnabled()) console.log("[SDR-NOVOS]", (await runSdrNovos()).summary); return; }
                 if (job?.name === "sdr-fecha-dia") { const { fecharODiaAutomatico } = await import("./routes/comercialRoutes"); console.log("[SDR-FECHA-DIA]", await fecharODiaAutomatico()); return; }
-                if (job?.name === "sdr-cadencia") { if (monitorEnabled()) { const { rodarCadencia, rodarConviteAula } = await import("./routes/comercialRoutes"); console.log("[SDR-CADENCIA]", await rodarCadencia()); console.log("[SDR-AULA]", await rodarConviteAula()); } return; }
+                // 24/11: a cadência e a agenda não dependem mais do "monitor" (desligado em 09/11 por causa do limite do DataCrazy, o que parou
+                // a cadência junto). Quem liga e desliga a cadência é o modo da aba Cadência (simulação ou real).
+                if (job?.name === "sdr-cadencia") { const { rodarCadencia, rodarConviteAula } = await import("./routes/comercialRoutes"); console.log("[SDR-CADENCIA]", await rodarCadencia()); console.log("[SDR-AULA]", await rodarConviteAula()); return; }
                 if (job?.name === "sdr-hook") { // aviso do DataCrazy: mensagem nova chegou
                     const key = process.env.DATACRAZY_API_KEY?.trim(); let conv = "sem chave";
                     if (key) { try { const { syncConversations } = await import("./services/comercialSync"); const r = await syncConversations(key, {}, true); conv = `${r.conversations} conversa(s) atualizada(s)`; } catch (e: any) { conv = `erro: ${String(e?.message || e).slice(0, 80)}`; } }
                     const r = await runSdrIa(); console.log("[SDR-HOOK]", conv, "·", r.summary); return;
                 }
                 if (job?.name === "sdr-ia") { const r = await runSdrIa(); if (r.summary !== "IA inativa") console.log("[SDR-IA]", r.summary); return; }
-                if (job?.name === "sdr-agenda") { if (monitorEnabled()) console.log("[SDR-AGENDA]", (await runSdrAgenda()).summary); return; }
+                if (job?.name === "sdr-agenda") { console.log("[SDR-AGENDA]", (await runSdrAgenda()).summary); return; }
                 if (job?.name === "sdr-ficha") { console.log("[SDR-FICHA]", (await runSdrFicha(String(job?.data?.leadId || ""))).summary); return; }
                 if (job?.name === "sdr-learning") { console.log("[SDR-LEARNING]", (await runWeeklyLearning()).summary); return; }
                 if (job?.name === "sdr-write") { console.log("[SDR-WRITE]", (await runSdrWrite(job.data)).summary); return; }
@@ -352,13 +354,13 @@ async function runWorker() {
                 if (job?.name === "sdr-context") { console.log("[SDR-CONTEXT]", (await runSdrContextFor(String(job?.data?.leadId || ""))).summary); return; }
                 await runSdrRound(String(job?.data?.roundId || ""));
             }, { connection: redisConnection, concurrency: 1 }));
-            registerSdrMonitorSchedule().then(() => console.log("[WORKER] Monitor da Operação SDR agendado (a cada 10 min)."))
+            registerSdrMonitorSchedule().then(() => console.log("[WORKER] Rotinas da Operação SDR agendadas (agenda, IA no horário comercial, cadência na faixa dos lotes)."))
                 .catch((error: any) => console.error("[WORKER] Falha ao agendar o monitor da Operação SDR:", error.message));
             // Marketing: só o worker chama Meta (Ads/Instagram) e DataCrazy; a API só enfileira. Uma busca por vez.
             manageWorker(new Worker(MARKETING_FILL_QUEUE, async (job: any) => {
                 await runMarketingFill(job.data);
             }, { connection: redisConnection, concurrency: 1 }));
-            registerComercialSchedule().then(() => console.log("[WORKER] Agenda do Comercial registrada (de hora em hora, minuto 7)."))
+            registerComercialSchedule().then(() => console.log("[WORKER] Agenda do Comercial registrada (1 vez por dia, 06:30)."))
                 .catch((error: any) => console.error("[WORKER] Falha ao registrar a agenda do Comercial:", error.message));
         }
     }

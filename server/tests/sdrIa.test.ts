@@ -28,7 +28,10 @@ test("faturamento do texto e caminho", () => {
   assert.equal(faturamentoDoTexto("1,5 milhão"), 1500000);
   assert.equal(faturamentoDoTexto("vendo 3 por dia"), null);
   assert.equal(caminhoPorFaturamento(100000), "diagnostico_presencial");
-  assert.equal(caminhoPorFaturamento(99999), "comunidade");
+  assert.equal(caminhoPorFaturamento(99999), "publicidade");
+  assert.equal(caminhoPorFaturamento(30000), "publicidade");
+  assert.equal(caminhoPorFaturamento(29999), "comunidade");
+  assert.equal(caminhoPorFaturamento(50000, { comunidadeAte: 60000, presencialDesde: 200000 }), "comunidade");
   assert.equal(caminhoPorFaturamento(null), "descobrir");
 });
 test("config da IA nasce inativa, em escopo de teste, e só liga com true explícito", () => {
@@ -62,4 +65,34 @@ test("humanoFalou: mensagem digitada há minutos bloqueia; a da própria IA, lem
   assert.equal(humanoFalou([m("Daqui a pouco eu te ligo, ok?", "2026-11-09T14:00:00Z")], [], agora), false);
   assert.equal(humanoFalou([m("Combinado, Kaue!", "2026-11-08T03:20:12Z")], [], agora), false);
   assert.equal(humanoFalou([m("template", "2026-11-09T14:00:00Z", true)], [], agora), false);
+});
+
+test("cleanIaCfg: faixas, ofertas, prompt, listas e horário ajustáveis com limites", () => {
+  const c = cleanIaCfg({ faixas: { comunidadeAte: 40000, presencialDesde: 150000 }, ofertas: { comunidade: "X" }, prompt: "  ", regrasExtras: [" a ", "", "b"], horario: { ini: "09:00", fim: "25:00", dias: [1, 9] } });
+  assert.deepEqual(c.faixas, { comunidadeAte: 40000, presencialDesde: 150000 });
+  assert.equal(c.ofertas.comunidade, "X");
+  assert.ok(c.ofertas.publicidade.length > 10);
+  assert.ok(c.prompt.length > 20);
+  assert.deepEqual(c.regrasExtras, ["a", "b"]);
+  assert.equal(c.horario.ini, "09:00"); assert.equal(c.horario.fim, "20:00"); assert.deepEqual(c.horario.dias, [1]);
+  assert.deepEqual(cleanIaCfg({ faixas: { comunidadeAte: 200000, presencialDesde: 100000 } }).faixas, { comunidadeAte: 30000, presencialDesde: 100000 });
+});
+test("montarSistema: regras fixas sempre presentes e a oferta do caminho", async () => {
+  const { montarSistema, IA_CFG_PADRAO, REGRAS_FIXAS } = await import("../src/services/sdrIa");
+  const sys = montarSistema({ ...IA_CFG_PADRAO, regrasExtras: ["Fale da aula"] }, "publicidade", 0);
+  assert.ok(sys.includes(REGRAS_FIXAS[0].replace("{responsavel}", "o Henrique")));
+  assert.ok(sys.includes("Fale da aula"));
+  assert.ok(sys.includes("análise gratuita"));
+  // ordem de prioridade: regras absolutas antes do caminho, que vem antes das instruções do dono
+  assert.ok(sys.indexOf("1) REGRAS ABSOLUTAS") < sys.indexOf("2) CAMINHO DO LEAD") && sys.indexOf("2) CAMINHO") < sys.indexOf("3) INSTRUÇÕES DO DONO"));
+  // o nome de quem atende é trocado em tudo
+  const k = montarSistema({ ...IA_CFG_PADRAO, responsavel: "o Kaue" }, "descobrir", 0);
+  assert.ok(!k.includes("Henrique") && !k.includes("{responsavel}") && k.includes("o Kaue"));
+});
+test("dentroDoHorario respeita dias e horas de Brasília", async () => {
+  const { dentroDoHorario } = await import("../src/services/sdrIa");
+  const cfg = { horario: { ini: "08:00", fim: "20:00", dias: [1, 2, 3, 4, 5, 6] } };
+  assert.equal(dentroDoHorario(cfg, Date.parse("2026-11-24T13:00:00Z")), true); // terça 10h
+  assert.equal(dentroDoHorario(cfg, Date.parse("2026-11-24T23:30:00Z")), false); // terça 20h30
+  assert.equal(dentroDoHorario(cfg, Date.parse("2026-11-29T15:00:00Z")), false); // domingo
 });

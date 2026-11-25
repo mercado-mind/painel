@@ -97,16 +97,13 @@ const allItems = [
 
   {
     title: "Marketing",
-    url: "/marketing/overview",
+    url: "/marketing/metricas",
     icon: Megaphone,
     value: "marketing",
     roles: ["admin"],
     children: [
-      { title: "Visão geral", url: "/marketing/overview", value: "marketing_overview" },
-      { title: "Central @kaue.fontana", url: "/marketing/central/hoje", value: "marketing_central" },
-      { title: "Meta Ads", url: "/marketing/ads", value: "marketing_ads" },
-      { title: "Instagram", url: "/marketing/instagram", value: "marketing_instagram" },
-      { title: "Leads", url: "/marketing/leads", value: "marketing_leads" },
+      { title: "Métricas", url: "/marketing/metricas", value: "marketing_metricas" },
+      { title: "Conteúdo", url: "/marketing/central/hoje", value: "marketing_central", activeWhen: (p: string) => p.startsWith("/marketing/central/") },
     ],
   },
   {
@@ -117,12 +114,8 @@ const allItems = [
     roles: ["admin"],
     children: [
       { title: "Visão geral", url: "/comercial/visao-geral", value: "comercial_overview" },
-      { title: "Funil", url: "/comercial/funil", value: "comercial_funnel" },
-      { title: "Parados", url: "/comercial/parados", value: "comercial_stalled" },
-      { title: "Origem", url: "/comercial/origem", value: "comercial_origin" },
-      { title: "Atividade/SDR", url: "/comercial/atividade", value: "comercial_activity" },
-      { title: "Perdas", url: "/comercial/perdas", value: "comercial_losses" },
-      { title: "Operação SDR", url: "/comercial/operacao-sdr", value: "comercial_sdr" },
+      { title: "Tráfego pago", url: "/comercial/trafego", value: "comercial_traffic" },
+      { title: "Operação SDR · IA", url: "/comercial/operacao-sdr", value: "comercial_sdr" },
     ],
   },
   // Configurações da Central: por último, abaixo do Comercial (Financeiro e Meta separados).
@@ -368,7 +361,7 @@ export function AppSidebar() {
                               to={child.url}
                               className={({ isActive: childActive }) => cn(
                                 "block rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
-                                childActive ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
+                                ((child as { activeWhen?: (p: string) => boolean }).activeWhen?.(location.pathname) ?? childActive) ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
                               )}
                             >
                               {child.title}
