@@ -8,6 +8,7 @@ import { getSdrRoundQueue } from "../queues/comercialQueue";
  * Só enfileira uma rodada leve (no máximo uma a cada 20 s): o worker relê as conversas que mudaram e a IA responde.
  */
 const router = Router();
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
 router.post("/sdr", async (req, res) => {
@@ -19,6 +20,13 @@ router.post("/sdr", async (req, res) => {
         // 24/11: o DataCrazy avisa que chegou mensagem; o worker relê só as conversas que mudaram e a IA responde.
         // Uma rodada por janela de 20 s, com 15 s de espera (o lead costuma mandar várias mensagens seguidas).
         const q = getSdrRoundQueue(), bucket = Math.floor(Date.now() / 20_000);
+        // 26/11: lead novo (bloco HTTP do fluxo de entrada, com ?evento=lead e o id do lead): alerta de ligação para o Kaue se fatura R$ 30 mil+.
+        const evento = String(req.query.evento || req.body?.evento || ""), leadId = String(req.body?.leadId || req.body?.lead?.id || req.query.leadId || "");
+        if (evento === "lead") {
+            if (!UUID.test(leadId)) return res.status(400).json({ error: "leadId inválido." });
+            await q.add("sdr-alerta", { leadId }, { jobId: `alerta-${leadId}`, attempts: 2, backoff: { type: "fixed", delay: 20_000 }, removeOnComplete: 50, removeOnFail: 50 });
+            return res.status(202).json({ ok: true });
+        }
         await q.add("sdr-hook", {}, { jobId: `hook-${bucket}`, delay: 15_000, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });
         return res.status(202).json({ ok: true });
     } catch { return res.status(503).json({ error: "Fila indisponível." }); }

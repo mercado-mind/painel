@@ -1,0 +1,224 @@
+/**
+ * IA de atendimento pelo Evolution (26/11). Roda no worker, disparada pelo webhook (8 s depois da última mensagem do lead)
+ * e, como rede de segurança, pela rotina de 15 min (pega quem escreveu fora do horário ou se um aviso se perdeu).
+ * Mesmas travas da IA pelo DataCrazy: escopo "teste", horário da aba IA, tag Não contatar (em qualquer cadastro do telefone),
+ * teto de tokens, até 10 respostas por lead (somando os dois canais), "sem interesse" para de vez, e silêncio quando um humano
+ * do time respondeu (pelo app OU pela caixa do DataCrazy) há menos de 3 h.
+ * Envio: Evolution; se a instância estiver desconectada ou recusar o envio, plano B pelo DataCrazy. Se o Evolution não respondeu
+ * (tempo esgotado), NÃO reenvia por outro canal: a mensagem pode ter saído.
+ * O histórico dessas conversas fica no painel (sdr_wa_messages).
+ */
+import { supabase } from "../config/supabase";
+import { readCfg, writeCfg } from "./comercialData";
+import { sendConversationText, parseSlot } from "./sdrAgenda";
+import { PRICES, sdrApiKey } from "./sdrRobot";
+import { dcGet, listOf, leadRow, messageRow, phoneKey } from "./comercialSync";
+import { formRevenue } from "./comercialSdr";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg } from "./sdrIa";
+import { SDR_IA_LOG_KEY, MAX_RESPOSTAS, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
+import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, type EvoMsg } from "./sdrEvolution";
+
+/** Fila só quando precisa (abrir no import prenderia o processo nos testes). */
+const fila = async () => (await import("../queues/comercialQueue")).getSdrRoundQueue();
+const ESTADO_KEY = "sdr_ia_evo_estado", ESTADO_DC_KEY = "sdr_ia_estado";
+const JANELA_MS = 23 * 3600_000;
+const ms = (iso: string) => Date.parse(iso);
+export type WaRow = { id: string; phone_key: string; phone?: string | null; lead_id: string | null; from_me: boolean; source: string; body: string; at: string; push_name?: string | null };
+type Estado = Record<string, { ate: string; n: number; parou?: boolean }>;
+type Fala = { at: string; nossa: boolean; humana: boolean };
+
+/**
+ * Um humano do time assumiu? Alguém escreveu (não a IA, não template) DEPOIS de o lead já ter falado com a gente nas 24 h
+ * anteriores, e há menos de 3 h. Template (1º contato, cadência) sai antes de o lead responder, então não conta.
+ */
+export function humanoAssumiu(falas: Fala[], now: number): boolean {
+  const ord = [...falas].sort((a, b) => ms(a.at) - ms(b.at));
+  return ord.some((m, i) => m.nossa && m.humana && now - ms(m.at) < HUMANO_MS && ord.slice(0, i).some((p) => !p.nossa && ms(m.at) - ms(p.at) < 24 * 3600_000));
+}
+
+/** Responder agora? Só quando o lead foi o último a falar, há menos de 23 h, e nenhum humano assumiu (fora do escopo de teste). */
+export function decidir(msgs: WaRow[], now: number, escopoTeste: boolean): { ok: boolean; ultima?: WaRow; motivo?: string } {
+  const ord = [...msgs].sort((a, b) => ms(a.at) - ms(b.at));
+  const ultima = ord.at(-1);
+  if (!ultima || ultima.from_me) return { ok: false, motivo: "o último a falar não foi o lead" };
+  if (now - ms(ultima.at) > JANELA_MS) return { ok: false, motivo: "mensagem com mais de 23 h" };
+  if (!escopoTeste && humanoAssumiu(ord.map((m) => ({ at: m.at, nossa: m.from_me, humana: m.from_me && m.source === "whatsapp" && m.body !== "[template]" })), now))
+    return { ok: false, motivo: "alguém do time respondeu pelo app há menos de 3 h" };
+  return { ok: true, ultima };
+}
+
+/** Histórico para a IA: as últimas 12 mensagens com texto (o lead e o nosso número). */
+export const historico = (msgs: WaRow[]): Msg[] =>
+  [...msgs].sort((a, b) => ms(a.at) - ms(b.at)).filter((m) => m.body.trim()).slice(-12).map((m) => ({ de: m.from_me ? "ia" : "lead", texto: m.body }));
+
+/**
+ * Confere a caixa do DataCrazy (Cloud API), que pode não aparecer no Evolution, antes de a IA falar:
+ * - "respondida": já saiu QUALQUER mensagem nossa (IA pelo plano B, humano ou template) depois da última do lead → não responde de novo;
+ * - "humano": alguém do time respondeu ali há menos de 3 h → a IA fica quieta.
+ */
+async function conferirDataCrazy(leadId: string, textosIa: string[], ultimaAt: string, now: number): Promise<"respondida" | "humano" | null> {
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (!key) return null;
+  const { data: conv } = await supabase.from("crm_conversations").select("id").eq("lead_id", leadId).order("last_message_at", { ascending: false }).limit(1).maybeSingle();
+  if (!conv?.id) return null;
+  let raw: any[];
+  try { raw = listOf(await dcGet(`conversations/${conv.id}/messages`, { take: "15", skip: "0" }, key, now + 30_000)); }
+  catch (e: any) { if (/erro 404/.test(String(e?.message))) return null; throw e; } // conversa que não existe mais no DataCrazy: nada a conferir
+  const ia = new Set(textosIa.map(norm));
+  const falas: Fala[] = raw.map((m: any) => ({ m, r: messageRow(m, String(conv.id), leadId) })).filter((x: any) => x.r)
+    .map((x: any) => ({ at: x.r.created_at, nossa: !x.r.inbound, humana: !x.r.inbound && !x.r.auto_msg && !ia.has(norm(x.m.body)) && !/eu te ligo|te ligando agora/i.test(String(x.m.body ?? "")) }));
+  // Mensagem nossa depois da última do lead, sem contar o espelho das respostas da própria IA (o DataCrazy pode registrá-las atrasado).
+  const ordenadas = raw.map((m: any) => ({ m, r: messageRow(m, String(conv.id), leadId) })).filter((x: any) => x.r);
+  if (ordenadas.some((x: any) => !x.r.inbound && ms(x.r.created_at) > ms(ultimaAt) && !ia.has(norm(x.m.body)))) return "respondida";
+  return humanoAssumiu(falas, now) ? "humano" : null;
+}
+
+/** Trava por telefone (Redis, 90 s): dois workers ao mesmo tempo nunca respondem o mesmo lead duas vezes. */
+async function travar(pk: string, ate: string): Promise<boolean> {
+  try { const c: any = await (await fila()).client; return (await c.set(`sdr-evo-trava:${pk}:${ate}`, "1", "PX", 90_000, "NX")) === "OK"; }
+  catch { return true; } // sem Redis o worker nem estaria rodando; não trava por isso
+}
+
+/** Saída definitiva (tag, limite, parou, já respondida): marca a mensagem como tratada para a varredura não voltar nela. */
+async function marcarAte(pk: string, at: string) {
+  const e = await readCfg<Estado>(ESTADO_KEY, {});
+  e[pk] = { ...(e[pk] || { n: 0 }), ate: at };
+  await writeCfg(ESTADO_KEY, e);
+}
+
+async function gravarSaida(row: Omit<WaRow, "push_name"> & { instance: string }) {
+  await supabase.from("sdr_wa_messages").upsert(row, { onConflict: "id" });
+}
+
+/** Responde um telefone (job "sdr-evo"). `msgId`: a mensagem que disparou; se o lead já mandou outra depois, quem responde é o aviso dela. */
+export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: string): Promise<{ ok: boolean; summary: string }> {
+  const pk = phoneKey(pkRaw);
+  if (!pk) return { ok: false, summary: "telefone inválido" };
+  const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
+  if (!cfg.ativa || cfg.canal !== "evolution") return { ok: true, summary: "IA pelo Evolution desligada" };
+  if (!dentroDoHorario(cfg, now)) return { ok: true, summary: "fora do horário da IA (responde na abertura)" };
+  const instance = sdrInstance();
+  if (!instance || !evoCfg()) return { ok: false, summary: "Evolution não configurado no worker" };
+  const testes = new Set(cfg.telefonesTeste.map((t) => phoneKey(t)).filter(Boolean) as string[]);
+  if (cfg.escopo === "teste" && !testes.has(pk)) return { ok: true, summary: "fora do escopo de teste" };
+  const apiKey = sdrApiKey();
+  if (!apiKey) return { ok: false, summary: "sem chave da IA" };
+
+  const { data: rows } = await supabase.from("sdr_wa_messages").select("id, phone_key, phone, lead_id, from_me, source, body, at, push_name").eq("phone_key", pk).eq("instance", instance).order("at", { ascending: false }).limit(30);
+  const msgs = (rows || []) as WaRow[];
+  const d = decidir(msgs, now, cfg.escopo === "teste");
+  if (!d.ok) return { ok: true, summary: String(d.motivo) };
+  const ultima = d.ultima!;
+  if (msgId && ultima.id !== msgId) return { ok: true, summary: "o lead mandou outra mensagem depois (responde no aviso dela)" };
+  const estado = await readCfg<Estado>(ESTADO_KEY, {});
+  const st = estado[pk] || { ate: "", n: 0 };
+  if (st.ate && ms(st.ate) >= ms(ultima.at)) return { ok: true, summary: "já respondida" };
+
+  // Todos os cadastros do telefone: "Não contatar" em qualquer um bloqueia; a conversa usa o mais recente.
+  const { data: cadastros } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at").eq("phone_key", pk).order("created_at", { ascending: false }).limit(10);
+  const lead: any = cadastros?.[0] || null;
+  if ((cadastros || []).some((c: any) => bloqueadoPorTag(c.tags, cfg))) { await marcarAte(pk, ultima.at); return { ok: true, summary: "tag que bloqueia" }; }
+  if (!lead && cfg.escopo !== "teste") return { ok: true, summary: "telefone sem lead no CRM" };
+  // "Sem interesse" e o limite de respostas valem somando a IA pelo DataCrazy (estado por lead) e pelo Evolution (por telefone).
+  const dc = lead ? (await readCfg<Record<string, { n?: number; parou?: boolean }>>(ESTADO_DC_KEY, {}))[lead.id] : undefined;
+  if (st.parou || dc?.parou) { await marcarAte(pk, ultima.at); return { ok: true, summary: "lead pediu para parar" }; }
+  if (st.n + (dc?.n || 0) >= MAX_RESPOSTAS) { await marcarAte(pk, ultima.at); return { ok: true, summary: "limite de respostas" }; }
+
+  const corpo = msgs.filter((m) => !m.from_me && (!st.ate || ms(m.at) > ms(st.ate))).sort((a, b) => ms(a.at) - ms(b.at)).map((m) => m.body).join("\n").trim() || ultima.body;
+  if (corpo.length <= 40 && parseSlot(corpo, ms(ultima.at))) return { ok: true, summary: "resposta de botão de horário (agenda trata)" };
+  if (lead) {
+    const textosIa = msgs.filter((m) => m.source.startsWith("ia")).map((m) => m.body);
+    let dcr: "respondida" | "humano" | null = null;
+    try { dcr = await conferirDataCrazy(lead.id, textosIa, ultima.at, now); }
+    catch { return { ok: false, summary: "não consegui conferir o DataCrazy; não respondi para não falar por cima do time" }; }
+    if (dcr === "respondida") { await marcarAte(pk, ultima.at); return { ok: true, summary: "já respondida pelo DataCrazy" }; }
+    if (dcr === "humano" && cfg.escopo !== "teste") return { ok: true, summary: "alguém do time respondeu pelo DataCrazy há menos de 3 h" };
+  }
+  if (!(await travar(pk, ultima.at))) return { ok: true, summary: "outro worker já está respondendo" };
+  // Relê o estado depois da trava (outro worker pode ter respondido entre a leitura e a trava).
+  const st2 = (await readCfg<Estado>(ESTADO_KEY, {}))[pk];
+  if (st2?.ate && ms(st2.ate) >= ms(ultima.at)) return { ok: true, summary: "já respondida" };
+
+  const dia = new Date(now - 3 * 3600_000).toISOString().slice(0, 10);
+  let uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
+  if (uso.dia !== dia) uso = { dia, tokens: 0, usd: 0 };
+  if (uso.tokens >= cfg.tetoTokensDia) return { ok: true, summary: "teto diário de tokens atingido" };
+  const wanted = process.env.SDR_IA_MODEL?.trim() || "claude-sonnet-5-5", model = wanted in PRICES ? wanted : "claude-sonnet-5-5";
+  const t = await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null));
+  const resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
+  uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
+  await writeCfg(SDR_IA_USO_KEY, uso);
+
+  // Envio: Evolution. Plano B pelo DataCrazy só se a instância está desconectada ou o Evolution recusou (erro HTTP).
+  let canal: "evolution" | "datacrazy" = "evolution";
+  const conectada = await instanciaConectada(instance);
+  let out: { ok: boolean; id?: string; error?: string; incerto?: boolean } = conectada ? await enviarTexto(instance, ultima.phone || ultima.phone_key, resposta) : { ok: false, error: "instância desconectada" };
+  if (!out.ok && !out.incerto && lead) {
+    const { data: conv } = await supabase.from("crm_conversations").select("id").eq("lead_id", lead.id).order("last_message_at", { ascending: false }).limit(1).maybeSingle();
+    if (conv?.id) {
+      try { const r = await sendConversationText(String(conv.id), lead.id, resposta); out = { ok: r.ok, error: r.error }; canal = "datacrazy"; } catch (e: any) { out = { ok: false, error: String(e?.message || e).slice(0, 120) }; }
+    }
+  }
+  const erro = out.ok ? null : String(out.error || "falha no envio").slice(0, 160) + (out.incerto ? " (pode ter saído; não reenviei)" : "");
+  if (out.ok) await gravarSaida({ id: out.id || `ia-${pk}-${now}`, instance, phone_key: pk, phone: ultima.phone ?? null, lead_id: lead?.id ?? null, from_me: true, source: canal === "evolution" ? "ia" : "ia_datacrazy", body: resposta, at: new Date(now).toISOString() });
+
+  let ligacaoTxt: string | null = null;
+  if (out.ok && lead && t.ligacao && !t.ligacaoInvalida && await marcarLigacao(lead, t.ligacao, corpo, now)) ligacaoTxt = t.ligacao.label;
+  // Não tenta de novo a mesma mensagem (gastaria token a cada rodada); a próxima mensagem do lead abre outra tentativa.
+  const atual = await readCfg<Estado>(ESTADO_KEY, {});
+  atual[pk] = { ate: ultima.at, n: st.n + (out.ok ? 1 : 0), parou: t.intencao === "sem_interesse" ? true : undefined };
+  await writeCfg(ESTADO_KEY, atual);
+  const log: IaLog = { at: new Date(now).toISOString(), leadId: lead?.id ?? `tel:${pk.slice(-4)}`, nome: lead?.name || ultima.push_name || "Teste", lead: corpo.slice(0, 300), ia: resposta, bloqueada: t.bloqueada, motivos: canal === "datacrazy" ? [...t.motivos, "enviada pelo DataCrazy (plano B)"] : t.motivos, intencao: t.intencao, ligacao: ligacaoTxt, ...(erro ? { erro } : {}) };
+  await writeCfg(SDR_IA_LOG_KEY, [...(await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])), log].slice(-100));
+  return { ok: out.ok, summary: out.ok ? `respondida pelo ${canal === "evolution" ? "Evolution" : "DataCrazy (plano B)"}` : `não enviada: ${erro}` };
+}
+
+/**
+ * Mensagem de um telefone que ainda não está no espelho do CRM (lead que entrou hoje: o espelho atualiza às 06:30).
+ * Relê os leads dos últimos 3 dias no DataCrazy (no máximo uma leitura a cada 3 min), grava no espelho e, se for lead, guarda a mensagem.
+ */
+export async function runEvoDesconhecido(msg: EvoMsg, now = Date.now()): Promise<{ ok: boolean; summary: string }> {
+  if (!msg?.phone_key || !msg.id) return { ok: false, summary: "mensagem inválida" };
+  // Com a IA desligada ou conversando pelo DataCrazy, não gasta leitura do DataCrazy com contato desconhecido.
+  const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
+  if (!cfg.ativa || cfg.canal !== "evolution") return { ok: true, summary: "IA pelo Evolution desligada" };
+  const acha = async () => (await supabase.from("crm_leads").select("id").eq("phone_key", msg.phone_key).order("created_at", { ascending: false }).limit(1).maybeSingle()).data?.id as string | undefined;
+  let leadId = await acha();
+  if (!leadId) {
+    const key = process.env.DATACRAZY_API_KEY?.trim();
+    const ult = await readCfg<{ at: number }>("sdr_evo_leads_recentes", { at: 0 });
+    if (!key) return { ok: false, summary: "sem chave do DataCrazy" };
+    // Leitura já feita há menos de 3 min: em vez de descartar, a fila tenta de novo depois (job com 3 tentativas, 70 s entre elas).
+    if (now - ult.at < 3 * 60_000) throw new Error("leads recentes conferidos há pouco; nova tentativa em seguida");
+    await writeCfg("sdr_evo_leads_recentes", { at: now });
+    const rows: any[] = [];
+    for (let skip = 0; skip <= 400; skip += 100) {
+      const page = listOf(await dcGet("leads", { "complete[additionalFields]": "true", take: "100", skip: String(skip), "filter[createdAtGreaterOrEqual]": new Date(now - 2 * 86_400_000).toISOString() }, key, now + 60_000));
+      for (const r of page) { const row = leadRow(r); if (row) rows.push(row); }
+      if (page.length < 100) break;
+    }
+    if (rows.length) await supabase.from("crm_leads").upsert(rows, { onConflict: "id" });
+    leadId = await acha();
+    if (!leadId) return { ok: true, summary: "telefone não é lead: mensagem descartada" };
+  }
+  await supabase.from("sdr_wa_messages").upsert({ id: msg.id, instance: msg.instance, phone_key: msg.phone_key, phone: msg.phone, lead_id: leadId, from_me: false, source: "whatsapp", body: msg.body, at: msg.at, push_name: msg.push_name }, { onConflict: "id", ignoreDuplicates: true });
+  await (await fila()).add("sdr-evo", { phoneKey: msg.phone_key, msgId: msg.id }, { jobId: `evo-${msg.id}`, delay: 8_000, attempts: 1, removeOnComplete: 200, removeOnFail: 200 });
+  return { ok: true, summary: "lead novo reconhecido; resposta na fila" };
+}
+
+/** Rede de segurança (rotina de 15 min, canal Evolution): quem falou por último nas últimas 23 h, está no escopo e ainda não teve resposta. */
+export async function varrerPendentes(now = Date.now()): Promise<{ ok: boolean; summary: string }> {
+  const instance = sdrInstance();
+  if (!instance) return { ok: true, summary: "Evolution não configurado" };
+  const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
+  const testes = new Set(cfg.telefonesTeste.map((t) => phoneKey(t)).filter(Boolean) as string[]);
+  const estado = await readCfg<Estado>(ESTADO_KEY, {});
+  const { data } = await supabase.from("sdr_wa_messages").select("phone_key, from_me, at").eq("instance", instance).gte("at", new Date(now - JANELA_MS).toISOString()).order("at", { ascending: false }).limit(500);
+  const ultimo = new Map<string, { fromMe: boolean; at: string }>();
+  for (const r of (data || []) as { phone_key: string; from_me: boolean; at: string }[]) if (!ultimo.has(r.phone_key)) ultimo.set(r.phone_key, { fromMe: r.from_me, at: r.at });
+  const pend = [...ultimo].filter(([pk, u]) => !u.fromMe && (cfg.escopo !== "teste" || testes.has(pk)) && !estado[pk]?.parou && !(estado[pk]?.ate && ms(estado[pk].ate) >= ms(u.at)))
+    .sort((a, b) => ms(a[1].at) - ms(b[1].at)).map(([pk]) => pk).slice(0, 5);
+  const res: string[] = [];
+  for (const pk of pend) res.push((await runSdrIaEvo(pk, now)).summary);
+  return { ok: true, summary: pend.length ? `${pend.length} pendente(s): ${res.join(" · ")}` : "nenhuma conversa esperando" };
+}
