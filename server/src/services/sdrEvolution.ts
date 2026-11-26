@@ -41,14 +41,14 @@ export function conteudo(m: any): any {
   let msg = m?.message || {};
   for (let i = 0; i < 4; i++) {
     const dentro = msg.ephemeralMessage?.message || msg.viewOnceMessage?.message || msg.viewOnceMessageV2?.message || msg.viewOnceMessageV2Extension?.message
-      || msg.documentWithCaptionMessage?.message || msg.editedMessage?.message?.protocolMessage?.editedMessage || msg.editedMessage?.message;
+      || msg.documentWithCaptionMessage?.message;
     if (!dentro) break;
     msg = dentro;
   }
   return msg;
 }
-/** Reação, mensagem apagada/editada (protocolo), voto de enquete e chaves de grupo: não são fala do lead e não acordam a IA. */
-const NAO_E_FALA = ["reactionMessage", "protocolMessage", "senderKeyDistributionMessage", "pollUpdateMessage", "keepInChatMessage", "pinInChatMessage", "encReactionMessage"];
+/** Reação, mensagem apagada ou editada (a edição corrige uma fala já respondida), voto de enquete e chaves de grupo: não acordam a IA. */
+const NAO_E_FALA = ["reactionMessage", "protocolMessage", "editedMessage", "senderKeyDistributionMessage", "pollUpdateMessage", "keepInChatMessage", "pinInChatMessage", "encReactionMessage"];
 
 /** Texto de uma mensagem do Evolution (mídia vira um marcador). "" = não é fala (ignorar). */
 export function textoDe(m: any): string {

@@ -140,7 +140,7 @@ test("ficha: mensagens do Evolution entram na conversa sem duplicar o espelho do
   assert.equal((juntarMensagens(null, wa) as any).items.length, 2);
 });
 
-test("revisão: reação, apagada e edição não acordam a IA; temporária e visualização única são lidas", () => {
+test("revisão: reação, apagada e edição (as duas formas) não acordam a IA; temporária e visualização única são lidas", () => {
   const base = (id: string, message: any, extra: any = {}) => ({ key: { id, remoteJid: "5519971188365@s.whatsapp.net", fromMe: false, ...extra }, message, messageTimestamp: 1795700000 });
   const m = parseWebhook({ event: "messages.upsert", instance: "X", data: [
     base("R", { reactionMessage: { text: "👍" } }),
@@ -148,13 +148,14 @@ test("revisão: reação, apagada e edição não acordam a IA; temporária e vi
     base("E", { ephemeralMessage: { message: { extendedTextMessage: { text: "tenho interesse" } } } }),
     base("V", { viewOnceMessageV2: { message: { imageMessage: { caption: "print" } } } }),
     base("ED", { editedMessage: { message: { protocolMessage: { editedMessage: { conversation: "texto corrigido" } } } } }),
+    base("ED2", { protocolMessage: { editedMessage: { conversation: "outra correção" } } }),
     base("G", { conversation: "no grupo" }, { remoteJid: "120363@g.us", participant: "5519971188365@s.whatsapp.net" }),
     base("S", { conversation: "status" }, { remoteJid: "status@broadcast", remoteJidAlt: "5519971188365@s.whatsapp.net" }),
     base("N", { conversation: "canal" }, { remoteJid: "1203@newsletter" }),
     { key: { id: "L", remoteJid: "5519971188365@s.whatsapp.net" }, message: { conversation: "long" }, messageTimestamp: { low: 1795700000, high: 0 } },
   ] });
-  assert.deepEqual(m.map((x) => [x.id, x.body]), [["E", "tenho interesse"], ["V", "[imagem] print"], ["ED", "texto corrigido"], ["L", "long"]]);
-  assert.equal(m[3].at, new Date(1795700000 * 1000).toISOString());
+  assert.deepEqual(m.map((x) => [x.id, x.body]), [["E", "tenho interesse"], ["V", "[imagem] print"], ["L", "long"]]);
+  assert.equal(m[2].at, new Date(1795700000 * 1000).toISOString());
 });
 
 test("revisão: humano pela caixa do DataCrazy também cala a IA (mesma regra do app)", async () => {
@@ -172,6 +173,7 @@ test("revisão: faturamento do quiz com milhão e 'não faturo'", () => {
   assert.equal(faturamentoDoQuiz("de_r$_100_mil_a_r$_1_milhao"), 550_000);
   assert.equal(faturamentoDoQuiz("nao_faturo_ainda"), 0);
   assert.equal(faturamentoDoQuiz("de_r$_30_mil_a_r$_50_mil"), 40_000);
+  assert.equal(faturamentoDoQuiz("de R$ 5000 a R$ 10000"), 7_500); // valor em reais não vira milhar
 });
 
 test("revisão: ordem por tempo real, não por texto", () => {

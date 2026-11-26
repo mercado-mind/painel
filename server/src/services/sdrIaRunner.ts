@@ -50,7 +50,14 @@ export async function runSdrIa(now = Date.now()): Promise<{ ok: boolean; summary
     if (!dentroDoHorario(cfg, now)) return { ok: true, summary: "IA inativa" };
     const { instanciaConectada, sdrInstance } = await import("./sdrEvolution");
     const inst = sdrInstance();
-    if (inst && await instanciaConectada(inst)) { const { varrerPendentes } = await import("./sdrIaEvo"); return varrerPendentes(now); }
+    const desde = await readCfg<{ at: number | null }>("sdr_evo_desconectado_desde", { at: null });
+    if (inst && await instanciaConectada(inst)) {
+      if (desde.at) await writeCfg("sdr_evo_desconectado_desde", { at: null });
+      const { varrerPendentes } = await import("./sdrIaEvo"); return varrerPendentes(now);
+    }
+    // Só assume pelo DataCrazy se continuar desconectado na rodada seguinte (uma checagem que estourou o tempo não basta).
+    if (!desde.at) { await writeCfg("sdr_evo_desconectado_desde", { at: now }); return { ok: true, summary: "Evolution não respondeu; confiro de novo na próxima rodada" }; }
+    if (now - desde.at < 10 * 60_000) return { ok: true, summary: "Evolution desconectado há pouco; confiro de novo na próxima rodada" };
     console.warn("[SDR-IA] Evolution desconectado: respondendo pelo DataCrazy (plano B)");
   }
   if (!dentroDoHorario(cfg, now)) return { ok: true, summary: "IA inativa" }; // fora do horário configurado no painel: não lê o DataCrazy
@@ -84,6 +91,9 @@ export async function runSdrIa(now = Date.now()): Promise<{ ok: boolean; summary
       if (!lead) { diag.push(`${c.id}: lead não achado pelo telefone`); continue; }
       const st = estado[lead.id] || { ate: "", n: 0 };
       if (st.ate === ultima.r.created_at || st.parou || st.n >= MAX_RESPOSTAS) { diag.push(`${lead.name}: já tratada (${st.ate === ultima.r.created_at ? "mesma mensagem" : st.parou ? "parou" : "limite de respostas"})`); continue; }
+      // Já respondida pelo Evolution (mensagem nossa depois da última do lead no painel): não responde de novo pelo DataCrazy.
+      const { data: evo } = await supabase.from("sdr_wa_messages").select("from_me, at").eq("phone_key", pk).order("at", { ascending: false }).limit(1).maybeSingle();
+      if (evo?.from_me && Date.parse(evo.at) >= Date.parse(ultima.r.created_at)) { diag.push(`${lead.name}: já respondida pelo Evolution`); continue; }
       if (bloqueadoPorTag(lead.tags, cfg)) { diag.push(`${lead.name}: tag que bloqueia`); continue; }
       if (cfg.escopo !== "teste" && humanoFalou(msgs, st.enviados || [], now)) { diag.push(`${lead.name}: humano ou fluxo falou há menos de 3 h`); continue; } // no escopo de teste a IA responde mesmo assim
       const corpo = String(ultima.m.body ?? "").trim();

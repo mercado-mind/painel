@@ -172,7 +172,8 @@ export function faturamentoDoQuiz(revenue: string | null | undefined): number | 
   // Cada número com a sua unidade: "k"/"mil" = milhares, "milhão/milhões" = milhões (ex.: "de R$ 100 mil a R$ 1 milhão").
   const vals = [...r.matchAll(/(\d+(?:[.,]\d+)?)(milh[aã]o|milh[oõ]es|mi\b|mil|k)?/g)].map((m) => {
     const n = Number(m[1].replace(",", ".")); if (!Number.isFinite(n) || n <= 0) return null;
-    return m[2]?.startsWith("mi") && m[2] !== "mil" ? n * 1_000_000 : n * 1000;
+    if (m[2]?.startsWith("mi") && m[2] !== "mil") return n * 1_000_000;
+    return m[2] || n < 1000 ? n * 1000 : n; // "30k", "30 mil" ou "30" (faixa em milhares); "5000" já está em reais
   }).filter((x): x is number => x != null);
   if (!vals.length) return null;
   if (/^acima|^mais|\+/.test(r) || vals.length === 1) return Math.round(vals[0] * (/^acima|^mais|\+/.test(r) ? 1.5 : 1));
