@@ -11,7 +11,7 @@ type Cfg = { ativa: boolean; tetoTokensDia: number; escopo: "teste" | "todos"; t
   faixas: { comunidadeAte: number; presencialDesde: number }; ofertas: Record<Caminho, string>; prompt: string; regrasExtras: string[]; conhecimento: string[];
   horario: { ini: string; fim: string; dias: number[] }; responsavel: string; presencialAtivo: boolean; canal: "datacrazy" | "evolution" };
 type Log = { at: string; nome: string; lead: string; ia: string; bloqueada: boolean; motivos: string[]; intencao: string; ligacao?: string | null; erro?: string };
-type Resp = { cfg: Cfg; conhecimento: string[]; regrasFixas?: string[]; previa?: Record<Caminho, string>; historico?: { at: string; by: string; campos: string[] }[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean; log: Log[]; diag?: { at: string; lidas: number; respondidas: number; motivos: string[] } | null };
+type Resp = { cfg: Cfg; conhecimento: string[]; regrasFixas?: string[]; previa?: Record<Caminho, string>; historico?: { at: string; by: string; campos: string[] }[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean; log: Log[]; diag?: { at: string; resumo?: string; lidas?: number; respondidas?: number; motivos?: string[] } | null };
 type Turno = { resposta: string; bloqueada: boolean; motivos: string[]; origem: "regra" | "ia"; intencao: string; faturamento: number | null; caminho: Caminho; horario: string | null; tokens: number; ligacao?: { label: string } | null };
 type Msg = { de: "lead" | "ia"; texto: string; turno?: Turno };
 
@@ -30,7 +30,7 @@ const caminhos = (f: Cfg["faixas"], presencial = false): Record<Caminho, string>
   comunidade: `Comunidade (abaixo de ${brl0(f.comunidadeAte)})`, publicidade: presencial ? `Gestão de publicidade (${brl0(f.comunidadeAte)} a ${brl0(f.presencialDesde)})` : `Gestão de publicidade (${brl0(f.comunidadeAte)} ou mais)`,
   diagnostico_presencial: presencial ? `Diagnóstico presencial (${brl0(f.presencialDesde)} ou mais)` : "Diagnóstico presencial (desligado)", descobrir: "Ainda descobrindo o faturamento" });
 const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
-const CAMPO: Record<string, string> = { canal: "canal da conversa", presencialAtivo: "diagnóstico presencial", ativa: "IA ligada", escopo: "quem recebe", telefonesTeste: "telefones de teste", tetoTokensDia: "teto de tokens", faixas: "faixas", ofertas: "ofertas", responsavel: "quem atende", prompt: "prompt", regrasExtras: "regras do time", conhecimento: "o que a IA sabe", horario: "horário" };
+const CAMPO: Record<string, string> = { presencialAtivo: "diagnóstico presencial", ativa: "IA ligada", escopo: "quem recebe", telefonesTeste: "telefones de teste", tetoTokensDia: "teto de tokens", faixas: "faixas", ofertas: "ofertas", responsavel: "quem atende", prompt: "prompt", regrasExtras: "regras do time", conhecimento: "o que a IA sabe", horario: "horário" };
 
 /** Tudo que é ajustável na IA, explícito (24/11). As regras fixas de segurança aparecem, mas só mudam no código. */
 function AjustesIa({ cfg, isAdmin, salvar, salvando, regrasFixas, historico, conhecimentoBase, previa }: { cfg: Cfg; isAdmin: boolean; salvar: (p: Partial<Cfg>, msg: string) => Promise<void>; salvando: boolean; regrasFixas: string[]; historico: Resp["historico"]; conhecimentoBase: string[]; previa?: Record<Caminho, string> }) {
@@ -95,7 +95,8 @@ function AjustesIa({ cfg, isAdmin, salvar, salvando, regrasFixas, historico, con
 type Evo = { configurado: boolean; instancia: string | null; estado: string };
 const ESTADO: Record<string, string> = { open: "Conectado", connecting: "Aguardando o QR Code", close: "Desconectado", inexistente: "Ainda não conectado", sem_configuracao: "Falta configurar no servidor", erro: "Evolution não respondeu" };
 /** Por onde a IA conversa (26/11): DataCrazy (a cada 15 min, mensagem paga) ou o mesmo número conectado ao Evolution (na hora, sem custo). */
-function CanalIa({ cfg, isAdmin, salvar, salvando }: { cfg: Cfg; isAdmin: boolean; salvar: (p: Partial<Cfg>, msg: string) => Promise<void>; salvando: boolean }) {
+/** Número do atendimento (26/11): a IA conversa só por ele, na hora. Desconectado = IA parada até reconectar. */
+function NumeroAtendimento({ cfg, isAdmin }: { cfg: Cfg; isAdmin: boolean }) {
   const evo = useQuery<Evo>({ queryKey: ["sdr-ia-evo"], queryFn: () => apiRequest("/api/comercial/sdr/ia/evolution", { noCache: true }) as Promise<Evo>, retry: false, refetchOnWindowFocus: false, refetchInterval: (q) => (q.state.data?.estado === "open" ? 60_000 : 8_000) });
   const [qr, setQr] = useState<string | null>(null);
   const [conectando, setConectando] = useState(false);
@@ -109,21 +110,12 @@ function CanalIa({ cfg, isAdmin, salvar, salvando }: { cfg: Cfg; isAdmin: boolea
   }
   return <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
     <div><h3 className="text-sm font-bold text-slate-900">Número do atendimento</h3>
-      <p className="text-xs text-slate-500">O mesmo número do DataCrazy, conectado ao Evolution como mais um aparelho. Os templates continuam saindo pelo DataCrazy; a conversa com quem respondeu sai por aqui, na hora e sem custo. Se o número desconectar, a IA volta sozinha a ler e responder pelo DataCrazy (a cada 15 min) até reconectar.</p></div>
+      <p className="text-xs text-slate-500">O mesmo número do DataCrazy, conectado como mais um aparelho. O DataCrazy só manda os templates (1º contato, cadência, convites); a IA conversa por aqui, na hora, só com quem já recebeu o template e respondeu.</p></div>
     <div className="flex flex-wrap items-center gap-3">
-      <span className={cn("rounded-full px-3 py-1 text-xs font-bold", ligado ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900")}>{evo.isLoading ? "Verificando…" : ESTADO[e?.estado || "erro"] || e?.estado}{e?.instancia ? ` · ${e.instancia}` : ""}</span>
+      <span className={cn("rounded-full px-3 py-1 text-xs font-bold", ligado ? "bg-emerald-100 text-emerald-800" : cfg.ativa && !evo.isLoading ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900")}>{evo.isLoading ? "Verificando…" : ESTADO[e?.estado || "erro"] || e?.estado}{e?.instancia ? ` · ${e.instancia}` : ""}</span>
       {isAdmin && e?.configurado && !ligado && <Button size="sm" variant="outline" disabled={conectando} onClick={conectar}>{conectando && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}{qr ? "Gerar outro QR Code" : "Conectar número"}</Button>}
-      {isAdmin && <label className="flex items-center gap-2 text-sm text-slate-700">A IA conversa pelo
-        <select value={cfg.canal} disabled={salvando} className="rounded-md border border-slate-200 px-2 py-1 text-sm" onChange={(ev) => {
-          const canal = ev.target.value as Cfg["canal"];
-          if (canal === "evolution" && !ligado && !window.confirm("O número ainda não está conectado ao Evolution. Enquanto não conectar, a IA continua respondendo pelo DataCrazy, a cada 15 min. Mudar mesmo assim?")) return;
-          salvar({ canal }, canal === "evolution" ? "A IA passa a conversar pelo Evolution." : "A IA volta a conversar pelo DataCrazy.");
-        }}>
-          <option value="datacrazy">DataCrazy (a cada 15 min, pago)</option>
-          <option value="evolution">Evolution (na hora, sem custo)</option>
-        </select></label>}
-      {!isAdmin && <span className="text-xs text-slate-600">Canal: {cfg.canal === "evolution" ? "Evolution" : "DataCrazy"}</span>}
     </div>
+    {e && e.configurado && !ligado && !evo.isLoading && cfg.ativa && <p className="rounded-md bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">IA parada: o número está desconectado. Ninguém recebe resposta da IA até reconectar{isAdmin ? " (botão Conectar número)" : ""}.</p>}
     {e && !e.configurado && <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">Falta configurar o Evolution neste servidor: EVOLUTION_API_URL, EVOLUTION_API_KEY e SDR_EVO_INSTANCE (na Vercel e no worker do Railway).</p>}
     {qr && <div className="flex flex-wrap items-start gap-4 rounded-md bg-slate-50 p-3">
       <img src={qr.startsWith("data:") ? qr : `data:image/png;base64,${qr}`} alt="QR Code para conectar o número" className="h-56 w-56 rounded bg-white p-2" />
@@ -187,7 +179,7 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
       {!d.chave && <p className="w-full rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900"><b>Este servidor não tem a chave da IA</b> (variável ANTHROPIC_API_KEY_SDR). Sem ela o simulador só responde as perguntas tratadas por regra (preço e bastidores). Para testar aqui, copie a chave de produção para a Vercel (ambiente Preview, ramo homologacao-2) e para o worker de homologação no Railway.</p>}
       <span className="ml-auto text-xs text-slate-500">Hoje: {d.uso.tokens.toLocaleString("pt-BR")} de {d.cfg.tetoTokensDia.toLocaleString("pt-BR")} tokens</span>
     </div>
-    <CanalIa cfg={d.cfg} isAdmin={isAdmin} salvar={salvar} salvando={salvando} />
+    <NumeroAtendimento cfg={d.cfg} isAdmin={isAdmin} />
     <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
       <div className="flex flex-col rounded-lg border border-slate-200 bg-white">
         <div className="border-b border-slate-100 px-3 py-2 text-sm font-bold text-slate-900">Simulador: você é o lead</div>
@@ -222,7 +214,7 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="mb-2 text-sm font-bold text-slate-900">Conversas reais da IA (últimas)</div>
-          {d.cfg.ativa && <div className="mb-2 rounded bg-slate-50 p-2 text-xs text-slate-600">{d.diag ? <>Última leitura do robô: {new Date(d.diag.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "America/Sao_Paulo" })} · {d.diag.lidas} conversa(s) lida(s) · {d.diag.respondidas} respondida(s){d.diag.motivos.length > 0 && <ul className="mt-1 list-disc pl-4">{d.diag.motivos.map((m, i) => <li key={i}>{m}</li>)}</ul>}</> : "O robô ainda não fez nenhuma leitura."}</div>}
+          {d.cfg.ativa && <div className="mb-2 rounded bg-slate-50 p-2 text-xs text-slate-600">{d.diag ? <>Última conferência (a cada 15 min): {new Date(d.diag.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })} · {d.diag.resumo ?? `${d.diag.respondidas ?? 0} respondida(s)`}</> : "Ainda não houve conferência."}</div>}
           {d.log.length ? <ul className="max-h-64 space-y-2 overflow-y-auto text-xs">{d.log.map((l, i) => <li key={i} className="rounded bg-slate-50 p-2">
             <div className="text-slate-500">{new Date(l.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })} · {l.nome}{l.ligacao ? ` · ligação ${l.ligacao}` : ""}{l.bloqueada ? " · filtro barrou" : ""}{l.erro ? ` · erro: ${l.erro}` : ""}</div>
             <div><b>Lead:</b> {l.lead}</div><div><b>IA:</b> {l.ia}</div></li>)}</ul> : <p className="text-xs text-slate-500">Nada ainda. Quando a IA estiver ativa, cada resposta aparece aqui.</p>}
