@@ -42,10 +42,10 @@ router.post("/sdr", async (req, res) => {
   } catch { return res.status(503).json({ error: "Não foi possível gravar." }); }
   try {
     const q = getSdrRoundQueue();
-    // Um aviso por mensagem do lead, 8 s depois. Quando roda, só responde se aquela ainda é a última mensagem dele:
-    // assim quem manda várias seguidas recebe UMA resposta, 8 s depois da última.
+    // Um aviso por mensagem do lead, 12 s depois. Quando roda, só responde se aquela ainda é a última mensagem dele:
+    // assim quem manda várias seguidas recebe UMA resposta, 12 s depois da última.
     for (const m of guardar.filter((x) => !x.from_me)) {
-      await q.add("sdr-evo", { phoneKey: m.phone_key, msgId: m.id }, { jobId: `evo-${m.id}`, delay: 8_000, attempts: 1, removeOnComplete: 200, removeOnFail: 200 });
+      await q.add("sdr-evo", { phoneKey: m.phone_key, msgId: m.id }, { jobId: `evo-${m.id}`, delay: 12_000, attempts: 1, removeOnComplete: 200, removeOnFail: 200 });
     }
   } catch { /* a mensagem ficou gravada; a rotina de 15 min pega o que ficar sem resposta */ }
   return res.json({ ok: true });

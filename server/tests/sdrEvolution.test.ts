@@ -183,3 +183,14 @@ test("revisão: ordem por tempo real, não por texto", () => {
   ]);
   assert.deepEqual(h.map((x) => x.texto), ["primeira", "segunda"]);
 });
+
+test("digitando antes de enviar: presença 'composing' e envio sem segundo atraso", async () => {
+  const { mostrarDigitando } = await import("../src/services/sdrEvolution");
+  const chamadas: any[] = [];
+  const fake: any = async (url: string, init: any) => { chamadas.push({ url, body: JSON.parse(init.body) }); return { ok: true, json: async () => ({ key: { id: "X" } }) }; };
+  await mostrarDigitando("MM ATENDIMENTO", "19971188365", 3000, { url: "https://evo.test", key: "k" }, fake);
+  await enviarTexto("MM ATENDIMENTO", "19971188365", "Olá", { url: "https://evo.test", key: "k" }, fake, 0);
+  assert.equal(chamadas[0].url, "https://evo.test/chat/sendPresence/MM%20ATENDIMENTO");
+  assert.deepEqual(chamadas[0].body, { number: "5519971188365", presence: "composing", delay: 3000 });
+  assert.equal(chamadas[1].body.delay, 0);
+});

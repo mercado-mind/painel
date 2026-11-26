@@ -115,19 +115,30 @@ export function numeroEvo(raw: string): string {
 
 /** Envia texto por uma instância. Devolve o id da mensagem (para o eco do webhook não ser lido como "humano falou"). */
 /** `incerto`: o pedido saiu mas não houve resposta (tempo esgotado/rede): a mensagem PODE ter sido enviada; não reenviar por outro canal. */
-export async function enviarTexto(instance: string, numero: string, texto: string, cfg = evoCfg(), fetcher: typeof fetch = fetch): Promise<{ ok: boolean; id?: string; error?: string; incerto?: boolean }> {
+export async function enviarTexto(instance: string, numero: string, texto: string, cfg = evoCfg(), fetcher: typeof fetch = fetch, delayMs?: number): Promise<{ ok: boolean; id?: string; error?: string; incerto?: boolean }> {
   if (!cfg) return { ok: false, error: "Evolution não configurado (EVOLUTION_API_URL/EVOLUTION_API_KEY)." };
   const text = String(texto || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, 4000);
   if (!text) return { ok: false, error: "Mensagem vazia." };
   try {
     const res = await fetcher(`${cfg.url}/message/sendText/${encodeURIComponent(instance)}`, {
       method: "POST", headers: { apikey: cfg.key, "Content-Type": "application/json" },
-      body: JSON.stringify({ number: numeroEvo(numero), text, delay: digitando(text) }), signal: AbortSignal.timeout(40_000),
+      body: JSON.stringify({ number: numeroEvo(numero), text, delay: delayMs ?? digitando(text) }), signal: AbortSignal.timeout(40_000),
     });
     if (!res.ok) return { ok: false, error: `Evolution respondeu ${res.status}` };
     const j: any = await res.json().catch(() => ({}));
     return { ok: true, id: j?.key?.id ? String(j.key.id) : undefined };
   } catch (e: any) { return { ok: false, incerto: true, error: e?.name === "TimeoutError" ? "Evolution não respondeu a tempo" : "Falha de rede com o Evolution" }; }
+}
+
+/** Mostra "digitando…" para o lead por `ms` (a IA confere se chegou mensagem nova antes de enviar). Falha aqui não impede o envio. */
+export async function mostrarDigitando(instance: string, numero: string, ms: number, cfg = evoCfg(), fetcher: typeof fetch = fetch): Promise<void> {
+  if (!cfg) return;
+  try {
+    await fetcher(`${cfg.url}/chat/sendPresence/${encodeURIComponent(instance)}`, {
+      method: "POST", headers: { apikey: cfg.key, "Content-Type": "application/json" },
+      body: JSON.stringify({ number: numeroEvo(numero), presence: "composing", delay: ms }), signal: AbortSignal.timeout(ms + 15_000),
+    });
+  } catch { /* sem "digitando", segue */ }
 }
 
 /** A instância está conectada? (para o plano B: se não estiver, a IA responde pelo DataCrazy). */
