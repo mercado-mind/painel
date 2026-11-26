@@ -15,7 +15,7 @@ import { PRICES, sdrApiKey } from "./sdrRobot";
 import { dcGet, listOf, leadRow, messageRow, phoneKey } from "./comercialSync";
 import { formRevenue } from "./comercialSdr";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg } from "./sdrIa";
-import { SDR_IA_LOG_KEY, MAX_RESPOSTAS, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
+import { SDR_IA_LOG_KEY, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
 import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, mostrarDigitando, digitando, type EvoMsg } from "./sdrEvolution";
 
 /** Fila só quando precisa (abrir no import prenderia o processo nos testes). */
@@ -23,6 +23,9 @@ const fila = async () => (await import("../queues/comercialQueue")).getSdrRoundQ
 const ESTADO_KEY = "sdr_ia_evo_estado", ESTADO_DC_KEY = "sdr_ia_estado";
 const JANELA_MS = 23 * 3600_000;
 const ms = (iso: string) => Date.parse(iso);
+// Limites anti-loop (janela móvel, não acumulam): 10 respostas em 15 min ou 60 em 24h.
+const RAJADA_MS = 15 * 60_000, MAX_RAJADA = 10, DIA_MS = 24 * 3600_000, MAX_POR_DIA = 60;
+
 export type WaRow = { id: string; phone_key: string; phone?: string | null; lead_id: string | null; from_me: boolean; source: string; body: string; at: string; push_name?: string | null };
 type Estado = Record<string, { ate: string; n: number; parou?: boolean }>;
 type Fala = { at: string; nossa: boolean; humana: boolean };
@@ -135,7 +138,12 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   // Telefone de teste: sem limite de respostas nem "pediu para parar" (são testes, não lead de verdade).
   const teste = testes.has(pk);
   if (!teste && (st.parou || dc?.parou)) { await marcarAte(pk, ultima.at); return { ok: true, summary: "lead pediu para parar" }; }
-  if (!teste && st.n + (dc?.n || 0) >= MAX_RESPOSTAS) { await marcarAte(pk, ultima.at); return { ok: true, summary: "limite de respostas" }; }
+  // Trava anti-robô, sem acumular: conta só as respostas recentes da IA para este número.
+  // Lead engajado conversa à vontade; o que trava é ritmo de máquina (outra automação respondendo a nossa).
+  const iaDesde = async (msAtras: number) => (await supabase.from("sdr_wa_messages").select("id", { count: "exact", head: true })
+    .eq("phone_key", pk).eq("instance", instance).eq("source", "ia").gte("at", new Date(now - msAtras).toISOString())).count || 0;
+  if (await iaDesde(RAJADA_MS) >= MAX_RAJADA) { await marcarAte(pk, ultima.at); return { ok: true, summary: `parece outra automação respondendo (${MAX_RAJADA} respostas da IA em 15 min): pausada para este número` }; }
+  if (!teste && await iaDesde(DIA_MS) >= MAX_POR_DIA) { await marcarAte(pk, ultima.at); return { ok: true, summary: `limite de ${MAX_POR_DIA} respostas da IA em 24h para este número` }; }
 
   const corpo = msgs.filter((m) => !m.from_me && (!st.ate || ms(m.at) > ms(st.ate))).sort((a, b) => ms(a.at) - ms(b.at)).map((m) => m.body).join("\n").trim() || ultima.body;
   if (corpo.length <= 40 && parseSlot(corpo, ms(ultima.at))) return { ok: true, summary: "resposta de botão de horário (agenda trata)" };
