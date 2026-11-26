@@ -6,9 +6,8 @@
  * Disparo: o aviso do DataCrazy (/comercial-webhook/sdr) quando o lead entra. Só lê o DataCrazy; nunca escreve no lead.
  */
 import { supabase } from "../config/supabase";
-import { dcGet } from "./comercialSync";
-import { readCfg } from "./comercialData";
-import { SDR_IA_CFG_KEY, IA_CFG_PADRAO, cleanIaCfg, faturamentoDoQuiz, type IaCfg } from "./sdrIa";
+import { dcGet, leadRow } from "./comercialSync";
+import { FATURAMENTO_PUBLICIDADE, faturamentoDoQuiz } from "./sdrIa";
 import { enviarTexto, alertaInstance, alertaNumero, evoCfg } from "./sdrEvolution";
 
 const BR = 3 * 3600_000;
@@ -57,7 +56,13 @@ async function lerLead(leadId: string, key: string): Promise<{ dados: DadosAlert
   const lead = await dcGet(`leads/${leadId}`, {}, key, deadline);
   if (!lead) return null;
   let cs: CampoLead[] = [];
-  try { cs = camposDoLead(await dcGet(`leads/${leadId}`, { "complete[additionalFields]": "true" }, key, deadline)); } catch { /* segue com o espelho */ }
+  try {
+    const full = await dcGet(`leads/${leadId}`, { "complete[additionalFields]": "true" }, key, deadline);
+    cs = camposDoLead(full);
+    // Lead novo entra no espelho na hora (o sync é às 06:30): assim a IA pelo Evolution já o reconhece quando ele responder.
+    const row = leadRow(full?.data ?? full);
+    if (row) await supabase.from("crm_leads").upsert(row, { onConflict: "id" });
+  } catch { /* segue com o espelho */ }
   if (!cs.length) {
     const { data: m } = await supabase.from("crm_leads").select("commercial").eq("id", leadId).maybeSingle();
     cs = (Array.isArray(m?.commercial) ? m!.commercial : []).map((f: any) => ({ label: String(f?.label || ""), value: valor(f?.value) })).filter((f: CampoLead) => f.label && f.value);
@@ -82,13 +87,14 @@ export async function runAlertaLigacao(leadId: string, now = Date.now()): Promis
   if (ja) return { ok: true, summary: "alerta já registrado" };
   const lido = await lerLead(leadId, key);
   if (!lido) return { ok: false, summary: "lead não encontrado no DataCrazy" };
-  const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
+  // Faturamento ainda não gravado no lead (o aviso chegou antes do quiz): erro para a fila tentar de novo em 20 s, sem registrar nada.
+  if (!lido.revenue) throw new Error("faturamento ainda não preenchido no lead");
   const fat = faturamentoDoQuiz(lido.revenue);
-  const alerta = fat != null && fat >= cfg.faixas.comunidadeAte;
+  const alerta = fat != null && fat >= FATURAMENTO_PUBLICIDADE; // R$ 30 mil, decisão do Kaue (26/11)
   // Grava também quem não tem alerta (alerta=false): o mesmo lead não é relido no DataCrazy a cada aviso.
   const { error } = await supabase.from("sdr_alertas_ligacao").insert({ lead_id: leadId, lead_name: lido.dados.nome, revenue: lido.revenue, alerta, created_at: new Date(now).toISOString() });
-  if (!alerta) return { ok: true, summary: `sem alerta (faturamento: ${lido.revenue || "não informado"})` };
-  if (error) return { ok: true, summary: "alerta já registrado" }; // outro job chegou antes (chave primária)
+  if (error) { if ((error as any).code === "23505") return { ok: true, summary: "alerta já registrado" }; throw new Error(`não gravou o alerta: ${error.message}`); }
+  if (!alerta) return { ok: true, summary: `sem alerta (faturamento: ${lido.revenue})` };
   if (!horarioDeLigar(now)) return { ok: true, summary: `${lido.dados.nome}: pendente para a lista das 08h15` };
   const numero = alertaNumero();
   if (!numero || !evoCfg()) { await supabase.from("sdr_alertas_ligacao").update({ error: "alerta não configurado" }).eq("lead_id", leadId); return { ok: false, summary: "alerta não configurado (SDR_ALERTA_NUMERO/Evolution)" }; }

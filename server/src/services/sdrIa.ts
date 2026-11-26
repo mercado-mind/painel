@@ -167,12 +167,16 @@ export const caminhoPorFaturamento = (fat: number | null, faixas: IaCfg["faixas"
 export function faturamentoDoQuiz(revenue: string | null | undefined): number | null {
   const r = String(revenue || "").toLowerCase().replace(/[_\s]/g, "");
   if (!r || /n[aã]oinformad|semdado/.test(r)) return null;
-  if (/n[aã]ofatura/.test(r)) return 0;
+  if (/n[aã]ofatur|faturamentozero|^zero|^r?\$?0$/.test(r)) return 0;
   if (/^at[eé]/.test(r)) return 5_000;
-  const n = (r.match(/\d+/g) || []).map(Number).filter((x) => x > 0 && x < 100_000);
-  if (!n.length) return null;
-  if (/^acima|\+/.test(r) || n.length === 1) return Math.round(n[0] * (n.length === 1 && !/^acima|\+/.test(r) ? 1 : 1.5) * 1000);
-  return Math.round(((n[0] + n[1]) / 2) * 1000);
+  // Cada número com a sua unidade: "k"/"mil" = milhares, "milhão/milhões" = milhões (ex.: "de R$ 100 mil a R$ 1 milhão").
+  const vals = [...r.matchAll(/(\d+(?:[.,]\d+)?)(milh[aã]o|milh[oõ]es|mi\b|mil|k)?/g)].map((m) => {
+    const n = Number(m[1].replace(",", ".")); if (!Number.isFinite(n) || n <= 0) return null;
+    return m[2]?.startsWith("mi") && m[2] !== "mil" ? n * 1_000_000 : n * 1000;
+  }).filter((x): x is number => x != null);
+  if (!vals.length) return null;
+  if (/^acima|^mais|\+/.test(r) || vals.length === 1) return Math.round(vals[0] * (/^acima|^mais|\+/.test(r) ? 1.5 : 1));
+  return Math.round((vals[0] + vals[1]) / 2);
 }
 
 export type FiltroSaida = { ok: boolean; texto: string; motivos: string[] };

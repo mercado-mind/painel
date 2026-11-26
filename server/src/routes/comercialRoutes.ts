@@ -960,8 +960,10 @@ router.post("/sdr/ia/evolution/conectar", async (req, res) => {
     if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador conecta o número." });
     const instancia = sdrInstance(), segredo = webhookSecret();
     if (!instancia || !evoCfg() || !segredo) return res.status(409).json({ error: "Falta configurar o Evolution no servidor (EVOLUTION_API_URL, EVOLUTION_API_KEY e SDR_EVO_INSTANCE)." });
-    const base = (process.env.PUBLIC_API_URL || `https://${req.get("host")}`).replace(/\/+$/, "");
-    try { return res.json(await conectarInstancia(instancia, `${base}/api/evolution-webhook/sdr?t=${segredo}`)); }
+    // O webhook aponta sempre para a produção (PUBLIC_API_URL ou o domínio oficial), nunca para o endereço de onde o botão foi clicado (prévia).
+    const base = (process.env.PUBLIC_API_URL || "https://painel.mercadomind.com.br").replace(/\/+$/, "");
+    if (!/^https:\/\//.test(base)) return res.status(409).json({ error: "PUBLIC_API_URL inválida." });
+    try { return res.json(await conectarInstancia(instancia, `${base}/api/evolution-webhook/sdr?t=${segredo}`, undefined, undefined, segredo)); }
     catch { return res.status(503).json({ error: "O Evolution não respondeu." }); }
 });
 router.post("/sdr/ia/simular", async (req, res) => {

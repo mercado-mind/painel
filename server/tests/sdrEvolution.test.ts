@@ -139,3 +139,45 @@ test("ficha: mensagens do Evolution entram na conversa sem duplicar o espelho do
   assert.equal(juntarMensagens(null, []), null);
   assert.equal((juntarMensagens(null, wa) as any).items.length, 2);
 });
+
+test("revisão: reação, apagada e edição não acordam a IA; temporária e visualização única são lidas", () => {
+  const base = (id: string, message: any, extra: any = {}) => ({ key: { id, remoteJid: "5519971188365@s.whatsapp.net", fromMe: false, ...extra }, message, messageTimestamp: 1795700000 });
+  const m = parseWebhook({ event: "messages.upsert", instance: "X", data: [
+    base("R", { reactionMessage: { text: "👍" } }),
+    base("P", { protocolMessage: { type: 0 } }),
+    base("E", { ephemeralMessage: { message: { extendedTextMessage: { text: "tenho interesse" } } } }),
+    base("V", { viewOnceMessageV2: { message: { imageMessage: { caption: "print" } } } }),
+    base("ED", { editedMessage: { message: { protocolMessage: { editedMessage: { conversation: "texto corrigido" } } } } }),
+    base("G", { conversation: "no grupo" }, { remoteJid: "120363@g.us", participant: "5519971188365@s.whatsapp.net" }),
+    base("S", { conversation: "status" }, { remoteJid: "status@broadcast", remoteJidAlt: "5519971188365@s.whatsapp.net" }),
+    base("N", { conversation: "canal" }, { remoteJid: "1203@newsletter" }),
+    { key: { id: "L", remoteJid: "5519971188365@s.whatsapp.net" }, message: { conversation: "long" }, messageTimestamp: { low: 1795700000, high: 0 } },
+  ] });
+  assert.deepEqual(m.map((x) => [x.id, x.body]), [["E", "tenho interesse"], ["V", "[imagem] print"], ["ED", "texto corrigido"], ["L", "long"]]);
+  assert.equal(m[3].at, new Date(1795700000 * 1000).toISOString());
+});
+
+test("revisão: humano pela caixa do DataCrazy também cala a IA (mesma regra do app)", async () => {
+  const { humanoAssumiu } = await import("../src/services/sdrIaEvo");
+  const now = br("2026-11-26T10:00:00");
+  const f = (min: number, nossa: boolean, humana = nossa) => ({ at: new Date(now - min * 60_000).toISOString(), nossa, humana });
+  assert.equal(humanoAssumiu([f(50, false), f(40, true), f(1, false)], now), true);
+  assert.equal(humanoAssumiu([f(50, true), f(1, false)], now), false); // template antes do lead
+  assert.equal(humanoAssumiu([f(50, false), f(40, true, false), f(1, false)], now), false); // automático
+  assert.equal(humanoAssumiu([f(300, false), f(240, true), f(1, false)], now), false); // há mais de 3 h
+});
+
+test("revisão: faturamento do quiz com milhão e 'não faturo'", () => {
+  assert.equal(faturamentoDoQuiz("acima_de_r$_1_milhao"), 1_500_000);
+  assert.equal(faturamentoDoQuiz("de_r$_100_mil_a_r$_1_milhao"), 550_000);
+  assert.equal(faturamentoDoQuiz("nao_faturo_ainda"), 0);
+  assert.equal(faturamentoDoQuiz("de_r$_30_mil_a_r$_50_mil"), 40_000);
+});
+
+test("revisão: ordem por tempo real, não por texto", () => {
+  const h = historico([
+    { id: "a", phone_key: "1", lead_id: null, from_me: true, source: "ia", body: "segunda", at: "2026-11-26T12:00:05.300+00:00" },
+    { id: "b", phone_key: "1", lead_id: null, from_me: false, source: "whatsapp", body: "primeira", at: "2026-11-26T12:00:05+00:00" },
+  ]);
+  assert.deepEqual(h.map((x) => x.texto), ["primeira", "segunda"]);
+});

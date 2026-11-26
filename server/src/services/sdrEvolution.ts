@@ -36,26 +36,47 @@ export function secretOk(sent: unknown, env: NodeJS.ProcessEnv = process.env): b
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-/** Texto de uma mensagem do Evolution (mídia vira um marcador). */
+/** Conteúdo real da mensagem: tira os envelopes (temporária, visualização única, editada, documento com legenda). */
+export function conteudo(m: any): any {
+  let msg = m?.message || {};
+  for (let i = 0; i < 4; i++) {
+    const dentro = msg.ephemeralMessage?.message || msg.viewOnceMessage?.message || msg.viewOnceMessageV2?.message || msg.viewOnceMessageV2Extension?.message
+      || msg.documentWithCaptionMessage?.message || msg.editedMessage?.message?.protocolMessage?.editedMessage || msg.editedMessage?.message;
+    if (!dentro) break;
+    msg = dentro;
+  }
+  return msg;
+}
+/** Reação, mensagem apagada/editada (protocolo), voto de enquete e chaves de grupo: não são fala do lead e não acordam a IA. */
+const NAO_E_FALA = ["reactionMessage", "protocolMessage", "senderKeyDistributionMessage", "pollUpdateMessage", "keepInChatMessage", "pinInChatMessage", "encReactionMessage"];
+
+/** Texto de uma mensagem do Evolution (mídia vira um marcador). "" = não é fala (ignorar). */
 export function textoDe(m: any): string {
-  const msg = m?.message || {};
+  const msg = conteudo(m);
+  if (NAO_E_FALA.some((k) => msg[k])) return "";
   if (msg.conversation) return String(msg.conversation);
   if (msg.extendedTextMessage?.text) return String(msg.extendedTextMessage.text);
   if (msg.buttonsResponseMessage?.selectedDisplayText) return String(msg.buttonsResponseMessage.selectedDisplayText);
   if (msg.listResponseMessage?.title) return String(msg.listResponseMessage.title);
   if (msg.templateButtonReplyMessage?.selectedDisplayText) return String(msg.templateButtonReplyMessage.selectedDisplayText);
+  if (msg.interactiveResponseMessage?.body?.text) return String(msg.interactiveResponseMessage.body.text);
   if (msg.imageMessage) return `[imagem] ${msg.imageMessage.caption || ""}`.trim();
   if (msg.videoMessage) return `[vídeo] ${msg.videoMessage.caption || ""}`.trim();
   if (msg.audioMessage) return "[áudio]";
-  if (msg.documentMessage) return `[documento] ${msg.documentMessage.fileName || ""}`.trim();
+  if (msg.documentMessage) return `[documento] ${msg.documentMessage.caption || msg.documentMessage.fileName || ""}`.trim();
   if (msg.stickerMessage) return "[figurinha]";
+  if (msg.contactMessage || msg.contactsArrayMessage) return "[contato]";
+  if (msg.locationMessage || msg.liveLocationMessage) return "[localização]";
+  if (msg.templateMessage || msg.hydratedTemplate || msg.interactiveMessage || msg.buttonsMessage) return "[template]";
   return "";
 }
 
 export type EvoMsg = { id: string; instance: string; phone: string; phone_key: string; from_me: boolean; body: string; at: string; push_name: string | null };
 const PRIVADO = /@s\.whatsapp\.net$/;
+const NAO_PRIVADO = /@(g\.us|broadcast|newsletter)$/;
+const segundos = (v: any): number => { const n = Number(typeof v === "object" && v ? v.low ?? v.toString?.() : v); return Number.isFinite(n) ? n : NaN; };
 
-/** Webhook "messages.upsert" → mensagens de conversa privada (grupos, status e listas de transmissão ficam de fora). */
+/** Webhook "messages.upsert" → mensagens de conversa privada com texto (grupos, status, canais, reações e apagadas ficam de fora). */
 export function parseWebhook(body: any): EvoMsg[] {
   const event = String(body?.event || "").toLowerCase().replace("_", ".");
   if (event !== "messages.upsert") return [];
@@ -65,15 +86,19 @@ export function parseWebhook(body: any): EvoMsg[] {
   const out: EvoMsg[] = [];
   for (const d of items) {
     const k = d?.key || {};
+    // Grupo, status ou canal: fora, mesmo que venha o número de quem postou em outro campo.
+    if (!k.id || NAO_PRIVADO.test(String(k.remoteJid || "")) || k.participant) continue;
     // Contas novas do WhatsApp mandam o "lid" no remoteJid; o telefone vem em remoteJidAlt/senderPn.
     const jid = [k.remoteJid, k.remoteJidAlt, k.senderPn].map((v) => String(v || "")).find((v) => PRIVADO.test(v));
-    if (!jid || !k.id) continue;
+    if (!jid) continue;
+    const texto = textoDe(d);
+    if (!texto) continue;
     const phone = jid.replace(/@.*/, "").replace(/\D/g, "");
     const pk = phoneKey(phone);
     if (!pk) continue;
-    const ts = Number(d?.messageTimestamp);
+    const ts = segundos(d?.messageTimestamp);
     const at = Number.isFinite(ts) && ts > 0 ? new Date(ts < 1e12 ? ts * 1000 : ts).toISOString() : new Date().toISOString();
-    out.push({ id: String(k.id), instance, phone, phone_key: pk, from_me: k.fromMe === true, body: textoDe(d).slice(0, 4000), at, push_name: d?.pushName ? String(d.pushName).slice(0, 80) : null });
+    out.push({ id: String(k.id), instance, phone, phone_key: pk, from_me: k.fromMe === true, body: texto.slice(0, 2000), at, push_name: d?.pushName ? String(d.pushName).slice(0, 80) : null });
   }
   return out;
 }
@@ -88,7 +113,8 @@ export function numeroEvo(raw: string): string {
 }
 
 /** Envia texto por uma instância. Devolve o id da mensagem (para o eco do webhook não ser lido como "humano falou"). */
-export async function enviarTexto(instance: string, numero: string, texto: string, cfg = evoCfg(), fetcher: typeof fetch = fetch): Promise<{ ok: boolean; id?: string; error?: string }> {
+/** `incerto`: o pedido saiu mas não houve resposta (tempo esgotado/rede): a mensagem PODE ter sido enviada; não reenviar por outro canal. */
+export async function enviarTexto(instance: string, numero: string, texto: string, cfg = evoCfg(), fetcher: typeof fetch = fetch): Promise<{ ok: boolean; id?: string; error?: string; incerto?: boolean }> {
   if (!cfg) return { ok: false, error: "Evolution não configurado (EVOLUTION_API_URL/EVOLUTION_API_KEY)." };
   const text = String(texto || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, 4000);
   if (!text) return { ok: false, error: "Mensagem vazia." };
@@ -100,7 +126,7 @@ export async function enviarTexto(instance: string, numero: string, texto: strin
     if (!res.ok) return { ok: false, error: `Evolution respondeu ${res.status}` };
     const j: any = await res.json().catch(() => ({}));
     return { ok: true, id: j?.key?.id ? String(j.key.id) : undefined };
-  } catch (e: any) { return { ok: false, error: e?.name === "TimeoutError" ? "Evolution não respondeu a tempo" : "Falha de rede com o Evolution" }; }
+  } catch (e: any) { return { ok: false, incerto: true, error: e?.name === "TimeoutError" ? "Evolution não respondeu a tempo" : "Falha de rede com o Evolution" }; }
 }
 
 /** A instância está conectada? (para o plano B: se não estiver, a IA responde pelo DataCrazy). */
@@ -130,10 +156,10 @@ export async function estadoInstancia(instance: string, cfg = evoCfg(), fetcher:
  * Prepara a instância do atendimento e devolve o QR Code para o Kaue escanear (WhatsApp Business › Aparelhos conectados).
  * Cria a instância se não existir, ignora grupos, não marca como lida, não recusa ligação e aponta o webhook para o painel.
  */
-export async function conectarInstancia(instance: string, webhookUrl: string, cfg = evoCfg(), fetcher: typeof fetch = fetch): Promise<{ estado: string; qr: string | null; error?: string }> {
+export async function conectarInstancia(instance: string, webhookUrl: string, cfg = evoCfg(), fetcher: typeof fetch = fetch, segredoHeader: string | null = null): Promise<{ estado: string; qr: string | null; error?: string }> {
   if (!cfg) return { estado: "sem_configuracao", qr: null, error: "Evolution não configurado no servidor." };
   const h = { apikey: cfg.key, "Content-Type": "application/json" };
-  const webhook = { enabled: true, url: webhookUrl, byEvents: false, base64: false, events: ["MESSAGES_UPSERT"] };
+  const webhook = { enabled: true, url: webhookUrl, byEvents: false, base64: false, events: ["MESSAGES_UPSERT"], ...(segredoHeader ? { headers: { "x-evo-token": segredoHeader } } : {}) };
   let estado = await estadoInstancia(instance, cfg, fetcher);
   let qr: string | null = null;
   if (estado === "inexistente") {
@@ -145,6 +171,8 @@ export async function conectarInstancia(instance: string, webhookUrl: string, cf
     qr = j?.qrcode?.base64 ? String(j.qrcode.base64) : null;
     estado = "connecting";
   } else {
+    // Instância que já existia: garante as mesmas proteções (ignorar grupos, não marcar como lida).
+    await fetcher(`${cfg.url}/settings/set/${encodeURIComponent(instance)}`, { method: "POST", headers: h, signal: AbortSignal.timeout(20_000), body: JSON.stringify({ rejectCall: false, groupsIgnore: true, alwaysOnline: false, readMessages: false, readStatus: false, syncFullHistory: false }) }).catch(() => undefined);
     const w = await fetcher(`${cfg.url}/webhook/set/${encodeURIComponent(instance)}`, { method: "POST", headers: h, signal: AbortSignal.timeout(20_000), body: JSON.stringify({ webhook }) });
     if (!w.ok) return { estado, qr: null, error: `Evolution não aceitou o webhook (${w.status}).` };
   }
@@ -167,6 +195,6 @@ export function juntarMensagens(entry: { at?: string; items?: ItemMsg[] } | null
       const it: ItemMsg = { at: w.at, from: w.from_me ? "nos" : "lead", text: String(w.body || "").slice(0, 600) || "[anexo]", via: "evolution", ...(w.source.startsWith("ia") ? { ia: true } : {}) };
       if (!vistos.has(chave(it))) { vistos.add(chave(it)); base.push(it); }
   }
-  base.sort((x, y) => x.at.localeCompare(y.at));
+  base.sort((x, y) => Date.parse(x.at) - Date.parse(y.at));
   return { at: entry?.at || wa[0].at, items: base.slice(-60) };
 }

@@ -14,6 +14,7 @@ create table if not exists public.sdr_wa_messages (
   created_at timestamptz not null default now()
 );
 create index if not exists sdr_wa_messages_phone_idx on public.sdr_wa_messages(phone_key, at desc);
+create index if not exists sdr_wa_messages_instance_idx on public.sdr_wa_messages(instance, at desc);
 create index if not exists sdr_wa_messages_lead_idx on public.sdr_wa_messages(lead_id, at desc);
 alter table public.sdr_wa_messages enable row level security;
 grant select, insert, update on public.sdr_wa_messages to service_role;

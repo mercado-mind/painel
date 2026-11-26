@@ -109,14 +109,14 @@ function CanalIa({ cfg, isAdmin, salvar, salvando }: { cfg: Cfg; isAdmin: boolea
   }
   return <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
     <div><h3 className="text-sm font-bold text-slate-900">Número do atendimento</h3>
-      <p className="text-xs text-slate-500">O mesmo número do DataCrazy, conectado ao Evolution como mais um aparelho. Os templates continuam saindo pelo DataCrazy; a conversa com quem respondeu sai por aqui, na hora e sem custo. Se o Evolution cair, a IA responde pelo DataCrazy sozinha.</p></div>
+      <p className="text-xs text-slate-500">O mesmo número do DataCrazy, conectado ao Evolution como mais um aparelho. Os templates continuam saindo pelo DataCrazy; a conversa com quem respondeu sai por aqui, na hora e sem custo. Se o número desconectar, a IA volta sozinha a ler e responder pelo DataCrazy (a cada 15 min) até reconectar.</p></div>
     <div className="flex flex-wrap items-center gap-3">
       <span className={cn("rounded-full px-3 py-1 text-xs font-bold", ligado ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900")}>{evo.isLoading ? "Verificando…" : ESTADO[e?.estado || "erro"] || e?.estado}{e?.instancia ? ` · ${e.instancia}` : ""}</span>
       {isAdmin && e?.configurado && !ligado && <Button size="sm" variant="outline" disabled={conectando} onClick={conectar}>{conectando && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}{qr ? "Gerar outro QR Code" : "Conectar número"}</Button>}
       {isAdmin && <label className="flex items-center gap-2 text-sm text-slate-700">A IA conversa pelo
         <select value={cfg.canal} disabled={salvando} className="rounded-md border border-slate-200 px-2 py-1 text-sm" onChange={(ev) => {
           const canal = ev.target.value as Cfg["canal"];
-          if (canal === "evolution" && !ligado && !window.confirm("O número ainda não está conectado ao Evolution. Enquanto não conectar, a IA responde pelo DataCrazy. Mudar mesmo assim?")) return;
+          if (canal === "evolution" && !ligado && !window.confirm("O número ainda não está conectado ao Evolution. Enquanto não conectar, a IA continua respondendo pelo DataCrazy, a cada 15 min. Mudar mesmo assim?")) return;
           salvar({ canal }, canal === "evolution" ? "A IA passa a conversar pelo Evolution." : "A IA volta a conversar pelo DataCrazy.");
         }}>
           <option value="datacrazy">DataCrazy (a cada 15 min, pago)</option>

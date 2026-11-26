@@ -8,6 +8,7 @@ import { dcGet, listOf, phoneKey, messageRow, COEX_INSTANCE_ID } from "./comerci
 import { readCfg, writeCfg } from "./comercialData";
 import { sendConversationText, parseSlot } from "./sdrAgenda";
 import { bumpPulse } from "./sdrLead";
+import { formRevenue } from "./comercialSdr";
 import { PRICES, sdrApiKey } from "./sdrRobot";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg } from "./sdrIa";
 
@@ -44,7 +45,14 @@ export async function runSdrIa(now = Date.now()): Promise<{ ok: boolean; summary
   const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
   if (!cfg.ativa) return { ok: true, summary: "IA inativa" };
   // Conversa pelo Evolution: quem responde na hora é o sdr-evo (webhook). Aqui só a rede de segurança: quem escreveu fora do horário ou cujo aviso se perdeu.
-  if (cfg.canal === "evolution") { if (!dentroDoHorario(cfg, now)) return { ok: true, summary: "IA inativa" }; const { varrerPendentes } = await import("./sdrIaEvo"); return varrerPendentes(now); }
+  // Se o número caiu (ou nunca conectou), nenhuma mensagem chega pelo Evolution: aí a IA volta a ler e responder pelo DataCrazy até reconectar.
+  if (cfg.canal === "evolution") {
+    if (!dentroDoHorario(cfg, now)) return { ok: true, summary: "IA inativa" };
+    const { instanciaConectada, sdrInstance } = await import("./sdrEvolution");
+    const inst = sdrInstance();
+    if (inst && await instanciaConectada(inst)) { const { varrerPendentes } = await import("./sdrIaEvo"); return varrerPendentes(now); }
+    console.warn("[SDR-IA] Evolution desconectado: respondendo pelo DataCrazy (plano B)");
+  }
   if (!dentroDoHorario(cfg, now)) return { ok: true, summary: "IA inativa" }; // fora do horário configurado no painel: não lê o DataCrazy
   const key = process.env.DATACRAZY_API_KEY?.trim(), apiKey = sdrApiKey();
   if (!key || !apiKey) return { ok: false, summary: "sem chave do DataCrazy ou da IA" };
@@ -71,8 +79,8 @@ export async function runSdrIa(now = Date.now()): Promise<{ ok: boolean; summary
       if (now - at > 23 * 3600_000 || now - at < 20_000) { diag.push(`${c.id}: mensagem fora da janela (${Math.round((now - at) / 1000)}s)`); continue; } // fora da janela de 24 h, ou ainda chegando
       // O lead da conversa é o que o DataCrazy aponta (c.leadId); o telefone pode ter vários leads (duplicados), então ele só serve de reserva.
       let lead: any = null;
-      if (c.leadId) lead = (await supabase.from("crm_leads").select("id, name, tags, revenue").eq("id", String(c.leadId)).maybeSingle()).data;
-      if (!lead) lead = (await supabase.from("crm_leads").select("id, name, tags, revenue").eq("phone_key", pk).order("created_at", { ascending: false }).limit(1).maybeSingle()).data;
+      if (c.leadId) lead = (await supabase.from("crm_leads").select("id, name, tags, revenue, commercial").eq("id", String(c.leadId)).maybeSingle()).data;
+      if (!lead) lead = (await supabase.from("crm_leads").select("id, name, tags, revenue, commercial").eq("phone_key", pk).order("created_at", { ascending: false }).limit(1).maybeSingle()).data;
       if (!lead) { diag.push(`${c.id}: lead não achado pelo telefone`); continue; }
       const st = estado[lead.id] || { ate: "", n: 0 };
       if (st.ate === ultima.r.created_at || st.parou || st.n >= MAX_RESPOSTAS) { diag.push(`${lead.name}: já tratada (${st.ate === ultima.r.created_at ? "mesma mensagem" : st.parou ? "parou" : "limite de respostas"})`); continue; }
@@ -81,7 +89,7 @@ export async function runSdrIa(now = Date.now()): Promise<{ ok: boolean; summary
       const corpo = String(ultima.m.body ?? "").trim();
       if (corpo.length <= 40 && parseSlot(corpo, at)) { diag.push(`${lead.name}: resposta de botão de horário (agenda trata)`); continue; } // botão de horário: quem trata é a agenda por botões
       const hist: Msg[] = msgs.slice(-12).filter((x: any) => String(x.m.body ?? "").trim()).map((x: any) => ({ de: x.r.inbound ? "lead" : "ia", texto: String(x.m.body) }));
-      const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead.revenue));
+      const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(formRevenue(lead) || lead.revenue));
       let resposta = t.resposta, ligacaoTxt: string | null = null;
       if (t.ligacaoInvalida) resposta = respostasFixas(cfg).horarioInvalido;
       const out = await sendConversationText(String(c.id), lead.id, resposta);

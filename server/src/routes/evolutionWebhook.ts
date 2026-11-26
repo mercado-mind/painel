@@ -1,35 +1,53 @@
 import { Router } from "express";
 import { supabase } from "../config/supabase";
 import { getSdrRoundQueue } from "../queues/comercialQueue";
+import { readCfg } from "../services/comercialData";
+import { phoneKey } from "../services/comercialSync";
+import { SDR_IA_CFG_KEY, IA_CFG_PADRAO, cleanIaCfg, type IaCfg } from "../services/sdrIa";
 import { parseWebhook, secretOk, sdrInstance } from "../services/sdrEvolution";
 
 /**
  * Webhook do Evolution para a IA de atendimento (instância SDR_EVO_INSTANCE).
- * Sem login: protegido pelo segredo na URL (?t=...), derivado da chave do Evolution.
+ * Sem login: protegido pelo segredo (cabeçalho x-evo-token ou ?t=), derivado da chave do Evolution.
  * Só grava a mensagem e enfileira a resposta; quem conversa com a IA e envia é o worker.
+ * Privacidade: só guarda conversa de quem é lead no CRM ou de um telefone de teste (os demais contatos do número ficam de fora).
  */
 const router = Router();
 
 router.post("/sdr", async (req, res) => {
-  if (!secretOk(req.query.t ?? req.headers["x-evo-token"])) return res.status(401).json({ error: "Não autorizado." });
+  if (!secretOk(req.headers["x-evo-token"] ?? req.query.t)) return res.status(401).json({ error: "Não autorizado." });
   const inst = sdrInstance();
   const msgs = parseWebhook(req.body).filter((m) => !inst || m.instance === inst);
   if (!msgs.length) return res.json({ ok: true, ignored: true });
+  let guardar = msgs;
+  const leadDe = new Map<string, string>();
   try {
+    const pks = [...new Set(msgs.map((m) => m.phone_key))];
+    const { data: leads } = await supabase.from("crm_leads").select("id, phone_key, created_at").in("phone_key", pks).order("created_at", { ascending: false });
+    for (const l of (leads || []) as any[]) if (!leadDe.has(l.phone_key)) leadDe.set(l.phone_key, String(l.id));
+    const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
+    const testes = new Set(cfg.telefonesTeste.map((t) => phoneKey(t)).filter(Boolean) as string[]);
+    guardar = msgs.filter((m) => leadDe.has(m.phone_key) || testes.has(m.phone_key));
+    // Telefone que ainda não está no espelho (lead de hoje: o espelho atualiza às 06:30): o worker confere no DataCrazy
+    // e só guarda se for lead. A mensagem fica só na fila (memória), não no banco.
+    const desconhecidas = msgs.filter((m) => !m.from_me && !guardar.includes(m));
+    if (desconhecidas.length) { const q = getSdrRoundQueue(); for (const m of desconhecidas) await q.add("sdr-evo-novo", { msg: m }, { jobId: `evo-novo-${m.id}`, attempts: 1, removeOnComplete: true, removeOnFail: true }).catch(() => undefined); }
+    if (!guardar.length) return res.json({ ok: true });
     // ignoreDuplicates: o eco da mensagem que a própria IA mandou já foi gravado com source "ia" e não pode virar "whatsapp".
     const { error } = await supabase.from("sdr_wa_messages").upsert(
-      msgs.map((m) => ({ id: m.id, instance: m.instance, phone_key: m.phone_key, phone: m.phone, from_me: m.from_me, source: "whatsapp", body: m.body, at: m.at, push_name: m.from_me ? null : m.push_name })),
+      guardar.map((m) => ({ id: m.id, instance: m.instance, phone_key: m.phone_key, phone: m.phone, lead_id: leadDe.get(m.phone_key) ?? null, from_me: m.from_me, source: "whatsapp", body: m.body, at: m.at, push_name: m.from_me ? null : m.push_name })),
       { onConflict: "id", ignoreDuplicates: true },
     );
     if (error) throw error;
   } catch { return res.status(503).json({ error: "Não foi possível gravar." }); }
   try {
-    const q = getSdrRoundQueue(), bucket = Math.floor(Date.now() / 15_000);
-    // Espera 8 s: o lead costuma mandar em várias mensagens seguidas; a IA responde uma vez, com tudo.
-    for (const pk of new Set(msgs.filter((m) => !m.from_me).map((m) => m.phone_key))) {
-      await q.add("sdr-evo", { phoneKey: pk }, { jobId: `evo-${pk}-${bucket}`, delay: 8_000, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });
+    const q = getSdrRoundQueue();
+    // Um aviso por mensagem do lead, 8 s depois. Quando roda, só responde se aquela ainda é a última mensagem dele:
+    // assim quem manda várias seguidas recebe UMA resposta, 8 s depois da última.
+    for (const m of guardar.filter((x) => !x.from_me)) {
+      await q.add("sdr-evo", { phoneKey: m.phone_key, msgId: m.id }, { jobId: `evo-${m.id}`, delay: 8_000, attempts: 1, removeOnComplete: 200, removeOnFail: 200 });
     }
-  } catch { /* a mensagem ficou gravada; a próxima mensagem do lead dispara de novo */ }
+  } catch { /* a mensagem ficou gravada; a rotina de 15 min pega o que ficar sem resposta */ }
   return res.json({ ok: true });
 });
 
