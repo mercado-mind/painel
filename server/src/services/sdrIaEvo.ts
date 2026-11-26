@@ -15,14 +15,17 @@ import { PRICES, sdrApiKey } from "./sdrRobot";
 import { dcGet, listOf, leadRow, messageRow, phoneKey } from "./comercialSync";
 import { formRevenue } from "./comercialSdr";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg } from "./sdrIa";
-import { SDR_IA_LOG_KEY, MAX_RESPOSTAS, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
-import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, type EvoMsg } from "./sdrEvolution";
+import { SDR_IA_LOG_KEY, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
+import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, mostrarDigitando, digitando, type EvoMsg } from "./sdrEvolution";
 
 /** Fila só quando precisa (abrir no import prenderia o processo nos testes). */
 const fila = async () => (await import("../queues/comercialQueue")).getSdrRoundQueue();
 const ESTADO_KEY = "sdr_ia_evo_estado", ESTADO_DC_KEY = "sdr_ia_estado";
 const JANELA_MS = 23 * 3600_000;
 const ms = (iso: string) => Date.parse(iso);
+// Limites anti-loop (janela móvel, não acumulam): 10 respostas em 15 min ou 60 em 24h.
+const RAJADA_MS = 15 * 60_000, MAX_RAJADA = 10, DIA_MS = 24 * 3600_000, MAX_POR_DIA = 60;
+
 export type WaRow = { id: string; phone_key: string; phone?: string | null; lead_id: string | null; from_me: boolean; source: string; body: string; at: string; push_name?: string | null };
 type Estado = Record<string, { ate: string; n: number; parou?: boolean }>;
 type Fala = { at: string; nossa: boolean; humana: boolean };
@@ -88,6 +91,14 @@ async function marcarAte(pk: string, at: string) {
   await writeCfg(ESTADO_KEY, e);
 }
 
+/** O lead mandou mensagem nova depois de `at`? (conferência antes de enviar, como no agente dos grupos) */
+async function chegouNova(pk: string, instance: string, at: string): Promise<boolean> {
+  const { data } = await supabase.from("sdr_wa_messages").select("id").eq("phone_key", pk).eq("instance", instance).eq("from_me", false).gt("at", at).limit(1);
+  return !!data?.length;
+}
+/** Espera o lead parar de digitar: só começa quando a última mensagem dele tem pelo menos este tempo. */
+export const SILENCIO_MS = 12_000;
+
 async function gravarSaida(row: Omit<WaRow, "push_name"> & { instance: string }) {
   await supabase.from("sdr_wa_messages").upsert(row, { onConflict: "id" });
 }
@@ -112,6 +123,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (!d.ok) return { ok: true, summary: String(d.motivo) };
   const ultima = d.ultima!;
   if (msgId && ultima.id !== msgId) return { ok: true, summary: "o lead mandou outra mensagem depois (responde no aviso dela)" };
+  if (now - ms(ultima.at) < SILENCIO_MS - 1_000) return { ok: true, summary: "o lead ainda está escrevendo (responde no aviso da última mensagem)" };
   const estado = await readCfg<Estado>(ESTADO_KEY, {});
   const st = estado[pk] || { ate: "", n: 0 };
   if (st.ate && ms(st.ate) >= ms(ultima.at)) return { ok: true, summary: "já respondida" };
@@ -123,8 +135,15 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (!lead && cfg.escopo !== "teste") return { ok: true, summary: "telefone sem lead no CRM" };
   // "Sem interesse" e o limite de respostas valem somando a IA pelo DataCrazy (estado por lead) e pelo Evolution (por telefone).
   const dc = lead ? (await readCfg<Record<string, { n?: number; parou?: boolean }>>(ESTADO_DC_KEY, {}))[lead.id] : undefined;
-  if (st.parou || dc?.parou) { await marcarAte(pk, ultima.at); return { ok: true, summary: "lead pediu para parar" }; }
-  if (st.n + (dc?.n || 0) >= MAX_RESPOSTAS) { await marcarAte(pk, ultima.at); return { ok: true, summary: "limite de respostas" }; }
+  // Telefone de teste: sem limite de respostas nem "pediu para parar" (são testes, não lead de verdade).
+  const teste = testes.has(pk);
+  if (!teste && (st.parou || dc?.parou)) { await marcarAte(pk, ultima.at); return { ok: true, summary: "lead pediu para parar" }; }
+  // Trava anti-robô, sem acumular: conta só as respostas recentes da IA para este número.
+  // Lead engajado conversa à vontade; o que trava é ritmo de máquina (outra automação respondendo a nossa).
+  const iaDesde = async (msAtras: number) => (await supabase.from("sdr_wa_messages").select("id", { count: "exact", head: true })
+    .eq("phone_key", pk).eq("instance", instance).eq("source", "ia").gte("at", new Date(now - msAtras).toISOString())).count || 0;
+  if (await iaDesde(RAJADA_MS) >= MAX_RAJADA) { await marcarAte(pk, ultima.at); return { ok: true, summary: `parece outra automação respondendo (${MAX_RAJADA} respostas da IA em 15 min): pausada para este número` }; }
+  if (!teste && await iaDesde(DIA_MS) >= MAX_POR_DIA) { await marcarAte(pk, ultima.at); return { ok: true, summary: `limite de ${MAX_POR_DIA} respostas da IA em 24h para este número` }; }
 
   const corpo = msgs.filter((m) => !m.from_me && (!st.ate || ms(m.at) > ms(st.ate))).sort((a, b) => ms(a.at) - ms(b.at)).map((m) => m.body).join("\n").trim() || ultima.body;
   if (corpo.length <= 40 && parseSlot(corpo, ms(ultima.at))) return { ok: true, summary: "resposta de botão de horário (agenda trata)" };
@@ -153,9 +172,17 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   const resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);
+  // Conferência 1: chegou mensagem nova enquanto a IA escrevia? Joga esta resposta fora; o aviso da nova responde tudo junto.
+  if (await chegouNova(pk, instance, ultima.at)) return { ok: true, summary: "chegou mensagem nova enquanto a IA escrevia: responde tudo junto no próximo aviso" };
+  const conectada = await instanciaConectada(instance);
+  // "digitando…" pelo tempo de quem escreve, e conferência 2 antes de enviar.
+  if (conectada) {
+    await mostrarDigitando(instance, ultima.phone || ultima.phone_key, digitando(resposta));
+    if (await chegouNova(pk, instance, ultima.at)) return { ok: true, summary: "chegou mensagem nova enquanto a IA digitava: responde tudo junto no próximo aviso" };
+  }
 
   // Envio: só pelo Evolution. Desconectado ou recusado = não responde (a próxima mensagem do lead, ou a reconexão + rotina de 15 min, tenta de novo).
-  const out: { ok: boolean; id?: string; error?: string; incerto?: boolean } = (await instanciaConectada(instance)) ? await enviarTexto(instance, ultima.phone || ultima.phone_key, resposta) : { ok: false, error: "número do atendimento desconectado" };
+  const out: { ok: boolean; id?: string; error?: string; incerto?: boolean } = conectada ? await enviarTexto(instance, ultima.phone || ultima.phone_key, resposta, undefined, undefined, 0) : { ok: false, error: "número do atendimento desconectado" };
   const erro = out.ok ? null : String(out.error || "falha no envio").slice(0, 160) + (out.incerto ? " (pode ter saído; não reenviei)" : "");
   if (out.ok) await gravarSaida({ id: out.id || `ia-${pk}-${now}`, instance, phone_key: pk, phone: ultima.phone ?? null, lead_id: lead?.id ?? null, from_me: true, source: "ia", body: resposta, at: new Date(now).toISOString() });
 
@@ -199,7 +226,7 @@ export async function runEvoDesconhecido(msg: EvoMsg, now = Date.now()): Promise
     if (!leadId) return { ok: true, summary: "telefone não é lead: mensagem descartada" };
   }
   await supabase.from("sdr_wa_messages").upsert({ id: msg.id, instance: msg.instance, phone_key: msg.phone_key, phone: msg.phone, lead_id: leadId, from_me: false, source: "whatsapp", body: msg.body, at: msg.at, push_name: msg.push_name }, { onConflict: "id", ignoreDuplicates: true });
-  await (await fila()).add("sdr-evo", { phoneKey: msg.phone_key, msgId: msg.id }, { jobId: `evo-${msg.id}`, delay: 8_000, attempts: 1, removeOnComplete: 200, removeOnFail: 200 });
+  await (await fila()).add("sdr-evo", { phoneKey: msg.phone_key, msgId: msg.id }, { jobId: `evo-${msg.id}`, delay: SILENCIO_MS, attempts: 1, removeOnComplete: 200, removeOnFail: 200 });
   return { ok: true, summary: "lead novo reconhecido; resposta na fila" };
 }
 
