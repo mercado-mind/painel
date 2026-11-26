@@ -16,7 +16,7 @@ export type IaCfg = {
   responsavel: string;
   /** Diagnóstico presencial (desligado em 26/11, decisão do Kaue: custo e dia de agenda). Desligado, R$ 100 mil+ segue como publicidade. */
   presencialAtivo: boolean;
-  /** Por onde a IA conversa: "datacrazy" (lê e responde pelo CRM, a cada 15 min) ou "evolution" (responde na hora, pelo número conectado). */
+  /** Não usado desde 26/11: a IA conversa só pelo Evolution. Mantido para não quebrar configurações salvas. */
   canal: "datacrazy" | "evolution";
 };
 export const SDR_IA_CFG_KEY = "sdr_ia_cfg";
