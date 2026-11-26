@@ -61,11 +61,15 @@ async function conferirDataCrazy(leadId: string, textosIa: string[], ultimaAt: s
   if (!key) return null;
   const { data: conv } = await supabase.from("crm_conversations").select("id").eq("lead_id", leadId).order("last_message_at", { ascending: false }).limit(1).maybeSingle();
   if (!conv?.id) return null;
-  const raw = listOf(await dcGet(`conversations/${conv.id}/messages`, { take: "15", skip: "0" }, key, now + 30_000));
+  let raw: any[];
+  try { raw = listOf(await dcGet(`conversations/${conv.id}/messages`, { take: "15", skip: "0" }, key, now + 30_000)); }
+  catch (e: any) { if (/erro 404/.test(String(e?.message))) return null; throw e; } // conversa que não existe mais no DataCrazy: nada a conferir
   const ia = new Set(textosIa.map(norm));
   const falas: Fala[] = raw.map((m: any) => ({ m, r: messageRow(m, String(conv.id), leadId) })).filter((x: any) => x.r)
     .map((x: any) => ({ at: x.r.created_at, nossa: !x.r.inbound, humana: !x.r.inbound && !x.r.auto_msg && !ia.has(norm(x.m.body)) && !/eu te ligo|te ligando agora/i.test(String(x.m.body ?? "")) }));
-  if (falas.some((f) => f.nossa && ms(f.at) > ms(ultimaAt))) return "respondida";
+  // Mensagem nossa depois da última do lead, sem contar o espelho das respostas da própria IA (o DataCrazy pode registrá-las atrasado).
+  const ordenadas = raw.map((m: any) => ({ m, r: messageRow(m, String(conv.id), leadId) })).filter((x: any) => x.r);
+  if (ordenadas.some((x: any) => !x.r.inbound && ms(x.r.created_at) > ms(ultimaAt) && !ia.has(norm(x.m.body)))) return "respondida";
   return humanoAssumiu(falas, now) ? "humano" : null;
 }
 

@@ -31,7 +31,7 @@ router.post("/sdr", async (req, res) => {
     // Telefone que ainda não está no espelho (lead de hoje: o espelho atualiza às 06:30): o worker confere no DataCrazy
     // e só guarda se for lead. A mensagem fica só na fila (memória), não no banco.
     const desconhecidas = msgs.filter((m) => !m.from_me && !guardar.includes(m));
-    if (desconhecidas.length) { const q = getSdrRoundQueue(); for (const m of desconhecidas) await q.add("sdr-evo-novo", { msg: m }, { jobId: `evo-novo-${m.id}`, attempts: 3, backoff: { type: "fixed", delay: 70_000 }, removeOnComplete: true, removeOnFail: 50 }).catch(() => undefined); }
+    if (desconhecidas.length) { const q = getSdrRoundQueue(); for (const m of desconhecidas) await q.add("sdr-evo-novo", { msg: m }, { jobId: `evo-novo-${m.id}`, delay: 30_000, attempts: 4, backoff: { type: "fixed", delay: 100_000 }, removeOnComplete: true, removeOnFail: 50 }).catch(() => undefined); }
     if (!guardar.length) return res.json({ ok: true });
     // ignoreDuplicates: o eco da mensagem que a própria IA mandou já foi gravado com source "ia" e não pode virar "whatsapp".
     const { error } = await supabase.from("sdr_wa_messages").upsert(
