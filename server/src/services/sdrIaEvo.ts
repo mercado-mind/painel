@@ -132,8 +132,10 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (!lead && cfg.escopo !== "teste") return { ok: true, summary: "telefone sem lead no CRM" };
   // "Sem interesse" e o limite de respostas valem somando a IA pelo DataCrazy (estado por lead) e pelo Evolution (por telefone).
   const dc = lead ? (await readCfg<Record<string, { n?: number; parou?: boolean }>>(ESTADO_DC_KEY, {}))[lead.id] : undefined;
-  if (st.parou || dc?.parou) { await marcarAte(pk, ultima.at); return { ok: true, summary: "lead pediu para parar" }; }
-  if (st.n + (dc?.n || 0) >= MAX_RESPOSTAS) { await marcarAte(pk, ultima.at); return { ok: true, summary: "limite de respostas" }; }
+  // Telefone de teste: sem limite de respostas nem "pediu para parar" (são testes, não lead de verdade).
+  const teste = testes.has(pk);
+  if (!teste && (st.parou || dc?.parou)) { await marcarAte(pk, ultima.at); return { ok: true, summary: "lead pediu para parar" }; }
+  if (!teste && st.n + (dc?.n || 0) >= MAX_RESPOSTAS) { await marcarAte(pk, ultima.at); return { ok: true, summary: "limite de respostas" }; }
 
   const corpo = msgs.filter((m) => !m.from_me && (!st.ate || ms(m.at) > ms(st.ate))).sort((a, b) => ms(a.at) - ms(b.at)).map((m) => m.body).join("\n").trim() || ultima.body;
   if (corpo.length <= 40 && parseSlot(corpo, ms(ultima.at))) return { ok: true, summary: "resposta de botão de horário (agenda trata)" };
