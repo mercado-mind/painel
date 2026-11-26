@@ -1,6 +1,6 @@
 /**
  * Alerta de ligação para o Kaue (26/11): lead novo que fatura R$ 30 mil ou mais.
- * - Seg a sex, 08h15–17h: alerta na hora, pelo número dos grupos (Evolution), para ele ligar em até 3 minutos.
+ * - Seg a sex, 08h15–17h: alerta na hora, pelo número do atendimento (Evolution), para ele ligar em até 3 minutos.
  * - Fora disso: fica pendente e sai numa lista só às 08h15 do próximo dia útil.
  * - Um alerta por lead (tabela sdr_alertas_ligacao). Abaixo de R$ 30 mil não tem alerta: segue com a IA e a comunidade.
  * Disparo: o aviso do DataCrazy (/comercial-webhook/sdr) quando o lead entra. Só lê o DataCrazy; nunca escreve no lead.
@@ -97,7 +97,7 @@ export async function runAlertaLigacao(leadId: string, now = Date.now()): Promis
   if (!alerta) return { ok: true, summary: `sem alerta (faturamento: ${lido.revenue})` };
   if (!horarioDeLigar(now)) return { ok: true, summary: `${lido.dados.nome}: pendente para a lista das 08h15` };
   const numero = alertaNumero();
-  if (!numero || !evoCfg()) { await supabase.from("sdr_alertas_ligacao").update({ error: "alerta não configurado" }).eq("lead_id", leadId); return { ok: false, summary: "alerta não configurado (SDR_ALERTA_NUMERO/Evolution)" }; }
+  if (!numero || !evoCfg() || !alertaInstance()) { await supabase.from("sdr_alertas_ligacao").update({ error: "alerta não configurado" }).eq("lead_id", leadId); return { ok: false, summary: "alerta não configurado (SDR_ALERTA_NUMERO/Evolution)" }; }
   const out = await enviarTexto(alertaInstance(), numero, textoAlerta(lido.dados, now));
   await supabase.from("sdr_alertas_ligacao").update(out.ok ? { sent_at: new Date(now).toISOString(), error: null } : { error: String(out.error || "falha").slice(0, 160) }).eq("lead_id", leadId);
   return { ok: out.ok, summary: out.ok ? `${lido.dados.nome}: alerta enviado` : `${lido.dados.nome}: falhou (${out.error})` };
@@ -109,7 +109,7 @@ export async function enviarListaPendentes(now = Date.now()): Promise<{ ok: bool
   const pend = (data || []) as { lead_id: string; lead_name: string | null; revenue: string | null; created_at: string }[];
   if (!pend.length) return { ok: true, summary: "nenhum lead pendente" };
   const numero = alertaNumero();
-  if (!numero || !evoCfg()) return { ok: false, summary: "alerta não configurado (SDR_ALERTA_NUMERO/Evolution)" };
+  if (!numero || !evoCfg() || !alertaInstance()) return { ok: false, summary: "alerta não configurado (SDR_ALERTA_NUMERO/Evolution)" };
   const key = process.env.DATACRAZY_API_KEY?.trim();
   const linhas: string[] = [];
   for (const p of pend) {

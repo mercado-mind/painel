@@ -2,11 +2,11 @@
  * WhatsApp pelo Evolution para a IA de atendimento (26/11, decisão do Kaue).
  * - O DataCrazy fica só com os templates (1º contato, cadência, convites). Quem conversa com o lead que respondeu é a IA, por aqui.
  * - O Evolution NUNCA inicia conversa: só responde quem escreveu (regra de segurança do número).
- * - Também manda o alerta de ligação para o Kaue, pelo número dos grupos.
+ * - Também manda o alerta de ligação para o Kaue, pelo número do atendimento.
  * Configuração (variáveis de ambiente, sem segredo no código):
  *   EVOLUTION_API_URL, EVOLUTION_API_KEY  → servidor Evolution (projeto Railway "whatsapp-grupos")
  *   SDR_EVO_INSTANCE                      → instância do número que conversa com os leads
- *   SDR_ALERTA_INSTANCE (padrão "MM GROUPS") e SDR_ALERTA_NUMERO → de onde e para quem vai o alerta de ligação
+ *   SDR_ALERTA_NUMERO (e, opcional, SDR_ALERTA_INSTANCE; padrão: o próprio número do atendimento) → para quem vai o alerta de ligação
  * A chave nunca vai para log nem para resposta.
  */
 import crypto from "crypto";
@@ -19,7 +19,8 @@ export function evoCfg(env: NodeJS.ProcessEnv = process.env): EvoCfg | null {
   return /^https?:\/\//.test(url) && key ? { url, key } : null;
 }
 export const sdrInstance = (env: NodeJS.ProcessEnv = process.env) => (env.SDR_EVO_INSTANCE || "").trim() || null;
-export const alertaInstance = (env: NodeJS.ProcessEnv = process.env) => (env.SDR_ALERTA_INSTANCE || "").trim() || "MM GROUPS";
+/** De onde sai o alerta de ligação: o número do atendimento (decisão do Kaue, 26/11), salvo se SDR_ALERTA_INSTANCE disser outro. */
+export const alertaInstance = (env: NodeJS.ProcessEnv = process.env) => (env.SDR_ALERTA_INSTANCE || "").trim() || sdrInstance(env) || "";
 export const alertaNumero = (env: NodeJS.ProcessEnv = process.env) => (env.SDR_ALERTA_NUMERO || "").replace(/\D/g, "") || null;
 
 /** Segredo do webhook: derivado da chave do Evolution (o painel e o servidor já têm), vai na URL cadastrada na instância (?t=...). */
