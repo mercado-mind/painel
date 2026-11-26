@@ -16,7 +16,6 @@ import {
   Handshake,
   LifeBuoy,
   Bell,
-  Terminal,
   BriefcaseBusiness,
   Gauge,
   ChevronDown,
@@ -48,9 +47,8 @@ type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_wh
 
 const allItems = [
   // Admin Exclusive Items
-  { title: "Dashboard Admin", url: "/admin-dashboard", icon: LayoutDashboard, value: "admin_dashboard", roles: ["admin"] },
+  { title: "Dashboard", url: "/admin-dashboard", icon: LayoutDashboard, value: "admin_dashboard", roles: ["admin"] },
   { title: "Gestão de Usuários", url: "/admin", icon: Users, value: "admin_users", roles: ["admin"] },
-  { title: "Observabilidade", url: "/admin-logs", icon: Terminal, value: "admin_logs", roles: ["admin"] },
   { title: "Comunicados", url: "/admin-announcements", icon: Megaphone, value: "admin_announcements", roles: ["admin"] },
   {
     title: OPERATIONAL_MANAGEMENT_TITLE,
@@ -60,6 +58,7 @@ const allItems = [
     roles: ["admin"],
     children: [
       { title: "Dashboard", url: "/gestao-operacional/dashboard", value: "operational_management_dashboard" },
+      { title: "Saúde da base", url: "/gestao-operacional/saude-base", value: "operational_management_base_health" },
       { title: "Aprovar Tarefas", url: "/gestao-operacional/aprovar-tarefas", value: "operational_management_approvals" },
       { title: "Configurações", url: "/gestao-operacional/configuracoes", value: "operational_management_settings" },
     ],

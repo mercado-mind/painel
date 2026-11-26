@@ -340,7 +340,16 @@ async function runWorker() {
                 // 24/11: a cadência e a agenda não dependem mais do "monitor" (desligado em 09/11 por causa do limite do DataCrazy, o que parou
                 // a cadência junto). Quem liga e desliga a cadência é o modo da aba Cadência (simulação ou real).
                 if (job?.name === "sdr-cadencia") { const { rodarCadencia, rodarConviteAula } = await import("./routes/comercialRoutes"); console.log("[SDR-CADENCIA]", await rodarCadencia()); console.log("[SDR-AULA]", await rodarConviteAula()); return; }
+                if (job?.name === "sdr-hook") { // aviso do DataCrazy: mensagem nova chegou
+                    const key = process.env.DATACRAZY_API_KEY?.trim(); let conv = "sem chave";
+                    if (key) { try { const { syncConversations } = await import("./services/comercialSync"); const r = await syncConversations(key, {}, true); conv = `${r.conversations} conversa(s) atualizada(s)`; } catch (e: any) { conv = `erro: ${String(e?.message || e).slice(0, 80)}`; } }
+                    const r = await runSdrIa(); console.log("[SDR-HOOK]", conv, "·", r.summary); return;
+                }
                 if (job?.name === "sdr-ia") { const r = await runSdrIa(); if (r.summary !== "IA inativa") console.log("[SDR-IA]", r.summary); return; }
+                if (job?.name === "sdr-evo") { const { runSdrIaEvo } = await import("./services/sdrIaEvo"); console.log("[SDR-EVO]", (await runSdrIaEvo(String(job?.data?.phoneKey || ""), Date.now(), job?.data?.msgId ? String(job.data.msgId) : undefined)).summary); return; }
+                if (job?.name === "sdr-evo-novo") { const { runEvoDesconhecido } = await import("./services/sdrIaEvo"); console.log("[SDR-EVO]", (await runEvoDesconhecido(job?.data?.msg)).summary); return; }
+                if (job?.name === "sdr-alerta") { const { runAlertaLigacao } = await import("./services/sdrAlerta"); console.log("[SDR-ALERTA]", (await runAlertaLigacao(String(job?.data?.leadId || ""))).summary); return; } // erro lançado = nova tentativa em 20 s
+                if (job?.name === "sdr-alerta-lista") { const { enviarListaPendentes } = await import("./services/sdrAlerta"); console.log("[SDR-ALERTA]", (await enviarListaPendentes()).summary); return; }
                 if (job?.name === "sdr-agenda") { console.log("[SDR-AGENDA]", (await runSdrAgenda()).summary); return; }
                 if (job?.name === "sdr-ficha") { console.log("[SDR-FICHA]", (await runSdrFicha(String(job?.data?.leadId || ""))).summary); return; }
                 if (job?.name === "sdr-learning") { console.log("[SDR-LEARNING]", (await runWeeklyLearning()).summary); return; }

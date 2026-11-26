@@ -25,7 +25,7 @@ export type FichaData = {
 };
 /** Tira marcações internas ([[AUTO]]...) e espaços das anotações para o Henrique ler só o que importa. */
 export const limpaNota = (t: string) => t.replace(/\[\[AUTO[^\]]*\]\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
-export type Msg = { at: string; from: "lead" | "nos"; text: string; auto?: boolean };
+export type Msg = { at: string; from: "lead" | "nos"; text: string; auto?: boolean; ia?: boolean; via?: "evolution" };
 
 const Ctx = createContext<(lead: { id: string; name: string }) => void>(() => undefined);
 /** Abre a ficha de um lead de qualquer lista da tela. */
@@ -199,7 +199,7 @@ function Card({ t, v, s, tone, action }: { t: string; v: string; s?: string; ton
 }
 export function Bolha({ m }: { m: Msg }) {
   return <div className={cn("max-w-[88%] rounded-lg px-3 py-2 text-sm", m.from === "nos" ? "self-end bg-emerald-50 text-slate-800" : "self-start border border-slate-200 bg-white")}>
-    <p className="whitespace-pre-wrap break-words">{m.text}</p><p className="mt-0.5 text-right text-[10px] text-slate-400">{m.from === "nos" ? (m.auto ? "Automático (template)" : "Henrique") : "Lead"} · {ddmmhh(m.at)}</p></div>;
+    <p className="whitespace-pre-wrap break-words">{m.text}</p><p className="mt-0.5 text-right text-[10px] text-slate-400">{m.from === "nos" ? (m.auto ? "Automático (template)" : m.ia ? "IA" : "Time") : "Lead"}{m.via === "evolution" ? " · WhatsApp direto" : ""} · {ddmmhh(m.at)}</p></div>;
 }
 
 /* ---------- Ligação: anotações + qualificação (10 perguntas) ---------- */

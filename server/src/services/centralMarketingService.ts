@@ -507,8 +507,20 @@ export function escolherHorarios(rank: HoraScore[], n: number) {
   return out.sort((a, b) => a - b);
 }
 let horCache: { until: number; data: any } | null = null;
+/* Cache compartilhado no banco (24/11): na Vercel cada servidor tinha a sua cópia na memória e, a cada reinício, refazia
+   ~63 chamadas ao Instagram (métricas) ou ~100 (horários). Agora todos leem a mesma cópia em crm_config. Só vale com a API
+   de verdade (nos testes, com graph falso, segue só a memória). */
+async function lerCacheBanco<T>(chave: string, g: unknown): Promise<{ until: number; data: T } | null> {
+  if (g !== graph || process.env.NODE_ENV === "test") return null;
+  try { const { supabase } = await import("../config/supabase"); const { data } = await supabase.from("crm_config").select("value").eq("key", chave).maybeSingle(); const v = data?.value as any; return v && Number(v.until) > Date.now() ? v : null; } catch { return null; }
+}
+async function gravarCacheBanco(chave: string, valor: { until: number; data: unknown }, g: unknown) {
+  if (g !== graph || process.env.NODE_ENV === "test") return;
+  try { const { supabase } = await import("../config/supabase"); await supabase.from("crm_config").upsert({ key: chave, value: valor }, { onConflict: "key" }); } catch { /* sem banco: fica só a memória */ }
+}
 export async function melhoresHorarios(n: unknown, g = graph) {
   const alvo = Math.max(1, Math.min(12, Number(n) || METAS.feed));
+  if (!horCache || horCache.until < Date.now()) horCache = await lerCacheBanco("ig_horarios_cache", g);
   if (!horCache || horCache.until < Date.now()) {
     if (!igToken() || !igAccount()) throw new Error("Instagram não configurado no servidor.");
     const desde = Math.floor(Date.now() / 1000) - 90 * 86400;
@@ -521,12 +533,15 @@ export async function melhoresHorarios(n: unknown, g = graph) {
     })));
     const datas = posts.map((x) => Date.parse(x.data)).filter(Number.isFinite);
     horCache = { until: Date.now() + 6 * 3600_000, data: { posts: posts.length, de: datas.length ? localDay(Math.min(...datas)) : null, ate: datas.length ? localDay(Math.max(...datas)) : null, rank: rankHorarios(posts.filter((x) => x.alcance > 0)) } };
+    await gravarCacheBanco("ig_horarios_cache", horCache, g);
   }
   return { ...horCache.data, sugeridos: escolherHorarios(horCache.data.rank, alvo), alvo };
 }
 
 export async function metricas(g = graph): Promise<Metricas> {
   if (metCache && metCache.until > Date.now()) return metCache.data;
+  const doBanco = await lerCacheBanco<Metricas>("ig_metricas_cache", g);
+  if (doBanco) { metCache = doBanco; return doBanco.data; }
   const out: Metricas = { seguidores: null, alcanceDia: [], alcance28: 0, posts: [], erro: null, alcanceFonte: "conta" };
   if (!igToken() || !igAccount()) { out.erro = "Instagram não configurado no servidor."; return out; }
   try {
@@ -555,6 +570,7 @@ export async function metricas(g = graph): Promise<Metricas> {
   if (!out.alcanceDia.length && out.posts.length) { out.alcanceDia = alcancePorDiaDosPosts(out.posts); out.alcanceFonte = "posts"; }
   // Erro não fica 30 min no cache (uma falha passageira apagava o gráfico da aba Aprender).
   metCache = { until: Date.now() + (out.erro ? 2 * 60_000 : 30 * 60_000), data: out };
+  if (!out.erro) await gravarCacheBanco("ig_metricas_cache", metCache, g);
   return out;
 }
 

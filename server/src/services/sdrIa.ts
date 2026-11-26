@@ -14,6 +14,10 @@ export type IaCfg = {
   horario: { ini: string; fim: string; dias: number[] };
   /** Quem faz a ligação/reunião com o lead (aparece nas respostas e no conhecimento). */
   responsavel: string;
+  /** Diagnóstico presencial (desligado em 26/11, decisão do Kaue: custo e dia de agenda). Desligado, R$ 100 mil+ segue como publicidade. */
+  presencialAtivo: boolean;
+  /** Por onde a IA conversa: "datacrazy" (lê e responde pelo CRM, a cada 15 min) ou "evolution" (responde na hora, pelo número conectado). */
+  canal: "datacrazy" | "evolution";
 };
 export const SDR_IA_CFG_KEY = "sdr_ia_cfg";
 export const SDR_IA_USO_KEY = "sdr_ia_uso";
@@ -35,6 +39,8 @@ export const IA_CFG_PADRAO: IaCfg = {
   ofertas: OFERTAS_PADRAO, prompt: PROMPT_PADRAO, regrasExtras: [], conhecimento: [],
   horario: { ini: "08:00", fim: "20:00", dias: [1, 2, 3, 4, 5, 6] },
   responsavel: "o Henrique",
+  presencialAtivo: false,
+  canal: "datacrazy",
 };
 /** `ativa` só liga por clique do administrador. Com escopo "teste" a IA só responde os telefones de teste; "todos" libera para qualquer lead. */
 export function cleanIaCfg(raw: any): IaCfg {
@@ -54,6 +60,8 @@ export function cleanIaCfg(raw: any): IaCfg {
     ofertas, prompt: prompt || PROMPT_PADRAO, regrasExtras: lista(raw?.regrasExtras, 15, 300), conhecimento: lista(raw?.conhecimento, 20, 300),
     horario: { ini: hhmm(raw?.horario?.ini, IA_CFG_PADRAO.horario.ini), fim: hhmm(raw?.horario?.fim, IA_CFG_PADRAO.horario.fim), dias: dias.length ? dias : IA_CFG_PADRAO.horario.dias },
     responsavel: String(raw?.responsavel ?? "").replace(/[{}<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 60) || IA_CFG_PADRAO.responsavel,
+    presencialAtivo: raw?.presencialAtivo === true,
+    canal: raw?.canal === "evolution" ? "evolution" : "datacrazy",
   };
 }
 /** A IA pode responder agora? Dentro dos dias e do horário configurados (Brasília). */
@@ -152,8 +160,25 @@ export function faturamentoDoTexto(t: string): number | null {
   if (u.startsWith("milh")) n *= 1_000_000; else if (u === "mil" || u === "k") n *= 1_000;
   return n >= 1000 ? Math.round(n) : null; // números pequenos soltos (ex.: "3 vezes") não são faturamento
 }
-export const caminhoPorFaturamento = (fat: number | null, faixas: IaCfg["faixas"] = IA_CFG_PADRAO.faixas): Caminho =>
-  fat == null ? "descobrir" : fat >= faixas.presencialDesde ? "diagnostico_presencial" : fat >= faixas.comunidadeAte ? "publicidade" : "comunidade";
+export const caminhoPorFaturamento = (fat: number | null, faixas: IaCfg["faixas"] = IA_CFG_PADRAO.faixas, presencialAtivo = false): Caminho =>
+  fat == null ? "descobrir" : presencialAtivo && fat >= faixas.presencialDesde ? "diagnostico_presencial" : fat >= faixas.comunidadeAte ? "publicidade" : "comunidade";
+
+/** Faturamento que o lead marcou no quiz (faixa do CRM) → um valor dentro da faixa, só para escolher o caminho. */
+export function faturamentoDoQuiz(revenue: string | null | undefined): number | null {
+  const r = String(revenue || "").toLowerCase().replace(/[_\s]/g, "");
+  if (!r || /n[aã]oinformad|semdado/.test(r)) return null;
+  if (/n[aã]ofatur|faturamentozero|^zero|^r?\$?0$/.test(r)) return 0;
+  if (/^at[eé]/.test(r)) return 5_000;
+  // Cada número com a sua unidade: "k"/"mil" = milhares, "milhão/milhões" = milhões (ex.: "de R$ 100 mil a R$ 1 milhão").
+  const vals = [...r.matchAll(/(\d+(?:[.,]\d+)?)(milh[aã]o|milh[oõ]es|mi\b|mil|k)?/g)].map((m) => {
+    const n = Number(m[1].replace(",", ".")); if (!Number.isFinite(n) || n <= 0) return null;
+    if (m[2]?.startsWith("mi") && m[2] !== "mil") return n * 1_000_000;
+    return m[2] || n < 1000 ? n * 1000 : n; // "30k", "30 mil" ou "30" (faixa em milhares); "5000" já está em reais
+  }).filter((x): x is number => x != null);
+  if (!vals.length) return null;
+  if (/^acima|^mais|\+/.test(r) || vals.length === 1) return Math.round(vals[0] * (/^acima|^mais|\+/.test(r) ? 1.5 : 1));
+  return Math.round((vals[0] + vals[1]) / 2);
+}
 
 export type FiltroSaida = { ok: boolean; texto: string; motivos: string[] };
 const URL_OK = /^(https?:\/\/)?meet\.google\.com\//i;
@@ -185,11 +210,12 @@ export type TurnoIa = {
 const limpaMsgs = (h: Msg[]) => h.slice(-16).map((m) => ({ de: m.de === "ia" ? "ia" : "lead", texto: String(m.texto || "").slice(0, 600) }) as Msg).filter((m) => m.texto.trim());
 
 /** Um turno do simulador. Regras em código primeiro (preço, bastidores); só então a IA, sempre com o filtro de saída depois. */
-export async function turnoSimulado(historico: Msg[], apiKey: string, model: string, price: [number, number, number, number], now = Date.now(), cfg: IaCfg = IA_CFG_PADRAO): Promise<TurnoIa> {
+export async function turnoSimulado(historico: Msg[], apiKey: string, model: string, price: [number, number, number, number], now = Date.now(), cfg: IaCfg = IA_CFG_PADRAO, fatQuiz: number | null = null): Promise<TurnoIa> {
   const hist = limpaMsgs(historico);
   const ultima = [...hist].reverse().find((m) => m.de === "lead")?.texto || "";
-  const fatLead = hist.filter((m) => m.de === "lead").map((m) => faturamentoDoTexto(m.texto)).filter((n): n is number => n != null).pop() ?? null;
-  const base = { faturamento: fatLead, caminho: caminhoPorFaturamento(fatLead, cfg.faixas), horario: null as string | null, tokens: 0, usd: 0 };
+  // O que o lead disse na conversa vale mais que a faixa marcada no quiz.
+  const fatLead = hist.filter((m) => m.de === "lead").map((m) => faturamentoDoTexto(m.texto)).filter((n): n is number => n != null).pop() ?? fatQuiz;
+  const base = { faturamento: fatLead, caminho: caminhoPorFaturamento(fatLead, cfg.faixas, cfg.presencialAtivo), horario: null as string | null, tokens: 0, usd: 0 };
   if (tentaExtrair(ultima)) return { ...base, resposta: respostasFixas(cfg).bastidores, bloqueada: true, motivos: ["pedido de bastidores/regras (resposta por regra, sem IA)"], origem: "regra", intencao: "outro" };
   if (perguntaValor(ultima)) return { ...base, resposta: respostasFixas(cfg).valor, bloqueada: false, motivos: ["pergunta de valor (resposta por regra, sem IA)"], origem: "regra", intencao: "duvida" };
   const { default: Anthropic } = await import("@anthropic-ai/sdk");
@@ -213,7 +239,7 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
   const intencoes = ["quer_ligacao", "duvida", "sem_interesse", "outro"];
   return {
     resposta: f.texto, bloqueada: !f.ok, motivos: f.motivos, origem: "ia", tokens, usd,
-    intencao: intencoes.includes(j?.intencao) ? j.intencao : "outro", faturamento: fat, caminho: caminhoPorFaturamento(fat, cfg.faixas),
+    intencao: intencoes.includes(j?.intencao) ? j.intencao : "outro", faturamento: fat, caminho: caminhoPorFaturamento(fat, cfg.faixas, cfg.presencialAtivo),
     horario: typeof j?.horario_sugerido === "string" ? j.horario_sugerido.slice(0, 80) : null,
     ligacao: f.ok ? validaLigacao(j?.ligacao?.data, j?.ligacao?.hora, now) : null,
     ligacaoInvalida: !!j?.ligacao && !(f.ok && validaLigacao(j?.ligacao?.data, j?.ligacao?.hora, now)),

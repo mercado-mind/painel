@@ -19,21 +19,28 @@ export const SDR_ROUND_QUEUE = scopedQueueName("comercial-sdr-round-v1");
 let sdrQueue: Queue | null = null;
 export const getSdrRoundQueue = () => (sdrQueue ??= new Queue(SDR_ROUND_QUEUE, { connection: redisConnection }));
 
-/** Rotinas da Operação SDR (24/11). Saíram as que consultavam o DataCrazy em tempo real: o monitor (10 min) e os leads novos (30 s).
- *  Ficam: agenda (lê o banco do painel), IA (só no horário comercial e só com a IA ligada) e a cadência (só na faixa dos lotes). Idempotente. */
+/** Rotinas da Operação SDR (24/11). As que consultavam o DataCrazy em tempo real (monitor e leads novos) seguem desligadas pela variável.
+ *  Ficam: agenda (lê o banco do painel), IA (reserva do aviso do DataCrazy, no horário da aba IA) e a cadência (só na faixa dos lotes). Idempotente. */
 export async function registerSdrMonitorSchedule() {
     const q = getSdrRoundQueue();
-    await q.removeJobScheduler("sdr-monitor-v1").catch(() => undefined);
-    await q.removeJobScheduler("sdr-novos-v1").catch(() => undefined);
+    // Monitor (10 min) e leads novos (30 s) seguem agendados como antes, mas desligados pela variável SDR_MONITOR_ENABLED desde 09/11.
+    await q.upsertJobScheduler("sdr-monitor-v1", { pattern: "*/10 7-19 * * 1-6", tz: "America/Sao_Paulo" },
+        { name: "sdr-monitor", data: {}, opts: { attempts: 1, removeOnComplete: 50, removeOnFail: 50 } });
+    await q.upsertJobScheduler("sdr-novos-v1", { every: 30_000 },
+        { name: "sdr-novos", data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 20 } });
     await q.upsertJobScheduler("sdr-fecha-dia-v1", { pattern: "10 19 * * 1-5", tz: "America/Sao_Paulo" },
         { name: "sdr-fecha-dia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
-    // IA respondendo no WhatsApp: acorda a cada minuto, mas só lê o DataCrazy com a IA ligada e dentro do horário da aba IA (padrão 8h–20h, seg–sáb).
-    await q.upsertJobScheduler("sdr-ia-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
+    // IA: quem dispara é o aviso do DataCrazy (webhook). Esta rodada é a reserva, caso um aviso se perca: a cada 15 min,
+    // e só lê o DataCrazy com a IA ligada e dentro do horário da aba IA (padrão 8h–20h, seg–sáb).
+    await q.upsertJobScheduler("sdr-ia-v1", { pattern: "*/15 * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-ia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Agenda de ligações: avisos de 30 e 5 min a partir do banco do painel; só fala com o WhatsApp quando há aviso a mandar.
     await q.upsertJobScheduler("sdr-agenda-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-agenda", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Robô da cadência D1-D7 e convite da aula (quarta 12:30): só na faixa dos lotes, 10h às 15h55, dias úteis.
+    // Lista dos leads de R$ 30 mil+ que chegaram fora do horário de ligar (seg a sex, 08h15).
+    await q.upsertJobScheduler("sdr-alerta-lista-v1", { pattern: "15 8 * * 1-5", tz: "America/Sao_Paulo" },
+        { name: "sdr-alerta-lista", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     await q.upsertJobScheduler("sdr-cadencia-v1", { pattern: "*/5 7-20 * * 1-5", tz: "America/Sao_Paulo" },
         { name: "sdr-cadencia", data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 20 } });
     // Aprendizado semanal desativado (fora do foco): remove o agendamento antigo.
