@@ -27,7 +27,8 @@ test("faturamento do texto e caminho", () => {
   assert.equal(faturamentoDoTexto("R$ 150.000"), 150000);
   assert.equal(faturamentoDoTexto("1,5 milhão"), 1500000);
   assert.equal(faturamentoDoTexto("vendo 3 por dia"), null);
-  assert.equal(caminhoPorFaturamento(100000), "diagnostico_presencial");
+  assert.equal(caminhoPorFaturamento(100000), "publicidade"); // presencial desligado em 26/11
+  assert.equal(caminhoPorFaturamento(100000, undefined, true), "diagnostico_presencial");
   assert.equal(caminhoPorFaturamento(99999), "publicidade");
   assert.equal(caminhoPorFaturamento(30000), "publicidade");
   assert.equal(caminhoPorFaturamento(29999), "comunidade");

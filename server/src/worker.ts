@@ -346,6 +346,9 @@ async function runWorker() {
                     const r = await runSdrIa(); console.log("[SDR-HOOK]", conv, "·", r.summary); return;
                 }
                 if (job?.name === "sdr-ia") { const r = await runSdrIa(); if (r.summary !== "IA inativa") console.log("[SDR-IA]", r.summary); return; }
+                if (job?.name === "sdr-evo") { const { runSdrIaEvo } = await import("./services/sdrIaEvo"); console.log("[SDR-EVO]", (await runSdrIaEvo(String(job?.data?.phoneKey || ""))).summary); return; }
+                if (job?.name === "sdr-alerta") { const { runAlertaLigacao } = await import("./services/sdrAlerta"); console.log("[SDR-ALERTA]", (await runAlertaLigacao(String(job?.data?.leadId || ""))).summary); return; }
+                if (job?.name === "sdr-alerta-lista") { const { enviarListaPendentes } = await import("./services/sdrAlerta"); console.log("[SDR-ALERTA]", (await enviarListaPendentes()).summary); return; }
                 if (job?.name === "sdr-agenda") { console.log("[SDR-AGENDA]", (await runSdrAgenda()).summary); return; }
                 if (job?.name === "sdr-ficha") { console.log("[SDR-FICHA]", (await runSdrFicha(String(job?.data?.leadId || ""))).summary); return; }
                 if (job?.name === "sdr-learning") { console.log("[SDR-LEARNING]", (await runWeeklyLearning()).summary); return; }

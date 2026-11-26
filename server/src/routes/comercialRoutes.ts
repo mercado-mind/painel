@@ -16,6 +16,7 @@ import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } 
 import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, jobIdSeguro, PASSOS, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, REGRAS_FIXAS, cleanIaCfg, montarSistema, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
+import { sdrInstance, evoCfg, estadoInstancia, conectarInstancia, webhookSecret, juntarMensagens } from "../services/sdrEvolution";
 import { PRICES, sdrApiKey } from "../services/sdrRobot";
 import { SDR_IA_LOG_KEY, SDR_IA_DIAG_KEY, type IaLog } from "../services/sdrIaRunner";
 import { periodMetrics, proposeApproval, STAGE_IDS, SDR_CADENCE_STAGE_IDS, DEFAULT_SDR_CONFIG, LOSS_REASONS, RESULTS, ROUND_SCOPES, ROUND_TARGETS, SDR_KEYS, SDR_USAGE_KEY, ADMIN_ONLY_KEYS, isAbandoned, filaForToday, crmStatusByLead, closerToday, itemsForLeads, responseByStage, conversationList, signalsSummary, waitingMap, rates14, type FilaSnapshot, brDay, periodStart, pruneByAt, sdrMetrics, type SdrResultsByDay, buildFila, canRequestRound, cleanSdrConfig, diffSdrConfig, type Round, type SdrConfig } from "../services/comercialSdr";
@@ -555,7 +556,10 @@ router.get("/sdr/mensagens/:leadId", async (req, res) => {
     try {
         assertMarketingDevelopment();
         const all = await readCfg<Record<string, any>>(SDR_KEYS.msgs, {});
-        return res.json({ entry: all[leadId] || null });
+        // 26/11: a conversa que a IA teve pelo Evolution fica no painel (sdr_wa_messages) e entra na mesma lista, sem duplicar o que o DataCrazy espelhou.
+        const { data: lead } = await supabase.from("crm_leads").select("phone_key").eq("id", leadId).maybeSingle();
+        const { data: wa } = lead?.phone_key ? await supabase.from("sdr_wa_messages").select("body, at, from_me, source").eq("phone_key", lead.phone_key).order("at", { ascending: false }).limit(40) : { data: [] as any[] };
+        return res.json({ entry: juntarMensagens(all[leadId] || null, (wa || []) as any[]) });
     } catch { return res.status(503).json({ error: "Não foi possível ler as mensagens." }); }
 });
 router.post("/sdr/mensagens", async (req, res) => {
@@ -945,6 +949,20 @@ router.put("/sdr/ia/config", async (req, res) => {
         return res.json({ cfg });
     }
     catch { return res.status(503).json({ error: "Não foi possível salvar." }); }
+});
+/** Número do atendimento no Evolution (26/11): estado da conexão e, para o admin, o QR Code para conectar. */
+router.get("/sdr/ia/evolution", async (_req, res) => {
+    const instancia = sdrInstance();
+    if (!instancia || !evoCfg()) return res.json({ configurado: false, instancia: instancia || null, estado: "sem_configuracao" });
+    return res.json({ configurado: true, instancia, estado: await estadoInstancia(instancia) });
+});
+router.post("/sdr/ia/evolution/conectar", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador conecta o número." });
+    const instancia = sdrInstance(), segredo = webhookSecret();
+    if (!instancia || !evoCfg() || !segredo) return res.status(409).json({ error: "Falta configurar o Evolution no servidor (EVOLUTION_API_URL, EVOLUTION_API_KEY e SDR_EVO_INSTANCE)." });
+    const base = (process.env.PUBLIC_API_URL || `https://${req.get("host")}`).replace(/\/+$/, "");
+    try { return res.json(await conectarInstancia(instancia, `${base}/api/evolution-webhook/sdr?t=${segredo}`)); }
+    catch { return res.status(503).json({ error: "O Evolution não respondeu." }); }
 });
 router.post("/sdr/ia/simular", async (req, res) => {
     if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador usa o simulador." });
