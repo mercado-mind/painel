@@ -26,6 +26,24 @@ const ms = (iso: string) => Date.parse(iso);
 // Limites anti-loop (janela móvel, não acumulam): 10 respostas em 15 min ou 60 em 24h.
 const RAJADA_MS = 15 * 60_000, MAX_RAJADA = 10, DIA_MS = 24 * 3600_000, MAX_POR_DIA = 60;
 
+/** Contexto para a IA: respostas do quiz e a trilha com o último template que o lead recebeu (27/11). */
+export async function contextoDoLead(lead: { id: string; commercial?: any }): Promise<string> {
+  const quiz = (Array.isArray(lead.commercial) ? lead.commercial : [])
+    .map((f: any) => ({ l: String(f?.label || "").replace(/\s+/g, " ").trim().slice(0, 60), v: String(f?.value ?? "").replace(/\s+/g, " ").trim().slice(0, 120) }))
+    .filter((f: { l: string; v: string }) => f.l && f.v && !/^meta\b|controle|utm|fbclid|gclid/i.test(f.l)).slice(0, 12);
+  const linhas = quiz.map((f: { l: string; v: string }) => `- ${f.l}: ${f.v}`);
+  try {
+    const { data: tr } = await supabase.from("sdr_trilhas").select("trilha, enviados").eq("lead_id", lead.id).maybeSingle();
+    if (tr) {
+      const { PASSOS_TRILHA, PASSO_AULA, NOME_TRILHA } = await import("./sdrTrilhas");
+      const env = (Array.isArray(tr.enviados) ? tr.enviados : []).filter((x: any) => !x.erro);
+      const ult = env[env.length - 1], passo = ult ? [...PASSOS_TRILHA, PASSO_AULA].find((p) => p.cod === ult.cod) : null;
+      linhas.push(`- Trilha: ${NOME_TRILHA[tr.trilha as keyof typeof NOME_TRILHA] || tr.trilha}${passo ? ` (última mensagem recebida: ${passo.titulo})` : ""}`);
+    }
+  } catch { /* sem trilha */ }
+  return linhas.join("\n");
+}
+
 export type WaRow = { id: string; phone_key: string; phone?: string | null; lead_id: string | null; from_me: boolean; source: string; body: string; at: string; push_name?: string | null };
 type Estado = Record<string, { ate: string; n: number; parou?: boolean }>;
 type Fala = { at: string; nossa: boolean; humana: boolean };
@@ -168,7 +186,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (uso.dia !== dia) uso = { dia, tokens: 0, usd: 0 };
   if (uso.tokens >= cfg.tetoTokensDia) return { ok: true, summary: "teto diário de tokens atingido" };
   const wanted = process.env.SDR_IA_MODEL?.trim() || "claude-sonnet-5-5", model = wanted in PRICES ? wanted : "claude-sonnet-5-5";
-  const t = await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null));
+  const t = await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), lead ? await contextoDoLead(lead) : "");
   const resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);

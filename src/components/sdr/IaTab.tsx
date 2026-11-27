@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { apiPost, apiPut, apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-type Caminho = "comunidade" | "publicidade" | "diagnostico_presencial" | "descobrir";
+type Caminho = "comunidade" | "publicidade" | "diagnostico_presencial" | "descobrir" | "curso";
 type Cfg = { ativa: boolean; tetoTokensDia: number; escopo: "teste" | "todos"; telefonesTeste: string[];
   faixas: { comunidadeAte: number; presencialDesde: number }; ofertas: Record<Caminho, string>; prompt: string; regrasExtras: string[]; conhecimento: string[];
   horario: { ini: string; fim: string; dias: number[] }; responsavel: string; presencialAtivo: boolean; canal: "datacrazy" | "evolution" };
@@ -27,7 +27,7 @@ const REGRAS = [
 ];
 const brl0 = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 const caminhos = (f: Cfg["faixas"], presencial = false): Record<Caminho, string> => ({
-  comunidade: `Comunidade (abaixo de ${brl0(f.comunidadeAte)})`, publicidade: presencial ? `Gestão de publicidade (${brl0(f.comunidadeAte)} a ${brl0(f.presencialDesde)})` : `Gestão de publicidade (${brl0(f.comunidadeAte)} ou mais)`,
+  comunidade: `Comunidade (fatura, mas abaixo de ${brl0(f.comunidadeAte)})`, curso: "Curso (ainda não fatura)", publicidade: presencial ? `Gestão de publicidade (${brl0(f.comunidadeAte)} a ${brl0(f.presencialDesde)})` : `Gestão de publicidade (${brl0(f.comunidadeAte)} ou mais)`,
   diagnostico_presencial: presencial ? `Diagnóstico presencial (${brl0(f.presencialDesde)} ou mais)` : "Diagnóstico presencial (desligado)", descobrir: "Ainda descobrindo o faturamento" });
 const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const CAMPO: Record<string, string> = { presencialAtivo: "diagnóstico presencial", ativa: "IA ligada", escopo: "quem recebe", telefonesTeste: "telefones de teste", tetoTokensDia: "teto de tokens", faixas: "faixas", ofertas: "ofertas", responsavel: "quem atende", prompt: "prompt", regrasExtras: "regras do time", conhecimento: "o que a IA sabe", horario: "horário" };

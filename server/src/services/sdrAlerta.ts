@@ -6,7 +6,7 @@
  * Disparo: o aviso do DataCrazy (/comercial-webhook/sdr) quando o lead entra. Só lê o DataCrazy; nunca escreve no lead.
  */
 import { supabase } from "../config/supabase";
-import { dcGet, leadRow } from "./comercialSync";
+import { dcGet, leadRow, phoneKey } from "./comercialSync";
 import { FATURAMENTO_PUBLICIDADE, faturamentoDoQuiz } from "./sdrIa";
 import { enviarTexto, alertaInstance, alertaNumero, evoCfg } from "./sdrEvolution";
 
@@ -51,7 +51,7 @@ export function textoAlerta(d: DadosAlerta, now: number): string {
   ].filter(Boolean).join("\n");
 }
 
-async function lerLead(leadId: string, key: string): Promise<{ dados: DadosAlerta; revenue: string | null } | null> {
+async function lerLead(leadId: string, key: string): Promise<{ dados: DadosAlerta; revenue: string | null; ads: string | null; phoneKey: string | null } | null> {
   const deadline = Date.now() + 40_000;
   const lead = await dcGet(`leads/${leadId}`, {}, key, deadline);
   if (!lead) return null;
@@ -69,7 +69,7 @@ async function lerLead(leadId: string, key: string): Promise<{ dados: DadosAlert
   }
   const revenue = campo(cs, /faturamento/i);
   return {
-    revenue,
+    revenue, ads: campo(cs, /investe|ads|an[uú]ncios pagos/i), phoneKey: phoneKey(lead?.phone || lead?.rawPhone) || null,
     dados: {
       nome: String(lead?.name || "Sem nome").slice(0, 80), telefone: telefoneLegivel(lead?.phone || lead?.rawPhone),
       faturamento: revenue, vende: campo(cs, /o que (voc[eê] )?vende|produto|nicho|categoria/i), marketplace: campo(cs, /marketplace|onde (voc[eê] )?vende|canal/i),
@@ -94,7 +94,9 @@ export async function runAlertaLigacao(leadId: string, now = Date.now()): Promis
   // Grava também quem não tem alerta (alerta=false): o mesmo lead não é relido no DataCrazy a cada aviso.
   const { error } = await supabase.from("sdr_alertas_ligacao").insert({ lead_id: leadId, lead_name: lido.dados.nome, revenue: lido.revenue, alerta, created_at: new Date(now).toISOString() });
   if (error) { if ((error as any).code === "23505") return { ok: true, summary: "alerta já registrado" }; throw new Error(`não gravou o alerta: ${error.message}`); }
-  if (!alerta) return { ok: true, summary: `sem alerta (faturamento: ${lido.revenue})` };
+  // Cadência por trilha (27/11): todo lead novo entra na trilha do faturamento (Publicidade, Comunidade ou Curso).
+  const trilha = await import("./sdrTrilhasRunner").then((m) => m.inscreverNaTrilha({ leadId, nome: lido.dados.nome, phoneKey: lido.phoneKey, faturamento: lido.revenue, ads: lido.ads }, now)).catch((e) => `trilha: erro ${String(e?.message || e).slice(0, 80)}`);
+  if (!alerta) return { ok: true, summary: `sem alerta (faturamento: ${lido.revenue}) · ${trilha}` };
   if (!horarioDeLigar(now)) return { ok: true, summary: `${lido.dados.nome}: pendente para a lista das 08h15` };
   const numero = alertaNumero();
   if (!numero || !evoCfg() || !alertaInstance()) { await supabase.from("sdr_alertas_ligacao").update({ error: "alerta não configurado" }).eq("lead_id", leadId); return { ok: false, summary: "alerta não configurado (SDR_ALERTA_NUMERO/Evolution)" }; }

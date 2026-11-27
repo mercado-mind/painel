@@ -934,7 +934,7 @@ router.get("/sdr/ia/config", async (req, res) => {
     try {
         const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
         const uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
-        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, regrasFixas: REGRAS_FIXAS, previa: Object.fromEntries((["descobrir", "comunidade", "publicidade", "diagnostico_presencial"] as const).map((k) => [k, montarSistema(cfg, k)])), historico: (await readCfg<any[]>("sdr_ia_historico", [])).slice(-20).reverse(), chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
+        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, regrasFixas: REGRAS_FIXAS, previa: Object.fromEntries((["descobrir", "comunidade", "curso", "publicidade", "diagnostico_presencial"] as const).map((k) => [k, montarSistema(cfg, k)])), historico: (await readCfg<any[]>("sdr_ia_historico", [])).slice(-20).reverse(), chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
     } catch { return res.status(503).json({ error: "Não foi possível ler a IA." }); }
 });
 router.put("/sdr/ia/config", async (req, res) => {
@@ -949,6 +949,32 @@ router.put("/sdr/ia/config", async (req, res) => {
         return res.json({ cfg });
     }
     catch { return res.status(503).json({ error: "Não foi possível salvar." }); }
+});
+/** Cadência por trilha (27/11): configuração, quem está em cada trilha e passo, quem saiu e por quê, e o que cada passo manda. */
+router.get("/sdr/trilhas", async (_req, res) => {
+    try {
+        const { trilhasCfg, GRUPO_KEY } = await import("../services/sdrTrilhasRunner");
+        const { PASSOS_TRILHA, PASSO_AULA, NOME_TRILHA } = await import("../services/sdrTrilhas");
+        const desde = new Date(Date.now() - 30 * 86_400_000).toISOString();
+        const { data, error } = await supabase.from("sdr_trilhas").select("lead_id, nome, trilha, faturamento, ads, entrou_em, enviados, prazo_at, proximo_cod, proximo_em, saiu_em, motivo_saida").or(`saiu_em.is.null,saiu_em.gte.${desde}`).order("entrou_em", { ascending: false }).limit(400);
+        if (error) return res.status(503).json({ error: "As trilhas ainda não estão no banco deste ambiente." });
+        return res.json({ cfg: await trilhasCfg(), grupo: await readCfg(GRUPO_KEY, null), passos: [...PASSOS_TRILHA, PASSO_AULA], nomes: NOME_TRILHA, leads: data || [] });
+    } catch { return res.status(503).json({ error: "Não foi possível ler as trilhas." }); }
+});
+router.post("/sdr/trilhas/config", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador muda as trilhas." });
+    const { cleanTrilhasCfg, TRILHAS_CFG_KEY } = await import("../services/sdrTrilhas");
+    const cfg = cleanTrilhasCfg(req.body || {});
+    // O modo real depende dos fluxos por template no DataCrazy (depois da aprovação da Meta): até lá o painel recusa.
+    if (cfg.modo === "real" && process.env.SDR_TRILHAS_REAL?.trim() !== "true") return res.status(409).json({ error: "O envio real ainda não está ligado: falta aprovar os templates e montar os fluxos no DataCrazy. Use a simulação." });
+    try { await writeCfg(TRILHAS_CFG_KEY, cfg); return res.json({ cfg }); }
+    catch { return res.status(503).json({ error: "Não foi possível salvar." }); }
+});
+router.post("/sdr/trilhas/:leadId/tirar", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador tira lead da trilha." });
+    const { tirarDaTrilha } = await import("../services/sdrTrilhasRunner");
+    const motivo = String(req.body?.motivo || "tirado pelo painel").replace(/\s+/g, " ").trim().slice(0, 120) || "tirado pelo painel";
+    return (await tirarDaTrilha(String(req.params.leadId), `${motivo} (${who(req)})`)) ? res.json({ ok: true }) : res.status(503).json({ error: "Não foi possível tirar." });
 });
 /** Número do atendimento no Evolution (26/11): estado da conexão e, para o admin, o QR Code para conectar. */
 router.get("/sdr/ia/evolution", async (_req, res) => {

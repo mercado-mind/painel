@@ -1,0 +1,72 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { trilhaDoQuiz, proximoPasso, valoresDoPasso, textoPrazo, conviteAulaAgora, emHorarioDeLigar, cleanTrilhasCfg, TRILHAS_CFG_PADRAO, type EstadoTrilha } from "../src/services/sdrTrilhas";
+
+const cfg = TRILHAS_CFG_PADRAO;
+const br = (iso: string) => Date.parse(`${iso}-03:00`); // horário de Brasília
+const env = (cod: string, iso: string) => ({ cod, at: new Date(br(iso)).toISOString(), modo: "simulacao" as const });
+const hora = (t: number) => new Date(t - 3 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+
+test("trilha pelo quiz", () => {
+  assert.equal(trilhaDoQuiz("R$ 50.000 - R$ 100.000"), "publicidade");
+  assert.equal(trilhaDoQuiz("R$ 30.000 - R$ 50.000"), "publicidade");
+  assert.equal(trilhaDoQuiz("R$ 10.000 - R$ 30.000"), "comunidade");
+  assert.equal(trilhaDoQuiz("Ainda não faturo"), "curso");
+  assert.equal(trilhaDoQuiz(null), "publicidade");
+});
+
+test("publicidade em horário: P0a na hora, P1 2h depois, P2 no dia seguinte às 10h", () => {
+  const e: EstadoTrilha = { trilha: "publicidade", entrouEm: br("2026-11-24T11:00"), enviados: [] }; // terça
+  assert.ok(emHorarioDeLigar(e.entrouEm));
+  let r = proximoPasso(e, cfg, e.entrouEm)!;
+  assert.equal(r.passo.cod, "P0a"); assert.equal(r.em, e.entrouEm);
+  e.enviados.push(env("P0a", "2026-11-24T11:00"));
+  r = proximoPasso(e, cfg, e.entrouEm)!;
+  assert.equal(r.passo.cod, "P1"); assert.equal(hora(r.em), "2026-11-24 13:00");
+  e.enviados.push(env("P1", "2026-11-24T13:00"));
+  r = proximoPasso(e, cfg, e.entrouEm)!;
+  assert.equal(r.passo.cod, "P2"); assert.equal(hora(r.em), "2026-11-25 10:00");
+});
+
+test("publicidade fora do horário (sexta 22h): P0b na hora, P1 segunda 10:30, fim de semana sem envio", () => {
+  const e: EstadoTrilha = { trilha: "publicidade", entrouEm: br("2026-11-27T22:00"), enviados: [] };
+  assert.equal(proximoPasso(e, cfg, e.entrouEm)!.passo.cod, "P0b");
+  e.enviados.push(env("P0b", "2026-11-27T22:00"));
+  const r = proximoPasso(e, cfg, e.entrouEm)!;
+  assert.equal(r.passo.cod, "P1"); assert.equal(hora(r.em), "2026-11-30 10:30");
+  e.enviados.push(env("P1", "2026-11-30T10:30"));
+  const r2 = proximoPasso(e, cfg, e.entrouEm)!; // D1 cairia no sábado; e nunca menos de 20 h depois do anterior
+  assert.equal(r2.passo.cod, "P2"); assert.equal(hora(r2.em), "2026-12-01 10:00");
+});
+
+test("trilha termina depois do último passo", () => {
+  const e: EstadoTrilha = { trilha: "curso", entrouEm: br("2026-11-24T11:00"), enviados: ["I1", "I2", "I3", "I4", "I5"].map((c) => env(c, "2026-11-24T11:00")) };
+  assert.equal(proximoPasso(e, cfg, Date.now()), null);
+});
+
+test("último dia: sai no dia do prazo e é pulado se o prazo passou", () => {
+  const e: EstadoTrilha = { trilha: "curso", entrouEm: br("2026-11-24T11:00"), enviados: ["I1", "I2", "I3", "I4"].map((c) => env(c, "2026-11-24T11:00")), prazoAt: br("2026-11-27T23:59") };
+  const r = proximoPasso(e, cfg, br("2026-11-27T09:00"));
+  assert.equal(r?.passo.cod, "I5");
+  assert.equal(proximoPasso(e, cfg, br("2026-11-28T10:00")), null);
+});
+
+test("variáveis do template e prazo por extenso", () => {
+  const p = { cod: "C1", vars: ["nome", "faturamento", "ads"] } as any;
+  assert.deepEqual(valoresDoPasso(p, { nome: "Luiz Carlos", faturamento: "R$ 10.000 - R$ 30.000", ads: "R$ 1.000" }, cfg).valores, ["Luiz", "R$ 10.000 - R$ 30.000", "R$ 1.000"]);
+  assert.equal(valoresDoPasso(p, { nome: "Luiz", faturamento: null, ads: "x" }, cfg).falta, "faturamento");
+  assert.equal(textoPrazo(br("2026-11-30T10:00")), "segunda, 30/11, às 23:59");
+});
+
+test("convite da aula: só quarta 12:30, até 2 por lead, só comunidade", () => {
+  const e: EstadoTrilha = { trilha: "comunidade", entrouEm: br("2026-11-23T10:00"), enviados: [] };
+  assert.equal(conviteAulaAgora(e, br("2026-11-25T12:35")), true);
+  assert.equal(conviteAulaAgora(e, br("2026-11-25T13:00")), false);
+  assert.equal(conviteAulaAgora({ ...e, trilha: "curso" }, br("2026-11-25T12:35")), false);
+  assert.equal(conviteAulaAgora({ ...e, enviados: [env("A1", "2026-11-18T12:30"), env("A1", "2026-11-11T12:30")] }, br("2026-11-25T12:35")), false);
+});
+
+test("config limpa", () => {
+  const c = cleanTrilhasCfg({ ativa: true, modo: "x", soTelefones: ["+55 19 97118-8365"] });
+  assert.equal(c.ativa, true); assert.equal(c.modo, "simulacao"); assert.deepEqual(c.soTelefones, ["19971188365"]);
+});
