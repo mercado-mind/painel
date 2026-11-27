@@ -113,7 +113,7 @@ test("diagnóstico presencial desligado: R$ 100 mil+ segue como publicidade; tag
   assert.equal(caminhoPorFaturamento(150_000), "publicidade");
   assert.equal(caminhoPorFaturamento(150_000, undefined, true), "diagnostico_presencial");
   assert.equal(caminhoPorFaturamento(20_000), "comunidade");
-  assert.equal(caminhoPorFaturamento(faturamentoDoQuiz("Não fatura")), "comunidade");
+  assert.equal(caminhoPorFaturamento(faturamentoDoQuiz("Não fatura")), "curso");
   assert.equal(caminhoPorFaturamento(faturamentoDoQuiz("30–50k")), "publicidade");
   assert.equal(faturamentoDoQuiz("Não informado"), null);
   const cfg = cleanIaCfg({});

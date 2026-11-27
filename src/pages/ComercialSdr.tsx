@@ -18,6 +18,7 @@ import { MudancasTab } from "@/components/sdr/MudancasTab";
 import { AvisoLigacao } from "@/components/sdr/AvisoLigacao";
 import { CadenciaTab, HojeCard } from "@/components/sdr/CadenciaTab";
 import { IaTab } from "@/components/sdr/IaTab";
+import { TrilhasTab } from "@/components/sdr/TrilhasTab";
 import { EmContatoPainel } from "@/components/sdr/EmContato";
 import { montarFluxo, relogioDesde } from "@/components/sdr/fluxo";
 import { ActivityView, useDefaultComercialParams } from "./Comercial";
@@ -71,7 +72,7 @@ export type SdrData = {
    (atendimento manual e rodadas que consultavam o DataCrazy). Os componentes ficam no arquivo para voltar, se preciso. */
 const GROUPS: [string, [string, string][]][] = [
   ["Acompanhar", [["hoje", "Hoje"], ["conversas", "Conversas"], ["agenda", "Agenda de ligações"]]],
-  ["Automatizar", [["cadencia", "Cadência"], ["automacoes", "Automações"]]],
+  ["Automatizar", [["trilhas", "Trilhas"], ["cadencia", "Cadência"], ["automacoes", "Automações"]]],
   ["IA", [["ia", "IA"]]],
   ["Ajustes", [["custos", "Custos"], ["config", "Configurações"]]],
 ];
@@ -255,6 +256,7 @@ export default function ComercialSdr() {
           {tab === "conversas" && <div className="space-y-5"><ActivityView params={comercialParams} onMeta={() => undefined} compact /><ConversasTab d={d} /></div>}
           {tab === "agenda" && <AgendaTab />}
           {tab === "cadencia" && <CadenciaTab isAdmin={!!d.isAdmin} />}
+          {tab === "trilhas" && <TrilhasTab isAdmin={!!d.isAdmin} />}
           {tab === "ia" && <IaTab isAdmin={!!d.isAdmin} />}
           {tab === "automacoes" && <AutomacoesTab d={d} irPara={goTab} />}
           {tab === "custos" && <CustosTab d={d} />}

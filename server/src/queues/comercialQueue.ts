@@ -38,6 +38,9 @@ export async function registerSdrMonitorSchedule() {
     await q.upsertJobScheduler("sdr-agenda-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-agenda", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Robô da cadência D1-D7 e convite da aula (quarta 12:30): só na faixa dos lotes, 10h às 15h55, dias úteis.
+    // Cadência por trilha: a cada 15 min confere quem saiu e manda o passo que venceu (só com as trilhas ligadas).
+    await q.upsertJobScheduler("sdr-trilhas-v1", { pattern: "*/15 * * * *", tz: "America/Sao_Paulo" },
+        { name: "sdr-trilhas", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Lista dos leads de R$ 30 mil+ que chegaram fora do horário de ligar (seg a sex, 08h15).
     await q.upsertJobScheduler("sdr-alerta-lista-v1", { pattern: "15 8 * * 1-5", tz: "America/Sao_Paulo" },
         { name: "sdr-alerta-lista", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
