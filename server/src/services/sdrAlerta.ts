@@ -7,7 +7,7 @@
  */
 import { supabase } from "../config/supabase";
 import { readCfg, writeCfg } from "./comercialData";
-import { dcGet, leadRow, phoneKey } from "./comercialSync";
+import { dcGet, leadRow, listOf, phoneKey } from "./comercialSync";
 import { FATURAMENTO_PUBLICIDADE, faturamentoDoQuiz } from "./sdrIa";
 import { enviarTexto, alertaInstance, alertaNumero, evoCfg } from "./sdrEvolution";
 
@@ -111,6 +111,32 @@ export async function runAlertaLigacao(leadId: string, now = Date.now(), ultimaT
   const out = await enviarTexto(alertaInstance(), numero, textoAlerta(lido.dados, now));
   await supabase.from("sdr_alertas_ligacao").update(out.ok ? { sent_at: new Date(now).toISOString(), error: null, msg_id: out.id || null } : { error: String(out.error || "falha").slice(0, 160) }).eq("lead_id", leadId);
   return { ok: out.ok, summary: out.ok ? `${lido.dados.nome}: alerta enviado` : `${lido.dados.nome}: falhou (${out.error})` };
+}
+
+/**
+ * Rede de segurança do alerta (27/11): lê os leads criados na última 1 h no DataCrazy e roda o alerta de cada um
+ * (quem já tem alerta é pulado sem ler o DataCrazy de novo). Roda quando o aviso do fluxo chega sem um id válido e
+ * a cada 15 min com as trilhas. Só pega lead NOVO; quem já era lead e refez o quiz depende do id no aviso do fluxo.
+ */
+export async function varrerLeadsNovos(now = Date.now()): Promise<{ ok: boolean; summary: string }> {
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (!key) return { ok: false, summary: "sem chave do DataCrazy" };
+  const since = new Date(now - 3600_000).toISOString();
+  const page = listOf(await dcGet("leads", { take: "50", skip: "0", "filter[createdAtGreaterOrEqual]": since }, key, now + 60_000));
+  const ids = [...new Set(page.map((l: any) => String(l?.id || "")).filter((id) => /^[0-9a-f-]{36}$/i.test(id)))];
+  if (!ids.length) return { ok: true, summary: "varredura: nenhum lead novo na última 1 h" };
+  const { data: ja } = await supabase.from("sdr_alertas_ligacao").select("lead_id, created_at").in("lead_id", ids);
+  const feito = new Set(((ja || []) as any[]).filter((r) => now - Date.parse(String(r.created_at)) <= 3 * 86_400_000).map((r) => String(r.lead_id)));
+  const resumo: string[] = [];
+  for (const l of page as any[]) {
+    const id = String(l?.id || "");
+    if (!ids.includes(id) || feito.has(id)) continue;
+    // Faturamento ainda em branco: espera a próxima varredura, até 20 min depois do cadastro; depois segue sem ele.
+    const idade = now - Date.parse(String(l?.createdAt || l?.created_at || new Date(now).toISOString()));
+    try { resumo.push((await runAlertaLigacao(id, now, idade > 20 * 60_000)).summary); }
+    catch (e: any) { resumo.push(`${String(l?.name || id).slice(0, 30)}: ${String(e?.message || e).slice(0, 60)}`); }
+  }
+  return { ok: true, summary: `varredura: ${resumo.length ? resumo.join(" · ") : "todos já com alerta"}` };
 }
 
 /** 08h15, seg a sex: uma mensagem com todos os pendentes (chegaram fora do horário), do mais antigo ao mais novo. */
