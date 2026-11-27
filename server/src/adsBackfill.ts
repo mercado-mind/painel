@@ -1,4 +1,5 @@
 import { supabase } from './config/supabase';
+import { isCommercePlan } from './utils/commercePlans';
 import { MLTokenService } from './services/mlTokenService';
 import { MLMetricsService } from './services/mlMetricsService';
 
@@ -9,7 +10,7 @@ const projectRef = () => {
     try { return new URL(process.env.SUPABASE_URL || '').hostname.split('.')[0] || ''; }
     catch { return ''; }
 };
-const isManagementPlan = (value: unknown) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase() === 'gestao';
+const isManagementPlan = (value: unknown) => isCommercePlan(value);
 
 async function main() {
     const targetProject = projectRef();

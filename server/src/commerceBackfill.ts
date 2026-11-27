@@ -1,4 +1,5 @@
 import { supabase } from './config/supabase';
+import { isCommercePlan } from './utils/commercePlans';
 import { MLTokenService } from './services/mlTokenService';
 import { MLMetricsService } from './services/mlMetricsService';
 
@@ -47,8 +48,8 @@ async function main() {
     if (error) throw error;
     if (!accounts?.length) throw new Error(`Cliente ${requestedClient} nao encontrado no DEV.`);
     const account = accounts[0];
-    if (String(account.plano || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() !== 'gestao') {
-        throw new Error('Cliente bloqueado: plano diferente de Gestao.');
+    if (!isCommercePlan(account.plano)) {
+        throw new Error('Cliente bloqueado: plano sem coleta (Gestao ou Publicidade).');
     }
     if (!account.is_robot_active) throw new Error('Cliente bloqueado: robo inativo.');
     const { data: role, error: roleError } = await supabase.from('user_roles')
