@@ -956,7 +956,7 @@ router.get("/sdr/trilhas", async (_req, res) => {
         const { trilhasCfg, GRUPO_KEY, gastoDoMes } = await import("../services/sdrTrilhasRunner");
         const { PASSOS_TRILHA, PASSO_AULA, PASSOS_POS, NOME_TRILHA } = await import("../services/sdrTrilhas");
         const desde = new Date(Date.now() - 30 * 86_400_000).toISOString();
-        const { data, error } = await supabase.from("sdr_trilhas").select("lead_id, nome, trilha, faturamento, ads, entrou_em, enviados, prazo_at, proximo_cod, proximo_em, saiu_em, motivo_saida").or(`saiu_em.is.null,saiu_em.gte.${desde}`).order("entrou_em", { ascending: false }).limit(400);
+        const { data, error } = await supabase.from("sdr_trilhas").select("lead_id, nome, trilha, faturamento, ads, entrou_em, enviados, prazo_at, proximo_cod, proximo_em, saiu_em, motivo_saida, pausado_em").or(`saiu_em.is.null,saiu_em.gte.${desde}`).order("entrou_em", { ascending: false }).limit(400);
         if (error) return res.status(503).json({ error: "As trilhas ainda não estão no banco deste ambiente." });
         const cfg = await trilhasCfg();
         return res.json({ cfg, gasto: await gastoDoMes(cfg), grupo: await readCfg(GRUPO_KEY, null), passos: [...PASSOS_TRILHA, PASSO_AULA, ...PASSOS_POS.map(({ motivo, ...p }) => p)], nomes: NOME_TRILHA, leads: data || [] });

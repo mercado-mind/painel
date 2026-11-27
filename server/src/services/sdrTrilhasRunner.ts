@@ -17,7 +17,7 @@ import { enviarTexto, alertaInstance, alertaNumero } from "./sdrEvolution";
 export type TrilhaRow = {
   lead_id: string; phone_key: string | null; nome: string | null; trilha: Trilha; faturamento: string | null; ads: string | null;
   entrou_em: string; enviados: Envio[]; prazo_at: string | null; proximo_cod: string | null; proximo_em: string | null;
-  saiu_em: string | null; motivo_saida: string | null;
+  saiu_em: string | null; motivo_saida: string | null; pausado_em?: string | null; retomado_em?: string | null;
 };
 export const trilhasCfg = async (): Promise<TrilhasCfg> => cleanTrilhasCfg(await readCfg(TRILHAS_CFG_KEY, {}));
 const estadoDe = (r: TrilhaRow): EstadoTrilha => ({ trilha: r.trilha, entrouEm: Date.parse(r.entrou_em), enviados: r.enviados || [], prazoAt: r.prazo_at ? Date.parse(r.prazo_at) : null });
@@ -150,16 +150,43 @@ export async function registrarCompraHubla(e: { type: string; status: string | n
   return alvo.length ? `tirou ${alvo.length} da trilha (comprou ${produto})` : "comprador não está em nenhuma trilha";
 }
 
-/** Saída da trilha por algo que o lead fez. Ordem: Não contatar, respondeu, entrou no grupo. */
+/** Saída de vez: Não contatar, entrou no grupo ou ligação marcada na Agenda. (Responder só pausa: ver conversaDoLead.) */
 async function motivoParaSair(r: TrilhaRow, grupo: Grupo | null): Promise<string | null> {
   const { data: cad } = await supabase.from("crm_leads").select("tags").eq("id", r.lead_id).maybeSingle();
-  if ((cad?.tags || []).some((t: string) => /n[aã]o contatar/i.test(t))) return "tag Não contatar";
-  if (r.phone_key) {
-    const { data: resp } = await supabase.from("sdr_wa_messages").select("id").eq("phone_key", r.phone_key).eq("from_me", false).gt("at", r.entrou_em).limit(1);
-    if (resp?.length) return "respondeu (a IA assumiu a conversa)";
-  }
+  if ((cad?.tags || []).some((t: any) => /n[aã]o contatar/i.test(String(t?.name ?? t)))) return "tag Não contatar";
   if (grupo && !grupo.erro && r.phone_key && grupo.telefones.includes(finais(tel(r.phone_key)))) return "entrou no grupo da comunidade";
+  if (r.phone_key && (await readCfg<Record<string, { parou?: boolean }>>("sdr_ia_evo_estado", {}))[r.phone_key]?.parou) return "disse que não tem interesse";
+  const { data: ag } = await supabase.from("sdr_agenda").select("id, status").eq("lead_id", r.lead_id).gte("created_at", r.entrou_em).limit(5);
+  if ((ag || []).some((a: any) => !/cancel/i.test(String(a.status || "")))) return "ligação marcada na Agenda";
   return null;
+}
+
+/** Dias úteis (seg a sex) inteiros entre dois instantes. */
+export function diasUteisEntre(a: number, b: number): number {
+  let n = 0;
+  for (let t = a + 86_400_000; t <= b; t += 86_400_000) { const w = new Date(t - 3 * 3600_000).getUTCDay(); if (w >= 1 && w <= 5) n++; }
+  return n;
+}
+export const DIAS_UTEIS_PARA_VOLTAR = 3;
+/**
+ * O lead respondeu: a trilha pausa (a IA conversa). Se ele some por 3 dias úteis depois da última mensagem dele,
+ * a trilha volta de onde parou. Volta: "pausou" | "pausado" | "retomou" | null (seguir normal).
+ */
+async function conversaDoLead(r: TrilhaRow, now: number): Promise<"pausou" | "pausado" | "retomou" | null> {
+  if (!r.phone_key) return null;
+  const base = r.pausado_em ? r.entrou_em : (r.retomado_em || r.entrou_em);
+  const { data: ult } = await supabase.from("sdr_wa_messages").select("at").eq("phone_key", r.phone_key).eq("from_me", false).gt("at", base).order("at", { ascending: false }).limit(1);
+  const lastIn = ult?.[0]?.at ? Date.parse(ult[0].at) : null;
+  const iso = new Date(now).toISOString();
+  if (!r.pausado_em) {
+    if (!lastIn) return null;
+    await supabase.from("sdr_trilhas").update({ pausado_em: iso, updated_at: iso }).eq("lead_id", r.lead_id);
+    return "pausou";
+  }
+  if (lastIn && diasUteisEntre(lastIn, now) < DIAS_UTEIS_PARA_VOLTAR) return "pausado";
+  await supabase.from("sdr_trilhas").update({ pausado_em: null, retomado_em: iso, updated_at: iso }).eq("lead_id", r.lead_id);
+  r.pausado_em = null; r.retomado_em = iso;
+  return "retomou";
 }
 
 async function rodarLead(r: TrilhaRow, cfg: TrilhasCfg, now: number, grupo: Grupo | null): Promise<string> {
@@ -168,6 +195,8 @@ async function rodarLead(r: TrilhaRow, cfg: TrilhasCfg, now: number, grupo: Grup
     await supabase.from("sdr_trilhas").update({ saiu_em: new Date(now).toISOString(), motivo_saida: sair, proximo_cod: null, proximo_em: null, updated_at: new Date(now).toISOString() }).eq("lead_id", r.lead_id);
     return `saiu: ${sair}`;
   }
+  const conv = await conversaDoLead(r, now);
+  if (conv === "pausou" || conv === "pausado") return conv === "pausou" ? "pausou: respondeu (a IA conversa)" : "próximo: pausado (em conversa)";
   const e = estadoDe(r), enviados = [...e.enviados];
   let prazoAt = e.prazoAt ?? null, feito = "";
   // Um envio que não saiu fica registrado uma vez só (o painel mostra o motivo); o passo é tentado de novo a cada rodada.
@@ -195,7 +224,7 @@ async function rodarLead(r: TrilhaRow, cfg: TrilhasCfg, now: number, grupo: Grup
     ...(fim ? { saiu_em: new Date(now).toISOString(), motivo_saida: r.trilha === "publicidade" ? "terminou a trilha (de molho 15 dias)" : "terminou a trilha" } : {}),
     updated_at: new Date(now).toISOString(),
   }).eq("lead_id", r.lead_id);
-  return feito || (seguinte ? `próximo: ${seguinte.passo.cod}` : "sem próximo passo");
+  return [conv === "retomou" ? "voltou para a trilha (sumiu 3 dias úteis)" : "", feito].filter(Boolean).join(" + ") || (seguinte ? `próximo: ${seguinte.passo.cod}` : "sem próximo passo");
 }
 
 /** Rotina (a cada 15 min). Comunidade sem próximo passo continua só para o convite da aula, até 2 convites ou 21 dias. */

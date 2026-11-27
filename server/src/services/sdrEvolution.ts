@@ -72,7 +72,7 @@ export function textoDe(m: any): string {
   return "";
 }
 
-export type EvoMsg = { id: string; instance: string; phone: string; phone_key: string; from_me: boolean; body: string; at: string; push_name: string | null };
+export type EvoMsg = { id: string; instance: string; phone: string; phone_key: string; from_me: boolean; body: string; at: string; push_name: string | null; quoted?: string | null };
 const PRIVADO = /@s\.whatsapp\.net$/;
 const NAO_PRIVADO = /@(g\.us|broadcast|newsletter)$/;
 const segundos = (v: any): number => { const n = Number(typeof v === "object" && v ? v.low ?? v.toString?.() : v); return Number.isFinite(n) ? n : NaN; };
@@ -99,7 +99,10 @@ export function parseWebhook(body: any): EvoMsg[] {
     if (!pk) continue;
     const ts = segundos(d?.messageTimestamp);
     const at = Number.isFinite(ts) && ts > 0 ? new Date(ts < 1e12 ? ts * 1000 : ts).toISOString() : new Date().toISOString();
-    out.push({ id: String(k.id), instance, phone, phone_key: pk, from_me: k.fromMe === true, body: texto.slice(0, 2000), at, push_name: d?.pushName ? String(d.pushName).slice(0, 80) : null });
+    // Resposta marcando uma mensagem: o id da mensagem citada (usado na resposta ao alerta de ligação).
+    const ctx = d?.contextInfo || d?.message?.extendedTextMessage?.contextInfo || d?.message?.ephemeralMessage?.message?.extendedTextMessage?.contextInfo || null;
+    const quoted = ctx?.stanzaId ? String(ctx.stanzaId) : null;
+    out.push({ id: String(k.id), instance, phone, phone_key: pk, from_me: k.fromMe === true, body: texto.slice(0, 2000), at, push_name: d?.pushName ? String(d.pushName).slice(0, 80) : null, quoted });
   }
   return out;
 }

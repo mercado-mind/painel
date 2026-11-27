@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 type Trilha = "publicidade" | "comunidade" | "curso";
 type Envio = { cod: string; at: string; modo: "simulacao" | "real"; erro?: string | null; pulado?: boolean };
 type Passo = { cod: string; tpl: string; trilha: Trilha; dia: number; titulo: string; vars: string[] };
-type Lead = { lead_id: string; nome: string | null; trilha: Trilha; faturamento: string | null; ads: string | null; entrou_em: string; enviados: Envio[]; prazo_at: string | null; proximo_cod: string | null; proximo_em: string | null; saiu_em: string | null; motivo_saida: string | null };
+type Lead = { lead_id: string; nome: string | null; trilha: Trilha; faturamento: string | null; ads: string | null; entrou_em: string; enviados: Envio[]; prazo_at: string | null; proximo_cod: string | null; proximo_em: string | null; saiu_em: string | null; motivo_saida: string | null; pausado_em?: string | null };
 type Cfg = { ativa: boolean; modo: "simulacao" | "real"; dias: number[]; janela: string; fimEnvio: string; aulaHora: string; aulaTema: string; soTelefones: string[]; orcamentoMes: number; custo: number };
 type Resp = { cfg: Cfg; gasto?: { envios: number; gasto: number }; grupo: { at: string; jid: string | null; telefones: number; semTelefone: number; erro: string | null } | null; passos: Passo[]; nomes: Record<Trilha, string>; leads: Lead[] };
 
@@ -57,7 +57,8 @@ function Estado({ d, ativos }: { d: Resp; ativos: number }) {
 
 function Coluna({ t, d, leads }: { t: Trilha; d: Resp; leads: Lead[] }) {
   const passos = d.passos.filter((p) => p.trilha === t && p.dia >= 0);
-  const noPasso = (cod: string) => leads.filter((l) => l.proximo_cod === cod).length;
+  const noPasso = (cod: string) => leads.filter((l) => l.proximo_cod === cod && !l.pausado_em).length;
+  const pausados = leads.filter((l) => l.pausado_em).length;
   return <section className="rounded-lg border border-slate-200 bg-white p-4">
     <div className="flex items-baseline justify-between"><h3 className="text-base font-extrabold text-slate-900">{d.nomes[t]}</h3><span className="text-sm font-bold tabular-nums text-slate-500">{leads.length}</span></div>
     <p className="mt-0.5 text-xs text-slate-500">{QUEM[t]}</p>
@@ -65,6 +66,7 @@ function Coluna({ t, d, leads }: { t: Trilha; d: Resp; leads: Lead[] }) {
       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-center font-bold text-slate-700">{p.cod}</span>
       <span><span className="font-bold text-slate-800">D{p.dia}</span> · {p.titulo}<span className="block font-mono text-[10px] text-slate-400">{p.tpl}</span></span>
       <span className={cn("rounded-full px-2 py-0.5 font-bold tabular-nums", n ? "bg-blue-100 text-blue-800" : "text-slate-300")} title="Leads esperando este passo">{n}</span></li>; })}</ol>
+    {pausados > 0 && <p className="mt-2 text-[11px] font-bold text-blue-800">{pausados} pausado{pausados > 1 ? "s" : ""} em conversa com a IA</p>}
     {t === "comunidade" && <p className="mt-2 text-[11px] text-slate-500">Mais o convite da aula (A1), toda quarta às 12:30, até 2 vezes.</p>}
   </section>;
 }
@@ -88,7 +90,7 @@ function Lista({ leads, d, isAdmin, saiu }: { leads: Lead[]; d: Resp; isAdmin: b
       <td className="px-2 py-2 text-xs font-bold text-slate-700">{d.nomes[l.trilha]}</td>
       <td className="px-2 py-2 text-xs text-slate-600">{l.faturamento || "faturamento em branco"}{l.ads ? <span className="block text-slate-400">ads: {l.ads}</span> : null}</td>
       <td className="px-2 py-2 text-xs">{env.length ? <div className="flex flex-wrap gap-1">{env.map((e, i) => <span key={i} title={`${titulo[e.cod] || e.cod} · ${quando(e.at)}${e.erro ? ` · não saiu: ${e.erro}` : ""}`} className={cn("rounded px-1.5 py-0.5 font-bold", e.pulado ? "bg-slate-100 text-slate-400 line-through" : e.erro ? "bg-red-50 text-red-700" : e.modo === "simulacao" ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800")}>{e.cod}</span>)}</div> : <span className="text-slate-400">nada ainda</span>}</td>
-      <td className="px-2 py-2 text-xs">{saiu ? <><div className="font-bold text-slate-800">{l.motivo_saida}</div><div className="text-slate-500">{quando(l.saiu_em)}</div></> : l.proximo_cod ? <><div className="font-bold text-slate-800">{l.proximo_cod} · {titulo[l.proximo_cod]}</div><div className="text-slate-500">{quando(l.proximo_em)}</div></> : <span className="text-slate-500">só o convite da aula</span>}</td>
+      <td className="px-2 py-2 text-xs">{saiu ? <><div className="font-bold text-slate-800">{l.motivo_saida}</div><div className="text-slate-500">{quando(l.saiu_em)}</div></> : l.pausado_em ? <><div className="font-bold text-blue-800">Pausado: em conversa com a IA</div><div className="text-slate-500">desde {quando(l.pausado_em)} · volta se ele sumir 3 dias úteis</div></> : l.proximo_cod ? <><div className="font-bold text-slate-800">{l.proximo_cod} · {titulo[l.proximo_cod]}</div><div className="text-slate-500">{quando(l.proximo_em)}</div></> : <span className="text-slate-500">só o convite da aula</span>}</td>
       {isAdmin && !saiu && <td className="px-2 py-2"><Button size="sm" variant="outline" disabled={busy === l.lead_id} onClick={() => tirar(l)}>Tirar</Button></td>}
     </tr>; })}</tbody>
   </table>
