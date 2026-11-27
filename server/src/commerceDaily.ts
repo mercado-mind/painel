@@ -1,4 +1,5 @@
 import './config/env';
+import { isCommercePlan } from './utils/commercePlans';
 import { supabase } from './config/supabase';
 import { redis } from './config/redis';
 import { MLTokenService } from './services/mlTokenService';
@@ -59,8 +60,7 @@ export async function eligibleAccounts(ownerId?: string) {
     const unique = new Map<string, NonNullable<typeof tokens>[number]>();
     for (const token of tokens || []) {
         const ownerId = String(token.owner_id);
-        const plan = String(token.plano || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
-        if (!unique.has(ownerId) && activeOwners.has(ownerId) && plan === 'gestao') unique.set(ownerId, token);
+        if (!unique.has(ownerId) && activeOwners.has(ownerId) && isCommercePlan(token.plano)) unique.set(ownerId, token);
     }
     return [...unique.values()].sort((a, b) => String(a.client_name || '').localeCompare(String(b.client_name || ''), 'pt-BR'));
 }

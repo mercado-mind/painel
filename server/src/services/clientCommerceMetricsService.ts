@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabase';
+import { isCommercePlan } from '../utils/commercePlans';
 import { previousLocalDate } from '../utils/commerceDaily';
 
 type DailyRow = {
@@ -34,7 +35,7 @@ const shiftDate = (value: string, days: number) => {
     return date.toISOString().slice(0, 10);
 };
 const variation = (current: number, previous: number) => previous > 0 ? ((current - previous) / previous) * 100 : current > 0 ? 100 : 0;
-const isManagementPlan = (plan: string | null) => String(plan || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase() === 'gestao';
+const isManagementPlan = (plan: string | null) => isCommercePlan(plan);
 
 export type MetricsPeriod = { from: string; to: string };
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
@@ -143,7 +144,7 @@ export class ClientCommerceMetricsService {
             .eq('ml_user_id', mlUserId).order('updated_at', { ascending: false }).limit(1).maybeSingle();
         if (accountError) throw accountError;
         if (!account) throw Object.assign(new Error('Cliente não encontrado.'), { status: 404 });
-        if (!isManagementPlan(account.plano)) throw Object.assign(new Error('Cliente fora do plano Gestão.'), { status: 404 });
+        if (!isManagementPlan(account.plano)) throw Object.assign(new Error('Cliente fora dos planos com coleta (Gestão ou Publicidade).'), { status: 404 });
         const { data: role, error: roleError } = await supabase.from('user_roles').select('is_active')
             .eq('linked_owner_id', account.owner_id).eq('role', 'cliente').maybeSingle();
         if (roleError) throw roleError;
