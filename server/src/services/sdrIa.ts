@@ -31,8 +31,8 @@ export const OFERTAS_PADRAO: Record<Caminho, string> = {
   descobrir: "Ainda não sabemos o faturamento: pergunte de forma aberta o que ele vende e quanto fatura por mês.",
   comunidade: "Explique com cuidado que a gestão de publicidade é para contas a partir de R$ 30 mil por mês e que, até lá, o caminho é a comunidade de vendedores: aula ao vivo toda semana com as estratégias das contas que gerimos, análise de contas reais e aulas gravadas com acesso vitalício, por R$ 47,90 (pagamento único). Link: https://hub.la/g/hNpXgeggm8FxyBckZm9a",
   curso: "Explique com cuidado que a gestão de publicidade é para contas que já faturam a partir de R$ 30 mil por mês e que, para quem está começando, o passo é o curso Mercado Livre na prática: do zero às primeiras vendas (escolha de produto, margem, cadastro que converte e publicidade), R$ 97,90 em até 12x. Link: https://hub.la/g/4R0DxqT0c36UALa4fmz5",
-  publicidade: "Ofereça a análise gratuita da conta por Google Meet e combine dia e horário.",
-  diagnostico_presencial: "Ofereça um diagnóstico aprofundado com o Kaue (visita, escritório ou Google Meet) e combine dia e horário.",
+  publicidade: "Ofereça uma ligação rápida com um especialista do nosso time, com análise gratuita e sem compromisso da publicidade da conta, e combine dia e horário. É ligação por telefone, não reunião por vídeo.",
+  diagnostico_presencial: "Ofereça uma ligação rápida com um especialista do nosso time, com análise gratuita e sem compromisso da publicidade da conta, e combine dia e horário. É ligação por telefone, não reunião por vídeo.",
 };
 export const IA_CFG_PADRAO: IaCfg = {
   ativa: false, tetoTokensDia: 60_000, escopo: "teste", telefonesTeste: ["19971188365"],
@@ -90,7 +90,7 @@ export const IA_CONHECIMENTO = [
   "A Mercado Mind faz a gestão da publicidade (Mercado Ads) de vendedores do Mercado Livre: organiza as campanhas em funil por curva A, B e C (campeões, crescimento e apostas), otimiza toda semana sem mexer no desespero e acompanha conversão, custo por clique, ACOS e ROAS.",
   "Parâmetros que usamos: conversão de referência de 4% (25 cliques por venda); custo por clique de no máximo 1% do preço em produtos de até R$ 100 e de no máximo R$ 1 acima disso; otimização uma vez por semana.",
   "A gestão de publicidade é para contas que faturam a partir de R$ 30 mil por mês. Abaixo disso, o caminho é a comunidade de vendedores (R$ 47,90) ou, para quem ainda não vende, o curso Mercado Livre na prática (R$ 97,90).",
-  "{responsavel}, do time comercial, faz uma ligação ou reunião por Google Meet para entender o momento do vendedor.",
+  "{responsavel}, do time comercial, faz uma ligação por telefone para entender o momento do vendedor. Não há reunião por vídeo nem visita.",
   "A análise da publicidade da conta, nessa conversa, é gratuita e sem compromisso.",
   "Existe uma comunidade de vendedores do Mercado Livre, com aula ao vivo toda semana e aulas gravadas com acesso vitalício.",
 ];
