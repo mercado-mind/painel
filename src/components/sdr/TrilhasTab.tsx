@@ -117,6 +117,8 @@ function Controles({ cfg, isAdmin }: { cfg: Cfg; isAdmin: boolean }) {
   const [tels, setTels] = useState(cfg.soTelefones.join(", "));
   const [salvando, setSalvando] = useState(false);
   const salvar = async (p: Partial<Cfg>) => {
+    const lista = tels.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+    if (!lista.length && (p.ativa ?? cfg.ativa) && !window.confirm("A lista de telefones de teste está vazia: TODO lead novo vai entrar nas trilhas. Confirmar?")) return;
     setSalvando(true);
     try { const r: any = await apiPost("/api/comercial/sdr/trilhas/config", { ...f, soTelefones: tels.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean), ...p }); setF(r.cfg); setTels(r.cfg.soTelefones.join(", ")); toast.success("Trilhas salvas."); await qc.invalidateQueries({ queryKey: ["sdr-trilhas"] }); }
     catch (e: any) { toast.error(e?.message || "Não foi possível salvar."); } finally { setSalvando(false); }

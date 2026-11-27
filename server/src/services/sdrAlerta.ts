@@ -6,6 +6,7 @@
  * Disparo: o aviso do DataCrazy (/comercial-webhook/sdr) quando o lead entra. Só lê o DataCrazy; nunca escreve no lead.
  */
 import { supabase } from "../config/supabase";
+import { readCfg, writeCfg } from "./comercialData";
 import { dcGet, leadRow, phoneKey } from "./comercialSync";
 import { FATURAMENTO_PUBLICIDADE, faturamentoDoQuiz } from "./sdrIa";
 import { enviarTexto, alertaInstance, alertaNumero, evoCfg } from "./sdrEvolution";
@@ -80,25 +81,29 @@ async function lerLead(leadId: string, key: string): Promise<{ dados: DadosAlert
 }
 
 /** Job "sdr-alerta": lead novo entrou. Alerta na hora (no horário) ou deixa pendente para as 08h15. */
-export async function runAlertaLigacao(leadId: string, now = Date.now()): Promise<{ ok: boolean; summary: string }> {
+export async function runAlertaLigacao(leadId: string, now = Date.now(), ultimaTentativa = false): Promise<{ ok: boolean; summary: string }> {
   if (!/^[0-9a-f-]{36}$/i.test(leadId)) return { ok: false, summary: "lead inválido" };
   const key = process.env.DATACRAZY_API_KEY?.trim();
   if (!key) return { ok: false, summary: "sem chave do DataCrazy" };
-  const { data: ja } = await supabase.from("sdr_alertas_ligacao").select("lead_id").eq("lead_id", leadId).maybeSingle();
-  if (ja) return { ok: true, summary: "alerta já registrado" };
+  const { data: ja } = await supabase.from("sdr_alertas_ligacao").select("lead_id, created_at").eq("lead_id", leadId).maybeSingle();
+  // Mesmo lead preenchendo o quiz de novo: até 3 dias é o mesmo aviso; depois disso vale como lead novo (alerta e trilha de novo).
+  const reentrada = !!ja && now - Date.parse(String(ja.created_at)) > 3 * 86_400_000;
+  if (ja && !reentrada) return { ok: true, summary: "alerta já registrado" };
   const lido = await lerLead(leadId, key);
   if (!lido) return { ok: false, summary: "lead não encontrado no DataCrazy" };
   // Faturamento ainda não gravado no lead (o aviso chegou antes do quiz): erro para a fila tentar de novo em 20 s, sem registrar nada.
-  if (!lido.revenue) throw new Error("faturamento ainda não preenchido no lead");
+  // Na última tentativa segue sem faturamento: o lead vai para Publicidade e para a ligação (a ligação faz a triagem).
+  if (!lido.revenue && !ultimaTentativa) throw new Error("faturamento ainda não preenchido no lead");
   const fat = faturamentoDoQuiz(lido.revenue);
-  const alerta = fat != null && fat >= FATURAMENTO_PUBLICIDADE; // R$ 30 mil, decisão do Kaue (26/11)
+  const alerta = fat == null || fat >= FATURAMENTO_PUBLICIDADE; // R$ 30 mil (26/11); em branco ou ilegível também liga (27/11)
   // Grava também quem não tem alerta (alerta=false): o mesmo lead não é relido no DataCrazy a cada aviso.
-  const codigo = codigoDoLead(leadId);
-  lido.dados.codigo = codigo;
-  const { error } = await supabase.from("sdr_alertas_ligacao").insert({ lead_id: leadId, lead_name: lido.dados.nome, revenue: lido.revenue, alerta, codigo, created_at: new Date(now).toISOString() });
-  if (error) { if ((error as any).code === "23505") return { ok: true, summary: "alerta já registrado" }; throw new Error(`não gravou o alerta: ${error.message}`); }
-  // Cadência por trilha (27/11): todo lead novo entra na trilha do faturamento (Publicidade, Comunidade ou Curso).
+  // Trilha primeiro: se o registro do alerta falhar, a nova tentativa ainda inscreve (e a trilha ignora quem já está nela).
   const trilha = await import("./sdrTrilhasRunner").then((m) => m.inscreverNaTrilha({ leadId, nome: lido.dados.nome, phoneKey: lido.phoneKey, faturamento: lido.revenue, ads: lido.ads }, now)).catch((e) => `trilha: erro ${String(e?.message || e).slice(0, 80)}`);
+  const codigo = await codigoUnico(leadId, now);
+  lido.dados.codigo = codigo;
+  const linha = { lead_id: leadId, lead_name: lido.dados.nome, revenue: lido.revenue, alerta, codigo, created_at: new Date(now).toISOString(), sent_at: null, error: null, msg_id: null };
+  const { error } = reentrada ? await supabase.from("sdr_alertas_ligacao").update(linha).eq("lead_id", leadId) : await supabase.from("sdr_alertas_ligacao").insert(linha);
+  if (error) { if ((error as any).code === "23505") return { ok: true, summary: "alerta já registrado" }; throw new Error(`não gravou o alerta: ${error.message}`); }
   if (!alerta) return { ok: true, summary: `sem alerta (faturamento: ${lido.revenue}) · ${trilha}` };
   if (!horarioDeLigar(now)) return { ok: true, summary: `${lido.dados.nome}: pendente para a lista das 08h15` };
   const numero = alertaNumero();
@@ -136,6 +141,14 @@ export function codigoDoLead(leadId: string): string {
   for (const ch of String(leadId)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return String(1000 + (h % 9000));
 }
+/** Código do lead sem repetir o de outro alerta dos últimos 7 dias (se colidir, soma 1 até achar livre). */
+export async function codigoUnico(leadId: string, now = Date.now()): Promise<string> {
+  const { data } = await supabase.from("sdr_alertas_ligacao").select("lead_id, codigo").gte("created_at", new Date(now - 7 * 86_400_000).toISOString()).neq("lead_id", leadId).limit(500);
+  const usados = new Set((data || []).map((x: any) => String(x.codigo || "")));
+  let n = Number(codigoDoLead(leadId));
+  for (let i = 0; i < 9000 && usados.has(String(n)); i++) n = n >= 9999 ? 1000 : n + 1;
+  return String(n);
+}
 export type ComandoAlerta = { acao: "falei" | "naoatendeu"; codigo: string | null; nome: string | null; resumo: string | null };
 const NAO_ATENDEU = /\b(n[aã]o atend\w*|nao atend\w*|caixa postal|n[aã]o consegui|sem resposta|ocupado|desligou)\b/i;
 /**
@@ -146,16 +159,33 @@ export function comandoDoAlerta(body: string, citouAlerta = false): ComandoAlert
   let t = String(body || "").trim().replace(/\s+/g, " ");
   if (!t || t.length > 600) return null;
   let codigo: string | null = null;
-  const mc = /^#?(\d{4})\b[\s,.:;-]*/.exec(t);
+  // Código só vale seguido de palavra-chave ("4821 falei ...", "4821 não atendeu"): "1500 por mês" não é comando.
+  const mc = /^#?(\d{4})[\s,.:;-]+(?=(1|2|falei|atendeu|atendi|conversei|n[aã]o atendeu|nao atendeu|n atendeu)\b)/i.exec(t);
   if (mc) { codigo = mc[1]; t = t.slice(mc[0].length); }
-  const inicio = /^(1|2|falei|atendeu|atendi|n[aã]o atendeu|nao atendeu)\b/i.exec(t);
-  if (!codigo && !citouAlerta && !inicio) return null;
-  const acao: ComandoAlerta["acao"] = /^2\b/.test(t) || NAO_ATENDEU.test(t) ? "naoatendeu" : "falei";
-  let resto = t.replace(/^(1|2)\b[\s,.:;-]*/, "").replace(/^(falei|atendeu|atendi)(\s+com\s+(o|a)\b)?[\s,.:;-]*/i, "").replace(/^(n[aã]o atendeu|nao atendeu)[\s,.:;-]*/i, "").trim();
-  // Sem código nem mensagem citada: a primeira palavra depois do comando pode ser o nome ("falei com o Luiz, quer proposta").
+  // A ação é a palavra logo no começo (depois do código); o resto é o resumo, mesmo que fale "ocupado" ou "desligou".
+  const kw = /^(1|2|falei|atendeu|atendi|conversei|n[aã]o atendeu|nao atendeu|n atendeu)\b[\s,.:;-]*/i.exec(t);
+  let acao: ComandoAlerta["acao"] | null = kw ? (/^(2|n[aã]o atendeu|nao atendeu|n atendeu)/i.test(kw[1]) ? "naoatendeu" : "falei") : null;
+  if (!kw && citouAlerta) acao = NAO_ATENDEU.test(t.slice(0, 30)) ? "naoatendeu" : "falei"; // marcou o alerta e escreveu livre
+  if (!acao) return null;
+  if (!codigo && !citouAlerta && (!kw || /^(1|2)$/.test(kw[1]))) {
+    // Sem código e sem marcar o alerta: só "falei <nome>" / "não atendeu <nome>" (o nome é conferido nos alertas). "1" ou "2" soltos não.
+    if (!kw) return null;
+  }
+  let resto = kw ? t.slice(kw[0].length).replace(/^(com\s+(o|a)\s+)/i, "").trim() : t;
   let nome: string | null = null;
-  if (!codigo && !citouAlerta && resto) { const mn = /^([\p{L}'-]{2,})(?:[\s,.:;-]+|$)/u.exec(resto); if (mn) { nome = mn[1]; resto = resto.slice(mn[0].length).trim(); } }
-  return { acao, codigo, nome, resumo: acao === "falei" && resto.length >= 3 ? resto.slice(0, 500) : null };
+  if (!codigo && !citouAlerta) {
+    const mn = /^([\p{L}'-]{2,})(?:[\s,.:;-]+|$)/u.exec(resto);
+    if (!mn) return null;
+    nome = mn[1]; resto = resto.slice(mn[0].length).trim();
+  }
+  return { acao, codigo, nome, resumo: acao === "falei" && resto.length >= 3 ? resto.slice(0, 500) : (acao === "naoatendeu" && resto.length >= 3 ? resto.slice(0, 300) : null) };
+}
+/** Lead dos alertas recentes (7 dias) cujo nome tem essa palavra inteira. Mais de um = ambíguo (null). */
+export async function leadPeloNome(nome: string, now = Date.now()): Promise<{ lead_id: string } | null> {
+  const norm = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const { data } = await supabase.from("sdr_alertas_ligacao").select("lead_id, lead_name").eq("alerta", true).gte("created_at", new Date(now - 7 * 86_400_000).toISOString()).limit(100);
+  const achados = (data || []).filter((x: any) => norm(x.lead_name || "").split(/\s+/).includes(norm(nome)));
+  return achados.length === 1 ? { lead_id: (achados[0] as any).lead_id } : null;
 }
 const finais8 = (s: string) => String(s || "").replace(/\D/g, "").replace(/^55/, "").slice(-8);
 /** A mensagem veio do seu número (o que recebe os alertas)? */
@@ -176,8 +206,8 @@ export async function responderAlerta(body: string, quoted: string | null, now =
   const norm = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const alvo = citou ? cands.find((x) => x.msg_id === quoted)
     : c.codigo ? cands.find((x) => (x.codigo || codigoDoLead(x.lead_id)) === c.codigo)
-    : c.nome ? cands.find((x) => norm(x.lead_name || "").split(/\s+/).some((p) => p === norm(c.nome!)) || norm(x.lead_name || "").includes(norm(c.nome!)))
-    : cands.find((x) => x.sent_at && now - Date.parse(x.sent_at) < 24 * 3600_000);
+    : c.nome ? (() => { const ms = cands.filter((x) => norm(x.lead_name || "").split(/\s+/).includes(norm(c.nome!))); return ms.length === 1 ? ms[0] : undefined; })()
+    : undefined;
   const numero = alertaNumero(), inst = alertaInstance();
   const responder = async (t: string) => { if (numero && inst) await enviarTexto(inst, numero, t).catch(() => undefined); };
   if (!alvo) {
@@ -192,9 +222,59 @@ export async function responderAlerta(body: string, quoted: string | null, now =
     await responder(`✅ *#${cod} ${nome}*: anotado que vocês se falaram.${c.resumo ? " O resumo foi para a ficha e a IA já sabe." : " Se quiser, mande um resumo começando com o código."}${saiu ? " Ele saiu da cadência." : ""}`);
     return { ok: true, summary: `${nome}: falou por telefone${c.resumo ? " (com resumo)" : ""}` };
   }
-  await supabase.from("sdr_lead_notas").insert({ lead_id: alvo.lead_id, body: "Ligação (Kaue): não atendeu.", author: "Kaue pelo WhatsApp" });
+  await supabase.from("sdr_lead_notas").insert({ lead_id: alvo.lead_id, body: `Ligação (Kaue): não atendeu.${c.resumo ? ` ${c.resumo}` : ""}`, author: "Kaue pelo WhatsApp" });
   const { data: tr } = await supabase.from("sdr_trilhas").select("proximo_cod, proximo_em, saiu_em").eq("lead_id", alvo.lead_id).maybeSingle();
   const quando = tr?.proximo_em ? new Date(tr.proximo_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }) : null;
   await responder(tr && !tr.saiu_em && tr.proximo_cod ? `👍 *#${cod} ${nome}*: não atendeu. A cadência segue: a próxima mensagem (${tr.proximo_cod}) sai em ${quando}.` : `👍 *#${cod} ${nome}*: não atendeu.${tr ? "" : " Ele não está em nenhuma trilha."}`);
   return { ok: true, summary: `${nome}: não atendeu` };
+}
+
+/* ---------- Ligação marcada pela IA: aviso e lembrete para quem liga (27/11) ---------- */
+const brData = (t: number) => new Date(t).toLocaleString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+/** Registra o aviso na tabela de alertas (assim o código, o nome e "marcar a mensagem" funcionam na resposta). */
+async function registrarAviso(lead: { id: string; name: string | null }, revenue: string | null, msgId: string | null, now: number) {
+  const { data: atual } = await supabase.from("sdr_alertas_ligacao").select("codigo").eq("lead_id", lead.id).maybeSingle();
+  const codigo = (atual as any)?.codigo || await codigoUnico(lead.id, now);
+  const linha = { lead_id: lead.id, lead_name: lead.name, alerta: true, codigo, sent_at: new Date(now).toISOString(), msg_id: msgId, error: null };
+  const { data: ja } = await supabase.from("sdr_alertas_ligacao").select("lead_id").eq("lead_id", lead.id).maybeSingle();
+  if (ja) await supabase.from("sdr_alertas_ligacao").update(linha).eq("lead_id", lead.id);
+  else await supabase.from("sdr_alertas_ligacao").insert({ ...linha, revenue, created_at: new Date(now).toISOString() });
+  return codigo;
+}
+/** Código já usado nos alertas deste lead (ou um novo, sem repetir). */
+async function codigoDe(leadId: string, now: number): Promise<string> {
+  const { data } = await supabase.from("sdr_alertas_ligacao").select("codigo").eq("lead_id", leadId).maybeSingle();
+  return (data as any)?.codigo || await codigoUnico(leadId, now);
+}
+/** A IA combinou uma ligação: avisa na hora quem liga, com código, faturamento e telefone. */
+export async function avisarLigacaoMarcada(lead: { id: string; name: string | null; revenue?: string | null; phone?: string | null }, at: number, now = Date.now()): Promise<boolean> {
+  const numero = alertaNumero(), inst = alertaInstance();
+  if (!numero || !inst) return false;
+  const codigo = await codigoDe(lead.id, now);
+  const tel = telefoneLegivel(lead.phone);
+  const texto = [`📅 *Ligação marcada pela IA* · *#${codigo}*`, `*${lead.name || "Lead"}*${lead.revenue ? ` · fatura ${lead.revenue}` : ""}`, `Quando: *${brData(at)}*${tel ? ` · ${tel}` : ""}`, "Te lembro 10 min antes. Depois, responda com o código: *falei* + resumo, ou *não atendeu*."].join("\n");
+  const out = await enviarTexto(inst, numero, texto).catch(() => ({ ok: false } as any));
+  if (out.ok) await registrarAviso(lead, lead.revenue ?? null, out.id || null, now);
+  return !!out.ok;
+}
+/** 10 min antes de cada ligação da agenda: lembrete para quem liga. Uma vez por ligação. */
+const LEMBRETE_KEY = "sdr_agenda_lembrete_kaue";
+export async function lembrarLigacoes(now = Date.now()): Promise<number> {
+  const numero = alertaNumero(), inst = alertaInstance();
+  if (!numero || !inst) return 0;
+  const { data } = await supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, approx").eq("status", "agendada").gte("at", new Date(now).toISOString()).lte("at", new Date(now + 11 * 60_000).toISOString());
+  if (!data?.length) return 0;
+  const feitos = await readCfg<Record<string, string>>(LEMBRETE_KEY, {});
+  let n = 0;
+  for (const r of data as any[]) {
+    const k = `${r.id}@${r.at}`;
+    if (feitos[k] || r.approx) continue;
+    const { data: l } = await supabase.from("crm_leads").select("phone, revenue").eq("id", r.lead_id).maybeSingle();
+    const tel = telefoneLegivel((l as any)?.phone);
+    const out = await enviarTexto(inst, numero, `⏰ *Em 10 min:* ligar para *${r.lead_name || "o lead"}* · *#${await codigoDe(r.lead_id, now)}*${tel ? ` · ${tel}` : ""}${(l as any)?.revenue ? ` · fatura ${(l as any).revenue}` : ""}.`).catch(() => ({ ok: false } as any));
+    if (out.ok) { feitos[k] = new Date(now).toISOString(); n++; await registrarAviso({ id: r.lead_id, name: r.lead_name }, (l as any)?.revenue ?? null, out.id || null, now); }
+  }
+  const limpo = Object.fromEntries(Object.entries(feitos).filter(([, v]) => now - Date.parse(v) < 7 * 86_400_000));
+  await writeCfg(LEMBRETE_KEY, limpo);
+  return n;
 }

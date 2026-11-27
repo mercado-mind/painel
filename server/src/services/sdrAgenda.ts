@@ -134,6 +134,8 @@ export async function runSdrAgenda(now = Date.now()): Promise<{ ok: boolean; sum
       await supabase.from("sdr_agenda").update(patch).eq("id", r.id);
     } catch (e: any) { errors++; await supabase.from("sdr_agenda").update({ remind_error: String(e?.message || "falha").slice(0, 200), updated_at: new Date().toISOString() }).eq("id", r.id); }
   }
+  // 1b) Lembrete para quem liga, 10 min antes (pelo WhatsApp do atendimento).
+  try { const { lembrarLigacoes } = await import("./sdrAlerta"); sent += await lembrarLigacoes(now); } catch { errors++; }
   // 2) Horários escolhidos pelos botões: leads das últimas 24 h. Cria a ligação quando não há nenhuma; se o lead mudou de ideia
   //    DEPOIS da última edição da ligação (dele ou do Henrique), atualiza o horário e registra no histórico. Edição mais nova do Henrique vence.
   const cheg = await readCfg<{ items: { leadId: string; name: string; createdAt: string; convId: string | null; inCount?: number; lastIn?: { at: string; text: string } | null }[] }>(SDR_KEYS.chegando, { items: [] });

@@ -24,7 +24,9 @@ router.post("/sdr", async (req, res) => {
         const evento = String(req.query.evento || req.body?.evento || ""), leadId = String(req.body?.leadId || req.body?.lead?.id || req.query.leadId || "");
         if (evento === "lead") {
             if (!UUID.test(leadId)) return res.status(400).json({ error: "leadId inválido." });
-            await q.add("sdr-alerta", { leadId }, { jobId: `alerta-${leadId}`, attempts: 2, backoff: { type: "fixed", delay: 20_000 }, removeOnComplete: 50, removeOnFail: 50 });
+            // Janela de 10 min no id: as repetições do mesmo aviso (o DataCrazy reenvia) viram um job só, mas o mesmo lead
+            // preenchendo o quiz de novo outro dia volta a gerar aviso (antes o id fixo travava para sempre).
+            await q.add("sdr-alerta", { leadId }, { jobId: `alerta-${leadId}-${Math.floor(Date.now() / 600_000)}`, attempts: 4, backoff: { type: "fixed", delay: 30_000 }, removeOnComplete: 50, removeOnFail: 50 });
             return res.status(202).json({ ok: true });
         }
         await q.add("sdr-hook", {}, { jobId: `hook-${bucket}`, delay: 15_000, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });

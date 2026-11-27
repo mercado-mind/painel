@@ -78,7 +78,13 @@ test("resposta ao alerta: código, mensagem marcada, nome e resumo", () => {
   assert.deepEqual(comandoDoAlerta("4821 falei, quer proposta e pediu para ligar segunda 10h"), { acao: "falei", codigo: "4821", nome: null, resumo: "quer proposta e pediu para ligar segunda 10h" });
   assert.deepEqual(comandoDoAlerta("#4821 não atendeu"), { acao: "naoatendeu", codigo: "4821", nome: null, resumo: null });
   assert.deepEqual(comandoDoAlerta("quer proposta, fatura 80 mil", true), { acao: "falei", codigo: null, nome: null, resumo: "quer proposta, fatura 80 mil" });
-  assert.deepEqual(comandoDoAlerta("caixa postal", true), { acao: "naoatendeu", codigo: null, nome: null, resumo: null });
+  assert.deepEqual(comandoDoAlerta("caixa postal", true), { acao: "naoatendeu", codigo: null, nome: null, resumo: "caixa postal" });
+  assert.equal(comandoDoAlerta("1"), null);
+  assert.equal(comandoDoAlerta("2"), null);
+  assert.equal(comandoDoAlerta("1500 por mês"), null);
+  assert.equal(comandoDoAlerta("2025 foi bom"), null);
+  assert.equal(comandoDoAlerta("Atendi"), null);
+  assert.equal(comandoDoAlerta("4821 falei, ele desligou e retornou, quer proposta")?.acao, "falei");
   assert.deepEqual(comandoDoAlerta("falei com o Luiz, vai pensar"), { acao: "falei", codigo: null, nome: "Luiz", resumo: "vai pensar" });
   assert.deepEqual(comandoDoAlerta("2 Maria"), { acao: "naoatendeu", codigo: null, nome: "Maria", resumo: null });
   assert.equal(comandoDoAlerta("quero saber como funciona a gestão"), null);

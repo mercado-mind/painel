@@ -140,7 +140,7 @@ const passosDa = (t: Trilha) => PASSOS_TRILHA.filter((p) => p.trilha === t);
  * Um passo "último dia" que perdeu o dia do prazo é pulado (não promete um prazo que já passou).
  */
 export function proximoPasso(e: EstadoTrilha, cfg: Pick<TrilhasCfg, "dias" | "janela" | "fimEnvio">, now: number): { passo: Passo; em: number } | null {
-  const feitos = new Set(e.enviados.filter((x) => !x.erro).map((x) => x.cod));
+  const feitos = new Set(e.enviados.filter((x) => !x.erro || x.pulado).map((x) => x.cod));
   const emHorario = emHorarioDeLigar(e.entrouEm);
   const ultimoEnvio = Math.max(e.entrouEm, ...e.enviados.filter((x) => !x.erro).map((x) => Date.parse(x.at)));
   for (const p of passosDa(e.trilha)) {

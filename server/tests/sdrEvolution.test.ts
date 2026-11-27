@@ -194,3 +194,12 @@ test("digitando antes de enviar: presença 'composing' e envio sem segundo atras
   assert.deepEqual(chamadas[0].body, { number: "5519971188365", presence: "composing", delay: 3000 });
   assert.equal(chamadas[1].body.delay, 0);
 });
+
+import { filtrarSaida } from "../src/services/sdrIa";
+test("filtro de saída: deixa passar oferta da comunidade/curso e parâmetros em %, barra preço da gestão", () => {
+  assert.equal(filtrarSaida("A comunidade custa R$ 47,90 (pagamento único). Link: https://hub.la/g/hNpXgeggm8FxyBckZm9a").ok, true);
+  assert.equal(filtrarSaida("O curso sai por R$ 97,90 em até 12x: https://hub.la/g/4R0DxqT0c36UALa4fmz5").ok, true);
+  assert.equal(filtrarSaida("Usamos conversão de referência de 4% e custo por clique de no máximo 1% do preço.").ok, true);
+  assert.equal(filtrarSaida("A gestão custa R$ 1.500 por mês").ok, false);
+  assert.equal(filtrarSaida("Veja em https://site-estranho.com").ok, false);
+});

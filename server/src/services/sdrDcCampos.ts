@@ -14,6 +14,8 @@ type Modo = "put-campo" | "post-lead" | "patch-lista" | "patch-lead-ad" | "patch
 const MODOS: Modo[] = ["put-campo", "post-lead", "patch-lista", "patch-lead-ad", "patch-lead-id"];
 
 async function send(method: string, path: string, body: unknown, key: string): Promise<number> {
+  const { paceCrmRequest } = await import("./marketingLeadsService");
+  await paceCrmRequest(); // mesma fila de chamadas do DataCrazy (evita 429)
   const res = await fetch(`${BASE}/${path}`, { method, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
   return res.status;
 }
@@ -40,7 +42,8 @@ export async function descobrirModo(leadTesteId: string, now = Date.now()): Prom
   if (!key) return "sem chave do DataCrazy";
   const salvo = await readCfg<{ modo?: Modo | null; tentativas?: number; at?: string }>(MODO_KEY, {});
   if (salvo.modo) return `já descoberto: ${salvo.modo}`;
-  if ((salvo.tentativas || 0) >= 3) return "não foi possível descobrir (3 tentativas): configurar à mão";
+  // 3 tentativas por dia; no dia seguinte tenta de novo.
+  if ((salvo.tentativas || 0) >= 3 && salvo.at && now - Date.parse(salvo.at) < 24 * 3600_000) return "não foi possível descobrir hoje (3 tentativas)";
   const antes = await lerCampo(leadTesteId, CAMPOS_TRILHA[0], key);
   for (const modo of MODOS) {
     const marca = `teste-${modo}-${now}`;
@@ -55,7 +58,8 @@ export async function descobrirModo(leadTesteId: string, now = Date.now()): Prom
       return `descoberto: ${modo}`;
     }
   }
-  await writeCfg(MODO_KEY, { modo: null, tentativas: (salvo.tentativas || 0) + 1, at: new Date(now).toISOString() });
+  const tent = salvo.at && now - Date.parse(salvo.at) >= 24 * 3600_000 ? 1 : (salvo.tentativas || 0) + 1;
+  await writeCfg(MODO_KEY, { modo: null, tentativas: tent, at: new Date(now).toISOString() });
   return "nenhum jeito funcionou ainda";
 }
 

@@ -5,7 +5,7 @@ import { readCfg } from "../services/comercialData";
 import { phoneKey } from "../services/comercialSync";
 import { SDR_IA_CFG_KEY, IA_CFG_PADRAO, cleanIaCfg, type IaCfg } from "../services/sdrIa";
 import { parseWebhook, secretOk, sdrInstance } from "../services/sdrEvolution";
-import { comandoDoAlerta, doNumeroDoAlerta, idsDeAlertas } from "../services/sdrAlerta";
+import { comandoDoAlerta, doNumeroDoAlerta, idsDeAlertas, leadPeloNome } from "../services/sdrAlerta";
 
 /**
  * Webhook do Evolution para a IA de atendimento (instância SDR_EVO_INSTANCE).
@@ -23,7 +23,12 @@ router.post("/sdr", async (req, res) => {
   const seus = msgs.filter(doNumeroDoAlerta);
   if (seus.length) {
     const alertas = await idsDeAlertas().catch(() => new Set<string>());
-    const comandos = seus.filter((m) => !!comandoDoAlerta(m.body, !!m.quoted && alertas.has(m.quoted)));
+    const comandos: typeof seus = [];
+    for (const m of seus) {
+      const c = comandoDoAlerta(m.body, !!m.quoted && alertas.has(m.quoted));
+      // Por nome, só vira comando se o nome bate com UM alerta recente; senão segue para a IA como conversa normal.
+      if (c && (c.codigo || (m.quoted && alertas.has(m.quoted)) || (c.nome && await leadPeloNome(c.nome).catch(() => null)))) comandos.push(m);
+    }
     if (comandos.length) {
       try { const q = getSdrRoundQueue(); for (const m of comandos) await q.add("sdr-alerta-resposta", { body: m.body, quoted: m.quoted || null }, { jobId: `alerta-resp-${m.id}`, attempts: 2, removeOnComplete: 50, removeOnFail: 50 }); } catch { /* sem fila: ignora */ }
       msgs = msgs.filter((m) => !comandos.includes(m));
