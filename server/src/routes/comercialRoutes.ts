@@ -951,6 +951,17 @@ router.put("/sdr/ia/config", async (req, res) => {
     catch { return res.status(503).json({ error: "Não foi possível salvar." }); }
 });
 /** Cadência por trilha (27/11): configuração, quem está em cada trilha e passo, quem saiu e por quê, e o que cada passo manda. */
+/** Visão geral da Operação SDR (27/11): status, KPIs do período, funil, próximas ligações, checklist e log. Só banco do painel. */
+router.get("/sdr/painel", async (req, res) => {
+    try {
+        const { painelSdr } = await import("../services/sdrPainel");
+        const inst = sdrInstance();
+        const d = await painelSdr(Number(req.query.dias) || 7, req.query.testes === "1", async () => (inst && evoCfg() ? estadoInstancia(inst) : "sem_configuracao"));
+        return res.json({ ...d, isAdmin: isActiveAdmin((req as any).user) });
+    } catch (e: any) { console.error("[SDR-PAINEL]", e?.message || e); return res.status(503).json({ error: "Não foi possível montar a visão geral." }); }
+});
+/** Quem está vendo (as abas que abrem sem o painel geral precisam saber se é administrador). */
+router.get("/sdr/eu", async (req, res) => res.json({ isAdmin: isActiveAdmin((req as any).user) }));
 router.get("/sdr/trilhas", async (_req, res) => {
     try {
         const { trilhasCfg, GRUPO_KEY, gastoDoMes } = await import("../services/sdrTrilhasRunner");

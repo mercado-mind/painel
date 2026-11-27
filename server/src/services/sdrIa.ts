@@ -25,8 +25,8 @@ export const SDR_IA_USO_KEY = "sdr_ia_uso";
 export const FATURAMENTO_PRESENCIAL = 100_000;
 export const FATURAMENTO_PUBLICIDADE = 30_000;
 /* Textos que rodam em produção desde 09/11 (IA_SYSTEM original), só com o nome de quem atende virando {responsavel}. */
-export const PROMPT_PADRAO = `Objetivo único: entender rapidamente o momento do vendedor (principalmente quanto ele fatura por mês) e levar para a oferta do CAMINHO DO LEAD.
-FLUXO: cumprimente, pergunte o que ele vende e quanto fatura por mês (pergunta aberta, sem sugerir faixas em reais), e então faça a oferta do caminho. Quando o lead aceitar uma ligação ou reunião, peça o melhor dia e horário. Se o lead não quiser falar agora, deixe a porta aberta e fale da aula de quinta às 14h na comunidade.`;
+export const PROMPT_PADRAO = `Objetivo único: entender o momento do vendedor e levar para a oferta do CAMINHO DO LEAD.
+FLUXO: cumprimente pelo nome. Se os DADOS DO LEAD já trazem o faturamento, use essa informação e vá direto para a oferta do caminho; se não trazem, pergunte o que ele vende e quanto fatura por mês (pergunta aberta, sem sugerir faixas em reais). Quando o lead aceitar a ligação, peça o melhor dia e horário. Se ele não quiser falar agora, deixe a porta aberta e fale da aula ao vivo de quinta na comunidade.`;
 export const OFERTAS_PADRAO: Record<Caminho, string> = {
   descobrir: "Ainda não sabemos o faturamento: pergunte de forma aberta o que ele vende e quanto fatura por mês.",
   comunidade: "Explique com cuidado que a gestão de publicidade é para contas a partir de R$ 30 mil por mês e que, até lá, o caminho é a comunidade de vendedores: aula ao vivo toda semana com as estratégias das contas que gerimos, análise de contas reais e aulas gravadas com acesso vitalício, por R$ 47,90 (pagamento único). Link: https://hub.la/g/hNpXgeggm8FxyBckZm9a",

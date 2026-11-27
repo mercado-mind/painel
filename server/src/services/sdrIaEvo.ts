@@ -190,6 +190,15 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   const resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);
+  // Acumulado do mês (visão geral do painel): tokens, US$ e respostas.
+  try {
+    const { SDR_IA_USO_MES_KEY } = await import("./sdrPainel");
+    const mes = dia.slice(0, 7), tudo = await readCfg<Record<string, { tokens: number; usd: number; respostas: number }>>(SDR_IA_USO_MES_KEY, {});
+    const m = tudo[mes] || { tokens: 0, usd: 0, respostas: 0 };
+    tudo[mes] = { tokens: m.tokens + t.tokens, usd: Math.round((m.usd + t.usd) * 1e6) / 1e6, respostas: m.respostas + 1 };
+    for (const k of Object.keys(tudo).sort().slice(0, -12)) delete tudo[k];
+    await writeCfg(SDR_IA_USO_MES_KEY, tudo);
+  } catch { /* só estatística */ }
   // Conferência 1: chegou mensagem nova enquanto a IA escrevia? Joga esta resposta fora; o aviso da nova responde tudo junto.
   if (await chegouNova(pk, instance, ultima.at)) return { ok: true, summary: "chegou mensagem nova enquanto a IA escrevia: responde tudo junto no próximo aviso" };
   const conectada = await instanciaConectada(instance);

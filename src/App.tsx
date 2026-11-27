@@ -126,8 +126,8 @@ const App = () => (
                 <Route path="/marketing/instagram" element={<Navigate to="/marketing/metricas" replace />} />
                 <Route path="/marketing/leads" element={<Navigate to="/comercial/trafego" replace />} />
                 <Route path="/comercial/funil" element={<Navigate to="/comercial/visao-geral" replace />} />
-                <Route path="/comercial/parados" element={<Navigate to="/comercial/operacao-sdr?aba=hoje" replace />} />
-                <Route path="/comercial/perdas" element={<Navigate to="/comercial/operacao-sdr?aba=hoje" replace />} />
+                <Route path="/comercial/parados" element={<Navigate to="/comercial/operacao-sdr?aba=visao" replace />} />
+                <Route path="/comercial/perdas" element={<Navigate to="/comercial/operacao-sdr?aba=visao" replace />} />
                 <Route path="/comercial/origem" element={<Navigate to="/comercial/trafego" replace />} />
                 <Route path="/comercial/atividade" element={<Navigate to="/comercial/operacao-sdr?aba=conversas" replace />} />
                 <Route path="/marketing/:view" element={<ProtectedRoute section="marketing"><Marketing /></ProtectedRoute>} />
