@@ -351,6 +351,7 @@ async function runWorker() {
                 if (job?.name === "sdr-alerta") { const { runAlertaLigacao } = await import("./services/sdrAlerta"); console.log("[SDR-ALERTA]", (await runAlertaLigacao(String(job?.data?.leadId || ""), Date.now(), (job?.attemptsMade ?? 0) >= ((job?.opts?.attempts ?? 1) - 1))).summary); return; } // erro lançado = nova tentativa
                 if (job?.name === "sdr-trilhas") { const { rodarTrilhas } = await import("./services/sdrTrilhasRunner"); const r = await rodarTrilhas(); if (r.summary !== "trilhas desligadas") console.log("[SDR-TRILHAS]", r.summary); return; }
                 if (job?.name === "sdr-alerta-resposta") { const { responderAlerta } = await import("./services/sdrAlerta"); console.log("[SDR-ALERTA]", (await responderAlerta(String(job?.data?.body || ""), job?.data?.quoted ? String(job.data.quoted) : null)).summary); return; }
+                if (job?.name === "sdr-alerta-varrer") { const { varrerLeadsNovos } = await import("./services/sdrAlerta"); console.log("[SDR-ALERTA]", (await varrerLeadsNovos()).summary); return; }
                 if (job?.name === "sdr-alerta-lista") { const { enviarListaPendentes } = await import("./services/sdrAlerta"); console.log("[SDR-ALERTA]", (await enviarListaPendentes()).summary); return; }
                 if (job?.name === "sdr-agenda") { console.log("[SDR-AGENDA]", (await runSdrAgenda()).summary); return; }
                 if (job?.name === "sdr-ficha") { console.log("[SDR-FICHA]", (await runSdrFicha(String(job?.data?.leadId || ""))).summary); return; }

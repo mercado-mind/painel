@@ -390,6 +390,9 @@ export async function vigiarNumero(now = Date.now()): Promise<string> {
 export async function rodarTrilhas(now = Date.now()): Promise<{ ok: boolean; summary: string }> {
   const vigia = await vigiarNumero(now).catch((e) => `vigia: erro ${String(e?.message || e).slice(0, 60)}`);
   if (vigia !== "conectado") console.log("[SDR-VIGIA]", vigia);
+  // Rede de segurança: lead novo cujo aviso do fluxo se perdeu ainda ganha alerta e trilha.
+  try { const { varrerLeadsNovos } = await import("./sdrAlerta"); const v = await varrerLeadsNovos(now); if (!/nenhum lead novo|todos já com alerta/.test(v.summary)) console.log("[SDR-ALERTA]", v.summary); }
+  catch (e: any) { console.log("[SDR-ALERTA] varredura: erro", String(e?.message || e).slice(0, 80)); }
   const cfg = await trilhasCfg();
   if (!cfg.ativa) return { ok: true, summary: "trilhas desligadas" };
   const { data, error } = await supabase.from("sdr_trilhas").select("*").is("saiu_em", null).order("entrou_em", { ascending: true }).limit(2000);
