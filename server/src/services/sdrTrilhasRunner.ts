@@ -74,7 +74,47 @@ async function enviarPasso(r: TrilhaRow, p: Passo, cfg: TrilhasCfg, prazo: strin
   const at = new Date(now).toISOString();
   if (!v.ok) return { cod: p.cod, at, modo: cfg.modo, erro: `falta ${v.falta}` };
   if (cfg.modo === "simulacao") return { cod: p.cod, at, modo: "simulacao" };
-  return { cod: p.cod, at, modo: "real", erro: "envio real ainda não ligado (fluxos do DataCrazy)" };
+  const out = await dispararNoDataCrazy(r, p, v.valores, now);
+  return { cod: p.cod, at, modo: "real", erro: out.ok ? null : out.erro };
+}
+
+/** Tag que dispara o fluxo do passo no DataCrazy (um fluxo por template, gatilho "tag adicionada"). */
+export const tagDoPasso = (cod: string) => `Trilha ${cod}`;
+/**
+ * Envio real: põe no lead a tag do passo (e tira a do passo anterior). O fluxo do DataCrazy com essa tag manda o template.
+ * Só com SDR_TRILHAS_REAL=true (o painel recusa o modo real sem isso) e com a gravação no CRM ligada (SDR_CRM_WRITE=true).
+ */
+async function dispararNoDataCrazy(r: TrilhaRow, p: Passo, valores: string[], now: number): Promise<{ ok: boolean; erro: string | null }> {
+  if (process.env.SDR_TRILHAS_REAL?.trim() !== "true") return { ok: false, erro: "envio real desligado no servidor (SDR_TRILHAS_REAL)" };
+  const { runSdrWrite, crmWriteEnabled, SDR_CRM_WRITES_KEY } = await import("./sdrCrmWrite");
+  if (!crmWriteEnabled()) return { ok: false, erro: "gravação no DataCrazy desligada (SDR_CRM_WRITE)" };
+  const anteriores = (r.enviados || []).filter((x) => !x.erro && x.cod !== p.cod).map((x) => tagDoPasso(x.cod));
+  const writeId = `trilha-${r.lead_id}-${p.cod}`;
+  const log = await readCfg<any[]>(SDR_CRM_WRITES_KEY, []);
+  if (!log.some((w) => w.id === writeId)) {
+    await writeCfg(SDR_CRM_WRITES_KEY, [...log, { id: writeId, at: new Date(now).toISOString(), by: "robo-trilhas", leadId: r.lead_id, kind: "tags", status: "pedido", mode: "real", tags: [tagDoPasso(p.cod)] }].slice(-500));
+  }
+  const res = await runSdrWrite({ kind: "tags", writeId, leadId: r.lead_id, add: [tagDoPasso(p.cod)], remove: anteriores, note: `Trilha ${r.trilha}: ${p.cod} (${p.tpl}) · ${valores.join(" | ").slice(0, 120)}`, by: "robo-trilhas" });
+  return res.ok ? { ok: true, erro: null } : { ok: false, erro: res.summary.slice(0, 120) };
+}
+
+/* ---------- Compra no Hubla ---------- */
+/** Produtos que tiram da trilha quando pagos: curso Mercado Livre na prática e comunidade (ids e legacyIds do Hubla). */
+export const PRODUTOS_HUBLA: Record<string, string> = {
+  "2XFtuS1S0QZbw1gR4Ryy": "curso", TLpsMNgAYyLijEKmflJP: "curso",
+  "8gOVgCCISmdd61ii6SdM": "comunidade", PNJ34Snwtk0N6zCfywez: "comunidade",
+};
+/** Aviso do Hubla (o mesmo webhook da extensão): compra paga de curso ou comunidade tira o lead da trilha, pelo telefone. */
+export async function registrarCompraHubla(e: { type: string; status: string | null; phone: string | null; productIds: string[] }, now = Date.now()): Promise<string> {
+  const pago = e.type === "invoice.payment_succeeded" || (e.type === "invoice.status_updated" && e.status === "paid");
+  const produto = e.productIds.map((id) => PRODUTOS_HUBLA[id]).find(Boolean);
+  if (!pago || !produto) return "não é compra de curso/comunidade";
+  const f = finais(String(e.phone || ""));
+  if (f.length < 8) return "compra sem telefone";
+  const { data } = await supabase.from("sdr_trilhas").select("lead_id, phone_key").is("saiu_em", null).limit(500);
+  const alvo = (data || []).filter((x: any) => finais(tel(x.phone_key)) === f);
+  for (const x of alvo) await tirarDaTrilha(x.lead_id, `comprou ${produto === "curso" ? "o curso" : "a comunidade"} no Hubla`, now);
+  return alvo.length ? `tirou ${alvo.length} da trilha (comprou ${produto})` : "comprador não está em nenhuma trilha";
 }
 
 /** Saída da trilha por algo que o lead fez. Ordem: Não contatar, respondeu, entrou no grupo. */
