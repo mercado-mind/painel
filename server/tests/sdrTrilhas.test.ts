@@ -78,7 +78,13 @@ test("resposta ao alerta: código, mensagem marcada, nome e resumo", () => {
   assert.deepEqual(comandoDoAlerta("4821 falei, quer proposta e pediu para ligar segunda 10h"), { acao: "falei", codigo: "4821", nome: null, resumo: "quer proposta e pediu para ligar segunda 10h" });
   assert.deepEqual(comandoDoAlerta("#4821 não atendeu"), { acao: "naoatendeu", codigo: "4821", nome: null, resumo: null });
   assert.deepEqual(comandoDoAlerta("quer proposta, fatura 80 mil", true), { acao: "falei", codigo: null, nome: null, resumo: "quer proposta, fatura 80 mil" });
-  assert.deepEqual(comandoDoAlerta("caixa postal", true), { acao: "naoatendeu", codigo: null, nome: null, resumo: null });
+  assert.deepEqual(comandoDoAlerta("caixa postal", true), { acao: "naoatendeu", codigo: null, nome: null, resumo: "caixa postal" });
+  assert.equal(comandoDoAlerta("1"), null);
+  assert.equal(comandoDoAlerta("2"), null);
+  assert.equal(comandoDoAlerta("1500 por mês"), null);
+  assert.equal(comandoDoAlerta("2025 foi bom"), null);
+  assert.equal(comandoDoAlerta("Atendi"), null);
+  assert.equal(comandoDoAlerta("4821 falei, ele desligou e retornou, quer proposta")?.acao, "falei");
   assert.deepEqual(comandoDoAlerta("falei com o Luiz, vai pensar"), { acao: "falei", codigo: null, nome: "Luiz", resumo: "vai pensar" });
   assert.deepEqual(comandoDoAlerta("2 Maria"), { acao: "naoatendeu", codigo: null, nome: "Maria", resumo: null });
   assert.equal(comandoDoAlerta("quero saber como funciona a gestão"), null);
@@ -93,4 +99,15 @@ test("teto do mês: conta só envio real sem erro no mês", () => {
   const now = Date.parse("2026-11-27T15:00:00-03:00");
   const l = [{ enviados: [{ cod: "P0a", at: "2026-11-27T14:00:00Z", modo: "real" as const }, { cod: "P1", at: "2026-11-27T16:00:00Z", modo: "real" as const, erro: "x" }, { cod: "P2", at: "2026-11-27T16:00:00Z", modo: "simulacao" as const }, { cod: "P3", at: "2026-10-30T16:00:00Z", modo: "real" as const }] }];
   assert.equal(enviosReaisNoMes(l, now), 1);
+});
+
+import { resultadosPorTrilha } from "../src/services/sdrTrilhas";
+test("resultados por trilha", () => {
+  const r = resultadosPorTrilha([
+    { trilha: "publicidade", saiu_em: "x", motivo_saida: "falou por telefone com o Kaue", enviados: [{ cod: "P0a", at: "2026-11-27T10:00:00Z", modo: "real" }] },
+    { trilha: "publicidade", saiu_em: null, motivo_saida: null, pausado_em: "x", enviados: [] },
+    { trilha: "curso", saiu_em: "x", motivo_saida: "comprou o curso no Hubla", enviados: [] },
+  ], 0.35);
+  assert.equal(r[0].entraram, 2); assert.equal(r[0].saidas["Falou por telefone"], 1); assert.equal(r[0].conversando, 1); assert.equal(r[0].custo, 0.35);
+  assert.equal(r[2].saidas["Comprou"], 1);
 });

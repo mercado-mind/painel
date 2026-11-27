@@ -959,7 +959,9 @@ router.get("/sdr/trilhas", async (_req, res) => {
         const { data, error } = await supabase.from("sdr_trilhas").select("lead_id, nome, trilha, faturamento, ads, entrou_em, enviados, prazo_at, proximo_cod, proximo_em, saiu_em, motivo_saida, pausado_em").or(`saiu_em.is.null,saiu_em.gte.${desde}`).order("entrou_em", { ascending: false }).limit(400);
         if (error) return res.status(503).json({ error: "As trilhas ainda não estão no banco deste ambiente." });
         const cfg = await trilhasCfg();
-        return res.json({ cfg, gasto: await gastoDoMes(cfg), grupo: await readCfg(GRUPO_KEY, null), passos: [...PASSOS_TRILHA, PASSO_AULA, ...PASSOS_POS.map(({ motivo, ...p }) => p)], nomes: NOME_TRILHA, leads: data || [] });
+        const { resultadosPorTrilha } = await import("../services/sdrTrilhas");
+        const { data: todas } = await supabase.from("sdr_trilhas").select("trilha, saiu_em, motivo_saida, pausado_em, retomado_em, enviados").gte("entrou_em", new Date(Date.now() - 60 * 86_400_000).toISOString()).limit(5000);
+        return res.json({ cfg, gasto: await gastoDoMes(cfg), resultados: resultadosPorTrilha((todas || []) as any[], cfg.custo), grupo: await readCfg(GRUPO_KEY, null), passos: [...PASSOS_TRILHA, PASSO_AULA, ...PASSOS_POS.map(({ motivo, ...p }) => p)], nomes: NOME_TRILHA, leads: data || [] });
     } catch { return res.status(503).json({ error: "Não foi possível ler as trilhas." }); }
 });
 router.post("/sdr/trilhas/config", async (req, res) => {

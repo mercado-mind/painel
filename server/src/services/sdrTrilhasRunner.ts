@@ -56,6 +56,19 @@ export async function lerGrupo(fetcher: typeof fetch = fetch): Promise<Grupo> {
   } catch (e: any) { return { ...base, erro: String(e?.message || e).slice(0, 160) }; }
 }
 
+/** Uma vez: descobre no lead do telefone de teste como gravar os campos "Trilha var" no DataCrazy. */
+async function descobrirCampos(cfg: TrilhasCfg, now: number) {
+  const { MODO_KEY, descobrirModo } = await import("./sdrDcCampos");
+  const { crmWriteEnabled } = await import("./sdrCrmWrite");
+  if (!crmWriteEnabled()) return; // só descobre com a gravação no DataCrazy ligada
+  const salvo = await readCfg<{ modo?: string | null; at?: string }>(MODO_KEY, {});
+  if (salvo.modo || (salvo.at && now - Date.parse(salvo.at) < 2 * 3600_000)) return;
+  const t = cfg.soTelefones[0] || "19971188365";
+  const { data } = await supabase.from("crm_leads").select("id, phone_key").ilike("phone_key", `%${finais(t)}`).order("created_at", { ascending: false }).limit(1);
+  if (!data?.[0]?.id) return;
+  console.log("[SDR-TRILHAS] campos do DataCrazy:", await descobrirModo(String(data[0].id), now));
+}
+
 /* ---------- Entrada ---------- */
 /** Lead novo: entra na trilha do faturamento (se a trilha estiver ligada e o telefone passar no filtro de teste). */
 export async function inscreverNaTrilha(l: { leadId: string; nome: string; phoneKey: string | null; faturamento: string | null; ads: string | null }, now = Date.now()): Promise<string> {
@@ -64,8 +77,15 @@ export async function inscreverNaTrilha(l: { leadId: string; nome: string; phone
   if (cfg.soTelefones.length && !cfg.soTelefones.some((t) => finais(t) === finais(tel(l.phoneKey)))) return "fora do teste (só os telefones de teste entram)";
   const trilha = trilhaDoQuiz(l.faturamento);
   const row = { lead_id: l.leadId, phone_key: l.phoneKey, nome: l.nome, trilha, faturamento: l.faturamento, ads: l.ads, entrou_em: new Date(now).toISOString() };
-  const { error } = await supabase.from("sdr_trilhas").insert(row);
-  if (error) return (error as any).code === "23505" ? "já estava numa trilha" : `não entrou: ${error.message}`;
+  let { error } = await supabase.from("sdr_trilhas").insert(row);
+  if (error && (error as any).code === "23505") {
+    // Já passou por uma trilha: se terminou/saiu, ou entrou há mais de 30 dias, recomeça do zero na trilha do quiz novo.
+    const { data: ant } = await supabase.from("sdr_trilhas").select("saiu_em, entrou_em").eq("lead_id", l.leadId).maybeSingle();
+    const recomeca = ant && (ant.saiu_em || now - Date.parse(String(ant.entrou_em)) > 30 * 86_400_000);
+    if (!recomeca) return "já estava numa trilha";
+    ({ error } = await supabase.from("sdr_trilhas").update({ ...row, enviados: [], prazo_at: null, proximo_cod: null, proximo_em: null, saiu_em: null, motivo_saida: null, pausado_em: null, retomado_em: new Date(now).toISOString(), updated_at: new Date(now).toISOString() }).eq("lead_id", l.leadId));
+  }
+  if (error) return `não entrou: ${error.message}`;
   const r = await rodarLead({ ...row, enviados: [], prazo_at: null, proximo_cod: null, proximo_em: null, saiu_em: null, motivo_saida: null }, cfg, now, null);
   return `entrou na trilha ${trilha}: ${r}`;
 }
@@ -93,8 +113,9 @@ export async function gastoDoMes(cfg: TrilhasCfg, now = Date.now()): Promise<{ e
 }
 /** Ainda cabe mais um envio no teto? Avisa no seu WhatsApp ao passar de 80% e ao bater 100% (uma vez por mês cada). */
 async function dentroDoOrcamento(cfg: TrilhasCfg, now: number): Promise<boolean> {
-  if (!cfg.orcamentoMes) return true;
-  const { gasto } = await gastoDoMes(cfg, now);
+  if (!cfg.orcamentoMes) return false; // teto 0 = nada sai
+  let gasto: number;
+  try { gasto = (await gastoDoMes(cfg, now)).gasto; } catch { return false; } // sem conseguir somar o gasto, não arrisca
   const pct = ((gasto + cfg.custo) / cfg.orcamentoMes) * 100;
   const marco = pct > 100 ? 100 : pct >= 80 ? 80 : 0;
   if (marco) {
@@ -121,15 +142,36 @@ async function dispararNoDataCrazy(r: TrilhaRow, p: Passo, valores: string[], no
   if (process.env.SDR_TRILHAS_REAL?.trim() !== "true") return { ok: false, erro: "envio real desligado no servidor (SDR_TRILHAS_REAL)" };
   const { runSdrWrite, crmWriteEnabled, SDR_CRM_WRITES_KEY } = await import("./sdrCrmWrite");
   if (!crmWriteEnabled()) return { ok: false, erro: "gravação no DataCrazy desligada (SDR_CRM_WRITE)" };
-  const anteriores = (r.enviados || []).filter((x) => !x.erro && x.cod !== p.cod).map((x) => tagDoPasso(x.cod));
-  const writeId = `trilha-${r.lead_id}-${p.cod}`;
-  const log = await readCfg<any[]>(SDR_CRM_WRITES_KEY, []);
-  if (!log.some((w) => w.id === writeId)) {
-    await writeCfg(SDR_CRM_WRITES_KEY, [...log, { id: writeId, at: new Date(now).toISOString(), by: "robo-trilhas", leadId: r.lead_id, kind: "tags", status: "pedido", mode: "real", tags: [tagDoPasso(p.cod)] }].slice(-500));
+  // "Não contatar" conferido ao vivo no DataCrazy (o espelho do painel só atualiza de madrugada).
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (key) {
+    const { dcGet } = await import("./comercialSync");
+    const vivo: any = await dcGet(`leads/${r.lead_id}`, {}, key).catch(() => null);
+    const tags = (vivo?.tags || vivo?.data?.tags || []).map((t: any) => String(t?.name ?? t));
+    if (tags.some((t: string) => /n[aã]o contatar/i.test(t))) return { ok: false, erro: NAO_CONTATAR };
   }
-  const res = await runSdrWrite({ kind: "tags", writeId, leadId: r.lead_id, add: [tagDoPasso(p.cod)], remove: anteriores, note: `Trilha ${r.trilha}: ${p.cod} (${p.tpl}) · ${valores.join(" | ").slice(0, 120)}`, by: "robo-trilhas" });
+  // Variáveis do template ({{1}}, {{2}}, {{3}}) nos campos "Trilha var" do lead: o fluxo do DataCrazy lê de lá.
+  const { gravarVariaveis } = await import("./sdrDcCampos");
+  const vars = await gravarVariaveis(r.lead_id, valores);
+  if (!vars.ok) return { ok: false, erro: vars.erro };
+  const pedir = async (add: string[], remove: string[], sufixo: string) => {
+    // Um pedido por tentativa (id único): um erro antigo não trava as próximas.
+    const writeId = `trilha-${r.lead_id}-${p.cod}-${now}-${sufixo}`;
+    const log = await readCfg<any[]>(SDR_CRM_WRITES_KEY, []);
+    await writeCfg(SDR_CRM_WRITES_KEY, [...log, { id: writeId, at: new Date(now).toISOString(), by: "robo-trilhas", leadId: r.lead_id, kind: "tags", status: "pedido", mode: "real", tags: add.length ? add : remove }].slice(-500));
+    return runSdrWrite({ kind: "tags", writeId, leadId: r.lead_id, add, remove, note: sufixo === "add" ? `Trilha ${r.trilha}: ${p.cod} (${p.tpl}) · ${valores.join(" | ").slice(0, 120)}` : "", by: "robo-trilhas" });
+  };
+  const jaTeve = (r.enviados || []).some((x) => x.cod === p.cod && !x.erro && !x.pulado);
+  const anteriores = [...new Set((r.enviados || []).filter((x) => !x.pulado).map((x) => tagDoPasso(x.cod)))];
+  // Passo que se repete (convite da aula): tira a tag primeiro, para o fluxo "tag adicionada" disparar de novo.
+  if (jaTeve || anteriores.length) {
+    const rem = await pedir([], anteriores, "tira");
+    if (!rem.ok && jaTeve) return { ok: false, erro: `não tirou a tag anterior: ${rem.summary.slice(0, 80)}` };
+  }
+  const res = await pedir([tagDoPasso(p.cod)], [], "add");
   return res.ok ? { ok: true, erro: null } : { ok: false, erro: res.summary.slice(0, 120) };
 }
+export const NAO_CONTATAR = "tag Não contatar (conferida no DataCrazy)";
 
 /* ---------- Compra no Hubla ---------- */
 /** Produtos que tiram da trilha quando pagos: curso Mercado Livre na prática e comunidade (ids e legacyIds do Hubla). */
@@ -151,11 +193,11 @@ export async function registrarCompraHubla(e: { type: string; status: string | n
 }
 
 /** Saída de vez: Não contatar, entrou no grupo ou ligação marcada na Agenda. (Responder só pausa: ver conversaDoLead.) */
-async function motivoParaSair(r: TrilhaRow, grupo: Grupo | null): Promise<string | null> {
+async function motivoParaSair(r: TrilhaRow, grupo: Grupo | null, estadoIa?: Record<string, { parou?: boolean }>): Promise<string | null> {
   const { data: cad } = await supabase.from("crm_leads").select("tags").eq("id", r.lead_id).maybeSingle();
   if ((cad?.tags || []).some((t: any) => /n[aã]o contatar/i.test(String(t?.name ?? t)))) return "tag Não contatar";
   if (grupo && !grupo.erro && r.phone_key && grupo.telefones.includes(finais(tel(r.phone_key)))) return "entrou no grupo da comunidade";
-  if (r.phone_key && (await readCfg<Record<string, { parou?: boolean }>>("sdr_ia_evo_estado", {}))[r.phone_key]?.parou) return "disse que não tem interesse";
+  if (r.phone_key && (estadoIa ?? await readCfg<Record<string, { parou?: boolean }>>("sdr_ia_evo_estado", {}))[r.phone_key]?.parou) return "disse que não tem interesse";
   const { data: ag } = await supabase.from("sdr_agenda").select("id, status").eq("lead_id", r.lead_id).gte("created_at", r.entrou_em).limit(5);
   if ((ag || []).some((a: any) => !/cancel/i.test(String(a.status || "")))) return "ligação marcada na Agenda";
   return null;
@@ -175,8 +217,15 @@ export const DIAS_UTEIS_PARA_VOLTAR = 3;
 async function conversaDoLead(r: TrilhaRow, now: number): Promise<"pausou" | "pausado" | "retomou" | null> {
   if (!r.phone_key) return null;
   const base = r.pausado_em ? r.entrou_em : (r.retomado_em || r.entrou_em);
-  const { data: ult } = await supabase.from("sdr_wa_messages").select("at").eq("phone_key", r.phone_key).eq("from_me", false).gt("at", base).order("at", { ascending: false }).limit(1);
-  const lastIn = ult?.[0]?.at ? Date.parse(ult[0].at) : null;
+  // Resposta automática do WhatsApp Business do lead (chega segundos depois do nosso template) não conta como conversa.
+  const { data: msgs } = await supabase.from("sdr_wa_messages").select("at, from_me, body").eq("phone_key", r.phone_key).gt("at", base).order("at", { ascending: true }).limit(200);
+  let lastIn: number | null = null, ultimaNossa = 0;
+  for (const m of (msgs || []) as any[]) {
+    const t = Date.parse(m.at);
+    if (m.from_me) { if (m.body === "[template]") ultimaNossa = t; continue; }
+    if (ultimaNossa && t - ultimaNossa < 20_000) continue;
+    lastIn = t;
+  }
   const iso = new Date(now).toISOString();
   if (!r.pausado_em) {
     if (!lastIn) return null;
@@ -189,52 +238,166 @@ async function conversaDoLead(r: TrilhaRow, now: number): Promise<"pausou" | "pa
   return "retomou";
 }
 
-async function rodarLead(r: TrilhaRow, cfg: TrilhasCfg, now: number, grupo: Grupo | null): Promise<string> {
-  const sair = await motivoParaSair(r, grupo);
-  if (sair) {
-    await supabase.from("sdr_trilhas").update({ saiu_em: new Date(now).toISOString(), motivo_saida: sair, proximo_cod: null, proximo_em: null, updated_at: new Date(now).toISOString() }).eq("lead_id", r.lead_id);
-    return `saiu: ${sair}`;
+/**
+ * Confirmação do envio real: o template que o DataCrazy manda aparece no WhatsApp (Evolution) como mensagem nossa.
+ * Achou depois da tag = confirmado. 20 min sem aparecer = "não confirmado" (não reenvia, para não duplicar; avisa você).
+ */
+async function confirmarEnvios(r: TrilhaRow, now: number): Promise<{ mudou: boolean; falhas: string[] }> {
+  const pend = (r.enviados || []).filter((x) => x.modo === "real" && !x.erro && !x.pulado && x.confirmado == null);
+  if (!pend.length || !r.phone_key) return { mudou: false, falhas: [] };
+  const desde = new Date(Math.min(...pend.map((x) => Date.parse(x.at))) - 60_000).toISOString();
+  // Só o eco de um template conta (não confunde com resposta da IA, alerta ou aviso no mesmo número).
+  const { data } = await supabase.from("sdr_wa_messages").select("at").eq("phone_key", r.phone_key).eq("from_me", true).eq("body", "[template]").gte("at", desde).limit(50);
+  const saidas = (data || []).map((x: any) => Date.parse(x.at));
+  let mudou = false; const falhas: string[] = [];
+  for (const x of pend) {
+    const t = Date.parse(x.at);
+    if (saidas.some((s) => s >= t - 60_000)) { x.confirmado = true; mudou = true; }
+    else if (now - t > 20 * 60_000) { x.confirmado = false; mudou = true; falhas.push(x.cod); }
   }
+  return { mudou, falhas };
+}
+const FALHAS_KEY = "sdr_trilhas_falhas_aviso";
+async function avisarFalhas(nome: string, cods: string[], now: number) {
+  const numero = alertaNumero(), inst = alertaInstance();
+  if (!numero || !inst || !cods.length) return;
+  const av = await readCfg<{ dia: string; n: number }>(FALHAS_KEY, { dia: "", n: 0 });
+  const dia = new Date(now - 3 * 3600_000).toISOString().slice(0, 10);
+  const n = av.dia === dia ? av.n : 0;
+  if (n >= 5) return; // no máximo 5 avisos por dia
+  await writeCfg(FALHAS_KEY, { dia, n: n + 1 });
+  await enviarTexto(inst, numero, `⚠️ *Cadência*: o template ${cods.join(", ")} de *${nome}* não apareceu no WhatsApp 20 min depois de pedido ao DataCrazy. Confira o fluxo "Trilha ${cods[0]}" no DataCrazy (a mensagem não será reenviada sozinha).`).catch(() => undefined);
+}
+
+/** Passos que só fazem sentido perto da entrada: se atrasarem mais que isso, são pulados (não promete ligação horas depois). */
+const VALIDADE_MS: Record<string, number> = { P0a: 2 * 3600_000, P0b: 14 * 3600_000, C1: 24 * 3600_000, I1: 24 * 3600_000, P1: 30 * 3600_000 };
+const MAX_TENTATIVAS = 6;
+
+async function rodarLead(r: TrilhaRow, cfg: TrilhasCfg, now: number, grupo: Grupo | null, opts: { semEnvioReal?: boolean; estadoIa?: Record<string, { parou?: boolean }> } = {}): Promise<string> {
+  const iso = new Date(now).toISOString();
+  const conf = await confirmarEnvios(r, now);
+  if (conf.mudou) {
+    await supabase.from("sdr_trilhas").update({ enviados: r.enviados, updated_at: iso }).eq("lead_id", r.lead_id);
+    if (conf.falhas.length) await avisarFalhas(r.nome || "lead", conf.falhas, now);
+  }
+  const sairDeVez = async (motivo: string) => { await supabase.from("sdr_trilhas").update({ saiu_em: iso, motivo_saida: motivo, proximo_cod: null, proximo_em: null, updated_at: iso }).eq("lead_id", r.lead_id).is("saiu_em", null); return `saiu: ${motivo}`; };
+  const sair = await motivoParaSair(r, grupo, opts.estadoIa);
+  if (sair) return sairDeVez(sair);
+  // Entrou em simulação e agora o modo é real: não continua a trilha de quem nunca recebeu o começo de verdade.
+  if (cfg.modo === "real" && (r.enviados || []).some((x) => x.modo === "simulacao" && !x.pulado)) return sairDeVez("entrou na trilha em simulação");
   const conv = await conversaDoLead(r, now);
   if (conv === "pausou" || conv === "pausado") return conv === "pausou" ? "pausou: respondeu (a IA conversa)" : "próximo: pausado (em conversa)";
   const e = estadoDe(r), enviados = [...e.enviados];
   let prazoAt = e.prazoAt ?? null, feito = "";
-  // Um envio que não saiu fica registrado uma vez só (o painel mostra o motivo); o passo é tentado de novo a cada rodada.
-  const registrar = (x: Envio) => { if (!x.erro || !enviados.some((y) => y.cod === x.cod && y.erro === x.erro)) enviados.push(x); };
-  if (conviteAulaAgora(e, now)) { const x = await enviarPasso(r, PASSO_AULA, cfg, null, now); registrar(x); feito = x.erro ? `convite da aula não saiu (${x.erro})` : "convite da aula"; }
-  const prox = proximoPasso({ ...e, enviados }, cfg, now);
-  if (prox && prox.em <= now) {
+  // Erro repetido conta tentativas na mesma linha; na 6ª o passo é pulado (o lead não fica preso) e você é avisado.
+  const registrar = (x: Envio) => {
+    if (!x.erro) { enviados.push(x); return; }
+    const igual = enviados.find((y) => y.cod === x.cod && y.erro === x.erro);
+    if (igual) (igual as any).n = ((igual as any).n || 1) + 1; else enviados.push({ ...x, n: 1 } as any);
+  };
+  const pular = (cod: string, motivo: string) => enviados.push({ cod, at: iso, modo: cfg.modo, pulado: true, erro: motivo });
+  const podeEnviar = !(cfg.modo === "real" && opts.semEnvioReal);
+  if (podeEnviar && conviteAulaAgora(e, now)) {
+    const x = await enviarPasso(r, PASSO_AULA, cfg, null, now);
+    if (x.erro?.startsWith("falta ")) pular("A1", x.erro); else registrar(x);
+    feito = x.erro ? `convite da aula não saiu (${x.erro})` : "convite da aula";
+  }
+  let prox = proximoPasso({ ...e, enviados }, cfg, now);
+  // Passos de boas-vindas atrasados demais, ou "tentamos te ligar" depois de uma conversa: pula e segue para o próximo.
+  for (let guarda = 0; prox && guarda < 4; guarda++) {
+    const val = VALIDADE_MS[prox.passo.cod];
+    const atrasado = val != null && now - Math.max(prox.em, e.entrouEm) > val;
+    const depoisDeConversa = prox.passo.cod === "P1" && !!r.retomado_em;
+    if (!atrasado && !depoisDeConversa) break;
+    pular(prox.passo.cod, atrasado ? "passou da hora (pulado)" : "já houve conversa (pulado)");
+    prox = proximoPasso({ ...e, enviados }, cfg, now);
+  }
+  if (podeEnviar && prox && prox.em <= now) {
     let prazo: string | null = null;
     if (prox.passo.abrePrazo) {
       // O prazo é o fim do dia em que o passo "termina hoje" vai sair.
-      const depois = proximoPasso({ ...e, enviados: [...enviados, { cod: prox.passo.cod, at: new Date(now).toISOString(), modo: cfg.modo }] }, cfg, now);
+      const depois = proximoPasso({ ...e, enviados: [...enviados, { cod: prox.passo.cod, at: iso, modo: cfg.modo }] }, cfg, now);
       const fim = depois ? depois.em : now + 86_400_000;
       prazo = textoPrazo(fim);
       prazoAt = Date.parse(new Date(fim - 3 * 3600_000).toISOString().slice(0, 10) + "T23:59:00-03:00");
     }
+    // Envio real: relê a linha logo antes (pode ter saído pelo Hubla/painel, ou outro processo já ter mandado o passo).
+    if (cfg.modo === "real") {
+      const { data: atual } = await supabase.from("sdr_trilhas").select("saiu_em, enviados").eq("lead_id", r.lead_id).maybeSingle();
+      if (!atual || atual.saiu_em) return "saiu enquanto rodava";
+      if (((atual.enviados || []) as Envio[]).some((x) => x.cod === prox!.passo.cod && !x.erro && !x.pulado)) return "passo já enviado por outra rodada";
+    }
     const envio = await enviarPasso(r, prox.passo, cfg, prazo, now);
-    registrar(envio);
+    if (envio.erro === NAO_CONTATAR) return sairDeVez("tag Não contatar");
+    if (envio.erro?.startsWith("falta ")) pular(prox.passo.cod, `${envio.erro} (pulado)`);
+    else registrar(envio);
+    const tent = envio.erro ? ((enviados.find((y) => y.cod === prox!.passo.cod && y.erro === envio.erro) as any)?.n || 1) : 0;
+    if (envio.erro && !envio.erro.startsWith("falta ") && tent >= MAX_TENTATIVAS) {
+      pular(prox.passo.cod, `desistiu depois de ${MAX_TENTATIVAS} tentativas: ${envio.erro}`.slice(0, 160));
+      await avisarFalhas(r.nome || "lead", [prox.passo.cod], now);
+    }
     feito = [feito, envio.erro ? `${prox.passo.cod} não saiu (${envio.erro})` : `${prox.passo.cod} ${envio.modo === "simulacao" ? "simulado" : "enviado"}`].filter(Boolean).join(" + ");
     if (envio.erro) prazoAt = e.prazoAt ?? null;
   }
   const seguinte = proximoPasso({ ...e, enviados, prazoAt }, cfg, now);
   const fim = !seguinte && r.trilha !== "comunidade";
-  await supabase.from("sdr_trilhas").update({
+  const { error } = await supabase.from("sdr_trilhas").update({
     enviados, prazo_at: prazoAt ? new Date(prazoAt).toISOString() : null, proximo_cod: seguinte?.passo.cod ?? null, proximo_em: seguinte ? new Date(seguinte.em).toISOString() : null,
-    ...(fim ? { saiu_em: new Date(now).toISOString(), motivo_saida: r.trilha === "publicidade" ? "terminou a trilha (de molho 15 dias)" : "terminou a trilha" } : {}),
-    updated_at: new Date(now).toISOString(),
-  }).eq("lead_id", r.lead_id);
+    ...(fim ? { saiu_em: iso, motivo_saida: r.trilha === "publicidade" ? "terminou a trilha (de molho 15 dias)" : "terminou a trilha" } : {}),
+    updated_at: iso,
+  }).eq("lead_id", r.lead_id).is("saiu_em", null);
+  if (error) console.error("[SDR-TRILHAS] não gravou a trilha de", r.lead_id, error.message);
   return [conv === "retomou" ? "voltou para a trilha (sumiu 3 dias úteis)" : "", feito].filter(Boolean).join(" + ") || (seguinte ? `próximo: ${seguinte.passo.cod}` : "sem próximo passo");
 }
 
 /** Rotina (a cada 15 min). Comunidade sem próximo passo continua só para o convite da aula, até 2 convites ou 21 dias. */
+/* ---------- Vigia do número do atendimento ---------- */
+export const VIGIA_KEY = "sdr_evo_vigia";
+/**
+ * A cada 15 min confere se o número do atendimento (Evolution) está conectado. Caiu há 15 min ou mais: avisa por e-mail
+ * (o WhatsApp não serve, porque o aviso sairia pelo número que caiu). Voltou: avisa de novo.
+ */
+export async function vigiarNumero(now = Date.now()): Promise<string> {
+  const { sdrInstance, instanciaConectada } = await import("./sdrEvolution");
+  const inst = sdrInstance();
+  if (!inst) return "sem instância";
+  const ok = await instanciaConectada(inst).catch(() => false);
+  const st = await readCfg<{ caiuEm: string | null; avisado: boolean }>(VIGIA_KEY, { caiuEm: null, avisado: false });
+  const para = (process.env.SDR_VIGIA_EMAIL || "gestaomercadomind@gmail.com").trim();
+  const mandar = async (assunto: string, html: string) => {
+    try { const { EmailService } = await import("./emailService"); const r: any = await EmailService.sendEmail({ to: para, subject: assunto, html }); return r?.success !== false; }
+    catch (e: any) { console.error("[SDR-VIGIA] e-mail falhou:", e?.message || e); return false; }
+  };
+  if (!ok) {
+    const caiuEm = st.caiuEm || new Date(now).toISOString();
+    let avisado = st.avisado;
+    if (!avisado && now - Date.parse(caiuEm) >= 15 * 60_000) {
+      avisado = await mandar("⚠️ Número do atendimento desconectado: IA e alertas parados",
+        `<p>O número do atendimento (<b>${inst}</b>) está desconectado do Evolution desde ${new Date(caiuEm).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.</p><p>Enquanto isso, a IA não responde os leads e os alertas de ligação não chegam no seu WhatsApp. Os templates do DataCrazy continuam saindo.</p><p>Para voltar: painel › Comercial › Operação SDR › IA › Número do atendimento › conectar (escanear o QR Code no WhatsApp do número).</p>`);
+      console.log("[SDR-VIGIA] número desconectado; aviso por e-mail:", avisado ? "enviado" : "falhou");
+    }
+    await writeCfg(VIGIA_KEY, { caiuEm, avisado });
+    return "desconectado";
+  }
+  if (st.caiuEm) {
+    if (st.avisado) await mandar("✅ Número do atendimento reconectado", `<p>O número do atendimento (<b>${inst}</b>) voltou a se conectar. A IA e os alertas voltaram a funcionar.</p>`);
+    await writeCfg(VIGIA_KEY, { caiuEm: null, avisado: false });
+    return "reconectou";
+  }
+  return "conectado";
+}
+
 export async function rodarTrilhas(now = Date.now()): Promise<{ ok: boolean; summary: string }> {
+  const vigia = await vigiarNumero(now).catch((e) => `vigia: erro ${String(e?.message || e).slice(0, 60)}`);
+  if (vigia !== "conectado") console.log("[SDR-VIGIA]", vigia);
   const cfg = await trilhasCfg();
   if (!cfg.ativa) return { ok: true, summary: "trilhas desligadas" };
-  const { data, error } = await supabase.from("sdr_trilhas").select("*").is("saiu_em", null).order("entrou_em", { ascending: true }).limit(500);
+  const { data, error } = await supabase.from("sdr_trilhas").select("*").is("saiu_em", null).order("entrou_em", { ascending: true }).limit(2000);
   if (error) return { ok: false, summary: `não leu as trilhas: ${error.message}` };
   const rows = (data || []) as TrilhaRow[];
+  const estadoIa = await readCfg<Record<string, { parou?: boolean }>>("sdr_ia_evo_estado", {});
   const grupo = await lerGrupo();
+  await descobrirCampos(cfg, now).catch(() => undefined);
   await writeCfg(GRUPO_KEY, { ...grupo, telefones: grupo.telefones.length, jid: grupo.jid }).catch(() => undefined);
   const res: string[] = [];
   for (const r of rows) {
@@ -242,7 +405,7 @@ export async function rodarTrilhas(now = Date.now()): Promise<{ ok: boolean; sum
       await supabase.from("sdr_trilhas").update({ saiu_em: new Date(now).toISOString(), motivo_saida: "terminou a trilha", updated_at: new Date(now).toISOString() }).eq("lead_id", r.lead_id);
       continue;
     }
-    try { const s = await rodarLead(r, cfg, now, grupo); if (!s.startsWith("próximo")) res.push(`${r.nome || r.lead_id}: ${s}`); }
+    try { const s = await rodarLead(r, cfg, now, grupo, { semEnvioReal: vigia === "desconectado", estadoIa }); if (!s.startsWith("próximo")) res.push(`${r.nome || r.lead_id}: ${s}`); }
     catch (e: any) { res.push(`${r.nome || r.lead_id}: erro ${String(e?.message || e).slice(0, 80)}`); }
   }
   res.push(...(await rodarPos(cfg, now).catch((e) => [`pós-trilha: erro ${String(e?.message || e).slice(0, 60)}`])));
