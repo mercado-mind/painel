@@ -70,3 +70,27 @@ test("config limpa", () => {
   const c = cleanTrilhasCfg({ ativa: true, modo: "x", soTelefones: ["+55 19 97118-8365"] });
   assert.equal(c.ativa, true); assert.equal(c.modo, "simulacao"); assert.deepEqual(c.soTelefones, ["19971188365"]);
 });
+
+import { enviosReaisNoMes } from "../src/services/sdrTrilhas";
+import { comandoDoAlerta, codigoDoLead } from "../src/services/sdrAlerta";
+import { diasUteisEntre } from "../src/services/sdrTrilhasRunner";
+test("resposta ao alerta: código, mensagem marcada, nome e resumo", () => {
+  assert.deepEqual(comandoDoAlerta("4821 falei, quer proposta e pediu para ligar segunda 10h"), { acao: "falei", codigo: "4821", nome: null, resumo: "quer proposta e pediu para ligar segunda 10h" });
+  assert.deepEqual(comandoDoAlerta("#4821 não atendeu"), { acao: "naoatendeu", codigo: "4821", nome: null, resumo: null });
+  assert.deepEqual(comandoDoAlerta("quer proposta, fatura 80 mil", true), { acao: "falei", codigo: null, nome: null, resumo: "quer proposta, fatura 80 mil" });
+  assert.deepEqual(comandoDoAlerta("caixa postal", true), { acao: "naoatendeu", codigo: null, nome: null, resumo: null });
+  assert.deepEqual(comandoDoAlerta("falei com o Luiz, vai pensar"), { acao: "falei", codigo: null, nome: "Luiz", resumo: "vai pensar" });
+  assert.deepEqual(comandoDoAlerta("2 Maria"), { acao: "naoatendeu", codigo: null, nome: "Maria", resumo: null });
+  assert.equal(comandoDoAlerta("quero saber como funciona a gestão"), null);
+  assert.equal(codigoDoLead("abc"), codigoDoLead("abc"));
+  assert.match(codigoDoLead("d2b0ebe1-380a-4d4e-a861-74418874a4a3"), /^\d{4}$/);
+});
+test("dias úteis entre dois instantes", () => {
+  assert.equal(diasUteisEntre(Date.parse("2026-11-27T10:00:00-03:00"), Date.parse("2026-12-01T11:00:00-03:00")), 2); // sex → ter: seg e ter
+  assert.equal(diasUteisEntre(Date.parse("2026-11-24T10:00:00-03:00"), Date.parse("2026-11-27T10:00:00-03:00")), 3);
+});
+test("teto do mês: conta só envio real sem erro no mês", () => {
+  const now = Date.parse("2026-11-27T15:00:00-03:00");
+  const l = [{ enviados: [{ cod: "P0a", at: "2026-11-27T14:00:00Z", modo: "real" as const }, { cod: "P1", at: "2026-11-27T16:00:00Z", modo: "real" as const, erro: "x" }, { cod: "P2", at: "2026-11-27T16:00:00Z", modo: "simulacao" as const }, { cod: "P3", at: "2026-10-30T16:00:00Z", modo: "real" as const }] }];
+  assert.equal(enviosReaisNoMes(l, now), 1);
+});

@@ -47,6 +47,12 @@ export const PASSOS_TRILHA: Passo[] = [
 /** Convite da aula (quarta 12:30), só para quem está na trilha Comunidade; no máximo 2 por lead. */
 export const PASSO_AULA: Passo = { cod: "A1", tpl: "mm_aula_a1_v1", trilha: "comunidade", dia: -1, titulo: "Convite da aula de quinta", vars: ["nome", "hora", "tema"] };
 export const MAX_CONVITES_AULA = 2;
+/** Depois da trilha (segunda leva de templates, 27/11): 14 dias depois de entrar na comunidade, comprar o curso ou terminar a Publicidade. */
+export const PASSOS_POS: (Passo & { motivo: RegExp; diasDepois: number })[] = [
+  { cod: "M1", tpl: "mm_pos_m1_v1", trilha: "comunidade", dia: 14, diasDepois: 14, motivo: /entrou no grupo|comprou a comunidade/i, titulo: "Check-in: já passou dos R$ 30 mil?", vars: ["nome"] },
+  { cod: "K1", tpl: "mm_pos_k1_v1", trilha: "curso", dia: 14, diasDepois: 14, motivo: /comprou o curso/i, titulo: "Próximo degrau: comunidade R$ 47,90", vars: ["nome"] },
+  { cod: "R1", tpl: "mm_pos_r1_v1", trilha: "publicidade", dia: 21, diasDepois: 15, motivo: /terminou a trilha \(de molho/i, titulo: "Retomada: análise gratuita", vars: ["nome"] },
+];
 
 export const NOME_TRILHA: Record<Trilha, string> = { publicidade: "Publicidade", comunidade: "Comunidade", curso: "Curso" };
 
@@ -57,19 +63,23 @@ export type TrilhasCfg = {
   aulaHora: string; aulaTema: string;
   /** Telefones (DDD + número) que entram mesmo com a trilha em teste. Vazio = todos os leads novos. */
   soTelefones: string[];
+  /** Teto de gasto do mês com templates das trilhas (R$) e custo de cada envio (R$). Só conta envio real. */
+  orcamentoMes: number; custo: number;
 };
 export const TRILHAS_CFG_KEY = "sdr_trilhas_cfg";
-export const TRILHAS_CFG_PADRAO: TrilhasCfg = { ativa: false, modo: "simulacao", dias: [1, 2, 3, 4, 5], janela: "10:00", fimEnvio: "20:00", aulaHora: "20h", aulaTema: "", soTelefones: ["19971188365"] };
+export const TRILHAS_CFG_PADRAO: TrilhasCfg = { ativa: false, modo: "simulacao", dias: [1, 2, 3, 4, 5], janela: "10:00", fimEnvio: "20:00", aulaHora: "20h", aulaTema: "", soTelefones: ["19971188365"], orcamentoMes: 500, custo: 0.35 };
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 export function cleanTrilhasCfg(raw: any): TrilhasCfg {
   const d = TRILHAS_CFG_PADRAO;
   const dias = Array.isArray(raw?.dias) ? [...new Set<number>(raw.dias.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0 && n <= 6))].sort() : d.dias;
   const tels = Array.isArray(raw?.soTelefones) ? [...new Set<string>(raw.soTelefones.map((x: any) => String(x).replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "")).filter((x: string) => x.length >= 10 && x.length <= 11))].slice(0, 10) : d.soTelefones;
+  const num = (v: any, min: number, max: number, def: number) => (v !== "" && v != null && Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Number(v))) : def);
   const txt = (v: any, n: number, def: string) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : def);
   return {
     ativa: raw?.ativa === true, modo: raw?.modo === "real" ? "real" : "simulacao",
     dias: dias.length ? dias : d.dias, janela: HHMM.test(raw?.janela) ? raw.janela : d.janela, fimEnvio: HHMM.test(raw?.fimEnvio) ? raw.fimEnvio : d.fimEnvio,
     aulaHora: txt(raw?.aulaHora, 20, d.aulaHora) || d.aulaHora, aulaTema: txt(raw?.aulaTema, 120, d.aulaTema), soTelefones: Array.isArray(raw?.soTelefones) ? tels : d.soTelefones,
+    orcamentoMes: num(raw?.orcamentoMes, 0, 100000, d.orcamentoMes), custo: num(raw?.custo, 0, 10, d.custo),
   };
 }
 
@@ -119,7 +129,7 @@ export function textoPrazo(t: number): string {
 }
 export const mesmoDiaBr = (a: number, b: number) => brDia(a) === brDia(b);
 
-export type Envio = { cod: string; at: string; modo: "simulacao" | "real"; erro?: string | null };
+export type Envio = { cod: string; at: string; modo: "simulacao" | "real"; erro?: string | null; pulado?: boolean };
 export type EstadoTrilha = { trilha: Trilha; entrouEm: number; enviados: Envio[]; prazoAt?: number | null };
 const passosDa = (t: Trilha) => PASSOS_TRILHA.filter((p) => p.trilha === t);
 
@@ -174,4 +184,12 @@ export function conviteAulaAgora(e: EstadoTrilha, now: number): boolean {
   if (now - e.entrouEm < DIA) return false;
   const convites = e.enviados.filter((x) => x.cod === "A1" && !x.erro);
   return convites.length < MAX_CONVITES_AULA && !convites.some((x) => mesmoDiaBr(Date.parse(x.at), now));
+}
+
+/** Mês de Brasília (AAAA-MM) de um instante. */
+export const mesBr = (t: number) => new Date(t - BR).toISOString().slice(0, 7);
+/** Quantos envios reais (sem erro) saíram no mês de `now`, somando todas as trilhas. */
+export function enviosReaisNoMes(linhas: { enviados: Envio[] | null }[], now: number): number {
+  const m = mesBr(now);
+  return linhas.reduce((n, l) => n + (l.enviados || []).filter((x) => x.modo === "real" && !x.erro && mesBr(Date.parse(x.at)) === m).length, 0);
 }

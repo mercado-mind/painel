@@ -350,6 +350,7 @@ async function runWorker() {
                 if (job?.name === "sdr-evo-novo") { const { runEvoDesconhecido } = await import("./services/sdrIaEvo"); console.log("[SDR-EVO]", (await runEvoDesconhecido(job?.data?.msg)).summary); return; }
                 if (job?.name === "sdr-alerta") { const { runAlertaLigacao } = await import("./services/sdrAlerta"); console.log("[SDR-ALERTA]", (await runAlertaLigacao(String(job?.data?.leadId || ""))).summary); return; } // erro lançado = nova tentativa em 20 s
                 if (job?.name === "sdr-trilhas") { const { rodarTrilhas } = await import("./services/sdrTrilhasRunner"); const r = await rodarTrilhas(); if (r.summary !== "trilhas desligadas") console.log("[SDR-TRILHAS]", r.summary); return; }
+                if (job?.name === "sdr-alerta-resposta") { const { responderAlerta } = await import("./services/sdrAlerta"); console.log("[SDR-ALERTA]", (await responderAlerta(String(job?.data?.body || ""), job?.data?.quoted ? String(job.data.quoted) : null)).summary); return; }
                 if (job?.name === "sdr-alerta-lista") { const { enviarListaPendentes } = await import("./services/sdrAlerta"); console.log("[SDR-ALERTA]", (await enviarListaPendentes()).summary); return; }
                 if (job?.name === "sdr-agenda") { console.log("[SDR-AGENDA]", (await runSdrAgenda()).summary); return; }
                 if (job?.name === "sdr-ficha") { console.log("[SDR-FICHA]", (await runSdrFicha(String(job?.data?.leadId || ""))).summary); return; }
