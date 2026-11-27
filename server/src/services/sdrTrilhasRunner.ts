@@ -56,6 +56,17 @@ export async function lerGrupo(fetcher: typeof fetch = fetch): Promise<Grupo> {
   } catch (e: any) { return { ...base, erro: String(e?.message || e).slice(0, 160) }; }
 }
 
+/** Uma vez: descobre no lead do telefone de teste como gravar os campos "Trilha var" no DataCrazy. */
+async function descobrirCampos(cfg: TrilhasCfg, now: number) {
+  const { MODO_KEY, descobrirModo } = await import("./sdrDcCampos");
+  const salvo = await readCfg<{ modo?: string | null; at?: string }>(MODO_KEY, {});
+  if (salvo.modo || (salvo.at && now - Date.parse(salvo.at) < 6 * 3600_000)) return;
+  const t = cfg.soTelefones[0] || "19971188365";
+  const { data } = await supabase.from("crm_leads").select("id, phone_key").ilike("phone_key", `%${finais(t)}`).order("created_at", { ascending: false }).limit(1);
+  if (!data?.[0]?.id) return;
+  console.log("[SDR-TRILHAS] campos do DataCrazy:", await descobrirModo(String(data[0].id), now));
+}
+
 /* ---------- Entrada ---------- */
 /** Lead novo: entra na trilha do faturamento (se a trilha estiver ligada e o telefone passar no filtro de teste). */
 export async function inscreverNaTrilha(l: { leadId: string; nome: string; phoneKey: string | null; faturamento: string | null; ads: string | null }, now = Date.now()): Promise<string> {
@@ -121,6 +132,10 @@ async function dispararNoDataCrazy(r: TrilhaRow, p: Passo, valores: string[], no
   if (process.env.SDR_TRILHAS_REAL?.trim() !== "true") return { ok: false, erro: "envio real desligado no servidor (SDR_TRILHAS_REAL)" };
   const { runSdrWrite, crmWriteEnabled, SDR_CRM_WRITES_KEY } = await import("./sdrCrmWrite");
   if (!crmWriteEnabled()) return { ok: false, erro: "gravação no DataCrazy desligada (SDR_CRM_WRITE)" };
+  // Variáveis do template ({{1}}, {{2}}, {{3}}) nos campos "Trilha var" do lead: o fluxo do DataCrazy lê de lá.
+  const { gravarVariaveis } = await import("./sdrDcCampos");
+  const vars = await gravarVariaveis(r.lead_id, valores);
+  if (!vars.ok) return { ok: false, erro: vars.erro };
   const anteriores = (r.enviados || []).filter((x) => !x.erro && x.cod !== p.cod).map((x) => tagDoPasso(x.cod));
   const writeId = `trilha-${r.lead_id}-${p.cod}`;
   const log = await readCfg<any[]>(SDR_CRM_WRITES_KEY, []);
@@ -189,7 +204,42 @@ async function conversaDoLead(r: TrilhaRow, now: number): Promise<"pausou" | "pa
   return "retomou";
 }
 
+/**
+ * Confirmação do envio real: o template que o DataCrazy manda aparece no WhatsApp (Evolution) como mensagem nossa.
+ * Achou depois da tag = confirmado. 20 min sem aparecer = "não confirmado" (não reenvia, para não duplicar; avisa você).
+ */
+async function confirmarEnvios(r: TrilhaRow, now: number): Promise<{ mudou: boolean; falhas: string[] }> {
+  const pend = (r.enviados || []).filter((x) => x.modo === "real" && !x.erro && !x.pulado && x.confirmado == null);
+  if (!pend.length || !r.phone_key) return { mudou: false, falhas: [] };
+  const desde = new Date(Math.min(...pend.map((x) => Date.parse(x.at))) - 60_000).toISOString();
+  const { data } = await supabase.from("sdr_wa_messages").select("at").eq("phone_key", r.phone_key).eq("from_me", true).gte("at", desde).limit(50);
+  const saidas = (data || []).map((x: any) => Date.parse(x.at));
+  let mudou = false; const falhas: string[] = [];
+  for (const x of pend) {
+    const t = Date.parse(x.at);
+    if (saidas.some((s) => s >= t - 60_000)) { x.confirmado = true; mudou = true; }
+    else if (now - t > 20 * 60_000) { x.confirmado = false; mudou = true; falhas.push(x.cod); }
+  }
+  return { mudou, falhas };
+}
+const FALHAS_KEY = "sdr_trilhas_falhas_aviso";
+async function avisarFalhas(nome: string, cods: string[], now: number) {
+  const numero = alertaNumero(), inst = alertaInstance();
+  if (!numero || !inst || !cods.length) return;
+  const av = await readCfg<{ dia: string; n: number }>(FALHAS_KEY, { dia: "", n: 0 });
+  const dia = new Date(now - 3 * 3600_000).toISOString().slice(0, 10);
+  const n = av.dia === dia ? av.n : 0;
+  if (n >= 5) return; // no máximo 5 avisos por dia
+  await writeCfg(FALHAS_KEY, { dia, n: n + 1 });
+  await enviarTexto(inst, numero, `⚠️ *Cadência*: o template ${cods.join(", ")} de *${nome}* não apareceu no WhatsApp 20 min depois de pedido ao DataCrazy. Confira o fluxo "Trilha ${cods[0]}" no DataCrazy (a mensagem não será reenviada sozinha).`).catch(() => undefined);
+}
+
 async function rodarLead(r: TrilhaRow, cfg: TrilhasCfg, now: number, grupo: Grupo | null): Promise<string> {
+  const conf = await confirmarEnvios(r, now);
+  if (conf.mudou) {
+    await supabase.from("sdr_trilhas").update({ enviados: r.enviados, updated_at: new Date(now).toISOString() }).eq("lead_id", r.lead_id);
+    if (conf.falhas.length) await avisarFalhas(r.nome || "lead", conf.falhas, now);
+  }
   const sair = await motivoParaSair(r, grupo);
   if (sair) {
     await supabase.from("sdr_trilhas").update({ saiu_em: new Date(now).toISOString(), motivo_saida: sair, proximo_cod: null, proximo_em: null, updated_at: new Date(now).toISOString() }).eq("lead_id", r.lead_id);
@@ -228,13 +278,52 @@ async function rodarLead(r: TrilhaRow, cfg: TrilhasCfg, now: number, grupo: Grup
 }
 
 /** Rotina (a cada 15 min). Comunidade sem próximo passo continua só para o convite da aula, até 2 convites ou 21 dias. */
+/* ---------- Vigia do número do atendimento ---------- */
+export const VIGIA_KEY = "sdr_evo_vigia";
+/**
+ * A cada 15 min confere se o número do atendimento (Evolution) está conectado. Caiu há 15 min ou mais: avisa por e-mail
+ * (o WhatsApp não serve, porque o aviso sairia pelo número que caiu). Voltou: avisa de novo.
+ */
+export async function vigiarNumero(now = Date.now()): Promise<string> {
+  const { sdrInstance, instanciaConectada } = await import("./sdrEvolution");
+  const inst = sdrInstance();
+  if (!inst) return "sem instância";
+  const ok = await instanciaConectada(inst).catch(() => false);
+  const st = await readCfg<{ caiuEm: string | null; avisado: boolean }>(VIGIA_KEY, { caiuEm: null, avisado: false });
+  const para = (process.env.SDR_VIGIA_EMAIL || "gestaomercadomind@gmail.com").trim();
+  const mandar = async (assunto: string, html: string) => {
+    try { const { EmailService } = await import("./emailService"); const r: any = await EmailService.sendEmail({ to: para, subject: assunto, html }); return r?.success !== false; }
+    catch (e: any) { console.error("[SDR-VIGIA] e-mail falhou:", e?.message || e); return false; }
+  };
+  if (!ok) {
+    const caiuEm = st.caiuEm || new Date(now).toISOString();
+    let avisado = st.avisado;
+    if (!avisado && now - Date.parse(caiuEm) >= 15 * 60_000) {
+      avisado = await mandar("⚠️ Número do atendimento desconectado: IA e alertas parados",
+        `<p>O número do atendimento (<b>${inst}</b>) está desconectado do Evolution desde ${new Date(caiuEm).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.</p><p>Enquanto isso, a IA não responde os leads e os alertas de ligação não chegam no seu WhatsApp. Os templates do DataCrazy continuam saindo.</p><p>Para voltar: painel › Comercial › Operação SDR › IA › Número do atendimento › conectar (escanear o QR Code no WhatsApp do número).</p>`);
+      console.log("[SDR-VIGIA] número desconectado; aviso por e-mail:", avisado ? "enviado" : "falhou");
+    }
+    await writeCfg(VIGIA_KEY, { caiuEm, avisado });
+    return "desconectado";
+  }
+  if (st.caiuEm) {
+    if (st.avisado) await mandar("✅ Número do atendimento reconectado", `<p>O número do atendimento (<b>${inst}</b>) voltou a se conectar. A IA e os alertas voltaram a funcionar.</p>`);
+    await writeCfg(VIGIA_KEY, { caiuEm: null, avisado: false });
+    return "reconectou";
+  }
+  return "conectado";
+}
+
 export async function rodarTrilhas(now = Date.now()): Promise<{ ok: boolean; summary: string }> {
+  const vigia = await vigiarNumero(now).catch((e) => `vigia: erro ${String(e?.message || e).slice(0, 60)}`);
+  if (vigia !== "conectado") console.log("[SDR-VIGIA]", vigia);
   const cfg = await trilhasCfg();
   if (!cfg.ativa) return { ok: true, summary: "trilhas desligadas" };
   const { data, error } = await supabase.from("sdr_trilhas").select("*").is("saiu_em", null).order("entrou_em", { ascending: true }).limit(500);
   if (error) return { ok: false, summary: `não leu as trilhas: ${error.message}` };
   const rows = (data || []) as TrilhaRow[];
   const grupo = await lerGrupo();
+  await descobrirCampos(cfg, now).catch(() => undefined);
   await writeCfg(GRUPO_KEY, { ...grupo, telefones: grupo.telefones.length, jid: grupo.jid }).catch(() => undefined);
   const res: string[] = [];
   for (const r of rows) {

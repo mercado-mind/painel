@@ -94,3 +94,14 @@ test("teto do mês: conta só envio real sem erro no mês", () => {
   const l = [{ enviados: [{ cod: "P0a", at: "2026-11-27T14:00:00Z", modo: "real" as const }, { cod: "P1", at: "2026-11-27T16:00:00Z", modo: "real" as const, erro: "x" }, { cod: "P2", at: "2026-11-27T16:00:00Z", modo: "simulacao" as const }, { cod: "P3", at: "2026-10-30T16:00:00Z", modo: "real" as const }] }];
   assert.equal(enviosReaisNoMes(l, now), 1);
 });
+
+import { resultadosPorTrilha } from "../src/services/sdrTrilhas";
+test("resultados por trilha", () => {
+  const r = resultadosPorTrilha([
+    { trilha: "publicidade", saiu_em: "x", motivo_saida: "falou por telefone com o Kaue", enviados: [{ cod: "P0a", at: "2026-11-27T10:00:00Z", modo: "real" }] },
+    { trilha: "publicidade", saiu_em: null, motivo_saida: null, pausado_em: "x", enviados: [] },
+    { trilha: "curso", saiu_em: "x", motivo_saida: "comprou o curso no Hubla", enviados: [] },
+  ], 0.35);
+  assert.equal(r[0].entraram, 2); assert.equal(r[0].saidas["Falou por telefone"], 1); assert.equal(r[0].conversando, 1); assert.equal(r[0].custo, 0.35);
+  assert.equal(r[2].saidas["Comprou"], 1);
+});

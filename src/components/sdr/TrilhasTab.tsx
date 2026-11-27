@@ -11,7 +11,8 @@ type Envio = { cod: string; at: string; modo: "simulacao" | "real"; erro?: strin
 type Passo = { cod: string; tpl: string; trilha: Trilha; dia: number; titulo: string; vars: string[] };
 type Lead = { lead_id: string; nome: string | null; trilha: Trilha; faturamento: string | null; ads: string | null; entrou_em: string; enviados: Envio[]; prazo_at: string | null; proximo_cod: string | null; proximo_em: string | null; saiu_em: string | null; motivo_saida: string | null; pausado_em?: string | null };
 type Cfg = { ativa: boolean; modo: "simulacao" | "real"; dias: number[]; janela: string; fimEnvio: string; aulaHora: string; aulaTema: string; soTelefones: string[]; orcamentoMes: number; custo: number };
-type Resp = { cfg: Cfg; gasto?: { envios: number; gasto: number }; grupo: { at: string; jid: string | null; telefones: number; semTelefone: number; erro: string | null } | null; passos: Passo[]; nomes: Record<Trilha, string>; leads: Lead[] };
+type Resultado = { trilha: Trilha; entraram: number; naTrilha: number; conversando: number; saidas: Record<string, number>; respondeu: number; enviosReais: number; custo: number };
+type Resp = { cfg: Cfg; resultados?: Resultado[]; gasto?: { envios: number; gasto: number }; grupo: { at: string; jid: string | null; telefones: number; semTelefone: number; erro: string | null } | null; passos: Passo[]; nomes: Record<Trilha, string>; leads: Lead[] };
 
 const TRILHAS: Trilha[] = ["publicidade", "comunidade", "curso"];
 const QUEM: Record<Trilha, string> = { publicidade: "Fatura R$ 30 mil ou mais (ou em branco): ligação e análise gratuita", comunidade: "Fatura até R$ 30 mil: comunidade R$ 47,90, depois grátis por 48 h", curso: "Não fatura: curso R$ 97,90, depois R$ 49,90 por 48 h" };
@@ -30,6 +31,7 @@ export function TrilhasTab({ isAdmin = false }: { isAdmin?: boolean }) {
   return <div className="space-y-4">
     <Estado d={d} ativos={ativos.length} />
     <div className="grid gap-3 lg:grid-cols-3">{TRILHAS.map((t) => <Coluna key={t} t={t} d={d} leads={ativos.filter((l) => l.trilha === t)} />)}</div>
+    {d.resultados && <Resultados r={d.resultados} nomes={d.nomes} />}
     <section className="rounded-lg border border-slate-200 bg-white">
       <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
         <h3 className="text-sm font-bold text-slate-900">Leads nas trilhas</h3>
@@ -39,6 +41,18 @@ export function TrilhasTab({ isAdmin = false }: { isAdmin?: boolean }) {
     </section>
     <Controles cfg={d.cfg} isAdmin={isAdmin} />
   </div>;
+}
+
+const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
+/** Resultado de cada trilha nos últimos 60 dias: quem entrou, respondeu, falou por telefone, marcou, comprou, e o custo. */
+function Resultados({ r, nomes }: { r: Resultado[]; nomes: Record<Trilha, string> }) {
+  const cats = Object.keys(r[0]?.saidas || {});
+  return <section className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+    <div className="border-b border-slate-100 px-4 py-3"><h3 className="text-sm font-bold text-slate-900">Resultados (leads que entraram nos últimos 60 dias)</h3><p className="text-xs text-slate-500">Respondeu = falou com a IA pelo WhatsApp pelo menos uma vez. Custo = templates reais × R$ por envio.</p></div>
+    <table className="w-full text-sm"><thead><tr className="border-b border-slate-100 text-left text-xs text-slate-500"><th className="px-4 py-2">Trilha</th><th className="px-2 py-2 text-right">Entraram</th><th className="px-2 py-2 text-right">Na trilha</th><th className="px-2 py-2 text-right">Conversando</th><th className="px-2 py-2 text-right">Respondeu</th>{cats.map((c) => <th key={c} className="px-2 py-2 text-right">{c}</th>)}<th className="px-2 py-2 text-right">Custo</th><th className="px-2 py-2 text-right">Custo por resposta</th></tr></thead>
+      <tbody>{r.map((x) => <tr key={x.trilha} className="border-b border-slate-50"><td className="px-4 py-2 font-bold text-slate-900">{nomes[x.trilha]}</td><td className="px-2 py-2 text-right tabular-nums">{x.entraram}</td><td className="px-2 py-2 text-right tabular-nums">{x.naTrilha}</td><td className="px-2 py-2 text-right tabular-nums">{x.conversando}</td><td className="px-2 py-2 text-right tabular-nums">{x.respondeu} <span className="text-xs text-slate-400">{pct(x.respondeu, x.entraram)}</span></td>{cats.map((c) => <td key={c} className="px-2 py-2 text-right tabular-nums">{x.saidas[c] || 0}</td>)}<td className="px-2 py-2 text-right tabular-nums">{brl(x.custo)}</td><td className="px-2 py-2 text-right tabular-nums">{x.respondeu ? brl(x.custo / x.respondeu) : "—"}</td></tr>)}</tbody></table>
+  </section>;
 }
 
 function Estado({ d, ativos }: { d: Resp; ativos: number }) {

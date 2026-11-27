@@ -1,0 +1,74 @@
+/**
+ * Variáveis dos templates das trilhas no DataCrazy (27/11). O fluxo de cada template lê {{1}}, {{2}} e {{3}} dos campos
+ * do lead "Trilha var 1/2/3"; o painel grava esses campos logo antes de pôr a tag do passo.
+ * A API do DataCrazy não documenta bem como gravar um campo adicional, então o painel descobre o jeito certo uma vez,
+ * no lead do telefone de teste (escreve só nos campos "Trilha var"), confere lendo de volta e guarda o jeito que funcionou.
+ */
+import { readCfg, writeCfg } from "./comercialData";
+import { dcGet } from "./comercialSync";
+
+const BASE = "https://api.g1.datacrazy.io/api/v1";
+export const CAMPOS_TRILHA = ["6694a93e-39f3-4305-ade6-c65d8eb1def3", "d8e29fe4-5561-4f40-859c-1e22e973c1b1", "82153636-6881-4abd-83eb-ea3c08631e44"] as const;
+export const MODO_KEY = "sdr_dc_campo_modo";
+type Modo = "put-campo" | "post-lead" | "patch-lista" | "patch-lead-ad" | "patch-lead-id";
+const MODOS: Modo[] = ["put-campo", "post-lead", "patch-lista", "patch-lead-ad", "patch-lead-id"];
+
+async function send(method: string, path: string, body: unknown, key: string): Promise<number> {
+  const res = await fetch(`${BASE}/${path}`, { method, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+  return res.status;
+}
+async function escrever(modo: Modo, leadId: string, fieldId: string, value: string, key: string): Promise<number> {
+  switch (modo) {
+    case "put-campo": return send("PUT", `leads/${leadId}/additional-fields/${fieldId}`, { value }, key);
+    case "post-lead": return send("POST", `leads/${leadId}/additional-fields`, { additionalFieldId: fieldId, value }, key);
+    case "patch-lista": return send("PATCH", `leads/${leadId}/additional-fields`, [{ additionalFieldId: fieldId, value }], key);
+    case "patch-lead-ad": return send("PATCH", `leads/${leadId}`, { additionalFields: [{ additionalFieldId: fieldId, value }] }, key);
+    case "patch-lead-id": return send("PATCH", `leads/${leadId}`, { additionalFields: [{ id: fieldId, value }] }, key);
+  }
+}
+/** Valor atual de um campo adicional do lead (lido do DataCrazy). */
+export async function lerCampo(leadId: string, fieldId: string, key: string): Promise<{ valor: string | null; total: number }> {
+  const l: any = await dcGet(`leads/${leadId}`, { "complete[additionalFields]": "true" }, key);
+  const lista: any[] = l?.additionalFields ?? l?.data?.additionalFields ?? [];
+  const f = lista.find((x: any) => String(x?.additionalField?.id ?? x?.additionalFieldId ?? x?.id ?? "") === fieldId);
+  return { valor: f ? String(f.value ?? f?.additionalFieldValue ?? "") : null, total: lista.length };
+}
+
+/** Descobre (uma vez) como gravar campo adicional, no lead de teste. Só mexe no campo "Trilha var 1". */
+export async function descobrirModo(leadTesteId: string, now = Date.now()): Promise<string> {
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (!key) return "sem chave do DataCrazy";
+  const salvo = await readCfg<{ modo?: Modo | null; tentativas?: number; at?: string }>(MODO_KEY, {});
+  if (salvo.modo) return `já descoberto: ${salvo.modo}`;
+  if ((salvo.tentativas || 0) >= 3) return "não foi possível descobrir (3 tentativas): configurar à mão";
+  const antes = await lerCampo(leadTesteId, CAMPOS_TRILHA[0], key);
+  for (const modo of MODOS) {
+    const marca = `teste-${modo}-${now}`;
+    const st = await escrever(modo, leadTesteId, CAMPOS_TRILHA[0], marca, key).catch(() => 0);
+    if (st < 200 || st >= 300) continue;
+    const depois = await lerCampo(leadTesteId, CAMPOS_TRILHA[0], key).catch(() => ({ valor: null, total: 0 }));
+    if (depois.valor === marca) {
+      // Um PATCH que troca a lista inteira apagaria os outros campos: só aceita se os demais continuaram lá.
+      const seguro = depois.total >= antes.total || antes.total <= 1;
+      if (!seguro) continue;
+      await writeCfg(MODO_KEY, { modo, at: new Date(now).toISOString() });
+      return `descoberto: ${modo}`;
+    }
+  }
+  await writeCfg(MODO_KEY, { modo: null, tentativas: (salvo.tentativas || 0) + 1, at: new Date(now).toISOString() });
+  return "nenhum jeito funcionou ainda";
+}
+
+/** Grava {{1}}, {{2}}, {{3}} do passo nos campos "Trilha var" do lead. Os que o passo não usa ficam com "-". */
+export async function gravarVariaveis(leadId: string, valores: string[]): Promise<{ ok: boolean; erro: string | null }> {
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (!key) return { ok: false, erro: "sem chave do DataCrazy" };
+  const { modo } = await readCfg<{ modo?: Modo | null }>(MODO_KEY, {});
+  if (!modo) return { ok: false, erro: "o painel ainda não sabe gravar os campos do DataCrazy (aguardando o teste)" };
+  for (let i = 0; i < CAMPOS_TRILHA.length; i++) {
+    const v = (valores[i] ?? "-").slice(0, 200);
+    const st = await escrever(modo, leadId, CAMPOS_TRILHA[i], v, key).catch(() => 0);
+    if (st < 200 || st >= 300) return { ok: false, erro: `DataCrazy recusou o campo Trilha var ${i + 1} (${st || "sem resposta"})` };
+  }
+  return { ok: true, erro: null };
+}

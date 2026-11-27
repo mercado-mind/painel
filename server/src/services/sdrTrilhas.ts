@@ -129,7 +129,7 @@ export function textoPrazo(t: number): string {
 }
 export const mesmoDiaBr = (a: number, b: number) => brDia(a) === brDia(b);
 
-export type Envio = { cod: string; at: string; modo: "simulacao" | "real"; erro?: string | null; pulado?: boolean };
+export type Envio = { cod: string; at: string; modo: "simulacao" | "real"; erro?: string | null; pulado?: boolean; confirmado?: boolean | null };
 export type EstadoTrilha = { trilha: Trilha; entrouEm: number; enviados: Envio[]; prazoAt?: number | null };
 const passosDa = (t: Trilha) => PASSOS_TRILHA.filter((p) => p.trilha === t);
 
@@ -192,4 +192,31 @@ export const mesBr = (t: number) => new Date(t - BR).toISOString().slice(0, 7);
 export function enviosReaisNoMes(linhas: { enviados: Envio[] | null }[], now: number): number {
   const m = mesBr(now);
   return linhas.reduce((n, l) => n + (l.enviados || []).filter((x) => x.modo === "real" && !x.erro && mesBr(Date.parse(x.at)) === m).length, 0);
+}
+
+/* ---------- Resultados por trilha ---------- */
+export const CATEGORIAS_SAIDA: [string, RegExp][] = [
+  ["Falou por telefone", /falou por telefone|falou com o time/i],
+  ["Ligação marcada", /liga[cç][aã]o marcada/i],
+  ["Comprou", /comprou/i],
+  ["Entrou no grupo", /entrou no grupo/i],
+  ["Sem interesse / Não contatar", /interesse|n[aã]o contatar/i],
+  ["Terminou a trilha", /terminou a trilha/i],
+];
+export type Resultado = { trilha: Trilha; entraram: number; naTrilha: number; conversando: number; saidas: Record<string, number>; respondeu: number; enviosReais: number; custo: number };
+/** Funil de cada trilha a partir das linhas de sdr_trilhas (respondeu = pausou alguma vez ou saiu depois de conversar). */
+export function resultadosPorTrilha(linhas: { trilha: Trilha; saiu_em: string | null; motivo_saida: string | null; pausado_em?: string | null; retomado_em?: string | null; enviados: Envio[] | null }[], custo: number): Resultado[] {
+  return (["publicidade", "comunidade", "curso"] as Trilha[]).map((t) => {
+    const ls = linhas.filter((l) => l.trilha === t);
+    const saidas: Record<string, number> = Object.fromEntries([...CATEGORIAS_SAIDA.map(([n]) => [n, 0]), ["Outro", 0]]);
+    for (const l of ls.filter((x) => x.saiu_em)) {
+      const cat = CATEGORIAS_SAIDA.find(([, re]) => re.test(l.motivo_saida || ""));
+      saidas[cat ? cat[0] : "Outro"]++;
+    }
+    const envios = ls.reduce((n, l) => n + (l.enviados || []).filter((x) => x.modo === "real" && !x.erro && !x.pulado).length, 0);
+    return {
+      trilha: t, entraram: ls.length, naTrilha: ls.filter((l) => !l.saiu_em && !l.pausado_em).length, conversando: ls.filter((l) => !l.saiu_em && l.pausado_em).length,
+      saidas, respondeu: ls.filter((l) => l.pausado_em || l.retomado_em).length, enviosReais: envios, custo: Math.round(envios * custo * 100) / 100,
+    };
+  });
 }
