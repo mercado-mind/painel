@@ -249,15 +249,18 @@ export default function ComercialSdr() {
         </nav>}
       </div>
 
-      {q.isLoading ? <div className="flex min-h-[220px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>
+      {/* Abas que têm os próprios dados abrem na hora, sem esperar o painel geral (antes o ?aba=ia direto ficava girando). */}
+      {["agenda", "cadencia", "trilhas", "ia"].includes(tab) ? <>
+          {tab === "cadencia" && <CadenciaTab isAdmin={!!d?.isAdmin} />}
+          {tab === "trilhas" && <TrilhasTab isAdmin={!!d?.isAdmin} />}
+          {tab === "ia" && <IaTab isAdmin={!!d?.isAdmin} />}
+        </>
+        : q.isLoading ? <div className="flex min-h-[220px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>
         : q.error ? <Card className="border-amber-200 bg-amber-50"><CardContent className="p-4 text-sm text-amber-800">{(q.error as Error).message || "Erro ao carregar."}</CardContent></Card>
         : d && <>
           {tab === "hoje" && <HojeTab d={d} />}
           {tab === "conversas" && <div className="space-y-5"><ActivityView params={comercialParams} onMeta={() => undefined} compact /><ConversasTab d={d} /></div>}
           {tab === "agenda" && <AgendaTab />}
-          {tab === "cadencia" && <CadenciaTab isAdmin={!!d.isAdmin} />}
-          {tab === "trilhas" && <TrilhasTab isAdmin={!!d.isAdmin} />}
-          {tab === "ia" && <IaTab isAdmin={!!d.isAdmin} />}
           {tab === "automacoes" && <AutomacoesTab d={d} irPara={goTab} />}
           {tab === "custos" && <CustosTab d={d} />}
           {tab === "config" && <ConfigTab cfg={d.config} history={d.history} isAdmin={!!d.isAdmin} />}
