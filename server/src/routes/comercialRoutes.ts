@@ -953,12 +953,13 @@ router.put("/sdr/ia/config", async (req, res) => {
 /** Cadência por trilha (27/11): configuração, quem está em cada trilha e passo, quem saiu e por quê, e o que cada passo manda. */
 router.get("/sdr/trilhas", async (_req, res) => {
     try {
-        const { trilhasCfg, GRUPO_KEY } = await import("../services/sdrTrilhasRunner");
-        const { PASSOS_TRILHA, PASSO_AULA, NOME_TRILHA } = await import("../services/sdrTrilhas");
+        const { trilhasCfg, GRUPO_KEY, gastoDoMes } = await import("../services/sdrTrilhasRunner");
+        const { PASSOS_TRILHA, PASSO_AULA, PASSOS_POS, NOME_TRILHA } = await import("../services/sdrTrilhas");
         const desde = new Date(Date.now() - 30 * 86_400_000).toISOString();
         const { data, error } = await supabase.from("sdr_trilhas").select("lead_id, nome, trilha, faturamento, ads, entrou_em, enviados, prazo_at, proximo_cod, proximo_em, saiu_em, motivo_saida").or(`saiu_em.is.null,saiu_em.gte.${desde}`).order("entrou_em", { ascending: false }).limit(400);
         if (error) return res.status(503).json({ error: "As trilhas ainda não estão no banco deste ambiente." });
-        return res.json({ cfg: await trilhasCfg(), grupo: await readCfg(GRUPO_KEY, null), passos: [...PASSOS_TRILHA, PASSO_AULA], nomes: NOME_TRILHA, leads: data || [] });
+        const cfg = await trilhasCfg();
+        return res.json({ cfg, gasto: await gastoDoMes(cfg), grupo: await readCfg(GRUPO_KEY, null), passos: [...PASSOS_TRILHA, PASSO_AULA, ...PASSOS_POS.map(({ motivo, ...p }) => p)], nomes: NOME_TRILHA, leads: data || [] });
     } catch { return res.status(503).json({ error: "Não foi possível ler as trilhas." }); }
 });
 router.post("/sdr/trilhas/config", async (req, res) => {
@@ -969,6 +970,14 @@ router.post("/sdr/trilhas/config", async (req, res) => {
     if (cfg.modo === "real" && process.env.SDR_TRILHAS_REAL?.trim() !== "true") return res.status(409).json({ error: "O envio real ainda não está ligado: falta aprovar os templates e montar os fluxos no DataCrazy. Use a simulação." });
     try { await writeCfg(TRILHAS_CFG_KEY, cfg); return res.json({ cfg }); }
     catch { return res.status(503).json({ error: "Não foi possível salvar." }); }
+});
+/** Leads antigos (últimos N dias, sem cadência) entram nas trilhas. ?previa=1 só conta. */
+router.post("/sdr/trilhas/antigos", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador coloca leads antigos na trilha." });
+    try {
+        const { inscreverAntigos } = await import("../services/sdrTrilhasRunner");
+        return res.json(await inscreverAntigos(Number(req.body?.dias) || 21, req.query.previa === "1"));
+    } catch { return res.status(503).json({ error: "Não foi possível colocar os leads antigos." }); }
 });
 router.post("/sdr/trilhas/:leadId/tirar", async (req, res) => {
     if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador tira lead da trilha." });

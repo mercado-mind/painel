@@ -35,9 +35,9 @@ export async function contextoDoLead(lead: { id: string; commercial?: any }): Pr
   try {
     const { data: tr } = await supabase.from("sdr_trilhas").select("trilha, enviados").eq("lead_id", lead.id).maybeSingle();
     if (tr) {
-      const { PASSOS_TRILHA, PASSO_AULA, NOME_TRILHA } = await import("./sdrTrilhas");
+      const { PASSOS_TRILHA, PASSO_AULA, PASSOS_POS, NOME_TRILHA } = await import("./sdrTrilhas");
       const env = (Array.isArray(tr.enviados) ? tr.enviados : []).filter((x: any) => !x.erro);
-      const ult = env[env.length - 1], passo = ult ? [...PASSOS_TRILHA, PASSO_AULA].find((p) => p.cod === ult.cod) : null;
+      const ult = env[env.length - 1], passo = ult ? [...PASSOS_TRILHA, PASSO_AULA, ...PASSOS_POS].find((p) => p.cod === ult.cod) : null;
       linhas.push(`- Trilha: ${NOME_TRILHA[tr.trilha as keyof typeof NOME_TRILHA] || tr.trilha}${passo ? ` (última mensagem recebida: ${passo.titulo})` : ""}`);
     }
   } catch { /* sem trilha */ }

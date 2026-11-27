@@ -5,6 +5,7 @@ import { readCfg } from "../services/comercialData";
 import { phoneKey } from "../services/comercialSync";
 import { SDR_IA_CFG_KEY, IA_CFG_PADRAO, cleanIaCfg, type IaCfg } from "../services/sdrIa";
 import { parseWebhook, secretOk, sdrInstance } from "../services/sdrEvolution";
+import { ehRespostaAoAlerta } from "../services/sdrAlerta";
 
 /**
  * Webhook do Evolution para a IA de atendimento (instância SDR_EVO_INSTANCE).
@@ -17,7 +18,13 @@ const router = Router();
 router.post("/sdr", async (req, res) => {
   if (!secretOk(req.headers["x-evo-token"] ?? req.query.t)) return res.status(401).json({ error: "Não autorizado." });
   const inst = sdrInstance();
-  const msgs = parseWebhook(req.body).filter((m) => !inst || m.instance === inst);
+  let msgs = parseWebhook(req.body).filter((m) => !inst || m.instance === inst);
+  // Sua resposta ao alerta de ligação ("1" falei / "2" não atendeu): vira comando, não conversa com a IA.
+  const comandos = msgs.filter(ehRespostaAoAlerta);
+  if (comandos.length) {
+    try { const q = getSdrRoundQueue(); for (const m of comandos) await q.add("sdr-alerta-resposta", { body: m.body }, { jobId: `alerta-resp-${m.id}`, attempts: 2, removeOnComplete: 50, removeOnFail: 50 }); } catch { /* sem fila: ignora */ }
+    msgs = msgs.filter((m) => !comandos.includes(m));
+  }
   if (!msgs.length) return res.json({ ok: true, ignored: true });
   let guardar = msgs;
   const leadDe = new Map<string, string>();

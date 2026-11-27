@@ -48,6 +48,7 @@ export function textoAlerta(d: DadosAlerta, now: number): string {
     d.anuncio ? `Veio do anúncio: ${d.anuncio}` : "",
     d.telefone ? `Ligar: ${d.telefone}` : "Telefone não veio no cadastro: ver no DataCrazy",
     `Se não atender: tente de novo às ${horaBr(now + 10 * 60_000)} e às ${horaBr(now + 30 * 60_000)}.`,
+    "Depois, responda aqui: *1* = falei com ele (sai da cadência) · *2* = não atendeu (a cadência segue).",
   ].filter(Boolean).join("\n");
 }
 
@@ -119,8 +120,51 @@ export async function enviarListaPendentes(now = Date.now()): Promise<{ ok: bool
     if (key) { try { tel = telefoneLegivel((await dcGet(`leads/${p.lead_id}`, {}, key, Date.now() + 30_000))?.phone); } catch { /* sem telefone */ } }
     linhas.push(`• *${p.lead_name || "Sem nome"}*${p.revenue ? ` · ${p.revenue}` : ""}${tel ? ` · ${tel}` : ""}`);
   }
-  const texto = [`☀️ *Ligações de hoje* (${pend.length} lead${pend.length > 1 ? "s" : ""} que chegaram fora do horário)`, ...linhas, "Na ordem de chegada."].join("\n");
+  const texto = [`☀️ *Ligações de hoje* (${pend.length} lead${pend.length > 1 ? "s" : ""} que chegaram fora do horário)`, ...linhas, "Na ordem de chegada.", "Depois de cada ligação, responda aqui *1 Nome* (falei com ele) ou *2 Nome* (não atendeu)."].join("\n");
   const out = await enviarTexto(alertaInstance(), numero, texto);
   if (out.ok) await supabase.from("sdr_alertas_ligacao").update({ sent_at: new Date(now).toISOString(), error: null }).in("lead_id", pend.map((p) => p.lead_id));
   return { ok: out.ok, summary: out.ok ? `lista com ${pend.length} lead(s) enviada` : `lista falhou (${out.error})` };
+}
+
+/* ---------- Resposta ao alerta pelo WhatsApp (27/11) ---------- */
+export type ComandoAlerta = { acao: "falei" | "naoatendeu"; nome: string | null };
+/** "1", "falei", "1 Luiz" = falou com o lead; "2", "não atendeu", "2 Luiz" = não atendeu. Qualquer outra coisa não é comando. */
+export function comandoDoAlerta(body: string): ComandoAlerta | null {
+  const t = String(body || "").trim().replace(/\s+/g, " ");
+  if (t.length > 60) return null;
+  const m1 = /^(1|falei|atendeu|atendi)(?:\s+(?:com\s+(?:o|a)\s+)?(.+))?$/i.exec(t);
+  const m2 = /^(2|n[aã]o atendeu|nao atende|n[aã]o atende)(?:\s+(.+))?$/i.exec(t);
+  const m = m1 || m2;
+  if (!m) return null;
+  const nome = (m[2] || "").replace(/[^\p{L}\s'-]/gu, "").trim();
+  return { acao: m1 ? "falei" : "naoatendeu", nome: nome.length >= 2 ? nome : null };
+}
+const finais8 = (s: string) => String(s || "").replace(/\D/g, "").replace(/^55/, "").slice(-8);
+/** É uma resposta sua (número do alerta) ao alerta de ligação? */
+export function ehRespostaAoAlerta(m: { from_me: boolean; phone_key: string; body: string }): boolean {
+  const n = alertaNumero();
+  return !m.from_me && !!n && finais8(m.phone_key) === finais8(n) && !!comandoDoAlerta(m.body);
+}
+/** Aplica a resposta: "falei" tira o lead da trilha; "não atendeu" mantém e diz quando sai a próxima mensagem. Confirma no WhatsApp. */
+export async function responderAlerta(body: string, now = Date.now()): Promise<{ ok: boolean; summary: string }> {
+  const c = comandoDoAlerta(body);
+  if (!c) return { ok: true, summary: "não é comando" };
+  const { data } = await supabase.from("sdr_alertas_ligacao").select("lead_id, lead_name, sent_at").eq("alerta", true).not("sent_at", "is", null).gte("sent_at", new Date(now - 24 * 3600_000).toISOString()).order("sent_at", { ascending: false }).limit(30);
+  const cands = (data || []) as { lead_id: string; lead_name: string | null }[];
+  const norm = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const alvo = c.nome ? cands.find((x) => norm(x.lead_name || "").includes(norm(c.nome!))) : cands[0];
+  const numero = alertaNumero(), inst = alertaInstance();
+  const responder = async (t: string) => { if (numero && inst) await enviarTexto(inst, numero, t).catch(() => undefined); };
+  if (!alvo) { await responder(c.nome ? `Não achei "${c.nome}" nos alertas das últimas 24 h. Confira o nome e responda *1 Nome* ou *2 Nome*.` : "Não achei alerta nas últimas 24 h. Responda *1 Nome* ou *2 Nome*."); return { ok: true, summary: "resposta sem alerta correspondente" }; }
+  const nome = alvo.lead_name || "o lead";
+  const { tirarDaTrilha } = await import("./sdrTrilhasRunner");
+  if (c.acao === "falei") {
+    const saiu = await tirarDaTrilha(alvo.lead_id, "falou por telefone com o Kaue", now);
+    await responder(`✅ Anotado: você falou com *${nome}*.${saiu ? " Ele saiu da cadência." : ""} Se ele escrever no WhatsApp, a IA continua a conversa.`);
+    return { ok: true, summary: `${nome}: falou por telefone` };
+  }
+  const { data: tr } = await supabase.from("sdr_trilhas").select("proximo_cod, proximo_em, saiu_em").eq("lead_id", alvo.lead_id).maybeSingle();
+  const quando = tr?.proximo_em ? new Date(tr.proximo_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }) : null;
+  await responder(tr && !tr.saiu_em && tr.proximo_cod ? `👍 Ok, *${nome}* não atendeu. A cadência segue: a próxima mensagem (${tr.proximo_cod}) sai em ${quando}.` : `👍 Ok, *${nome}* não atendeu.${tr ? "" : " Ele não está em nenhuma trilha."}`);
+  return { ok: true, summary: `${nome}: não atendeu` };
 }

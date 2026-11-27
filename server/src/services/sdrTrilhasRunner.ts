@@ -9,8 +9,10 @@ import { readCfg, writeCfg } from "./comercialData";
 import { evoCfg } from "./sdrEvolution";
 import {
   TRILHAS_CFG_KEY, cleanTrilhasCfg, trilhaDoQuiz, proximoPasso, valoresDoPasso, textoPrazo, conviteAulaAgora, PASSO_AULA,
+  enviosReaisNoMes, mesBr, PASSOS_POS,
   type TrilhasCfg, type EstadoTrilha, type Envio, type Passo, type Trilha,
 } from "./sdrTrilhas";
+import { enviarTexto, alertaInstance, alertaNumero } from "./sdrEvolution";
 
 export type TrilhaRow = {
   lead_id: string; phone_key: string | null; nome: string | null; trilha: Trilha; faturamento: string | null; ads: string | null;
@@ -74,8 +76,39 @@ async function enviarPasso(r: TrilhaRow, p: Passo, cfg: TrilhasCfg, prazo: strin
   const at = new Date(now).toISOString();
   if (!v.ok) return { cod: p.cod, at, modo: cfg.modo, erro: `falta ${v.falta}` };
   if (cfg.modo === "simulacao") return { cod: p.cod, at, modo: "simulacao" };
+  const teto = await dentroDoOrcamento(cfg, now);
+  if (!teto) return { cod: p.cod, at, modo: "real", erro: `orçamento do mês atingido (R$ ${cfg.orcamentoMes})` };
   const out = await dispararNoDataCrazy(r, p, v.valores, now);
   return { cod: p.cod, at, modo: "real", erro: out.ok ? null : out.erro };
+}
+
+/* ---------- Teto de gasto do mês ---------- */
+const AVISO_KEY = "sdr_trilhas_orcamento_aviso";
+/** Gasto do mês com templates reais das trilhas (R$). */
+export async function gastoDoMes(cfg: TrilhasCfg, now = Date.now()): Promise<{ envios: number; gasto: number }> {
+  const desde = new Date(Date.parse(`${mesBr(now)}-01T00:00:00-03:00`)).toISOString();
+  const { data } = await supabase.from("sdr_trilhas").select("enviados").gte("updated_at", desde).limit(5000);
+  const envios = enviosReaisNoMes((data || []) as any[], now);
+  return { envios, gasto: Math.round(envios * cfg.custo * 100) / 100 };
+}
+/** Ainda cabe mais um envio no teto? Avisa no seu WhatsApp ao passar de 80% e ao bater 100% (uma vez por mês cada). */
+async function dentroDoOrcamento(cfg: TrilhasCfg, now: number): Promise<boolean> {
+  if (!cfg.orcamentoMes) return true;
+  const { gasto } = await gastoDoMes(cfg, now);
+  const pct = ((gasto + cfg.custo) / cfg.orcamentoMes) * 100;
+  const marco = pct > 100 ? 100 : pct >= 80 ? 80 : 0;
+  if (marco) {
+    const av = await readCfg<{ mes: string; marcos: number[] }>(AVISO_KEY, { mes: "", marcos: [] });
+    const marcos = av.mes === mesBr(now) ? av.marcos : [];
+    if (!marcos.includes(marco)) {
+      await writeCfg(AVISO_KEY, { mes: mesBr(now), marcos: [...marcos, marco] });
+      const numero = alertaNumero();
+      if (numero && alertaInstance()) await enviarTexto(alertaInstance(), numero, marco === 100
+        ? `⛔ *Cadência pausada*: as trilhas chegaram ao teto do mês (R$ ${cfg.orcamentoMes}). Nenhum template sai até o mês virar ou o teto subir na aba Trilhas.`
+        : `⚠️ *Cadência*: as trilhas já usaram 80% do teto do mês (R$ ${gasto.toFixed(2).replace(".", ",")} de R$ ${cfg.orcamentoMes}).`).catch(() => undefined);
+    }
+  }
+  return pct <= 100;
 }
 
 /** Tag que dispara o fluxo do passo no DataCrazy (um fluxo por template, gatilho "tag adicionada"). */
@@ -183,11 +216,85 @@ export async function rodarTrilhas(now = Date.now()): Promise<{ ok: boolean; sum
     try { const s = await rodarLead(r, cfg, now, grupo); if (!s.startsWith("próximo")) res.push(`${r.nome || r.lead_id}: ${s}`); }
     catch (e: any) { res.push(`${r.nome || r.lead_id}: erro ${String(e?.message || e).slice(0, 80)}`); }
   }
+  res.push(...(await rodarPos(cfg, now).catch((e) => [`pós-trilha: erro ${String(e?.message || e).slice(0, 60)}`])));
   return { ok: true, summary: `${rows.length} na trilha${grupo.erro ? ` · grupo: ${grupo.erro}` : ""}${res.length ? ` · ${res.slice(0, 8).join("; ")}` : ""}` };
+}
+
+/** Depois da trilha: 14 dias depois de entrar no grupo/comprar (ou 15 dias de molho na Publicidade), uma mensagem de próximo passo. */
+async function rodarPos(cfg: TrilhasCfg, now: number): Promise<string[]> {
+  const ini = new Date(now - 45 * 86_400_000).toISOString(), fim = new Date(now - 14 * 86_400_000).toISOString();
+  const { data } = await supabase.from("sdr_trilhas").select("*").not("saiu_em", "is", null).gte("saiu_em", ini).lte("saiu_em", fim).limit(300);
+  const res: string[] = [];
+  for (const r of (data || []) as TrilhaRow[]) {
+    const p = PASSOS_POS.find((x) => x.motivo.test(r.motivo_saida || ""));
+    if (!p || (r.enviados || []).some((x) => x.cod === p.cod && !x.erro)) continue;
+    if (now - Date.parse(r.saiu_em!) < p.diasDepois * 86_400_000) continue;
+    if (proximoPermitidoAgora(cfg, now) === false) continue;
+    const { data: cad } = await supabase.from("crm_leads").select("tags").eq("id", r.lead_id).maybeSingle();
+    if ((cad?.tags || []).some((t: any) => /n[aã]o contatar/i.test(String(t?.name ?? t)))) continue;
+    const enviados = [...(r.enviados || [])];
+    const envio = await enviarPasso(r, p, cfg, null, now);
+    if (envio.erro && enviados.some((y) => y.cod === envio.cod && y.erro === envio.erro)) continue;
+    enviados.push(envio);
+    await supabase.from("sdr_trilhas").update({ enviados, updated_at: new Date(now).toISOString() }).eq("lead_id", r.lead_id);
+    res.push(`${r.nome || r.lead_id}: ${p.cod} ${envio.erro ? `não saiu (${envio.erro})` : envio.modo === "simulacao" ? "simulado" : "enviado"}`);
+  }
+  return res;
+}
+/** Agora está dentro da janela de envio (dia da lista, entre a janela e o fim)? */
+function proximoPermitidoAgora(cfg: TrilhasCfg, now: number): boolean {
+  const d = new Date(now - 3 * 3600_000), w = d.getUTCDay(), m = d.getUTCHours() * 60 + d.getUTCMinutes();
+  const mm = (h: string) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3));
+  return cfg.dias.includes(w) && m >= mm(cfg.janela) && m < mm(cfg.fimEnvio);
 }
 
 /** Alguém do time tira o lead da trilha pelo painel (ex.: falou com ele por telefone). */
 export async function tirarDaTrilha(leadId: string, motivo: string, now = Date.now()) {
   const { error } = await supabase.from("sdr_trilhas").update({ saiu_em: new Date(now).toISOString(), motivo_saida: motivo.slice(0, 120), proximo_cod: null, proximo_em: null, updated_at: new Date(now).toISOString() }).eq("lead_id", leadId).is("saiu_em", null);
   return !error;
+}
+
+/* ---------- Leads antigos (entraram antes das trilhas) ---------- */
+const PULA_ANTIGO: Record<Trilha, string[]> = { publicidade: ["P0a", "P0b", "P1"], comunidade: [], curso: [] };
+/**
+ * Leads dos últimos N dias que ficaram sem cadência: entram na trilha agora. Publicidade começa na dica (P2), porque
+ * as boas-vindas e o "tentamos te ligar" não valem para quem chegou há dias. Fica de fora: interno, quiz abandonado,
+ * sem telefone, quem já está numa trilha, tag que bloqueia (Não contatar, Ligação agendada...) e quem falou com a gente nas últimas 72 h.
+ * `previa` = só conta, não grava.
+ */
+export async function inscreverAntigos(dias: number, previa: boolean, now = Date.now()): Promise<{ total: number; porTrilha: Record<Trilha, number>; nomes: string[]; motivo?: string }> {
+  const cfg = await trilhasCfg();
+  const vazio = { total: 0, porTrilha: { publicidade: 0, comunidade: 0, curso: 0 } as Record<Trilha, number>, nomes: [] as string[] };
+  if (!cfg.ativa) return { ...vazio, motivo: "trilhas desligadas" };
+  const { isInternalLead, isAbandoned, formRevenue } = await import("./comercialSdr");
+  const { TAGS_BLOQUEIAM } = await import("./sdrCadencia");
+  const desde = new Date(now - Math.min(60, Math.max(1, dias)) * 86_400_000).toISOString();
+  const { data: leads } = await supabase.from("crm_leads").select("id, name, phone_key, tags, revenue, commercial, created_at").gte("created_at", desde).order("created_at", { ascending: true }).limit(1000);
+  const { data: ja } = await supabase.from("sdr_trilhas").select("lead_id, phone_key");
+  const jaLead = new Set((ja || []).map((x: any) => x.lead_id)), jaTel = new Set((ja || []).map((x: any) => finais(tel(x.phone_key))));
+  const { data: falou } = await supabase.from("sdr_wa_messages").select("phone_key").eq("from_me", false).gte("at", new Date(now - 72 * 3600_000).toISOString()).limit(2000);
+  const falouTel = new Set((falou || []).map((x: any) => finais(tel(x.phone_key))));
+  const bloq = TAGS_BLOQUEIAM.map((t) => t.toLowerCase());
+  const out = { ...vazio, porTrilha: { ...vazio.porTrilha } };
+  const vistos = new Set<string>();
+  for (const l of (leads || []) as any[]) {
+    const f = finais(tel(l.phone_key));
+    if (!l.phone_key || f.length < 8 || vistos.has(f) || jaLead.has(l.id) || jaTel.has(f) || falouTel.has(f)) continue;
+    if (isInternalLead(l) || isAbandoned(l)) continue;
+    const tags = (Array.isArray(l.tags) ? l.tags : []).map((t: any) => String(t?.name ?? t).toLowerCase());
+    if (tags.some((t: string) => bloq.includes(t))) continue;
+    if (cfg.soTelefones.length && !cfg.soTelefones.some((t) => finais(t) === f)) continue;
+    vistos.add(f);
+    const fat = formRevenue(l) || l.revenue || null;
+    const ads = (Array.isArray(l.commercial) ? l.commercial : []).find((c: any) => /investe|ads/i.test(String(c?.label || "")))?.value ?? null;
+    const trilha = trilhaDoQuiz(fat);
+    out.total++; out.porTrilha[trilha]++; if (out.nomes.length < 15) out.nomes.push(String(l.name || "Sem nome"));
+    if (previa) continue;
+    const at = new Date(now).toISOString();
+    const enviados: Envio[] = PULA_ANTIGO[trilha].map((cod) => ({ cod, at, modo: "simulacao", pulado: true }));
+    const row = { lead_id: l.id, phone_key: l.phone_key, nome: l.name, trilha, faturamento: fat ? String(fat) : null, ads: ads ? String(ads) : null, entrou_em: at, enviados };
+    const { error } = await supabase.from("sdr_trilhas").insert(row);
+    if (!error) await rodarLead({ ...row, prazo_at: null, proximo_cod: null, proximo_em: null, saiu_em: null, motivo_saida: null } as TrilhaRow, cfg, now, null).catch(() => undefined);
+  }
+  return out;
 }

@@ -7,11 +7,11 @@ import { apiPost, apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type Trilha = "publicidade" | "comunidade" | "curso";
-type Envio = { cod: string; at: string; modo: "simulacao" | "real"; erro?: string | null };
+type Envio = { cod: string; at: string; modo: "simulacao" | "real"; erro?: string | null; pulado?: boolean };
 type Passo = { cod: string; tpl: string; trilha: Trilha; dia: number; titulo: string; vars: string[] };
 type Lead = { lead_id: string; nome: string | null; trilha: Trilha; faturamento: string | null; ads: string | null; entrou_em: string; enviados: Envio[]; prazo_at: string | null; proximo_cod: string | null; proximo_em: string | null; saiu_em: string | null; motivo_saida: string | null };
-type Cfg = { ativa: boolean; modo: "simulacao" | "real"; dias: number[]; janela: string; fimEnvio: string; aulaHora: string; aulaTema: string; soTelefones: string[] };
-type Resp = { cfg: Cfg; grupo: { at: string; jid: string | null; telefones: number; semTelefone: number; erro: string | null } | null; passos: Passo[]; nomes: Record<Trilha, string>; leads: Lead[] };
+type Cfg = { ativa: boolean; modo: "simulacao" | "real"; dias: number[]; janela: string; fimEnvio: string; aulaHora: string; aulaTema: string; soTelefones: string[]; orcamentoMes: number; custo: number };
+type Resp = { cfg: Cfg; gasto?: { envios: number; gasto: number }; grupo: { at: string; jid: string | null; telefones: number; semTelefone: number; erro: string | null } | null; passos: Passo[]; nomes: Record<Trilha, string>; leads: Lead[] };
 
 const TRILHAS: Trilha[] = ["publicidade", "comunidade", "curso"];
 const QUEM: Record<Trilha, string> = { publicidade: "Fatura R$ 30 mil ou mais (ou em branco): ligação e análise gratuita", comunidade: "Fatura até R$ 30 mil: comunidade R$ 47,90, depois grátis por 48 h", curso: "Não fatura: curso R$ 97,90, depois R$ 49,90 por 48 h" };
@@ -50,6 +50,7 @@ function Estado({ d, ativos }: { d: Resp; ativos: number }) {
       {c.ativa && (c.soTelefones.length ? `Só entram os telefones de teste (${c.soTelefones.join(", ")}).` : "Todo lead novo entra.")} {ativos} lead{ativos === 1 ? "" : "s"} na trilha agora.
       {" "}Passos do D1 em diante saem a partir das {c.janela} ({c.dias.map((x) => DIAS[x]).join(", ")}); a mensagem do D0 sai na hora.
     </div>
+    <div className="mt-1 text-xs">Gasto do mês com templates reais: <b>{(d.gasto?.gasto ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</b> de {c.orcamentoMes.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 })} ({d.gasto?.envios ?? 0} envio{d.gasto?.envios === 1 ? "" : "s"} a {c.custo.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}). Ao chegar no teto, nada mais sai até o mês virar; você recebe aviso no WhatsApp com 80% e 100%.</div>
     <div className="mt-1 text-xs">Grupo da comunidade: {!d.grupo ? "ainda não conferido" : d.grupo.erro ? `não deu para conferir (${d.grupo.erro}). Quem entrar no grupo não sai sozinho da trilha.` : `${d.grupo.telefones} participante${d.grupo.telefones === 1 ? "" : "s"} conferido${d.grupo.telefones === 1 ? "" : "s"} às ${quando(d.grupo.at)}${d.grupo.semTelefone ? ` (${d.grupo.semTelefone} sem número visível)` : ""}. Quem entrar sai da trilha.`}</div>
   </div>;
 }
@@ -86,12 +87,12 @@ function Lista({ leads, d, isAdmin, saiu }: { leads: Lead[]; d: Resp; isAdmin: b
       <td className="px-4 py-2"><div className="font-bold text-slate-900">{l.nome || "Sem nome"}</div><div className="text-xs text-slate-500">entrou {quando(l.entrou_em)}</div></td>
       <td className="px-2 py-2 text-xs font-bold text-slate-700">{d.nomes[l.trilha]}</td>
       <td className="px-2 py-2 text-xs text-slate-600">{l.faturamento || "faturamento em branco"}{l.ads ? <span className="block text-slate-400">ads: {l.ads}</span> : null}</td>
-      <td className="px-2 py-2 text-xs">{env.length ? <div className="flex flex-wrap gap-1">{env.map((e, i) => <span key={i} title={`${titulo[e.cod] || e.cod} · ${quando(e.at)}${e.erro ? ` · não saiu: ${e.erro}` : ""}`} className={cn("rounded px-1.5 py-0.5 font-bold", e.erro ? "bg-red-50 text-red-700" : e.modo === "simulacao" ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800")}>{e.cod}</span>)}</div> : <span className="text-slate-400">nada ainda</span>}</td>
+      <td className="px-2 py-2 text-xs">{env.length ? <div className="flex flex-wrap gap-1">{env.map((e, i) => <span key={i} title={`${titulo[e.cod] || e.cod} · ${quando(e.at)}${e.erro ? ` · não saiu: ${e.erro}` : ""}`} className={cn("rounded px-1.5 py-0.5 font-bold", e.pulado ? "bg-slate-100 text-slate-400 line-through" : e.erro ? "bg-red-50 text-red-700" : e.modo === "simulacao" ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800")}>{e.cod}</span>)}</div> : <span className="text-slate-400">nada ainda</span>}</td>
       <td className="px-2 py-2 text-xs">{saiu ? <><div className="font-bold text-slate-800">{l.motivo_saida}</div><div className="text-slate-500">{quando(l.saiu_em)}</div></> : l.proximo_cod ? <><div className="font-bold text-slate-800">{l.proximo_cod} · {titulo[l.proximo_cod]}</div><div className="text-slate-500">{quando(l.proximo_em)}</div></> : <span className="text-slate-500">só o convite da aula</span>}</td>
       {isAdmin && !saiu && <td className="px-2 py-2"><Button size="sm" variant="outline" disabled={busy === l.lead_id} onClick={() => tirar(l)}>Tirar</Button></td>}
     </tr>; })}</tbody>
   </table>
-  <p className="px-4 py-2 text-[11px] text-slate-500">Cores: amarelo = simulado (não saiu de verdade) · verde = enviado · vermelho = não saiu (passe o mouse para ver o motivo).</p></div>;
+  <p className="px-4 py-2 text-[11px] text-slate-500">Cores: amarelo = simulado (não saiu de verdade) · verde = enviado · vermelho = não saiu (passe o mouse para ver o motivo) · cinza riscado = pulado (lead antigo).</p></div>;
 }
 
 function Controles({ cfg, isAdmin }: { cfg: Cfg; isAdmin: boolean }) {
@@ -103,6 +104,17 @@ function Controles({ cfg, isAdmin }: { cfg: Cfg; isAdmin: boolean }) {
     setSalvando(true);
     try { const r: any = await apiPost("/api/comercial/sdr/trilhas/config", { ...f, soTelefones: tels.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean), ...p }); setF(r.cfg); setTels(r.cfg.soTelefones.join(", ")); toast.success("Trilhas salvas."); await qc.invalidateQueries({ queryKey: ["sdr-trilhas"] }); }
     catch (e: any) { toast.error(e?.message || "Não foi possível salvar."); } finally { setSalvando(false); }
+  };
+  const antigos = async () => {
+    setSalvando(true);
+    try {
+      const p: any = await apiPost("/api/comercial/sdr/trilhas/antigos?previa=1", { dias: 21 });
+      if (!p.total) { toast.info(p.motivo ? `Nada a fazer: ${p.motivo}.` : "Nenhum lead antigo para colocar."); return; }
+      const ok = window.confirm(`${p.total} lead(s) entram agora: Publicidade ${p.porTrilha.publicidade}, Comunidade ${p.porTrilha.comunidade}, Curso ${p.porTrilha.curso}.\n\n${p.nomes.join(", ")}${p.total > p.nomes.length ? "…" : ""}\n\nConfirmar?`);
+      if (!ok) return;
+      const r: any = await apiPost("/api/comercial/sdr/trilhas/antigos", { dias: 21 });
+      toast.success(`${r.total} lead(s) colocados nas trilhas.`); await qc.invalidateQueries({ queryKey: ["sdr-trilhas"] });
+    } catch (e: any) { toast.error(e?.message || "Não foi possível."); } finally { setSalvando(false); }
   };
   return <section className="rounded-lg border border-slate-200 bg-white p-4">
     <h3 className="text-sm font-bold text-slate-900">Controles</h3>
@@ -116,7 +128,13 @@ function Controles({ cfg, isAdmin }: { cfg: Cfg; isAdmin: boolean }) {
       <label className="text-xs font-bold text-slate-600">Horário da aula de quinta (A1)<input className={cn(inp, "mt-1 w-full")} disabled={!isAdmin} value={f.aulaHora} onChange={(e) => setF({ ...f, aulaHora: e.target.value })} /></label>
       <label className="text-xs font-bold text-slate-600 lg:col-span-2">Tema da aula desta semana (C3 e A1)<input className={cn(inp, "mt-1 w-full")} disabled={!isAdmin} placeholder="ex.: funil de campanhas por curva ABC" value={f.aulaTema} onChange={(e) => setF({ ...f, aulaTema: e.target.value })} /></label>
       <label className="text-xs font-bold text-slate-600">Passos saem a partir de<input className={cn(inp, "mt-1 w-full")} disabled={!isAdmin} value={f.janela} onChange={(e) => setF({ ...f, janela: e.target.value })} /></label>
+      <label className="text-xs font-bold text-slate-600">Teto do mês (R$)<input type="number" min={0} className={cn(inp, "mt-1 w-full")} disabled={!isAdmin} value={f.orcamentoMes} onChange={(e) => setF({ ...f, orcamentoMes: Number(e.target.value) })} /></label>
       <label className="text-xs font-bold text-slate-600 md:col-span-2">Só estes telefones entram (teste). Vazio = todo lead novo<input className={cn(inp, "mt-1 w-full")} disabled={!isAdmin} value={tels} onChange={(e) => setTels(e.target.value)} /></label>
+    </div>
+    <div className="mt-4 border-t border-slate-100 pt-3">
+      <div className="text-xs font-bold text-slate-600">Leads antigos (chegaram antes das trilhas e ficaram sem cadência)</div>
+      <p className="mt-0.5 text-xs text-slate-500">Entram na trilha do faturamento agora. Publicidade começa na dica (P2), sem as boas-vindas nem o "tentamos te ligar". Fica de fora quem tem Não contatar, Ligação agendada, já está numa trilha ou falou com a gente nas últimas 72 h.</p>
+      <Button size="sm" variant="outline" className="mt-2" disabled={!isAdmin || salvando || !cfg.ativa} onClick={antigos}>Colocar leads dos últimos 21 dias</Button>
     </div>
     {!f.aulaTema && <p className="mt-2 text-xs text-amber-700">Sem o tema da semana, o C3 e o convite da aula não saem (ficam marcados como "não saiu").</p>}
     <Button size="sm" className="mt-3" disabled={!isAdmin || salvando} onClick={() => salvar({})}>Salvar ajustes</Button>

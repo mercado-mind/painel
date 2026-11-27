@@ -70,3 +70,19 @@ test("config limpa", () => {
   const c = cleanTrilhasCfg({ ativa: true, modo: "x", soTelefones: ["+55 19 97118-8365"] });
   assert.equal(c.ativa, true); assert.equal(c.modo, "simulacao"); assert.deepEqual(c.soTelefones, ["19971188365"]);
 });
+
+import { enviosReaisNoMes } from "../src/services/sdrTrilhas";
+import { comandoDoAlerta } from "../src/services/sdrAlerta";
+test("resposta ao alerta: 1/2 com e sem nome", () => {
+  assert.deepEqual(comandoDoAlerta("1"), { acao: "falei", nome: null });
+  assert.deepEqual(comandoDoAlerta("Falei com o Luiz"), { acao: "falei", nome: "Luiz" });
+  assert.deepEqual(comandoDoAlerta("2 Maria Clara"), { acao: "naoatendeu", nome: "Maria Clara" });
+  assert.deepEqual(comandoDoAlerta("não atendeu"), { acao: "naoatendeu", nome: null });
+  assert.equal(comandoDoAlerta("quero saber como funciona a gestão"), null);
+  assert.equal(comandoDoAlerta("12"), null);
+});
+test("teto do mês: conta só envio real sem erro no mês", () => {
+  const now = Date.parse("2026-11-27T15:00:00-03:00");
+  const l = [{ enviados: [{ cod: "P0a", at: "2026-11-27T14:00:00Z", modo: "real" as const }, { cod: "P1", at: "2026-11-27T16:00:00Z", modo: "real" as const, erro: "x" }, { cod: "P2", at: "2026-11-27T16:00:00Z", modo: "simulacao" as const }, { cod: "P3", at: "2026-10-30T16:00:00Z", modo: "real" as const }] }];
+  assert.equal(enviosReaisNoMes(l, now), 1);
+});
