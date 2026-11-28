@@ -11,6 +11,20 @@ const router = Router();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
+/**
+ * 28/11: variáveis do template da trilha ({{1}} a {{3}}), lidas pelo fluxo "Trilhas · templates" do DataCrazy logo antes
+ * de enviar. Sem segredo de propósito (o bloco HTTP do fluxo não carrega o token): só responde a um id de lead (UUID)
+ * com passo pedido nos últimos 7 dias, e só devolve o primeiro nome, prazo, tema e hora da aula.
+ */
+router.post("/sdr/vars", async (req, res) => {
+    const leadId = String(req.body?.leadId || "");
+    if (!UUID.test(leadId)) return res.status(400).json({ error: "leadId inválido." });
+    try {
+        const { varsDoLead } = await import("../services/sdrTrilhasRunner");
+        return res.json(await varsDoLead(leadId));
+    } catch { return res.status(503).json({ error: "Indisponível." }); }
+});
+
 router.post("/sdr", async (req, res) => {
     const secret = process.env.SDR_WEBHOOK_TOKEN?.trim();
     if (!secret) return res.status(503).json({ error: "Webhook desligado." });
