@@ -150,13 +150,10 @@ async function dispararNoDataCrazy(r: TrilhaRow, p: Passo, valores: string[], no
     const tags = (vivo?.tags || vivo?.data?.tags || []).map((t: any) => String(t?.name ?? t));
     if (tags.some((t: string) => /n[aã]o contatar/i.test(t))) return { ok: false, erro: NAO_CONTATAR };
   }
-  // Variáveis do template nos campos "Trilha var" do lead (o fluxo "Trilhas · templates" do DataCrazy lê de lá).
-  // 28/11: nome vem do próprio lead e faturamento/ads dos campos do quiz; só prazo, tema e hora precisam ser gravados.
-  if (p.vars.some((v) => v === "tema" || v === "prazo" || v === "hora")) {
-    const { gravarVariaveis } = await import("./sdrDcCampos");
-    const vars = await gravarVariaveis(r.lead_id, valores);
-    if (!vars.ok) return { ok: false, erro: vars.erro };
-  }
+  // Variáveis do template ({{1}}, {{2}}, {{3}}): 28/11 a API do DataCrazy não grava campo adicional (só o conector
+  // interno grava), então o painel guarda os valores aqui e o fluxo "Trilhas · templates" busca por HTTP
+  // (POST /api/comercial-webhook/sdr/vars com o id do lead) logo antes de mandar o template.
+  await guardarVars(r.lead_id, p.cod, valores, now);
   const pedir = async (add: string[], remove: string[], sufixo: string) => {
     // Um pedido por tentativa (id único): um erro antigo não trava as próximas.
     const writeId = `trilha-${r.lead_id}-${p.cod}-${now}-${sufixo}`;
@@ -175,6 +172,20 @@ async function dispararNoDataCrazy(r: TrilhaRow, p: Passo, valores: string[], no
   return res.ok ? { ok: true, erro: null } : { ok: false, erro: res.summary.slice(0, 120) };
 }
 export const NAO_CONTATAR = "tag Não contatar (conferida no DataCrazy)";
+export const VARS_KEY = "sdr_trilhas_vars";
+export type VarsLead = { cod: string; v: string[]; at: string };
+async function guardarVars(leadId: string, cod: string, valores: string[], now: number) {
+  const tudo = await readCfg<Record<string, VarsLead>>(VARS_KEY, {});
+  for (const [k, x] of Object.entries(tudo)) if (now - Date.parse(x.at) > 7 * 86_400_000) delete tudo[k];
+  tudo[leadId] = { cod, v: valores.map((x) => String(x ?? "").slice(0, 200)), at: new Date(now).toISOString() };
+  await writeCfg(VARS_KEY, tudo);
+}
+/** Valores do último passo pedido para o lead (o fluxo do DataCrazy lê var1..var3). */
+export async function varsDoLead(leadId: string): Promise<{ cod: string | null; var1: string; var2: string; var3: string }> {
+  const x = (await readCfg<Record<string, VarsLead>>(VARS_KEY, {}))[leadId];
+  const v = (i: number) => (x?.v?.[i] && x.v[i].trim()) || "-";
+  return { cod: x?.cod ?? null, var1: v(0), var2: v(1), var3: v(2) };
+}
 
 /* ---------- Compra no Hubla ---------- */
 /** Produtos que tiram da trilha quando pagos: curso Mercado Livre na prática e comunidade (ids e legacyIds do Hubla). */
