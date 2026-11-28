@@ -19,6 +19,7 @@ import { AvisoLigacao } from "@/components/sdr/AvisoLigacao";
 import { CadenciaTab, HojeCard } from "@/components/sdr/CadenciaTab";
 import { IaTab } from "@/components/sdr/IaTab";
 import { TrilhasTab } from "@/components/sdr/TrilhasTab";
+import { VisaoGeralTab } from "@/components/sdr/VisaoGeralTab";
 import { EmContatoPainel } from "@/components/sdr/EmContato";
 import { montarFluxo, relogioDesde } from "@/components/sdr/fluxo";
 import { ActivityView, useDefaultComercialParams } from "./Comercial";
@@ -70,9 +71,11 @@ export type SdrData = {
 
 /* Reorganização de 24/11: a Operação SDR vira a gestão do atendimento por IA. Saíram Primeiro contato, Em contato, Mudanças e Rodadas
    (atendimento manual e rodadas que consultavam o DataCrazy). Os componentes ficam no arquivo para voltar, se preciso. */
+/* 27/11: "Visão geral" vira a tela de entrada (status, KPIs, funil, checklist e log). "Hoje" era da cadência antiga (D1–D7)
+   e saiu do menu; o link antigo (?aba=hoje) abre a Visão geral. A cadência antiga fica em Automatizar até ser desligada na estreia. */
 const GROUPS: [string, [string, string][]][] = [
-  ["Acompanhar", [["hoje", "Hoje"], ["conversas", "Conversas"], ["agenda", "Agenda de ligações"]]],
-  ["Automatizar", [["trilhas", "Trilhas"], ["cadencia", "Cadência"], ["automacoes", "Automações"]]],
+  ["Acompanhar", [["visao", "Visão geral"], ["agenda", "Agenda de ligações"], ["conversas", "Conversas"]]],
+  ["Automatizar", [["trilhas", "Trilhas"], ["automacoes", "Rotinas e templates"], ["cadencia", "Cadência antiga (D1–D7)"]]],
   ["IA", [["ia", "IA"]]],
   ["Ajustes", [["custos", "Custos"], ["config", "Configurações"]]],
 ];
@@ -201,11 +204,15 @@ export function useSdrData() {
 export default function ComercialSdr() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const tab = TABS.some(([k]) => k === params.get("aba")) ? params.get("aba")! : "hoje";
+  const pedida = params.get("aba") === "hoje" ? "visao" : params.get("aba");
+  const tab = TABS.some(([k]) => k === pedida) ? pedida! : "visao";
   const group = GROUPS.find(([, t]) => t.some(([k]) => k === tab)) || GROUPS[0];
   const goTab = (k: string) => setParams({ aba: k }, { replace: true });
   const q = useSdrData();
   const d = q.data;
+  // Administrador sem esperar o painel geral (as abas que abrem na hora precisam saber para liberar os controles).
+  const eu = useQuery<{ isAdmin: boolean }>({ queryKey: ["sdr-eu"], queryFn: () => apiRequest("/api/comercial/sdr/eu") as Promise<any>, staleTime: 5 * 60_000, retry: false });
+  const isAdmin = !!(eu.data?.isAdmin ?? d?.isAdmin);
   const [ficha, setFicha] = useState<{ id: string; name: string } | null>(null);
   const comercialParams = useDefaultComercialParams();
 
@@ -250,17 +257,18 @@ export default function ComercialSdr() {
       </div>
 
       {/* Abas que têm os próprios dados abrem na hora, sem esperar o painel geral (antes o ?aba=ia direto ficava girando). */}
-      {["agenda", "cadencia", "trilhas", "ia"].includes(tab) ? <>
-          {tab === "cadencia" && <CadenciaTab isAdmin={!!d?.isAdmin} />}
-          {tab === "trilhas" && <TrilhasTab isAdmin={!!d?.isAdmin} />}
-          {tab === "ia" && <IaTab isAdmin={!!d?.isAdmin} />}
+      {["visao", "agenda", "cadencia", "trilhas", "ia"].includes(tab) ? <>
+          {tab === "visao" && <VisaoGeralTab irPara={goTab} />}
+          {tab === "agenda" && <AgendaTab />}
+          {tab === "cadencia" && <CadenciaTab isAdmin={isAdmin} />}
+          {tab === "trilhas" && <TrilhasTab isAdmin={isAdmin} />}
+          {tab === "ia" && <IaTab isAdmin={isAdmin} />}
         </>
         : q.isLoading ? <div className="flex min-h-[220px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>
         : q.error ? <Card className="border-amber-200 bg-amber-50"><CardContent className="p-4 text-sm text-amber-800">{(q.error as Error).message || "Erro ao carregar."}</CardContent></Card>
         : d && <>
           {tab === "hoje" && <HojeTab d={d} />}
           {tab === "conversas" && <div className="space-y-5"><ActivityView params={comercialParams} onMeta={() => undefined} compact /><ConversasTab d={d} /></div>}
-          {tab === "agenda" && <AgendaTab />}
           {tab === "automacoes" && <AutomacoesTab d={d} irPara={goTab} />}
           {tab === "custos" && <CustosTab d={d} />}
           {tab === "config" && <ConfigTab cfg={d.config} history={d.history} isAdmin={!!d.isAdmin} />}
