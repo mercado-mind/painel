@@ -150,10 +150,13 @@ async function dispararNoDataCrazy(r: TrilhaRow, p: Passo, valores: string[], no
     const tags = (vivo?.tags || vivo?.data?.tags || []).map((t: any) => String(t?.name ?? t));
     if (tags.some((t: string) => /n[aã]o contatar/i.test(t))) return { ok: false, erro: NAO_CONTATAR };
   }
-  // Variáveis do template ({{1}}, {{2}}, {{3}}) nos campos "Trilha var" do lead: o fluxo do DataCrazy lê de lá.
-  const { gravarVariaveis } = await import("./sdrDcCampos");
-  const vars = await gravarVariaveis(r.lead_id, valores);
-  if (!vars.ok) return { ok: false, erro: vars.erro };
+  // Variáveis do template nos campos "Trilha var" do lead (o fluxo "Trilhas · templates" do DataCrazy lê de lá).
+  // 28/11: nome vem do próprio lead e faturamento/ads dos campos do quiz; só prazo, tema e hora precisam ser gravados.
+  if (p.vars.some((v) => v === "tema" || v === "prazo" || v === "hora")) {
+    const { gravarVariaveis } = await import("./sdrDcCampos");
+    const vars = await gravarVariaveis(r.lead_id, valores);
+    if (!vars.ok) return { ok: false, erro: vars.erro };
+  }
   const pedir = async (add: string[], remove: string[], sufixo: string) => {
     // Um pedido por tentativa (id único): um erro antigo não trava as próximas.
     const writeId = `trilha-${r.lead_id}-${p.cod}-${now}-${sufixo}`;
