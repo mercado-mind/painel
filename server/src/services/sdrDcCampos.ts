@@ -11,9 +11,12 @@ const BASE = "https://api.g1.datacrazy.io/api/v1";
 export const CAMPOS_TRILHA = ["6694a93e-39f3-4305-ade6-c65d8eb1def3", "d8e29fe4-5561-4f40-859c-1e22e973c1b1", "82153636-6881-4abd-83eb-ea3c08631e44"] as const;
 export const MODO_KEY = "sdr_dc_campo_modo";
 type Modo = "put-campo" | "post-lead" | "patch-lista" | "patch-lead-ad" | "patch-lead-id"
-  | "upsert-id" | "upsert-afid" | "upsert-nome" | "put-lead-ad" | "post-campo" | "put-lista" | "put-lead-afid";
+  | "upsert-id" | "upsert-afid" | "upsert-nome" | "put-lead-ad" | "post-campo" | "put-lista" | "put-lead-afid"
+  | "patch-lead-af" | "patch-lead-mapa" | "patch-lead-nome" | "patch-lead-mapa-nome";
 // 28/11: os 5 primeiros não funcionaram; o conector MCP do DataCrazy grava (confirmado), então a API aceita de algum jeito.
-const MODOS: Modo[] = ["upsert-id", "upsert-afid", "upsert-nome", "post-campo", "put-lead-afid", "put-lista", "put-lead-ad", "put-campo", "post-lead", "patch-lista", "patch-lead-ad", "patch-lead-id"];
+// 28/11 14:15: só PATCH /leads/{id} responde 200 (os outros dão 404), mas ignorou {additionalFieldId|id, value}.
+// Testa o formato em que o GET devolve o campo e as variações por mapa e por nome.
+const MODOS: Modo[] = ["patch-lead-af", "patch-lead-mapa", "patch-lead-nome", "patch-lead-mapa-nome", "patch-lead-ad", "patch-lead-id"];
 const NOMES_CAMPO: Record<string, string> = { "6694a93e-39f3-4305-ade6-c65d8eb1def3": "Trilha var 1", "d8e29fe4-5561-4f40-859c-1e22e973c1b1": "Trilha var 2", "82153636-6881-4abd-83eb-ea3c08631e44": "Trilha var 3" };
 let ultimaResposta = "";
 
@@ -31,6 +34,10 @@ async function escrever(modo: Modo, leadId: string, fieldId: string, value: stri
     case "patch-lista": return send("PATCH", `leads/${leadId}/additional-fields`, [{ additionalFieldId: fieldId, value }], key);
     case "patch-lead-ad": return send("PATCH", `leads/${leadId}`, { additionalFields: [{ additionalFieldId: fieldId, value }] }, key);
     case "patch-lead-id": return send("PATCH", `leads/${leadId}`, { additionalFields: [{ id: fieldId, value }] }, key);
+    case "patch-lead-af": return send("PATCH", `leads/${leadId}`, { additionalFields: [{ additionalField: { id: fieldId }, value }] }, key);
+    case "patch-lead-mapa": return send("PATCH", `leads/${leadId}`, { additionalFields: { [fieldId]: value } }, key);
+    case "patch-lead-nome": return send("PATCH", `leads/${leadId}`, { additionalFields: [{ name: NOMES_CAMPO[fieldId] || fieldId, value }] }, key);
+    case "patch-lead-mapa-nome": return send("PATCH", `leads/${leadId}`, { additionalFields: { [NOMES_CAMPO[fieldId] || fieldId]: value } }, key);
     case "upsert-id": return send("POST", "leads/additional-fields", { id: leadId, additionalFields: [{ id: fieldId, value }] }, key);
     case "upsert-afid": return send("POST", "leads/additional-fields", { id: leadId, additionalFields: [{ additionalFieldId: fieldId, value }] }, key);
     case "upsert-nome": return send("POST", "leads/additional-fields", { id: leadId, additionalFields: { [NOMES_CAMPO[fieldId] || fieldId]: value } }, key);
