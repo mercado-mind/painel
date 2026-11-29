@@ -168,7 +168,7 @@ export async function painelSdr(dias: number, comTestes: boolean, estadoNumero: 
   const checklist: ItemCheck[] = [
     { id: "numero", titulo: "Número do atendimento conectado", ok: estado === "open", detalhe: estado === "open" ? "MM ATENDIMENTO conectado no Evolution." : `Estado: ${estadoNumero2}. Reconecte na aba IA (QR Code).` },
     { id: "alerta", titulo: "Alerta de ligação no seu WhatsApp", ok: !!process.env.SDR_ALERTA_NUMERO?.trim(), detalhe: "Lead de R$ 30 mil+ chega com código; responda \"#### falei + resumo\" ou \"#### não atendeu\"." },
-    { id: "templates", titulo: "23 templates aprovados na Meta", ok: null, detalhe: "Conferência automática amanhã às 9h. Reprovado é corrigido e reenviado." },
+    { id: "templates", titulo: "Templates aprovados na Meta", ok: true, detalhe: "Os 23 da cadência aprovados (P5 e P6 na versão \"ligação rápida\"). M1 e R1 v2 em análise; até lá vale a v1." },
     { id: "fluxos", titulo: "Fluxo dos templates no DataCrazy ligado", ok: null, detalhe: "Fluxo único (hoje com o nome zz-probe) montado em 28/11: a tag \"Trilha X\" dispara o template do passo. Fica desligado até a estreia." },
     { id: "real", titulo: "Trilhas em envio real", ok: tCfg.modo === "real" && real, detalhe: tCfg.modo === "real" ? "Enviando de verdade." : real ? "Liberado: troque para envio real na aba Trilhas." : "Em simulação até os fluxos estarem prontos." },
     { id: "ia", titulo: "IA respondendo todos os leads", ok: iaCfg.ativa && iaCfg.escopo !== "teste", detalhe: !iaCfg.ativa ? "IA desligada." : iaCfg.escopo === "teste" ? "Só responde os telefones de teste. Libere na aba IA na estreia." : "Respondendo todos." },
