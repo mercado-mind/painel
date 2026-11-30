@@ -85,3 +85,10 @@ test("pediuCancelar e candidatosRetomada", async () => {
   const est = { a: { base: iso(5), n: 3 } };
   assert.deepEqual(candidatosRetomada(msgs, est, t0 + 5 * 86_400_000), []);
 });
+
+test("resposta automática do fluxo do DataCrazy não conta como humano do time", async () => {
+  const { ehAvisoDoSistema } = await import("../src/services/sdrIaEvo");
+  assert.equal(ehAvisoDoSistema("Tranquilo! Me conta por aqui: qual o seu maior desafio hoje nas vendas do Mercado Livre?"), true);
+  assert.equal(ehAvisoDoSistema("Combinado, Thiago! Te ligo daqui a 1 hora."), true);
+  assert.equal(ehAvisoDoSistema("Fala meu querido, tudo certo?"), false);
+});
