@@ -46,7 +46,7 @@ export const OFERTAS_PADRAO: Record<Caminho, string> = {
   publicidade: "Ofereça uma ligação rápida com um especialista do nosso time, com análise gratuita e sem compromisso da publicidade da conta, e combine dia e horário. É ligação por telefone, não reunião por vídeo.",
   diagnostico_presencial: "Ofereça uma ligação rápida com um especialista do nosso time, com análise gratuita e sem compromisso da publicidade da conta, e combine dia e horário. É ligação por telefone, não reunião por vídeo.",
 };
-export const OFERTA_MEET_PADRAO = "Já tentamos ligar e não conseguimos falar com ele, por isso ele está na cadência. Agora a oferta é uma análise gratuita da conta por Google Meet com {responsavel}: videochamada de uns 30 minutos, de tela compartilhada, olhando conversão, custo por clique e estrutura de campanhas. Ele sai sabendo onde a verba está sendo desperdiçada. Proponha dois horários concretos em dias úteis entre 8h30 e 17h30. Se ele preferir ligação por telefone, aceite.";
+export const OFERTA_MEET_PADRAO = "Já tentamos ligar e não conseguimos falar com ele, por isso ele está na cadência. Agora a oferta é uma análise gratuita da conta por Google Meet com {responsavel}: videochamada de uns 30 minutos, de tela compartilhada, olhando conversão, custo por clique e estrutura de campanhas. Ele sai sabendo onde a verba está sendo desperdiçada. Proponha dois horários concretos em dias úteis entre 8h30 e 17h30. Quando ele confirmar, diga que o link do Meet chega por aqui antes do horário. Se ele preferir ligação por telefone, aceite.";
 export const IA_CFG_PADRAO: IaCfg = {
   ativa: false, tetoTokensDia: 60_000, escopo: "teste", telefonesTeste: ["19971188365"],
   faixas: { comunidadeAte: FATURAMENTO_PUBLICIDADE, presencialDesde: FATURAMENTO_PRESENCIAL },
