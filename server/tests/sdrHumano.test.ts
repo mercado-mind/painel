@@ -13,3 +13,13 @@ test("expoeAgenda pega os vazamentos reais e deixa passar o jeito humano", () =>
   assert.equal(expoeAgenda("19h não consigo, mas tenho 16h ou 17h, fica bom?", "consegue às 19h?"), null);
   assert.equal(expoeAgenda("Fechado, às 14:00 então! Te ligo nesse número.", ""), null);
 });
+
+test("extrairJson aguenta texto antes, cerca ```json e cai no texto puro", async () => {
+  const { extrairJson } = await import("../src/services/sdrIa");
+  const t = 'Amanhã eu tenho às 10h ou às 13h, qual fica melhor pra você?\n\n```json\n{"resposta": "Amanhã eu tenho às 10h ou às 13h, qual fica melhor pra você?", "intencao": "quer_ligacao"}\n```';
+  assert.equal(extrairJson(t).resposta, "Amanhã eu tenho às 10h ou às 13h, qual fica melhor pra você?");
+  assert.equal(extrairJson(t).intencao, "quer_ligacao");
+  assert.equal(extrairJson('{"resposta":"oi","x":{"a":1}}').resposta, "oi");
+  assert.equal(extrairJson("Fechado, te ligo às 10h!").resposta, "Fechado, te ligo às 10h!");
+  assert.equal(extrairJson('Tenho às 10h\n```json\n{"resposta": "Tenho às 10h", "faturamento_').resposta, "Tenho às 10h");
+});
