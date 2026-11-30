@@ -218,6 +218,15 @@ const PERMITIDOS = [
   /https?:\/\/hub\.la\/g\/(hNpXgeggm8FxyBckZm9a|4R0DxqT0c36UALa4fmz5|2XFtuS1S0QZbw1gR4Ryy)\b/g,
   /https?:\/\/chat\.whatsapp\.com\/I7tukPWifTzJcMPLoltOrn\b/g,
 ];
+/** Resposta que expõe a agenda: mais de 2 horários (fora os que o próprio lead citou) ou explica as regras de horário. Soa robô e passa a impressão de agenda vazia. */
+export function expoeAgenda(texto: string, textoDoLead = ""): string | null {
+  const horas = (t: string) => new Set([...t.matchAll(/\b([01]?\d|2[0-3])\s*(?:h(?:oras?)?|:[0-5]\d)(?![a-z\d])/gi)].map((m) => +m[1]));
+  const doLead = horas(textoDoLead), minhas = [...horas(texto)].filter((h) => !doLead.has(h));
+  if (minhas.length > 2) return "ofereceu mais de 2 horários";
+  if (/horas?\s+cheias?|de\s+\d+\s+em\s+\d+\s*min|hor[áa]rios?\s+(certos|livres\s+(dele|do\s+kaue|hoje))|agenda\s+(est[áa]\s+|t[áa]\s+)?(livre|vazia|aberta|tranquila)|(foi\s+mal|desculp\w*)\s+(a|pela)\s+confus|liga\s+s[óo]\s+at[ée]/i.test(texto)) return "explicou a agenda";
+  return null;
+}
+
 export function filtrarSaida(raw: string, segura = RESPOSTA_SEGURA, emailsDoLead: string[] = []): FiltroSaida {
   const texto = String(raw ?? "").replace(/\s+\n/g, "\n").trim();
   const motivos: string[] = [];
@@ -266,8 +275,18 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
     messages: hist.length ? hist.map((m) => ({ role: m.de === "ia" ? ("assistant" as const) : ("user" as const), content: m.de === "ia" ? m.texto : `<mensagem_do_lead>${m.texto.replace(/<\/?mensagem_do_lead>/gi, "")}</mensagem_do_lead>` })) : [{ role: "user" as const, content: "<mensagem_do_lead>Oi</mensagem_do_lead>" }],
   };
   // Resposta curta em JSON: sem raciocínio estendido (ele consumia o limite de tokens e a resposta vinha vazia). Se o modelo recusar o parâmetro, tenta sem.
-  const r: any = await client.messages.create(req).catch(() => client.messages.create({ ...req, thinking: undefined }));
-  const u = r.usage as any, tokens = (u?.input_tokens || 0) + (u?.output_tokens || 0) + (u?.cache_read_input_tokens || 0) + (u?.cache_creation_input_tokens || 0);
+  let r: any = await client.messages.create(req).catch(() => client.messages.create({ ...req, thinking: undefined }));
+  // Expôs a agenda (mais de 2 horários, regra de horas cheias, "desculpa a confusão")? Reescreve uma vez, com o motivo.
+  const pega = (x: any) => { const t = x.content.map((b: any) => (b.type === "text" ? b.text : "")).join(""); try { return JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1))?.resposta || ""; } catch { return ""; } };
+  const exp = expoeAgenda(pega(r), ultima);
+  let extra = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as any;
+  if (exp) {
+    extra = r.usage || extra;
+    const req2 = { ...req, system: [{ type: "text", text: montarSistema(cfg, base.caminho, now, contexto, meet) + `\n\nATENÇÃO: sua resposta anterior ${exp} ("${pega(r).slice(0, 200)}"). Reescreva: no máximo 2 horários, sem explicar a agenda, natural como uma pessoa.` }] };
+    r = await client.messages.create(req2).catch(() => client.messages.create({ ...req2, thinking: undefined })).catch(() => r);
+  }
+  const u0 = r.usage as any, u = { input_tokens: (u0?.input_tokens || 0) + (extra.input_tokens || 0), output_tokens: (u0?.output_tokens || 0) + (extra.output_tokens || 0), cache_read_input_tokens: (u0?.cache_read_input_tokens || 0) + (extra.cache_read_input_tokens || 0), cache_creation_input_tokens: (u0?.cache_creation_input_tokens || 0) + (extra.cache_creation_input_tokens || 0) };
+  const tokens = u.input_tokens + u.output_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens;
   const usd = Math.round(((u?.input_tokens || 0) * price[0] + (u?.output_tokens || 0) * price[1] + (u?.cache_read_input_tokens || 0) * price[2] + (u?.cache_creation_input_tokens || 0) * price[3]) / 1e6 * 1e6) / 1e6;
   const txt = r.content.map((b: any) => (b.type === "text" ? b.text : "")).join("");
   let j: any = null;
