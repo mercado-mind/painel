@@ -43,9 +43,10 @@ router.post("/sdr", async (req, res) => {
                 await q.add("sdr-alerta-varrer", {}, { jobId: `alerta-varrer-${Math.floor(Date.now() / 60_000)}`, delay: 20_000, attempts: 2, backoff: { type: "fixed", delay: 60_000 }, removeOnComplete: 50, removeOnFail: 50 });
                 return res.status(202).json({ ok: true, varredura: true });
             }
+            // Template na hora: se o quiz ainda não gravou o faturamento, tenta de novo a cada 4 s (até ~1 min; antes era a cada 30 s).
             // Janela de 10 min no id: as repetições do mesmo aviso (o DataCrazy reenvia) viram um job só, mas o mesmo lead
             // preenchendo o quiz de novo outro dia volta a gerar aviso (antes o id fixo travava para sempre).
-            await q.add("sdr-alerta", { leadId }, { jobId: `alerta-${leadId}-${Math.floor(Date.now() / 600_000)}`, attempts: 4, backoff: { type: "fixed", delay: 30_000 }, removeOnComplete: 50, removeOnFail: 50 });
+            await q.add("sdr-alerta", { leadId }, { jobId: `alerta-${leadId}-${Math.floor(Date.now() / 600_000)}`, attempts: 15, backoff: { type: "fixed", delay: 4_000 }, removeOnComplete: 50, removeOnFail: 50 });
             return res.status(202).json({ ok: true });
         }
         await q.add("sdr-hook", {}, { jobId: `hook-${bucket}`, delay: 15_000, attempts: 1, removeOnComplete: 50, removeOnFail: 50 });
