@@ -46,7 +46,12 @@ export async function runSdrIa(now = Date.now()): Promise<{ ok: boolean; summary
   const inst = sdrInstance();
   let r: { ok: boolean; summary: string };
   if (!inst || !(await instanciaConectada(inst))) r = { ok: false, summary: "número do atendimento desconectado: a IA está parada até reconectar" };
-  else { const { varrerPendentes } = await import("./sdrIaEvo"); r = await varrerPendentes(now); }
+  else {
+    const { varrerPendentes, retomarSilenciosos } = await import("./sdrIaEvo");
+    r = await varrerPendentes(now);
+    const ret = await retomarSilenciosos(now).catch((e) => `retomada: erro ${String(e?.message || e).slice(0, 80)}`);
+    r = { ...r, summary: `${r.summary} · ${ret}` };
+  }
   await writeCfg(SDR_IA_DIAG_KEY, { at: new Date(now).toISOString(), resumo: r.summary });
   return r;
 }
