@@ -8,6 +8,8 @@ export type Caminho = "comunidade" | "publicidade" | "diagnostico_presencial" | 
  *  o que a IA sabe e o horário. As REGRAS_FIXAS de segurança e o formato da resposta continuam no código e não são editáveis. */
 export type IaCfg = {
   ativa: boolean; tetoTokensDia: number; escopo: "teste" | "todos"; telefonesTeste: string[];
+  /** O WhatsApp de quem recebe os alertas (o dono): "consultivo" = ele conversa com o sistema sobre os leads; "lead" = é tratado como lead (teste pelo WhatsApp). */
+  numeroDono: "consultivo" | "lead";
   faixas: { comunidadeAte: number; presencialDesde: number };
   ofertas: Record<Caminho, string>;
   prompt: string; regrasExtras: string[]; conhecimento: string[];
@@ -63,7 +65,7 @@ export const OFERTAS_PADRAO: Record<Caminho, string> = {
 };
 export const OFERTA_MEET_PADRAO = "Ele fatura o suficiente para a gestão e não quis a ligação (ou prefere mensagem): você conduz por aqui como um SDR e leva para uma reunião por Google Meet com {responsavel}. Siga as etapas, UMA por mensagem, esperando a resposta dele entre elas: (1) ACOLHER: aceite numa frase curta (\"Perfeito, seguimos por aqui mesmo!\") e já entre no caso dele; (2) DIAGNÓSTICO com o formulário: cite o que ele preencheu (fatura tanto, investe tanto) e o que isso significa usando a conclusão do TACOS dos DADOS DO LEAD (acima ou abaixo de 5%, nunca uma faixa de percentual); se está acima, diga sem rodeio que ele está gastando mais do que deveria; se está dentro, o ângulo é escalar; termine com UMA pergunta que faça ele contar o cenário (ex.: quem cuida dos anúncios hoje, ou se ele já sabe onde a verba está escapando); (3) se precisar, mais UMA pergunta curta sobre o que ele respondeu, comentando a resposta como gente; (4) PRÓXIMO PASSO: com o cenário entendido (normalmente depois de 1 ou 2 respostas dele), proponha a reunião sem compromisso com {responsavel}, especialista da Mercado Mind, por Google Meet (até 1 hora), para identificar por que ele está gastando tanto e como a gente ajuda, já com os dois horários. Não pule etapas: nunca proponha a reunião na mesma mensagem do acolhimento ou do diagnóstico. Se ele ainda não investe em anúncios (ou investe pouco), isso NÃO tira ele da gestão: a reunião mostra a estratégia para começar a anunciar do jeito certo e potencializar as vendas; nunca mande esse lead para comunidade ou curso. Peça o e-mail só depois que ele escolher o horário (\"me passa seu e-mail que eu te mando o convite\"), e marque mesmo sem o e-mail. Quando ele confirmar, diga só que está marcado: o link do Meet vai junto automaticamente. Não ofereça ligação de novo; se ele mesmo pedir telefone, aceite.";
 export const IA_CFG_PADRAO: IaCfg = {
-  ativa: false, tetoTokensDia: 60_000, escopo: "teste", telefonesTeste: ["19971188365"],
+  ativa: false, tetoTokensDia: 60_000, escopo: "teste", telefonesTeste: ["19971188365"], numeroDono: "consultivo",
   faixas: { comunidadeAte: FATURAMENTO_PUBLICIDADE, presencialDesde: FATURAMENTO_PRESENCIAL },
   ofertas: OFERTAS_PADRAO, prompt: PROMPT_PADRAO, regrasExtras: [], conhecimento: [],
   horario: { ini: "08:00", fim: "20:00", dias: [1, 2, 3, 4, 5, 6] },
@@ -86,7 +88,7 @@ export function cleanIaCfg(raw: any): IaCfg {
   for (const k of Object.keys(OFERTAS_PADRAO) as Caminho[]) { const v = String(raw?.ofertas?.[k] ?? "").trim().slice(0, 500); if (v) ofertas[k] = v; }
   const prompt = String(raw?.prompt ?? "").trim().slice(0, 3000);
   return {
-    ativa: raw?.ativa === true, tetoTokensDia: Number.isFinite(t) ? Math.round(Math.min(500_000, Math.max(5_000, t))) : IA_CFG_PADRAO.tetoTokensDia, escopo: raw?.escopo === "todos" ? "todos" : "teste", telefonesTeste: tel.length ? tel : IA_CFG_PADRAO.telefonesTeste,
+    ativa: raw?.ativa === true, tetoTokensDia: Number.isFinite(t) ? Math.round(Math.min(3_000_000, Math.max(5_000, t))) : IA_CFG_PADRAO.tetoTokensDia, escopo: raw?.escopo === "todos" ? "todos" : "teste", telefonesTeste: tel.length ? tel : IA_CFG_PADRAO.telefonesTeste, numeroDono: raw?.numeroDono === "lead" ? "lead" : "consultivo",
     faixas: com < pres ? { comunidadeAte: com, presencialDesde: pres } : IA_CFG_PADRAO.faixas,
     ofertas, prompt: prompt || PROMPT_PADRAO, regrasExtras: lista(raw?.regrasExtras, 15, 300), conhecimento: lista(raw?.conhecimento, 20, 300),
     horario: { ini: hhmm(raw?.horario?.ini, IA_CFG_PADRAO.horario.ini), fim: hhmm(raw?.horario?.fim, IA_CFG_PADRAO.horario.fim), dias: dias.length ? dias : IA_CFG_PADRAO.horario.dias },

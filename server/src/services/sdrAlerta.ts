@@ -38,11 +38,12 @@ export function telefoneLegivel(raw: unknown): string | null {
   return n.length >= 8 ? `+55 ${ddd} ${n.slice(0, n.length - 4)}-${n.slice(-4)}` : `+${d}`;
 }
 
-export type DadosAlerta = { codigo?: string; nome: string; telefone: string | null; faturamento: string | null; vende: string | null; marketplace: string | null; anuncio: string | null; ads?: string | null };
+export type DadosAlerta = { codigo?: string; nome: string; telefone: string | null; faturamento: string | null; vende: string | null; marketplace: string | null; anuncio: string | null; ads?: string | null; incompleto?: boolean };
 /** Texto do alerta (curto: ele lê no celular e liga). */
 export function textoAlerta(d: DadosAlerta, now: number): string {
   return [
     `📞 *Lead para ligar agora* · #${d.codigo || "----"}`,
+    d.incompleto ? "⚠️ *Formulário incompleto*: ele começou e não terminou (sem faturamento). Já mandei a mensagem perguntando; se ele responder, a IA qualifica." : "",
     `*${d.nome}*${d.faturamento ? ` · fatura ${d.faturamento}` : ""}`,
     d.ads ? `Investe em ads: ${d.ads}` : "",
     d.vende ? `Vende: ${d.vende}` : "",
@@ -83,6 +84,23 @@ async function lerLead(leadId: string, key: string): Promise<{ dados: DadosAlert
   };
 }
 
+/** Põe a tag "Quiz não concluído" (dispara o template mm_util_quiz_abandonado_v1 no DataCrazy), se ele ainda não tem. */
+export async function marcarQuizIncompleto(leadId: string, now = Date.now()): Promise<string> {
+  const TAG = "Quiz não concluído";
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  const { runSdrWrite, crmWriteEnabled, SDR_CRM_WRITES_KEY } = await import("./sdrCrmWrite");
+  if (!key || !crmWriteEnabled()) return "quiz incompleto: gravação no DataCrazy desligada (template não saiu)";
+  const vivo: any = await dcGet(`leads/${leadId}`, {}, key).catch(() => null);
+  const tags = (vivo?.tags || vivo?.data?.tags || []).map((t: any) => String(t?.name ?? t));
+  if (tags.some((t: string) => /n[aã]o contatar/i.test(t))) return "quiz incompleto: Não contatar";
+  if (tags.includes(TAG)) return "quiz incompleto: já tinha a tag (template já saiu)";
+  const writeId = `quiz-incompleto-${leadId}-${now}`;
+  const log = await readCfg<any[]>(SDR_CRM_WRITES_KEY, []);
+  await writeCfg(SDR_CRM_WRITES_KEY, [...log, { id: writeId, at: new Date(now).toISOString(), by: "robo-alerta", leadId, kind: "tags", status: "pedido", mode: "real", tags: [TAG] }].slice(-500));
+  const r = await runSdrWrite({ kind: "tags", writeId, leadId, add: [TAG], remove: [], note: "", by: "robo-alerta" });
+  return r.ok ? "quiz incompleto: template de retomada disparado" : `quiz incompleto: não marcou (${r.summary.slice(0, 80)})`;
+}
+
 /** Job "sdr-alerta": lead novo entrou. Alerta na hora (no horário) ou deixa pendente para as 08h15. */
 export async function runAlertaLigacao(leadId: string, now = Date.now(), ultimaTentativa = false): Promise<{ ok: boolean; summary: string }> {
   if (!/^[0-9a-f-]{36}$/i.test(leadId)) return { ok: false, summary: "lead inválido" };
@@ -101,7 +119,11 @@ export async function runAlertaLigacao(leadId: string, now = Date.now(), ultimaT
   const alerta = fat == null || fat >= FATURAMENTO_PUBLICIDADE; // R$ 30 mil (26/11); em branco ou ilegível também liga (27/11)
   // Grava também quem não tem alerta (alerta=false): o mesmo lead não é relido no DataCrazy a cada aviso.
   // Trilha primeiro: se o registro do alerta falhar, a nova tentativa ainda inscreve (e a trilha ignora quem já está nela).
-  const trilha = await import("./sdrTrilhasRunner").then((m) => m.inscreverNaTrilha({ leadId, nome: lido.dados.nome, phoneKey: lido.phoneKey, faturamento: lido.revenue, ads: lido.ads }, now)).catch((e) => `trilha: erro ${String(e?.message || e).slice(0, 80)}`);
+  // Sem faturamento (começou o formulário e não terminou): não entra em trilha de publicidade às cegas. Recebe o template de
+  // quiz incompleto (fluxo do DataCrazy disparado pela tag "Quiz não concluído") e a IA qualifica quando ele responder.
+  const incompleto = !lido.revenue;
+  lido.dados.incompleto = incompleto;
+  const trilha = incompleto ? await marcarQuizIncompleto(leadId, now).catch((e) => `quiz incompleto: erro ${String(e?.message || e).slice(0, 80)}`) : await import("./sdrTrilhasRunner").then((m) => m.inscreverNaTrilha({ leadId, nome: lido.dados.nome, phoneKey: lido.phoneKey, faturamento: lido.revenue, ads: lido.ads }, now)).catch((e) => `trilha: erro ${String(e?.message || e).slice(0, 80)}`);
   const codigo = (ja as any)?.codigo || await codigoUnico(leadId, now); // mantém o código que você já recebeu deste lead
   lido.dados.codigo = codigo;
   const linha = { lead_id: leadId, lead_name: lido.dados.nome, revenue: lido.revenue, alerta, codigo, created_at: new Date(now).toISOString(), sent_at: null, error: null, msg_id: null };
