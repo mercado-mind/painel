@@ -215,13 +215,13 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   const wanted = process.env.SDR_IA_MODEL?.trim() || "claude-sonnet-5-5", model = wanted in PRICES ? wanted : "claude-sonnet-5-5";
   // Botões: "pode ligar" no horário de ligar e "agora não" têm resposta fixa; "quero a análise" e os períodos vão para a IA.
   // Pedido de ligação ou de análise no horário de ligar avisa quem liga na hora.
-  const botao = botaoDoLead(corpo);
+  const botao = botaoDoLead(ultima.body);
   const meet = lead ? await naCadenciaMeet(lead.id) : false;
   const { horarioDeLigar } = await import("./sdrAlerta");
   const podeLigar = horarioDeLigar(now);
   if (lead && podeLigar && (botao === "ligar" || botao === "analise")) {
     const { avisarPedidoDoLead } = await import("./sdrAlerta");
-    await avisarPedidoDoLead({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, botao, corpo, now).catch(() => undefined);
+    await avisarPedidoDoLead({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, botao, ultima.body, now).catch(() => undefined);
   }
   const fixos = respostasFixas(cfg);
   const fixa = botao === "ligar" && podeLigar ? `Combinado! ${fixos._quem} vai te ligar nos próximos minutos. Fica de olho no telefone.`
