@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 type Caminho = "comunidade" | "publicidade" | "diagnostico_presencial" | "descobrir" | "curso";
 type Cfg = { ativa: boolean; tetoTokensDia: number; escopo: "teste" | "todos"; telefonesTeste: string[];
   faixas: { comunidadeAte: number; presencialDesde: number }; ofertas: Record<Caminho, string>; prompt: string; regrasExtras: string[]; conhecimento: string[];
-  horario: { ini: string; fim: string; dias: number[] }; responsavel: string; presencialAtivo: boolean; canal: "datacrazy" | "evolution" };
+  horario: { ini: string; fim: string; dias: number[] }; responsavel: string; presencialAtivo: boolean; canal: "datacrazy" | "evolution"; ofertaMeet: string; meetLink: string };
 type Log = { at: string; nome: string; lead: string; ia: string; bloqueada: boolean; motivos: string[]; intencao: string; ligacao?: string | null; erro?: string };
 type Resp = { cfg: Cfg; conhecimento: string[]; regrasFixas?: string[]; previa?: Record<Caminho, string>; historico?: { at: string; by: string; campos: string[] }[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean; log: Log[]; diag?: { at: string; resumo?: string; lidas?: number; respondidas?: number; motivos?: string[] } | null };
 type Turno = { original?: string; resposta: string; bloqueada: boolean; motivos: string[]; origem: "regra" | "ia"; intencao: string; faturamento: number | null; caminho: Caminho; horario: string | null; tokens: number; ligacao?: { label: string } | null };
@@ -30,7 +30,7 @@ const caminhos = (f: Cfg["faixas"], presencial = false): Record<Caminho, string>
   comunidade: `Comunidade (fatura, mas abaixo de ${brl0(f.comunidadeAte)})`, curso: "Curso (ainda não fatura)", publicidade: presencial ? `Gestão de publicidade (${brl0(f.comunidadeAte)} a ${brl0(f.presencialDesde)})` : `Gestão de publicidade (${brl0(f.comunidadeAte)} ou mais)`,
   diagnostico_presencial: presencial ? `Diagnóstico presencial (${brl0(f.presencialDesde)} ou mais)` : "Diagnóstico presencial (desligado)", descobrir: "Ainda descobrindo o faturamento" });
 const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
-const CAMPO: Record<string, string> = { presencialAtivo: "diagnóstico presencial", ativa: "IA ligada", escopo: "quem recebe", telefonesTeste: "telefones de teste", tetoTokensDia: "teto de tokens", faixas: "faixas", ofertas: "ofertas", responsavel: "quem atende", prompt: "prompt", regrasExtras: "regras do time", conhecimento: "o que a IA sabe", horario: "horário" };
+const CAMPO: Record<string, string> = { presencialAtivo: "diagnóstico presencial", ativa: "IA ligada", escopo: "quem recebe", telefonesTeste: "telefones de teste", tetoTokensDia: "teto de tokens", faixas: "faixas", ofertas: "ofertas", responsavel: "quem atende", ofertaMeet: "oferta do Meet", meetLink: "link do Meet", prompt: "prompt", regrasExtras: "regras do time", conhecimento: "o que a IA sabe", horario: "horário" };
 
 /** Tudo que é ajustável na IA, explícito (24/11). As regras fixas de segurança aparecem, mas só mudam no código. */
 function AjustesIa({ cfg, isAdmin, salvar, salvando, regrasFixas, historico, conhecimentoBase, previa }: { cfg: Cfg; isAdmin: boolean; salvar: (p: Partial<Cfg>, msg: string) => Promise<void>; salvando: boolean; regrasFixas: string[]; historico: Resp["historico"]; conhecimentoBase: string[]; previa?: Record<Caminho, string> }) {
@@ -62,7 +62,11 @@ function AjustesIa({ cfg, isAdmin, salvar, salvando, regrasFixas, historico, con
       </div>
       <label className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" disabled={!isAdmin} checked={f.presencialAtivo} onChange={(e) => setF({ ...f, presencialAtivo: e.target.checked })} />Diagnóstico presencial ligado <span className="text-slate-500">(desligado desde 26/11: quem fatura muito segue como gestão de publicidade)</span></label>
       <p className="text-xs text-slate-500">{f.presencialAtivo ? "Entre as duas: gestão de publicidade." : "Acima do valor da comunidade: gestão de publicidade."} O caminho usa o faturamento marcado no quiz e, se o lead disser outro na conversa, vale o da conversa. Sem nenhum dos dois, o caminho é “descobrir”.</p>
-      <div className="grid gap-2 lg:grid-cols-2">{(Object.keys(cam) as Caminho[]).map((k) => <label key={k} className={lab}>O que oferecer · {cam[k]}<textarea rows={2} className={inp} disabled={!isAdmin} value={f.ofertas[k]} onChange={(e) => setF({ ...f, ofertas: { ...f.ofertas, [k]: e.target.value } })} /></label>)}</div></section>
+      <div className="grid gap-2 lg:grid-cols-2">{(Object.keys(cam) as Caminho[]).map((k) => <label key={k} className={lab}>O que oferecer · {cam[k]}<textarea rows={2} className={inp} disabled={!isAdmin} value={f.ofertas[k]} onChange={(e) => setF({ ...f, ofertas: { ...f.ofertas, [k]: e.target.value } })} /></label>)}</div>
+      <div className="mt-2 grid gap-2 lg:grid-cols-[2fr_1fr]">
+        <label className={lab}>O que oferecer · Publicidade já na cadência (depois da tentativa de ligação)<textarea rows={3} className={inp} disabled={!isAdmin} value={f.ofertaMeet} onChange={(e) => setF({ ...f, ofertaMeet: e.target.value })} /></label>
+        <label className={lab}>Link fixo do Google Meet (opcional)<input className={inp} disabled={!isAdmin} value={f.meetLink} onChange={(e) => setF({ ...f, meetLink: e.target.value.trim() })} placeholder="https://meet.google.com/abc-defg-hij" /><span className="text-xs text-slate-500">Com o link, a IA manda para o lead quando ele confirma o horário. Sem ele, você recebe o aviso para mandar.</span></label>
+      </div></section>
 
     <section className="space-y-1.5"><h4 className="text-sm font-bold text-slate-900">3. Suas instruções <span className="text-xs font-normal text-slate-500">· objetivo e jeito de conduzir a conversa</span></h4>
       <textarea rows={6} className={inp} disabled={!isAdmin} value={f.prompt} onChange={(e) => setF({ ...f, prompt: e.target.value })} />
@@ -132,6 +136,7 @@ const INTENCAO: Record<string, string> = { quer_ligacao: "Quer ligação", duvid
 const PERFIS = {
   nenhum: { nome: "Sem quiz", quiz: [] as { label: string; value: string }[] },
   publicidade: { nome: "Publicidade (R$ 50–100 mil)", quiz: [{ label: "Faturamento", value: "R$ 50.000 - R$ 100.000" }, { label: "Quanto investe em ads?", value: "R$ 5.000 – R$ 20.000 / mês" }, { label: "Quem gerencia a conta?", value: "Agência / assessoria externa" }, { label: "Principal objetivo", value: "Crescer com margem" }, { label: "modelo de opereação", value: "Importador" }] },
+  cadencia: { nome: "Publicidade na cadência (oferta Meet)", meet: true, quiz: [{ label: "Faturamento", value: "R$ 50.000 - R$ 100.000" }, { label: "Quanto investe em ads?", value: "R$ 5.000 – R$ 20.000 / mês" }, { label: "Quem gerencia a conta?", value: "Eu mesmo" }, { label: "Trilha", value: "Publicidade (última mensagem recebida: Análise gratuita)" }] },
   comunidade: { nome: "Comunidade (R$ 10–30 mil)", quiz: [{ label: "Faturamento", value: "R$ 10.000 - R$ 30.000" }, { label: "Quanto investe em ads?", value: "R$ 0 – R$ 1.000 / mês" }, { label: "Quem gerencia a conta?", value: "Eu mesmo" }, { label: "Principal objetivo", value: "Vender mais com o mesmo investimento" }] },
   curso: { nome: "Curso (ainda não fatura)", quiz: [{ label: "Faturamento", value: "Ainda não faturo" }, { label: "Quanto investe em ads?", value: "Ainda não invisto" }, { label: "modelo de opereação", value: "Fabricante / marca própria" }, { label: "Principal objetivo", value: "Vender mais com o mesmo investimento" }] },
 };
@@ -161,7 +166,7 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
     const hist = [...msgs, { de: "lead" as const, texto: t }];
     setMsgs(hist); setTxt(""); setBusy(true);
     try {
-      const r = (await apiPost("/api/comercial/sdr/ia/simular", { historico: hist.map(({ de, texto }) => ({ de, texto })), quiz: PERFIS[perfil].quiz })) as { turno: Turno };
+      const r = (await apiPost("/api/comercial/sdr/ia/simular", { historico: hist.map(({ de, texto }) => ({ de, texto })), quiz: PERFIS[perfil].quiz, meet: !!(PERFIS[perfil] as any).meet })) as { turno: Turno };
       setMsgs([...hist, { de: "ia", texto: r.turno.resposta, turno: r.turno }]);
       qc.invalidateQueries({ queryKey: ["sdr-ia"] });
     } catch (e: any) { toast.error(e?.message || "A IA não respondeu."); setMsgs(msgs); setTxt(t); }

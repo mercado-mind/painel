@@ -168,7 +168,7 @@ export async function painelSdr(dias: number, comTestes: boolean, estadoNumero: 
   const checklist: ItemCheck[] = [
     { id: "numero", titulo: "Número do atendimento conectado", ok: estado === "open", detalhe: estado === "open" ? "MM ATENDIMENTO conectado no Evolution." : `Estado: ${estadoNumero2}. Reconecte na aba IA (QR Code).` },
     { id: "alerta", titulo: "Alerta de ligação no seu WhatsApp", ok: !!process.env.SDR_ALERTA_NUMERO?.trim(), detalhe: "Lead de R$ 30 mil+ chega com código; responda \"#### falei + resumo\" ou \"#### não atendeu\"." },
-    { id: "templates", titulo: "Templates aprovados na Meta", ok: true, detalhe: "Os 23 da cadência aprovados (P5 e P6 na versão \"ligação rápida\"). M1 e R1 v2 em análise; até lá vale a v1." },
+    { id: "templates", titulo: "Templates aprovados na Meta", ok: true, detalhe: "Os 23 da cadência aprovados. P5, P6, M1 e R1 oferecem a análise por Google Meet (quem já está na cadência)." },
     { id: "fluxos", titulo: "Fluxo dos templates no DataCrazy ligado", ok: true, detalhe: "Fluxo \"Trilhas · templates (painel)\" ligado em 29/11: a tag \"Trilha X\" dispara o template do passo. Os fluxos antigos (1º contato v4, Cadência D1-D7, convites da aula) estão desligados." },
     { id: "real", titulo: "Trilhas em envio real", ok: tCfg.modo === "real" && real, detalhe: tCfg.modo === "real" ? "Enviando de verdade." : real ? "Liberado: troque para envio real na aba Trilhas." : "Em simulação até os fluxos estarem prontos." },
     { id: "ia", titulo: "IA respondendo todos os leads", ok: iaCfg.ativa && iaCfg.escopo !== "teste", detalhe: !iaCfg.ativa ? "IA desligada." : iaCfg.escopo === "teste" ? "Só responde os telefones de teste. Libere na aba IA na estreia." : "Respondendo todos." },

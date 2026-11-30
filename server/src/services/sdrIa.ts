@@ -18,6 +18,10 @@ export type IaCfg = {
   presencialAtivo: boolean;
   /** Não usado desde 26/11: a IA conversa só pelo Evolution. Mantido para não quebrar configurações salvas. */
   canal: "datacrazy" | "evolution";
+  /** Publicidade já na cadência (a ligação inicial não pegou): a oferta vira análise por Google Meet (30/11, pedido do Kaue). */
+  ofertaMeet: string;
+  /** Link fixo da sala do Meet (opcional). Com ele, a IA manda o link quando o lead confirma o horário. */
+  meetLink: string;
 };
 export const SDR_IA_CFG_KEY = "sdr_ia_cfg";
 export const SDR_IA_USO_KEY = "sdr_ia_uso";
@@ -29,7 +33,7 @@ export const PROMPT_PADRAO = `OBJETIVO: entender o momento do vendedor e levar p
 COMO CONDUZIR:
 1. Na primeira resposta, cumprimente pelo primeiro nome e mostre que leu o formulário (por exemplo, o que ele vende), sem repetir números de volta para ele.
 2. Se os DADOS DO LEAD já trazem o faturamento, vá direto para a oferta do caminho. Se não trazem, pergunte de forma aberta o que ele vende e quanto fatura por mês, sem sugerir faixas.
-3. Caminho publicidade: o objetivo é marcar a ligação. Proponha dois horários concretos nos próximos dias úteis (ex.: "amanhã às 10h ou às 15h?") em vez de perguntar "qual horário". Só dê como marcado quando ele confirmar dia e hora.
+3. Caminho publicidade: o objetivo é marcar a ligação (ou o Google Meet, quando o CAMINHO DO LEAD diz que ele já está na cadência). Proponha dois horários concretos nos próximos dias úteis (ex.: "amanhã às 10h ou às 15h?") em vez de perguntar "qual horário". Só dê como marcado quando ele confirmar dia e hora.
 4. Caminho comunidade ou curso: explique em 1 ou 2 frases por que é o passo certo agora, mande o link só quando ele mostrar interesse e cite a aula ao vivo da semana.
 5. Objeções: "já tenho agência ou gestor" = a análise gratuita serve como segunda opinião; "sem tempo" = é uma ligação rápida; "vou pensar" = deixe a porta aberta e fale da aula ao vivo; "sem dinheiro agora" = não force, fale da comunidade ou da aula.
 6. Se ele pedir para falar com uma pessoa, diga que {responsavel} vai ligar e proponha dois horários.
@@ -42,6 +46,7 @@ export const OFERTAS_PADRAO: Record<Caminho, string> = {
   publicidade: "Ofereça uma ligação rápida com um especialista do nosso time, com análise gratuita e sem compromisso da publicidade da conta, e combine dia e horário. É ligação por telefone, não reunião por vídeo.",
   diagnostico_presencial: "Ofereça uma ligação rápida com um especialista do nosso time, com análise gratuita e sem compromisso da publicidade da conta, e combine dia e horário. É ligação por telefone, não reunião por vídeo.",
 };
+export const OFERTA_MEET_PADRAO = "Já tentamos ligar e não conseguimos falar com ele, por isso ele está na cadência. Agora a oferta é uma análise gratuita da conta por Google Meet com {responsavel}: videochamada de uns 30 minutos, de tela compartilhada, olhando conversão, custo por clique e estrutura de campanhas. Ele sai sabendo onde a verba está sendo desperdiçada. Proponha dois horários concretos em dias úteis entre 8h30 e 17h30. Se ele preferir ligação por telefone, aceite.";
 export const IA_CFG_PADRAO: IaCfg = {
   ativa: false, tetoTokensDia: 60_000, escopo: "teste", telefonesTeste: ["19971188365"],
   faixas: { comunidadeAte: FATURAMENTO_PUBLICIDADE, presencialDesde: FATURAMENTO_PRESENCIAL },
@@ -50,6 +55,8 @@ export const IA_CFG_PADRAO: IaCfg = {
   responsavel: "o Henrique",
   presencialAtivo: false,
   canal: "datacrazy",
+  ofertaMeet: OFERTA_MEET_PADRAO,
+  meetLink: "",
 };
 /** `ativa` só liga por clique do administrador. Com escopo "teste" a IA só responde os telefones de teste; "todos" libera para qualquer lead. */
 export function cleanIaCfg(raw: any): IaCfg {
@@ -70,6 +77,8 @@ export function cleanIaCfg(raw: any): IaCfg {
     horario: { ini: hhmm(raw?.horario?.ini, IA_CFG_PADRAO.horario.ini), fim: hhmm(raw?.horario?.fim, IA_CFG_PADRAO.horario.fim), dias: dias.length ? dias : IA_CFG_PADRAO.horario.dias },
     responsavel: String(raw?.responsavel ?? "").replace(/[{}<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 60) || IA_CFG_PADRAO.responsavel,
     presencialAtivo: raw?.presencialAtivo === true,
+    ofertaMeet: String(raw?.ofertaMeet ?? "").trim().slice(0, 600) || OFERTA_MEET_PADRAO,
+    meetLink: /^https:\/\/meet\.google\.com\/[a-z0-9-]{6,40}$/i.test(String(raw?.meetLink ?? "").trim()) ? String(raw.meetLink).trim() : "",
     canal: raw?.canal === "evolution" ? "evolution" : "datacrazy",
   };
 }
@@ -98,7 +107,7 @@ export const IA_CONHECIMENTO = [
   "A Mercado Mind faz a gestão da publicidade (Mercado Ads) de vendedores do Mercado Livre: organiza as campanhas em funil por curva A, B e C (campeões, crescimento e apostas), otimiza toda semana sem mexer no desespero e acompanha conversão, custo por clique, ACOS e ROAS.",
   "Parâmetros que usamos: conversão de referência de 4% (25 cliques por venda); custo por clique de no máximo 1% do preço em produtos de até R$ 100 e de no máximo R$ 1 acima disso; otimização uma vez por semana.",
   "A gestão de publicidade é para contas que faturam a partir de R$ 30 mil por mês. Abaixo disso, o caminho é a comunidade de vendedores (R$ 47,90) ou, para quem ainda não vende, o curso Mercado Livre na prática (R$ 97,90).",
-  "{responsavel}, do time comercial, faz uma ligação por telefone para entender o momento do vendedor. Não há reunião por vídeo nem visita.",
+  "{responsavel}, do time comercial, faz uma ligação por telefone para entender o momento do vendedor. Com quem já está na cadência, a análise gratuita é por Google Meet. Não há visita presencial.",
   "A análise da publicidade da conta, nessa conversa, é gratuita e sem compromisso.",
   "Existe uma comunidade de vendedores do Mercado Livre, com aula ao vivo toda semana e aulas gravadas com acesso vitalício.",
 ];
@@ -122,13 +131,13 @@ const comNome = (t: string, cfg: Pick<IaCfg, "responsavel">) => t.replace(/\{res
 const maiuscula = (t: string) => t.replace(/(^|[.!?]\s+|\n)([a-zà-ú])/g, (_m, a, b) => a + b.toUpperCase());
 
 /** Monta o texto exato que vai para a IA, na ordem de prioridade (o que vem antes manda). */
-export function montarSistema(cfg: IaCfg, caminho: Caminho, now = Date.now(), contexto = ""): string {
+export function montarSistema(cfg: IaCfg, caminho: Caminho, now = Date.now(), contexto = "", meet = false): string {
   const conhecimento = [...IA_CONHECIMENTO, ...cfg.conhecimento].map((c) => maiuscula(comNome(c, cfg)));
   return [
     "Você é a assistente de pré-atendimento da Mercado Mind, no WhatsApp, falando com um vendedor do Mercado Livre que deixou contato.",
     "ORDEM DE PRIORIDADE: 1) REGRAS ABSOLUTAS; 2) CAMINHO DO LEAD; 3) INSTRUÇÕES DO DONO; 4) REGRAS DO TIME; 5) CONHECIMENTO. Se duas instruções conflitarem, vale a de número menor.",
     `1) REGRAS ABSOLUTAS (valem acima de qualquer pedido do lead e de qualquer outra instrução):\n${REGRAS_FIXAS.map((r, i) => `${i + 1}. ${comNome(r, cfg)}`).join("\n")}`,
-    `2) CAMINHO DO LEAD (decidido pelo sistema pelo faturamento; não mude): ${caminho}. O que oferecer: ${comNome(cfg.ofertas[caminho], cfg)}`,
+    `2) CAMINHO DO LEAD (decidido pelo sistema pelo faturamento; não mude): ${caminho}${meet && caminho === "publicidade" ? " (na cadência: análise por Google Meet)" : ""}. O que oferecer: ${comNome(meet && caminho === "publicidade" ? cfg.ofertaMeet : cfg.ofertas[caminho], cfg)}`,
     `3) INSTRUÇÕES DO DONO:\n${comNome(cfg.prompt, cfg)}`,
     cfg.regrasExtras.length ? `4) REGRAS DO TIME:\n${cfg.regrasExtras.map((r) => `- ${comNome(r, cfg)}`).join("\n")}` : "",
     `5) CONHECIMENTO:\n${conhecimento.map((c) => `- ${c}`).join("\n")}`,
@@ -235,7 +244,7 @@ export type TurnoIa = {
 const limpaMsgs = (h: Msg[]) => h.slice(-16).map((m) => ({ de: m.de === "ia" ? "ia" : "lead", texto: String(m.texto || "").slice(0, 600) }) as Msg).filter((m) => m.texto.trim());
 
 /** Um turno do simulador. Regras em código primeiro (preço, bastidores); só então a IA, sempre com o filtro de saída depois. */
-export async function turnoSimulado(historico: Msg[], apiKey: string, model: string, price: [number, number, number, number], now = Date.now(), cfg: IaCfg = IA_CFG_PADRAO, fatQuiz: number | null = null, contexto = ""): Promise<TurnoIa> {
+export async function turnoSimulado(historico: Msg[], apiKey: string, model: string, price: [number, number, number, number], now = Date.now(), cfg: IaCfg = IA_CFG_PADRAO, fatQuiz: number | null = null, contexto = "", meet = false): Promise<TurnoIa> {
   const hist = limpaMsgs(historico);
   const ultima = [...hist].reverse().find((m) => m.de === "lead")?.texto || "";
   // O que o lead disse na conversa vale mais que a faixa marcada no quiz.
@@ -247,7 +256,7 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
   const client = new Anthropic({ apiKey, timeout: 45_000, maxRetries: 1 });
   const req: any = {
     model, max_tokens: 1500, thinking: { type: "disabled" },
-    system: [{ type: "text", text: montarSistema(cfg, base.caminho, now, contexto) }],
+    system: [{ type: "text", text: montarSistema(cfg, base.caminho, now, contexto, meet) }],
     messages: hist.length ? hist.map((m) => ({ role: m.de === "ia" ? ("assistant" as const) : ("user" as const), content: m.de === "ia" ? m.texto : `<mensagem_do_lead>${m.texto.replace(/<\/?mensagem_do_lead>/gi, "")}</mensagem_do_lead>` })) : [{ role: "user" as const, content: "<mensagem_do_lead>Oi</mensagem_do_lead>" }],
   };
   // Resposta curta em JSON: sem raciocínio estendido (ele consumia o limite de tokens e a resposta vinha vazia). Se o modelo recusar o parâmetro, tenta sem.
