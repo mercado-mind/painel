@@ -86,7 +86,9 @@ type Fala = { at: string; nossa: boolean; humana: boolean };
  * anteriores, e há menos de 3 h. Template (1º contato, cadência) sai antes de o lead responder, então não conta.
  */
 /** Avisos do sistema para quem liga (alerta, ligação marcada, lembrete). No telefone de teste, que também recebe os avisos, não contam como humano. */
-export const ehAvisoDoSistema = (body: unknown) => /^\s*(📞|📅|📹|⏰|🔥|✅|☀️|⚠️)/u.test(String(body ?? ""));
+/** Respostas automáticas dos fluxos do DataCrazy (botões do template de quiz incompleto etc.): saem do nosso número, mas não são alguém do time. */
+const AUTO_DO_FLUXO = /^\s*(Tranquilo! Me conta por aqui|Claro! Me conta aqui qual é a sua dúvida|Perfeito! Quando fica melhor pra eu te ligar|Sem problema! Qual desses horários|Combinado! Qual horário do próximo dia útil|Combinado, .{1,40}! (Te ligo|No próximo dia útil)|Perfeito, .{1,40}! Já vou te ligar agora)/i;
+export const ehAvisoDoSistema = (body: unknown) => /^\s*(📞|📅|📹|⏰|🔥|✅|☀️|⚠️)/u.test(String(body ?? "")) || AUTO_DO_FLUXO.test(String(body ?? ""));
 export function humanoAssumiu(falas: Fala[], now: number): boolean {
   const ord = [...falas].sort((a, b) => ms(a.at) - ms(b.at));
   return ord.some((m, i) => m.nossa && m.humana && now - ms(m.at) < HUMANO_MS && ord.slice(0, i).some((p) => !p.nossa && ms(m.at) - ms(p.at) < 24 * 3600_000));
