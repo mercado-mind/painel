@@ -173,7 +173,10 @@ export const tentaExtrair = (t: string) =>
 
 /** Extrai faturamento mensal em reais de um texto livre do lead ("100k", "80 mil", "1,5 milhão", "R$ 150.000"). */
 export function faturamentoDoTexto(t: string): number | null {
-  const s = t.toLowerCase().replace(/r\$\s*/g, "");
+  // Número solto (código do alerta, pedidos, anúncios, CEP) não é faturamento: precisa de R$, de unidade (mil, k, milhão) ou de falar em faturar/faturamento.
+  const low = t.toLowerCase();
+  if (!/r\$|\d\s*(mil|k\b|milh)|fatur|por m[eê]s|mensal/.test(low)) return null;
+  const s = low.replace(/r\$\s*/g, "");
   const m = s.match(/(\d{1,3}(?:\.\d{3})+|\d+(?:[.,]\d+)?)\s*(milh(?:ão|ao|ões|oes)|mil|k)?/);
   if (!m) return null;
   let n = Number(m[1].includes(".") && /^\d{1,3}(\.\d{3})+$/.test(m[1]) ? m[1].replace(/\./g, "") : m[1].replace(",", "."));
@@ -220,7 +223,8 @@ export function filtrarSaida(raw: string, segura = RESPOSTA_SEGURA): FiltroSaida
   const motivos: string[] = [];
   if (!texto) motivos.push("resposta vazia");
   const checado = PERMITIDOS.reduce((t, re) => t.replace(re, " "), texto);
-  if (/r\$|\breais?\b|\bbrl\b|\bus\$|\bd[óo]lar(es)?\b|\bcentavos?\b/i.test(checado)) motivos.push("citou moeda/valor");
+  // "reais" só conta perto de número ("contas reais", "casos reais" não são dinheiro).
+  if (/r\$|\d\s*(mil|milh[õo]es|k)?\s*reais\b|\bbrl\b|\bus\$|\bd[óo]lar(es)?\b|\bcentavos?\b/i.test(checado)) motivos.push("citou moeda/valor");
   if (/\b(custa|custam|custo|valor(es)?|pre[çc]o(s)?|mensalidade|parcelas?|investimento|desconto|ticket|comiss[ãa]o|cobramos|cobra|pagam?)\b[^.!?\n]{0,50}\d(?![\d.,]*\s*%)/i.test(checado.replace(/\d+[.,]?\d*\s*%/g, " "))) motivos.push("número perto de palavra de preço");
   if (/\b\d+\s*(x|vezes)\s*(de|sem juros)\b/i.test(checado)) motivos.push("parcelamento");
   if (/\b(desconto|cupom|promo[çc][ãa]o)\b/i.test(checado)) motivos.push("falou de desconto");
