@@ -141,11 +141,11 @@ async function convidarSeMarcado(leadId: string, email: string | null): Promise<
 async function livresParaIa(meet: boolean, now: number, email: string | null = null): Promise<string> {
   if (!agendaGoogleAtiva()) return "";
   try {
-    // Meet só até 17h (combinado das 8 às 5); ligação vai até 17h30 (último início 17h).
-    const todos = (await horariosLivres(now)).filter((x) => !meet || new Date(x - 3 * 3600_000).getUTCHours() * 60 + new Date(x - 3 * 3600_000).getUTCMinutes() <= 16 * 60 + 30);
+    // Meet: 1 hora, terminando até 17h. Ligação: 30 min, até 17h30.
+    const todos = await horariosLivres(now, fetch, meet);
     const l = resumoLivres(todos);
     if (!l.length) return "";
-    const oque = meet ? "o Google Meet" : "a ligação do Kaue";
+    const oque = meet ? "o Google Meet (a análise leva até 1 hora; se ele perguntar, diga isso)" : "a ligação do Kaue";
     const base = `\n- Agenda do Kaue para ${oque}. Os dois mais cedo: ${l.slice(0, 2).join("; ")}. Proponha SEMPRE esses dois primeiro (o quanto antes, melhor; se o primeiro é daqui a poucos minutos, diga que dá para fazer já).\n- TODAS as janelas livres (cada horário de início possível, de 15 em 15 min): ${janelasLivres(todos).join(" | ")}. Se ele pedir outro horário ou período, ofereça o livre MAIS PRÓXIMO do que ele pediu (ex.: pediu 19h → ofereça o último do dia). Se ele pedir outro dia ou a semana que vem, aceite e ofereça os dois mais cedo daquele dia/semana (pode perguntar uma vez, sem insistir, se não dá para encaixar antes; se ele disser que não, não pergunte de novo). Nunca diga que um horário é "o último" sem conferir aqui, nunca invente horário fora destas janelas. A data vai no campo ligacao.`;
     if (!meet) return base;
     return base + (email ? `\n- O e-mail dele já está aqui (${email}): o convite vai para ele automaticamente ao marcar. Não peça o e-mail de novo.` : "\n- Peça o e-mail dele para mandar o convite da agenda, mas não espere o e-mail para marcar.");
@@ -275,13 +275,13 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   let google: Marcado | null = null;
   // Ligação também bloqueia o horário na agenda do Kaue (sem convite para o lead); Meet manda convite se houver e-mail.
   if (agendaGoogleAtiva() && lead && t.ligacao && !t.ligacaoInvalida && (ehMeet || t.caminho === "publicidade"))
-    google = await marcarMeet({ inicio: t.ligacao.at, nome: lead.name || ultima.push_name || "Lead", email: ehMeet ? emailLead : null, telefone: ultima.phone || pk, notas: `${ehMeet ? "Google Meet" : "LIGAÇÃO por telefone"} · Fatura: ${formRevenue(lead) || lead.revenue || "não informado"}`, titulo: ehMeet ? undefined : `Ligação · ${lead.name || "Lead"} (Mercado Mind)` });
+    google = await marcarMeet({ inicio: t.ligacao.at, nome: lead.name || ultima.push_name || "Lead", email: ehMeet ? emailLead : null, telefone: ultima.phone || pk, notas: `${ehMeet ? "Google Meet" : "LIGAÇÃO por telefone"} · Fatura: ${formRevenue(lead) || lead.revenue || "não informado"}`, titulo: ehMeet ? undefined : `Ligação · ${lead.name || "Lead"} (Mercado Mind)`, duracao: ehMeet ? 60 : 30 });
   const ocupado = !!google && !google.ok;
   const linkMeet = ehMeet ? (google?.ok ? google.link : cfg.meetLink || null) : null;
   const comLink = ehMeet && !!linkMeet && !!t.ligacao && !t.ligacaoInvalida && !ocupado;
   let resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
   if (ocupado) {
-    const outros = await horariosLivres(now).then((l) => l.filter((x) => x !== t.ligacao?.at).slice(0, 2).map(rotuloHorario)).catch(() => [] as string[]);
+    const outros = await horariosLivres(now, fetch, ehMeet).then((l) => l.filter((x) => x !== t.ligacao?.at).slice(0, 2).map(rotuloHorario)).catch(() => [] as string[]);
     resposta = outros.length === 2 ? `Esse horário acabou de ser ocupado na agenda. Pode ser ${outros[0]} ou ${outros[1]}?` : "Esse horário acabou de ser ocupado na agenda. Me diz outro dia e horário que eu confiro?";
   } else if (comLink) {
     resposta = `${t.resposta}\n\nLink da videochamada: ${linkMeet}`;
