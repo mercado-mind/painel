@@ -15,6 +15,7 @@ function doPost(e) {
   try {
     if (b.action === 'livres') return out(livres(b));
     if (b.action === 'marcar') return out(marcar(b));
+    if (b.action === 'convidar') return out(convidar(b));
     return out({ ok: false, erro: 'acao' });
   } catch (err) { return out({ ok: false, erro: String(err).slice(0, 200) }); }
 }
@@ -74,6 +75,14 @@ function marcar(b) {
     const video = ((r.conferenceData && r.conferenceData.entryPoints) || []).filter(function (x) { return x.entryPointType === 'video'; })[0];
     return { ok: true, id: r.id, link: r.hangoutLink || (video && video.uri) || null };
   } finally { lock.releaseLock(); }
+}
+
+function convidar(b) {
+  const ev = Calendar.Events.get(CAL, b.id);
+  const lista = ev.attendees || [];
+  if (!lista.some(function (x) { return x.email === b.email; })) lista.push({ email: b.email });
+  Calendar.Events.patch({ attendees: lista }, CAL, b.id, { sendUpdates: 'all' });
+  return { ok: true };
 }
 
 /** Rode uma vez pelo editor (botão Executar) para autorizar a agenda e conferir os horários livres no log. */
