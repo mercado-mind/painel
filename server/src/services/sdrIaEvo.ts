@@ -188,9 +188,29 @@ async function livresParaIa(meet: boolean, now: number, email: string | null = n
 
 /** Divide a resposta em até 3 mensagens (linha em branco = nova mensagem); o resto vai junto na última. */
 export function partesDaResposta(texto: string): string[] {
-  const p = String(texto || "").split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-  if (p.length <= 3) return p.length ? p : [String(texto || "").trim()];
-  return [p[0], p[1], p.slice(2).join("\n\n")];
+  // Quebra como gente no WhatsApp: cada parágrafo/linha vira uma mensagem; parte longa (> 140) quebra nas frases. Até 4 balões.
+  const linhas = String(texto || "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
+  const p: string[] = [];
+  for (const l of linhas) {
+    if (l.length <= 140) { p.push(l); continue; }
+    const frases = l.match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g)?.map((f) => f.trim()).filter(Boolean) || [l];
+    let atual = "";
+    for (const f of frases) { if (atual && (atual + " " + f).length > 140) { p.push(atual); atual = f; } else atual = atual ? `${atual} ${f}` : f; }
+    if (atual) p.push(atual);
+  }
+  const limpas = p.map(humanizar).filter(Boolean);
+  if (!limpas.length) return [String(texto || "").trim()];
+  return limpas.length <= 4 ? limpas : [...limpas.slice(0, 3), limpas.slice(3).join(" ")];
+}
+
+/** Tira a cara de texto de IA: sem travessão, sem ponto e vírgula, sem ponto final no fim do balão, no máximo uma exclamação. */
+export function humanizar(t: string): string {
+  let x = String(t || "").trim()
+    .replace(/\s*[—–]\s*/g, ", ").replace(/;\s*/g, ", ").replace(/!{2,}/g, "!").replace(/\.{4,}/g, "...")
+    .replace(/,\s*,/g, ",").replace(/\s{2,}/g, " ");
+  let n = 0; x = x.replace(/!/g, () => (++n > 1 ? "" : "!"));
+  if (/[^.]\.$/.test(x) && !/\b[A-Z]\.$/.test(x)) x = x.slice(0, -1); // ponto final no fim do balão fica de fora (reticências ficam)
+  return x.trim();
 }
 
 /** Passos da cadência depois da tentativa de ligação: quem já recebeu algum deles e responde recebe a oferta do Google Meet. */
