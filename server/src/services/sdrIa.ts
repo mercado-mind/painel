@@ -218,6 +218,17 @@ const PERMITIDOS = [
   /https?:\/\/hub\.la\/g\/(hNpXgeggm8FxyBckZm9a|4R0DxqT0c36UALa4fmz5|2XFtuS1S0QZbw1gR4Ryy)\b/g,
   /https?:\/\/chat\.whatsapp\.com\/I7tukPWifTzJcMPLoltOrn\b/g,
 ];
+/** Acha o JSON da resposta mesmo com texto antes, cerca ```json ou lixo depois. Sem JSON nenhum: usa o texto puro como resposta. */
+export function extrairJson(txt: string): any {
+  const t = String(txt || "");
+  const cerca = /```(?:json)?\s*([\s\S]*?)```/i.exec(t);
+  const tentativas = [cerca?.[1], t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1)];
+  for (let i = t.indexOf("{"); i >= 0 && i < t.length; i = t.indexOf("{", i + 1)) { const fim = t.indexOf("}", i); tentativas.push(t.slice(i, t.lastIndexOf("}") + 1)); if (fim < 0) break; }
+  for (const c of tentativas) { if (!c) continue; try { const j = JSON.parse(c); if (j && typeof j === "object" && typeof j.resposta === "string") return j; } catch { /* próxima */ } }
+  const puro = t.split(/```|\{\s*"/)[0].trim();
+  return puro && puro.length <= 600 ? { resposta: puro, intencao: "outro", _semJson: true } : null;
+}
+
 /** Resposta que expõe a agenda: mais de 2 horários (fora os que o próprio lead citou) ou explica as regras de horário. Soa robô e passa a impressão de agenda vazia. */
 export function expoeAgenda(texto: string, textoDoLead = ""): string | null {
   const horas = (t: string) => new Set([...t.matchAll(/\b([01]?\d|2[0-3])\s*(?:h(?:oras?)?|:[0-5]\d)(?![a-z\d])/gi)].map((m) => +m[1]));
@@ -278,7 +289,7 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
   // Resposta curta em JSON: sem raciocínio estendido (ele consumia o limite de tokens e a resposta vinha vazia). Se o modelo recusar o parâmetro, tenta sem.
   let r: any = await client.messages.create(req).catch(() => client.messages.create({ ...req, thinking: undefined }));
   // Expôs a agenda (mais de 2 horários, regra de horas cheias, "desculpa a confusão")? Reescreve uma vez, com o motivo.
-  const pega = (x: any) => { const t = x.content.map((b: any) => (b.type === "text" ? b.text : "")).join(""); try { return JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1))?.resposta || ""; } catch { return ""; } };
+  const pega = (x: any) => extrairJson(x.content.map((b: any) => (b.type === "text" ? b.text : "")).join(""))?.resposta || "";
   const exp = expoeAgenda(pega(r), ultima);
   let extra = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as any;
   if (exp) {
@@ -291,8 +302,8 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
   const usd = Math.round(((u?.input_tokens || 0) * price[0] + (u?.output_tokens || 0) * price[1] + (u?.cache_read_input_tokens || 0) * price[2] + (u?.cache_creation_input_tokens || 0) * price[3]) / 1e6 * 1e6) / 1e6;
   const txt = r.content.map((b: any) => (b.type === "text" ? b.text : "")).join("");
   let j: any = null;
-  try { j = JSON.parse(txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1)); } catch { /* cai na resposta segura */ }
-  if (!j) console.error("[SDR-IA] sem JSON na resposta do modelo:", r.stop_reason, JSON.stringify(txt.slice(0, 160)));
+  j = extrairJson(txt);
+  if (!j || j._semJson) console.error(`[SDR-IA] ${j ? "sem JSON, usei o texto puro" : "sem JSON na resposta do modelo"}:`, r.stop_reason, JSON.stringify(txt.slice(0, 160)));
   const emailsLead = hist.filter((m) => m.de === "lead").flatMap((m) => m.texto.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []);
   const f = filtrarSaida(j?.resposta ?? "", respostasFixas(cfg).segura, emailsLead);
   const fatIa = typeof j?.faturamento_mensal === "number" && Number.isFinite(j.faturamento_mensal) ? Math.round(j.faturamento_mensal) : null;
