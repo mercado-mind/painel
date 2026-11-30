@@ -73,13 +73,15 @@ export type SdrData = {
    (atendimento manual e rodadas que consultavam o DataCrazy). Os componentes ficam no arquivo para voltar, se preciso. */
 /* 27/11: "Visão geral" vira a tela de entrada (status, KPIs, funil, checklist e log). "Hoje" era da cadência antiga (D1–D7)
    e saiu do menu; o link antigo (?aba=hoje) abre a Visão geral. A cadência antiga fica em Automatizar até ser desligada na estreia. */
+/* 30/11: menu enxuto, 3 telas. Agenda de ligações, Conversas (cópia diária do CRM), Rotinas e templates, Custos e Configurações
+   eram do modelo antigo (ligação do Henrique, cadência D1–D7) e saíram do menu. Os endereços antigos (?aba=...) continuam abrindo. */
 const GROUPS: [string, [string, string][]][] = [
-  ["Acompanhar", [["visao", "Visão geral"], ["agenda", "Agenda de ligações"], ["conversas", "Conversas"]]],
-  ["Automatizar", [["trilhas", "Trilhas"], ["automacoes", "Rotinas e templates"], ["cadencia", "Cadência antiga (D1–D7)"]]],
-  ["IA", [["ia", "IA"]]],
-  ["Ajustes", [["custos", "Custos"], ["config", "Configurações"]]],
+  ["Visão geral", [["visao", "Visão geral"]]],
+  ["Cadência", [["trilhas", "Trilhas"]]],
+  ["IA e ajustes", [["ia", "IA"]]],
 ];
-const TABS: [string, string][] = GROUPS.flatMap(([, t]) => t);
+const FORA_DO_MENU: [string, string][] = [["agenda", "Agenda de ligações"], ["conversas", "Conversas"], ["automacoes", "Rotinas e templates"], ["cadencia", "Cadência antiga (D1–D7)"], ["custos", "Custos"], ["config", "Configurações"]];
+const TABS: [string, string][] = [...GROUPS.flatMap(([, t]) => t), ...FORA_DO_MENU];
 const ST: Record<string, [string, string]> = {
   aligar: ["A ligar", "bg-slate-100 text-slate-600 border border-slate-200"], naoatendeu: ["Não atendeu", "bg-amber-50 text-amber-800"],
   atendeu: ["Atendeu", "bg-indigo-50 text-indigo-700"], reuniao: ["Reunião agendada", "bg-emerald-100 text-emerald-800"], venda: ["Venda", "bg-emerald-600 text-white"], perdido: ["Perdido", "bg-red-50 text-red-700"],
@@ -206,7 +208,8 @@ export default function ComercialSdr() {
   const [params, setParams] = useSearchParams();
   const pedida = params.get("aba") === "hoje" ? "visao" : params.get("aba");
   const tab = TABS.some(([k]) => k === pedida) ? pedida! : "visao";
-  const group = GROUPS.find(([, t]) => t.some(([k]) => k === tab)) || GROUPS[0];
+  const foraDoMenu = FORA_DO_MENU.find(([k]) => k === tab);
+  const group = GROUPS.find(([, t]) => t.some(([k]) => k === tab)) || (foraDoMenu ? ["", []] as [string, [string, string][]] : GROUPS[0]);
   const goTab = (k: string) => setParams({ aba: k }, { replace: true });
   const q = useSdrData();
   const d = q.data;
@@ -256,6 +259,7 @@ export default function ComercialSdr() {
         </nav>}
       </div>
 
+      {foraDoMenu && <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Tela antiga ({foraDoMenu[1]}), fora do menu desde 30/11. <button type="button" className="font-semibold underline" onClick={() => goTab("visao")}>Voltar para a Visão geral</button></div>}
       {/* Abas que têm os próprios dados abrem na hora, sem esperar o painel geral (antes o ?aba=ia direto ficava girando). */}
       {["visao", "agenda", "cadencia", "trilhas", "ia"].includes(tab) ? <>
           {tab === "visao" && <VisaoGeralTab irPara={goTab} />}
