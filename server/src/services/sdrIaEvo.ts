@@ -51,6 +51,8 @@ type Fala = { at: string; nossa: boolean; humana: boolean };
  * Um humano do time assumiu? Alguém escreveu (não a IA, não template) DEPOIS de o lead já ter falado com a gente nas 24 h
  * anteriores, e há menos de 3 h. Template (1º contato, cadência) sai antes de o lead responder, então não conta.
  */
+/** Avisos do sistema para quem liga (alerta, ligação marcada, lembrete). No telefone de teste, que também recebe os avisos, não contam como humano. */
+export const ehAvisoDoSistema = (body: unknown) => /^\s*(📞|📅|📹|⏰|🔥|✅|☀️|⚠️)/u.test(String(body ?? ""));
 export function humanoAssumiu(falas: Fala[], now: number): boolean {
   const ord = [...falas].sort((a, b) => ms(a.at) - ms(b.at));
   return ord.some((m, i) => m.nossa && m.humana && now - ms(m.at) < HUMANO_MS && ord.slice(0, i).some((p) => !p.nossa && ms(m.at) - ms(p.at) < 24 * 3600_000));
@@ -62,7 +64,7 @@ export function decidir(msgs: WaRow[], now: number, escopoTeste: boolean): { ok:
   const ultima = ord.at(-1);
   if (!ultima || ultima.from_me) return { ok: false, motivo: "o último a falar não foi o lead" };
   if (now - ms(ultima.at) > JANELA_MS) return { ok: false, motivo: "mensagem com mais de 23 h" };
-  if (!escopoTeste && humanoAssumiu(ord.map((m) => ({ at: m.at, nossa: m.from_me, humana: m.from_me && m.source === "whatsapp" && m.body !== "[template]" })), now))
+  if (!escopoTeste && humanoAssumiu(ord.map((m) => ({ at: m.at, nossa: m.from_me, humana: m.from_me && m.source === "whatsapp" && m.body !== "[template]" && !ehAvisoDoSistema(m.body) })), now))
     return { ok: false, motivo: "alguém do time respondeu pelo app há menos de 3 h" };
   return { ok: true, ultima };
 }
@@ -89,7 +91,7 @@ async function conferirDataCrazy(leadId: string, textosIa: string[], ultimaAt: s
   // Template da cadência (sai pelo DataCrazy e aparece no Evolution como "[template]") não é alguém do time respondendo.
   const ehTemplate = (at: string) => templatesAt.some((t) => Math.abs(ms(at) - t) < 120_000);
   const falas: Fala[] = raw.map((m: any) => ({ m, r: messageRow(m, String(conv.id), leadId) })).filter((x: any) => x.r)
-    .map((x: any) => ({ at: x.r.created_at, nossa: !x.r.inbound, humana: !x.r.inbound && !x.r.auto_msg && !ia.has(norm(x.m.body)) && !ehTemplate(x.r.created_at) && !/eu te ligo|te ligando agora/i.test(String(x.m.body ?? "")) }));
+    .map((x: any) => ({ at: x.r.created_at, nossa: !x.r.inbound, humana: !x.r.inbound && !x.r.auto_msg && !ia.has(norm(x.m.body)) && !ehTemplate(x.r.created_at) && !ehAvisoDoSistema(x.m.body) && !/eu te ligo|te ligando agora/i.test(String(x.m.body ?? "")) }));
   // Mensagem nossa depois da última do lead, sem contar o espelho das respostas da própria IA (o DataCrazy pode registrá-las atrasado).
   const ordenadas = raw.map((m: any) => ({ m, r: messageRow(m, String(conv.id), leadId) })).filter((x: any) => x.r);
   const nossaAntes = ordenadas.some((x: any) => !x.r.inbound && ms(x.r.created_at) < ms(ultimaAt));
