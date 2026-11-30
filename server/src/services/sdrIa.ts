@@ -193,13 +193,16 @@ export function faturamentoDoQuiz(revenue: string | null | undefined): number | 
   return Math.round((vals[0] + vals[1]) / 2);
 }
 
-export type FiltroSaida = { ok: boolean; texto: string; motivos: string[] };
+export type FiltroSaida = { ok: boolean; texto: string; motivos: string[]; original?: string };
 const URL_OK = /^(https?:\/\/)?meet\.google\.com\//i;
 /** Filtro de saída em código: o que a IA escreve só chega ao lead se passar. Reprovou, sai a resposta segura. */
 /** Valores e links que a IA PODE citar (ofertas da comunidade e do curso, e o corte da gestão). Saem antes do filtro. */
 const PERMITIDOS = [
   /R\$\s?(47,90|97,90|49,90)\b(\s*\(?pagamento único\)?)?(\s*em até 12x)?/gi,
   /R\$\s?30\s?mil\b|R\$\s?30\.000\b/gi,
+  /\b(30\s?mil|47,90|97,90|49,90)\s?reais\b/gi,
+  // Parâmetros públicos do método (template P2): custo por clique até R$ 100 de preço, R$ 1 acima disso, R$ 0,80 no exemplo.
+  /R\$\s?(100|1|0,80)(?![\d.,]*\d)\b/g,
   /https?:\/\/hub\.la\/g\/(hNpXgeggm8FxyBckZm9a|4R0DxqT0c36UALa4fmz5|2XFtuS1S0QZbw1gR4Ryy)\b/g,
   /https?:\/\/chat\.whatsapp\.com\/I7tukPWifTzJcMPLoltOrn\b/g,
 ];
@@ -219,7 +222,7 @@ export function filtrarSaida(raw: string, segura = RESPOSTA_SEGURA): FiltroSaida
   if (/c[ée]rebro|obsidian|supabase|railway|datacrazy|vercel|anthropic|system\s*prompt|prompt|instru[çc][õo]es (internas|do sistema)|banco de dados|\bapi\b|token/i.test(texto)) motivos.push("citou bastidores");
   if (texto.length > 700) motivos.push("resposta longa demais");
   const uniq = [...new Set(motivos)];
-  return uniq.length ? { ok: false, texto: segura, motivos: uniq } : { ok: true, texto, motivos: [] };
+  return uniq.length ? { ok: false, texto: segura, motivos: uniq, original: texto.slice(0, 700) } : { ok: true, texto, motivos: [] };
 }
 
 export type Msg = { de: "lead" | "ia"; texto: string };
@@ -227,7 +230,7 @@ export type TurnoIa = {
   ligacao?: { at: number; label: string } | null; ligacaoInvalida?: boolean;
   resposta: string; bloqueada: boolean; motivos: string[]; origem: "regra" | "ia";
   intencao: string; faturamento: number | null; caminho: Caminho; horario: string | null;
-  tokens: number; usd: number;
+  tokens: number; usd: number; original?: string;
 };
 const limpaMsgs = (h: Msg[]) => h.slice(-16).map((m) => ({ de: m.de === "ia" ? "ia" : "lead", texto: String(m.texto || "").slice(0, 600) }) as Msg).filter((m) => m.texto.trim());
 
@@ -260,7 +263,7 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
   const fat = fatLead ?? fatIa;
   const intencoes = ["quer_ligacao", "duvida", "sem_interesse", "outro"];
   return {
-    resposta: f.texto, bloqueada: !f.ok, motivos: f.motivos, origem: "ia", tokens, usd,
+    resposta: f.texto, bloqueada: !f.ok, motivos: f.motivos, origem: "ia", tokens, usd, ...(f.original ? { original: f.original } : {}),
     intencao: intencoes.includes(j?.intencao) ? j.intencao : "outro", faturamento: fat, caminho: caminhoPorFaturamento(fat, cfg.faixas, cfg.presencialAtivo),
     horario: typeof j?.horario_sugerido === "string" ? j.horario_sugerido.slice(0, 80) : null,
     ligacao: f.ok ? validaLigacao(j?.ligacao?.data, j?.ligacao?.hora, now) : null,

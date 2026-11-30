@@ -251,7 +251,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   const atual = await readCfg<Estado>(ESTADO_KEY, {});
   atual[pk] = { ate: ultima.at, n: st.n + (out.ok ? 1 : 0), parou: t.intencao === "sem_interesse" ? true : undefined };
   await writeCfg(ESTADO_KEY, atual);
-  const log: IaLog = { at: new Date(now).toISOString(), leadId: lead?.id ?? `tel:${pk.slice(-4)}`, nome: lead?.name || ultima.push_name || "Teste", lead: corpo.slice(0, 300), ia: resposta, bloqueada: t.bloqueada, motivos: t.motivos, intencao: t.intencao, ligacao: ligacaoTxt, ...(erro ? { erro } : {}) };
+  const log: IaLog = { at: new Date(now).toISOString(), leadId: lead?.id ?? `tel:${pk.slice(-4)}`, nome: lead?.name || ultima.push_name || "Teste", lead: corpo.slice(0, 300), ia: resposta, ...(t.original ? { iaOriginal: t.original } : {}), bloqueada: t.bloqueada, motivos: t.motivos, intencao: t.intencao, ligacao: ligacaoTxt, ...(erro ? { erro } : {}) };
   await writeCfg(SDR_IA_LOG_KEY, [...(await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])), log].slice(-100));
   return { ok: out.ok, summary: out.ok ? "respondida pelo Evolution" : `não enviada: ${erro}` };
 }
