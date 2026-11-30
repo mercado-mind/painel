@@ -23,7 +23,7 @@ const REGRAS = [
   "Não se passa por pessoa; se perguntarem, confirma que é a assistente virtual.",
   "O caminho (comunidade ou publicidade) sai das faixas de faturamento configuradas abaixo, pelo que o lead marcou no quiz ou disse na conversa. Quem decide é o código, não a IA.",
   "Quando você ativa: responde o lead no WhatsApp (só dentro da janela de 24 h e no horário configurado abaixo), marca a ligação na Agenda e remarca se o lead pedir. Se alguém do time falou na conversa nas últimas 3 h, ela fica quieta.",
-  "Tem teto diário de tokens e trava contra robô: no máximo 10 respostas em 15 min ou 60 em 24 h para o mesmo número (não acumula). Quem diz “sem interesse” não recebe mais.",
+  "Tem teto diário de tokens e trava contra robô: pausa o número se o “lead” responder em menos de 4 s, 5 vezes em 15 min (ritmo de automação), e tem teto de 40 respostas em 15 min ou 150 em 24 h (não acumula; telefone de teste não tem trava). Quem diz “sem interesse” não recebe mais.",
 ];
 const brl0 = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 const caminhos = (f: Cfg["faixas"], presencial = false): Record<Caminho, string> => ({

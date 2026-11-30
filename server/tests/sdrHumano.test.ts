@@ -23,3 +23,12 @@ test("extrairJson aguenta texto antes, cerca ```json e cai no texto puro", async
   assert.equal(extrairJson("Fechado, te ligo às 10h!").resposta, "Fechado, te ligo às 10h!");
   assert.equal(extrairJson('Tenho às 10h\n```json\n{"resposta": "Tenho às 10h", "faturamento_').resposta, "Tenho às 10h");
 });
+
+test("respostasDeRobo: humano rápido não conta, automação instantânea conta", async () => {
+  const { respostasDeRobo } = await import("../src/services/sdrIaEvo");
+  const t = (s: number) => new Date(Date.UTC(2026, 10, 30, 14, 0, s)).toISOString();
+  const humano = [{ at: t(0), source: "ia", from_me: true }, { at: t(9), source: "whatsapp", from_me: false }, { at: t(30), source: "ia", from_me: true }, { at: t(41), source: "whatsapp", from_me: false }];
+  assert.equal(respostasDeRobo(humano), 0);
+  const robo = [{ at: t(0), source: "ia", from_me: true }, { at: t(2), source: "whatsapp", from_me: false }, { at: t(20), source: "ia", from_me: true }, { at: t(21), source: "whatsapp", from_me: false }];
+  assert.equal(respostasDeRobo(robo), 2);
+});

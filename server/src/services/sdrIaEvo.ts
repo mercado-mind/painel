@@ -3,7 +3,7 @@
  * disparada pelo webhook (8 s depois da última mensagem do lead) e pela rotina de 15 min (quem escreveu fora do horário ou se um aviso se perdeu).
  * Regra de segurança do número: a IA só responde quem JÁ recebeu uma mensagem nossa (template) antes e respondeu; nunca inicia conversa.
  * Mesmas travas da IA pelo DataCrazy: escopo "teste", horário da aba IA, tag Não contatar (em qualquer cadastro do telefone),
- * teto de tokens, até 10 respostas por lead (somando os dois canais), "sem interesse" para de vez, e silêncio quando um humano
+ * teto de tokens, trava de ritmo contra outra automação + tetos de 40/15 min e 150/24 h, "sem interesse" para de vez, e silêncio quando um humano
  * do time respondeu (pelo app OU pela caixa do DataCrazy) há menos de 3 h.
  * Envio: só pelo Evolution. Número desconectado ou envio recusado = não responde (o painel mostra a IA parada); nada vai pelo DataCrazy.
  * O histórico dessas conversas fica no painel (sdr_wa_messages).
@@ -23,8 +23,15 @@ const fila = async () => (await import("../queues/comercialQueue")).getSdrRoundQ
 const ESTADO_KEY = "sdr_ia_evo_estado", ESTADO_DC_KEY = "sdr_ia_estado";
 const JANELA_MS = 23 * 3600_000;
 const ms = (iso: string) => Date.parse(iso);
-// Limites anti-loop (janela móvel, não acumulam): 10 respostas em 15 min ou 60 em 24h.
-const RAJADA_MS = 15 * 60_000, MAX_RAJADA = 10, DIA_MS = 24 * 3600_000, MAX_POR_DIA = 60;
+// Limites anti-loop (janela móvel, não acumulam). Conversa quente gera muita mensagem: o teto é alto (40 em 15 min, 150 em 24h).
+// O que pega robô de verdade é o ritmo: "lead" respondendo em menos de 4 s depois da IA, várias vezes seguidas.
+const RAJADA_MS = 15 * 60_000, MAX_RAJADA = 40, DIA_MS = 24 * 3600_000, MAX_POR_DIA = 150, RITMO_ROBO_MS = 4_000, MAX_RESPOSTAS_ROBO = 5;
+/** Quantas vezes o "lead" respondeu em menos de 4 s depois de uma mensagem da IA (humano lê e digita; automação responde na hora). */
+export function respostasDeRobo(msgs: { at: string; source: string; from_me: boolean }[]): number {
+  const l = [...msgs].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)); let n = 0;
+  for (let i = 1; i < l.length; i++) if (!l[i].from_me && l[i - 1].source === "ia" && Date.parse(l[i].at) - Date.parse(l[i - 1].at) < RITMO_ROBO_MS) n++;
+  return n;
+}
 
 /** Contexto para a IA: respostas do quiz e a trilha com o último template que o lead recebeu (27/11). */
 export async function contextoDoLead(lead: { id: string; commercial?: any }): Promise<string> {
@@ -231,6 +238,10 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   // Lead engajado conversa à vontade; o que trava é ritmo de máquina (outra automação respondendo a nossa).
   const iaDesde = async (msAtras: number) => (await supabase.from("sdr_wa_messages").select("id", { count: "exact", head: true })
     .eq("phone_key", pk).eq("instance", instance).eq("source", "ia").gte("at", new Date(now - msAtras).toISOString())).count || 0;
+  if (!teste) {
+    const { data: rec } = await supabase.from("sdr_wa_messages").select("at, source, from_me").eq("phone_key", pk).eq("instance", instance).gte("at", new Date(now - RAJADA_MS).toISOString());
+    if (respostasDeRobo(rec || []) >= MAX_RESPOSTAS_ROBO) { await marcarAte(pk, ultima.at); return { ok: true, summary: `parece outra automação respondendo (${MAX_RESPOSTAS_ROBO} respostas em menos de 4 s): pausada para este número` }; }
+  }
   if (!teste && await iaDesde(RAJADA_MS) >= MAX_RAJADA) { await marcarAte(pk, ultima.at); return { ok: true, summary: `parece outra automação respondendo (${MAX_RAJADA} respostas da IA em 15 min): pausada para este número` }; }
   if (!teste && await iaDesde(DIA_MS) >= MAX_POR_DIA) { await marcarAte(pk, ultima.at); return { ok: true, summary: `limite de ${MAX_POR_DIA} respostas da IA em 24h para este número` }; }
 
