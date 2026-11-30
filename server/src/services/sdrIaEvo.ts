@@ -176,6 +176,22 @@ export function partesDaResposta(texto: string): string[] {
 
 /** Passos da cadência depois da tentativa de ligação: quem já recebeu algum deles e responde recebe a oferta do Google Meet. */
 const PASSOS_MEET = new Set(["P1", "P2", "P3", "P4", "P5", "P6", "P7", "R1", "M1"]);
+/** Primeiro contato (lead criado há menos de 3 min, ou ainda nem chegou ao CRM) sem template enviado: aguarda o template. */
+export async function esperarTemplate(pk: string, instance: string, maxMs = 50_000, passoMs = 4_000): Promise<"sem_espera" | "chegou" | "desistiu"> {
+  const inicio = Date.now();
+  const { data: ja } = await supabase.from("sdr_wa_messages").select("id").eq("phone_key", pk).eq("instance", instance).eq("from_me", true).limit(1);
+  if (ja?.length) return "sem_espera"; // já falamos com ele antes: conversa normal
+  const { data: l } = await supabase.from("crm_leads").select("created_at").eq("phone_key", pk).order("created_at", { ascending: false }).limit(1);
+  const criado = l?.[0]?.created_at ? Date.parse(String(l[0].created_at)) : null;
+  if (criado != null && Date.now() - criado > 3 * 60_000) return "sem_espera"; // lead antigo escrevendo: não é o caso
+  while (Date.now() - inicio < maxMs) {
+    await new Promise((r) => setTimeout(r, passoMs));
+    const { data: t } = await supabase.from("sdr_wa_messages").select("id").eq("phone_key", pk).eq("instance", instance).eq("from_me", true).limit(1);
+    if (t?.length) return "chegou";
+  }
+  return "desistiu";
+}
+
 /** O lead pediu para ser por telefone? Aí a IA marca ligação, não Meet. */
 export function pediuTelefone(textos: string[]): boolean {
   return textos.some((t) => /\b(me\s+liga|pode\s+(me\s+)?ligar|liga\s+pra\s+mim|prefiro\s+(por\s+)?(liga[çc][ãa]o|telefone)|por\s+telefone|s[óo]\s+(por\s+)?liga[çc][ãa]o|n[ãa]o\s+(consigo|posso|gosto)\s+(de\s+)?(v[íi]deo|meet|videochamada))/i.test(t));
@@ -217,6 +233,9 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   const apiKey = sdrApiKey();
   if (!apiKey) return { ok: false, summary: "sem chave da IA" };
 
+  // Lead novo que clicou "enviar mensagem no WhatsApp" na página de obrigado antes de o template chegar: espera o template
+  // (a boas-vindas que fala da ligação vem primeiro) por até ~50 s; depois a IA responde já com o template na conversa.
+  await esperarTemplate(pk, instance);
   const { data: rows } = await supabase.from("sdr_wa_messages").select("id, phone_key, phone, lead_id, from_me, source, body, at, push_name").eq("phone_key", pk).eq("instance", instance).order("at", { ascending: false }).limit(30);
   const msgs = (rows || []) as WaRow[];
   const d = decidir(msgs, now, cfg.escopo === "teste");
