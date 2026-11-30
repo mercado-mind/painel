@@ -38,11 +38,11 @@ export function resumoLivres(slots: number[]): string[] {
 
 export type Marcado = { ok: true; id: string; link: string | null } | { ok: false; erro: string };
 /** Cria o evento com Meet. Com e-mail, o Google manda o convite para o lead. "ocupado" = alguém pegou o horário. */
-export async function marcarMeet(p: { inicio: number; nome: string; email: string | null; telefone: string | null; notas: string }, fetcher: typeof fetch = fetch): Promise<Marcado> {
+export async function marcarMeet(p: { inicio: number; nome: string; email: string | null; telefone: string | null; notas: string; titulo?: string }, fetcher: typeof fetch = fetch): Promise<Marcado> {
   try {
     const r = await chamar<{ id: string; link?: string }>({
       action: "marcar", inicio: new Date(p.inicio).toISOString(), duracao: 30,
-      titulo: `Análise de publicidade · ${p.nome} (Mercado Mind)`,
+      titulo: p.titulo || `Análise de publicidade · ${p.nome} (Mercado Mind)`,
       descricao: [`Lead: ${p.nome}`, p.telefone ? `WhatsApp: ${p.telefone}` : "", p.notas, "Marcado pela IA do atendimento."].filter(Boolean).join("\n"),
       email: p.email || "",
     }, fetcher);

@@ -139,10 +139,14 @@ async function convidarSeMarcado(leadId: string, email: string | null): Promise<
 
 /** Na cadência com a agenda do Google ligada, a IA recebe os horários livres de verdade (e só propõe esses). */
 async function livresParaIa(meet: boolean, now: number, email: string | null = null): Promise<string> {
-  if (!meet || !agendaGoogleAtiva()) return "";
+  if (!agendaGoogleAtiva()) return "";
   try {
     const l = resumoLivres(await horariosLivres(now));
-    return l.length ? `\n- Horários livres na agenda para o Google Meet, do mais cedo para o mais tarde: ${l.join("; ")}. Proponha SEMPRE os dois primeiros (o quanto antes, melhor; se o primeiro é daqui a poucos minutos, diga que dá para fazer já). Só use outro se ele pedir. A data vai no campo ligacao.${email ? `\n- O e-mail dele já está aqui (${email}): o convite vai para ele automaticamente ao marcar. Não peça o e-mail de novo.` : "\n- Peça o e-mail dele para mandar o convite da agenda, mas não espere o e-mail para marcar."}` : "";
+    if (!l.length) return "";
+    const oque = meet ? "o Google Meet" : "a ligação do Kaue";
+    const base = `\n- Horários livres na agenda do Kaue para ${oque}, do mais cedo para o mais tarde: ${l.join("; ")}. Proponha SEMPRE os dois primeiros (o quanto antes, melhor; se o primeiro é daqui a poucos minutos, diga que dá para fazer já). Nunca invente horário fora desta lista; só use outro da lista se ele pedir. A data vai no campo ligacao.`;
+    if (!meet) return base;
+    return base + (email ? `\n- O e-mail dele já está aqui (${email}): o convite vai para ele automaticamente ao marcar. Não peça o e-mail de novo.` : "\n- Peça o e-mail dele para mandar o convite da agenda, mas não espere o e-mail para marcar.");
   } catch { return ""; }
 }
 
@@ -267,10 +271,11 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   const ehMeet = meet && t.caminho === "publicidade";
   // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
   let google: Marcado | null = null;
-  if (ehMeet && agendaGoogleAtiva() && lead && t.ligacao && !t.ligacaoInvalida)
-    google = await marcarMeet({ inicio: t.ligacao.at, nome: lead.name || ultima.push_name || "Lead", email: emailLead, telefone: ultima.phone || pk, notas: `Fatura: ${formRevenue(lead) || lead.revenue || "não informado"}` });
+  // Ligação também bloqueia o horário na agenda do Kaue (sem convite para o lead); Meet manda convite se houver e-mail.
+  if (agendaGoogleAtiva() && lead && t.ligacao && !t.ligacaoInvalida && (ehMeet || t.caminho === "publicidade"))
+    google = await marcarMeet({ inicio: t.ligacao.at, nome: lead.name || ultima.push_name || "Lead", email: ehMeet ? emailLead : null, telefone: ultima.phone || pk, notas: `${ehMeet ? "Google Meet" : "LIGAÇÃO por telefone"} · Fatura: ${formRevenue(lead) || lead.revenue || "não informado"}`, titulo: ehMeet ? undefined : `Ligação · ${lead.name || "Lead"} (Mercado Mind)` });
   const ocupado = !!google && !google.ok;
-  const linkMeet = google?.ok ? google.link : ehMeet ? cfg.meetLink || null : null;
+  const linkMeet = ehMeet ? (google?.ok ? google.link : cfg.meetLink || null) : null;
   const comLink = ehMeet && !!linkMeet && !!t.ligacao && !t.ligacaoInvalida && !ocupado;
   let resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
   if (ocupado) {
