@@ -77,7 +77,7 @@ export const historico = (msgs: WaRow[]): Msg[] =>
  * - "humano": alguém do time respondeu ali há menos de 3 h → a IA fica quieta.
  */
 type Conferencia = { situacao: "respondida" | "humano" | null; nossaAntes: boolean };
-async function conferirDataCrazy(leadId: string, textosIa: string[], ultimaAt: string, now: number): Promise<Conferencia> {
+async function conferirDataCrazy(leadId: string, textosIa: string[], ultimaAt: string, now: number, templatesAt: number[] = []): Promise<Conferencia> {
   const key = process.env.DATACRAZY_API_KEY?.trim();
   if (!key) return { situacao: null, nossaAntes: false };
   const { data: conv } = await supabase.from("crm_conversations").select("id").eq("lead_id", leadId).order("last_message_at", { ascending: false }).limit(1).maybeSingle();
@@ -86,8 +86,10 @@ async function conferirDataCrazy(leadId: string, textosIa: string[], ultimaAt: s
   try { raw = listOf(await dcGet(`conversations/${conv.id}/messages`, { take: "15", skip: "0" }, key, now + 30_000)); }
   catch (e: any) { if (/erro 404/.test(String(e?.message))) return { situacao: null, nossaAntes: false }; throw e; } // conversa que não existe mais no DataCrazy
   const ia = new Set(textosIa.map(norm));
+  // Template da cadência (sai pelo DataCrazy e aparece no Evolution como "[template]") não é alguém do time respondendo.
+  const ehTemplate = (at: string) => templatesAt.some((t) => Math.abs(ms(at) - t) < 120_000);
   const falas: Fala[] = raw.map((m: any) => ({ m, r: messageRow(m, String(conv.id), leadId) })).filter((x: any) => x.r)
-    .map((x: any) => ({ at: x.r.created_at, nossa: !x.r.inbound, humana: !x.r.inbound && !x.r.auto_msg && !ia.has(norm(x.m.body)) && !/eu te ligo|te ligando agora/i.test(String(x.m.body ?? "")) }));
+    .map((x: any) => ({ at: x.r.created_at, nossa: !x.r.inbound, humana: !x.r.inbound && !x.r.auto_msg && !ia.has(norm(x.m.body)) && !ehTemplate(x.r.created_at) && !/eu te ligo|te ligando agora/i.test(String(x.m.body ?? "")) }));
   // Mensagem nossa depois da última do lead, sem contar o espelho das respostas da própria IA (o DataCrazy pode registrá-las atrasado).
   const ordenadas = raw.map((m: any) => ({ m, r: messageRow(m, String(conv.id), leadId) })).filter((x: any) => x.r);
   const nossaAntes = ordenadas.some((x: any) => !x.r.inbound && ms(x.r.created_at) < ms(ultimaAt));
@@ -191,7 +193,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (lead) {
     const textosIa = msgs.filter((m) => m.source.startsWith("ia")).map((m) => m.body);
     let dcr: Conferencia;
-    try { dcr = await conferirDataCrazy(lead.id, textosIa, ultima.at, now); }
+    try { dcr = await conferirDataCrazy(lead.id, textosIa, ultima.at, now, msgs.filter((m) => m.from_me && m.body === "[template]").map((m) => ms(m.at))); }
     catch { return { ok: false, summary: "não consegui conferir o DataCrazy; não respondi para não falar por cima do time" }; }
     if (dcr.situacao === "respondida") { await marcarAte(pk, ultima.at); return { ok: true, summary: "já respondida pelo DataCrazy" }; }
     if (dcr.situacao === "humano" && cfg.escopo !== "teste") return { ok: true, summary: "alguém do time respondeu pelo DataCrazy há menos de 3 h" };
