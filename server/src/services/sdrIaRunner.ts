@@ -26,11 +26,11 @@ export function humanoFalou(msgs: { m: any; r: any }[], enviados: string[], now:
 }
 
 /** Marca (ou remarca) a ligação combinada pela IA na agenda. A anterior em aberto vira "remarcada". */
-export async function marcarLigacao(lead: { id: string; name: string | null }, ligacao: { at: number; label: string }, corpo: string, now: number, meet = false, link: string | null = null): Promise<boolean> {
+export async function marcarLigacao(lead: { id: string; name: string | null }, ligacao: { at: number; label: string }, corpo: string, now: number, meet = false, link: string | null = null, eventId: string | null = null): Promise<boolean> {
   const novo = new Date(ligacao.at).toISOString();
   const { data: abertas } = await supabase.from("sdr_agenda").select("id, at, history").eq("lead_id", lead.id).eq("status", "agendada");
   for (const o of (abertas || []) as any[]) await supabase.from("sdr_agenda").update({ status: "remarcada", updated_at: new Date(now).toISOString(), history: [...(Array.isArray(o.history) ? o.history : []), { at: new Date(now).toISOString(), by: "IA", action: "substituída", from: o.at, to: novo }] }).eq("id", o.id);
-  const { error } = await supabase.from("sdr_agenda").insert({ lead_id: lead.id, lead_name: lead.name, at: novo, source: "ia", note: `${meet ? `Google Meet${link ? ` ${link}` : ""} · ` : ""}Combinado pela IA com o lead (${ligacao.label})`, approx: false, created_by: "IA", history: [{ at: new Date(now).toISOString(), by: "IA", action: abertas?.length ? "remarcada" : "criada", to: novo, note: `o lead disse: "${corpo.slice(0, 60)}"` }] });
+  const { error } = await supabase.from("sdr_agenda").insert({ lead_id: lead.id, lead_name: lead.name, at: novo, source: "ia", note: `${meet ? `Google Meet${link ? ` ${link}` : ""}${eventId ? ` · ev:${eventId}` : ""} · ` : ""}Combinado pela IA com o lead (${ligacao.label})`, approx: false, created_by: "IA", history: [{ at: new Date(now).toISOString(), by: "IA", action: abertas?.length ? "remarcada" : "criada", to: novo, note: `o lead disse: "${corpo.slice(0, 60)}"` }] });
   if (error) return false;
   await bumpPulse("agenda");
   return true;

@@ -19,10 +19,10 @@ async function chamar<T>(body: Record<string, unknown>, fetcher: typeof fetch = 
 }
 
 let cache: { at: number; slots: number[] } | null = null;
-/** Inícios livres (30 min) nos próximos dias úteis, a partir de 2 h de agora. Cache de 5 min. */
+/** Inícios livres (30 min, de 15 em 15) nos próximos dias úteis, a partir de 10 min de agora: o quanto antes, melhor. Cache de 2 min. */
 export async function horariosLivres(now = Date.now(), fetcher: typeof fetch = fetch): Promise<number[]> {
-  if (cache && now - cache.at < 5 * 60_000) return cache.slots.filter((s) => s > now + 2 * 3600_000);
-  const r = await chamar<{ slots: string[] }>({ action: "livres", desde: new Date(now + 2 * 3600_000).toISOString(), dias: 6, ini: "08:30", fim: "17:00", almoco: ["12:00", "13:00"], duracao: 30, passo: 30 }, fetcher);
+  if (cache && now - cache.at < 2 * 60_000) return cache.slots.filter((s) => s >= now + 10 * 60_000);
+  const r = await chamar<{ slots: string[] }>({ action: "livres", desde: new Date(Math.ceil((now + 10 * 60_000) / (5 * 60_000)) * 5 * 60_000).toISOString(), dias: 6, ini: "08:15", fim: "17:00", almoco: ["12:00", "13:00"], duracao: 30, passo: 15 }, fetcher);
   const slots = (r.slots || []).map((s) => Date.parse(s)).filter(Number.isFinite).sort((a, b) => a - b);
   cache = { at: now, slots };
   return slots;
@@ -31,16 +31,9 @@ export const limparCacheAgenda = () => { cache = null; };
 
 const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 export const rotuloHorario = (at: number) => { const p = new Date(at - BR_MS); return `${DIAS[p.getUTCDay()]} ${String(p.getUTCDate()).padStart(2, "0")}/${String(p.getUTCMonth() + 1).padStart(2, "0")} ${String(p.getUTCHours()).padStart(2, "0")}:${String(p.getUTCMinutes()).padStart(2, "0")}`; };
-/** Até 3 horários por dia, nos 3 primeiros dias com vaga: o bastante para a IA propor dois sem despejar a agenda. */
+/** Os 6 horários livres mais cedo: a IA propõe sempre os primeiros (de preferência ainda hoje, daqui a minutos). */
 export function resumoLivres(slots: number[]): string[] {
-  const porDia = new Map<string, number[]>();
-  for (const s of slots) { const k = new Date(s - BR_MS).toISOString().slice(0, 10); if (!porDia.has(k)) porDia.set(k, []); porDia.get(k)!.push(s); }
-  const out: string[] = [];
-  for (const [, l] of [...porDia.entries()].slice(0, 3)) {
-    const escolha = l.length <= 3 ? l : [l[0], l[Math.floor(l.length / 2)], l[l.length - 1]];
-    out.push(...escolha.map(rotuloHorario));
-  }
-  return out;
+  return [...slots].sort((a, b) => a - b).slice(0, 6).map(rotuloHorario);
 }
 
 export type Marcado = { ok: true; id: string; link: string | null } | { ok: false; erro: string };
@@ -56,6 +49,11 @@ export async function marcarMeet(p: { inicio: number; nome: string; email: strin
     limparCacheAgenda();
     return { ok: true, id: r.id, link: r.link || null };
   } catch (e: any) { return { ok: false, erro: String(e?.message || "falha").replace(/^agenda do Google: /, "") }; }
+}
+
+/** Lead mandou o e-mail depois de marcar: põe ele como convidado no evento (o Google manda o convite). */
+export async function convidarNoMeet(eventId: string, email: string, fetcher: typeof fetch = fetch): Promise<boolean> {
+  try { await chamar({ action: "convidar", id: eventId, email }, fetcher); return true; } catch { return false; }
 }
 
 /** Último e-mail que o lead escreveu na conversa. */

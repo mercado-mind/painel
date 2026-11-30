@@ -4,11 +4,10 @@ import { resumoLivres, rotuloHorario, emailDoLead, marcarMeet, horariosLivres, l
 
 const br = (s: string) => Date.parse(`${s}:00-03:00`);
 
-test("resumo dos horários livres: até 3 por dia, 3 dias", () => {
-  const slots = ["2026-12-01T08:30", "2026-12-01T09:00", "2026-12-01T10:00", "2026-12-01T14:00", "2026-12-01T16:30", "2026-12-02T09:00", "2026-12-03T10:00", "2026-12-04T11:00"].map(br);
+test("resumo dos horários livres: os 6 mais cedo, em ordem", () => {
+  const slots = ["2026-12-02T09:00", "2026-12-01T08:30", "2026-12-01T09:00", "2026-12-01T10:00", "2026-12-01T14:00", "2026-12-01T16:30", "2026-12-03T10:00", "2026-12-04T11:00"].map(br);
   const r = resumoLivres(slots);
-  assert.deepEqual(r.slice(0, 3), ["ter 01/12 08:30", "ter 01/12 10:00", "ter 01/12 16:30"]);
-  assert.equal(r.length, 5);
+  assert.deepEqual(r, ["ter 01/12 08:30", "ter 01/12 09:00", "ter 01/12 10:00", "ter 01/12 14:00", "ter 01/12 16:30", "qua 02/12 09:00"]);
   assert.equal(rotuloHorario(br("2026-12-02T09:00")), "qua 02/12 09:00");
 });
 
