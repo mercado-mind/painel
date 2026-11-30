@@ -29,3 +29,10 @@ test("agenda do Google: marca e devolve o link; ocupado vira erro", async () => 
   const livres = (async () => new Response(JSON.stringify({ ok: true, slots: ["2026-12-01T13:00:00.000Z"] }))) as any;
   assert.deepEqual(await horariosLivres(br("2026-11-30T08:00"), livres), [Date.parse("2026-12-01T13:00:00.000Z")]);
 });
+
+test("janelasLivres junta os inícios seguidos e mostra o dia inteiro (não só os 6 primeiros)", async () => {
+  const { janelasLivres } = await import("../src/services/sdrGoogleAgenda");
+  const h = (s: string) => Date.parse(`2026-11-30T${s}:00-03:00`);
+  const slots = ["13:00", "13:15", "13:30", "14:00", "15:00", "15:15", "15:30", "15:45", "16:00", "17:00"].map(h).concat(Date.parse("2026-12-01T08:15:00-03:00"));
+  assert.deepEqual(janelasLivres(slots), ["seg 30/11: 13:00 a 13:30, 14:00, 15:00 a 16:00, 17:00", "ter 01/12: 08:15"]);
+});
