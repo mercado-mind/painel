@@ -944,7 +944,14 @@ router.put("/sdr/ia/config", async (req, res) => {
         if (cfg.ativa && !sdrApiKey()) return res.status(409).json({ error: "Falta a chave da IA (ANTHROPIC_API_KEY_SDR) no servidor." });
         const antes = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
         const mudou = (Object.keys(cfg) as (keyof IaCfg)[]).filter((k) => JSON.stringify(cfg[k]) !== JSON.stringify(antes[k]));
-        await writeCfg(SDR_IA_CFG_KEY, cfg);
+        // Textos iguais ao padrão do código não são gravados: assim as melhorias do padrão continuam valendo (em 30/11 um prompt
+        // antigo salvo aqui anulou várias correções).
+        const { PROMPT_PADRAO, OFERTA_MEET_PADRAO, OFERTAS_PADRAO } = await import("../services/sdrIa");
+        const gravar: any = { ...cfg };
+        if (gravar.prompt === PROMPT_PADRAO) delete gravar.prompt;
+        if (gravar.ofertaMeet === OFERTA_MEET_PADRAO) delete gravar.ofertaMeet;
+        if (JSON.stringify(gravar.ofertas) === JSON.stringify(OFERTAS_PADRAO)) delete gravar.ofertas;
+        await writeCfg(SDR_IA_CFG_KEY, gravar);
         if (mudou.length) { const h = await readCfg<any[]>("sdr_ia_historico", []); await writeCfg("sdr_ia_historico", [...h, { at: new Date().toISOString(), by: String((req as any).user?.email || "admin"), campos: mudou }].slice(-100)); }
         return res.json({ cfg });
     }
@@ -1031,9 +1038,13 @@ router.post("/sdr/ia/simular", async (req, res) => {
         // Perfil do quiz (opcional): a IA recebe as respostas como se o lead tivesse preenchido o formulário.
         const quiz = (Array.isArray(req.body?.quiz) ? req.body.quiz : []).slice(0, 12)
           .map((f: any) => ({ l: String(f?.label || "").trim().slice(0, 60), v: String(f?.value || "").trim().slice(0, 120) })).filter((f: any) => f.l && f.v);
-        const contexto = quiz.map((f: any) => `- ${f.l}: ${f.v}`).join("\n");
+        // Mesmo contexto do WhatsApp: formulário (com TACOS / aviso de formulário incompleto) + horários reais da agenda. Não marca nada.
+        const { contextoDoLead, livresParaIa, pediuTelefone } = await import("../services/sdrIaEvo");
+        const meetSim = !pediuTelefone(hist.filter((m) => m.de === "lead").map((m) => String(m.texto || "")));
+        const contexto = (await contextoDoLead({ id: "00000000-0000-0000-0000-000000000000", commercial: quiz.map((f: any) => ({ label: f.l, value: f.v })) }).catch(() => quiz.map((f: any) => `- ${f.l}: ${f.v}`).join("\n")))
+          + (req.body?.semAgenda ? "" : await livresParaIa(meetSim, Date.now()).catch(() => ""));
         const fat = faturamentoDoQuiz(quiz.find((f: any) => /faturamento/i.test(f.l))?.v ?? null);
-        const t = await turnoSimulado(hist, key, model, PRICES[model], Date.now(), cfg, fat, contexto, req.body?.meet === true);
+        const t = await turnoSimulado(hist, key, model, PRICES[model], Date.now(), cfg, fat, contexto, meetSim);
         if (t.tokens) await writeCfg(SDR_IA_USO_KEY, { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 });
         return res.json({ turno: t, modelo: model });
     } catch (e: any) { return res.status(503).json({ error: "A IA não respondeu agora. Tente de novo." }); }

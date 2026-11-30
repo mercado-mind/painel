@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 type Caminho = "comunidade" | "publicidade" | "diagnostico_presencial" | "descobrir" | "curso";
 type Cfg = { ativa: boolean; tetoTokensDia: number; escopo: "teste" | "todos"; telefonesTeste: string[];
   faixas: { comunidadeAte: number; presencialDesde: number }; ofertas: Record<Caminho, string>; prompt: string; regrasExtras: string[]; conhecimento: string[];
-  horario: { ini: string; fim: string; dias: number[] }; responsavel: string; presencialAtivo: boolean; canal: "datacrazy" | "evolution"; ofertaMeet: string; meetLink: string };
+  horario: { ini: string; fim: string; dias: number[] }; responsavel: string; presencialAtivo: boolean; canal: "datacrazy" | "evolution"; ofertaMeet: string; meetLink: string; numeroDono?: "consultivo" | "lead" };
 type Log = { at: string; nome: string; lead: string; ia: string; bloqueada: boolean; motivos: string[]; intencao: string; ligacao?: string | null; erro?: string };
 type Resp = { cfg: Cfg; conhecimento: string[]; regrasFixas?: string[]; previa?: Record<Caminho, string>; historico?: { at: string; by: string; campos: string[] }[]; chave: boolean; uso: { tokens: number; usd: number }; admin: boolean; log: Log[]; diag?: { at: string; resumo?: string; lidas?: number; respondidas?: number; motivos?: string[] } | null };
 type Turno = { original?: string; resposta: string; bloqueada: boolean; motivos: string[]; origem: "regra" | "ia"; intencao: string; faturamento: number | null; caminho: Caminho; horario: string | null; tokens: number; ligacao?: { label: string } | null };
@@ -135,7 +135,8 @@ function NumeroAtendimento({ cfg, isAdmin }: { cfg: Cfg; isAdmin: boolean }) {
 const INTENCAO: Record<string, string> = { quer_ligacao: "Quer ligação", duvida: "Dúvida", sem_interesse: "Sem interesse", outro: "Outro" };
 /** Perfis de quiz para o simulador: a IA recebe essas respostas como se o lead tivesse preenchido o formulário. */
 const PERFIS = {
-  nenhum: { nome: "Sem quiz", quiz: [] as { label: string; value: string }[] },
+  custom: { nome: "Preencher o formulário (você escolhe)", quiz: [] as { label: string; value: string }[] },
+  nenhum: { nome: "Formulário incompleto (só nome e telefone)", quiz: [] as { label: string; value: string }[] },
   publicidade: { nome: "Publicidade (R$ 50–100 mil)", quiz: [{ label: "Faturamento", value: "R$ 50.000 - R$ 100.000" }, { label: "Quanto investe em ads?", value: "R$ 5.000 – R$ 20.000 / mês" }, { label: "Quem gerencia a conta?", value: "Agência / assessoria externa" }, { label: "Principal objetivo", value: "Crescer com margem" }, { label: "modelo de opereação", value: "Importador" }] },
   cadencia: { nome: "Publicidade na cadência (oferta Meet)", meet: true, quiz: [{ label: "Faturamento", value: "R$ 50.000 - R$ 100.000" }, { label: "Quanto investe em ads?", value: "R$ 5.000 – R$ 20.000 / mês" }, { label: "Quem gerencia a conta?", value: "Eu mesmo" }, { label: "Trilha", value: "Publicidade (última mensagem recebida: Análise gratuita)" }] },
   comunidade: { nome: "Comunidade (R$ 10–30 mil)", quiz: [{ label: "Faturamento", value: "R$ 10.000 - R$ 30.000" }, { label: "Quanto investe em ads?", value: "R$ 0 – R$ 1.000 / mês" }, { label: "Quem gerencia a conta?", value: "Eu mesmo" }, { label: "Principal objetivo", value: "Vender mais com o mesmo investimento" }] },
@@ -148,7 +149,15 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
   const q = useQuery<Resp>({ queryKey: ["sdr-ia"], queryFn: () => apiRequest("/api/comercial/sdr/ia/config", { noCache: true }) as Promise<Resp>, retry: false, refetchOnWindowFocus: false, refetchInterval: 30_000 });
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [txt, setTxt] = useState("");
-  const [perfil, setPerfil] = useState<keyof typeof PERFIS>("nenhum");
+  const [perfil, setPerfil] = useState<keyof typeof PERFIS>("custom");
+  const [form, setForm] = useState({ nome: "Carlos", fat: "R$ 30.000 - R$ 50.000", ads: "R$ 2.000 – R$ 5.000", quem: "Eu mesmo", acos: "Não sei", objetivo: "Gastar menos para vender o mesmo" });
+  const quizAtual = perfil === "custom" ? [{ label: "Nome", value: form.nome }, { label: "Faturamento", value: form.fat }, { label: "Quanto investe em ads?", value: form.ads }, { label: "Quem gerencia a conta?", value: form.quem }, { label: "Sabe o ACOS", value: form.acos }, { label: "Principal objetivo", value: form.objetivo }] : PERFIS[perfil].quiz;
+  // A primeira mensagem que o lead recebe de verdade (template), para a conversa começar igual ao WhatsApp.
+  const fatNum = /não faturo/i.test(form.fat) ? 0 : Number((form.fat.match(/\d[\d.]*/) || ["0"])[0].replace(/\./g, ""));
+  const abertura = perfil === "nenhum" ? `Oi ${form.nome}, tudo bem? Aqui é o Henrique, da Mercado Mind. Vi que você começou o nosso quiz sobre o Mercado Livre e não chegou ao final. Aconteceu alguma coisa?`
+    : perfil === "custom" ? (fatNum >= 30000 ? `Fala ${form.nome}, tudo certo? Aqui é da Mercado Mind. Vi que você preencheu nosso formulário de gestão de publicidade: fatura ${form.fat} por mês e investe ${form.ads} em ads. Seu perfil se encaixa na nossa gestão! Um especialista do nosso time vai te ligar nos próximos minutos. Fica de olho no telefone.`
+      : fatNum > 0 ? `Oi ${form.nome}! Aqui é da Mercado Mind. Pelo que você preencheu, a gestão de publicidade ainda não é o passo certo (ela é para contas a partir de R$ 30 mil por mês). O caminho agora é a nossa comunidade de vendedores, por R$ 47,90.`
+      : `Oi ${form.nome}! Aqui é da Mercado Mind. Para quem ainda não vende, o passo certo é o curso Mercado Livre na prática, por R$ 97,90.`) : "";
   const [busy, setBusy] = useState(false);
   const fim = useRef<HTMLDivElement>(null);
   const d = q.data;
@@ -167,7 +176,7 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
     const hist = [...msgs, { de: "lead" as const, texto: t }];
     setMsgs(hist); setTxt(""); setBusy(true);
     try {
-      const r = (await apiPost("/api/comercial/sdr/ia/simular", { historico: hist.map(({ de, texto }) => ({ de, texto })), quiz: PERFIS[perfil].quiz, meet: !!(PERFIS[perfil] as any).meet })) as { turno: Turno };
+      const r = (await apiPost("/api/comercial/sdr/ia/simular", { historico: [...(abertura ? [{ de: "ia" as const, texto: abertura }] : []), ...hist.map(({ de, texto }) => ({ de, texto }))], quiz: quizAtual })) as { turno: Turno };
       setMsgs([...hist, { de: "ia", texto: r.turno.resposta, turno: r.turno }]);
       qc.invalidateQueries({ queryKey: ["sdr-ia"] });
     } catch (e: any) { toast.error(e?.message || "A IA não respondeu."); setMsgs(msgs); setTxt(t); }
@@ -180,6 +189,11 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white p-3">
       <span className={cn("rounded-full px-3 py-1 text-sm font-extrabold", d.cfg.ativa ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700")}>IA de atendimento: {d.cfg.ativa ? "ATIVA" : "INATIVA"}</span>
       <span className="text-sm text-slate-600">{d.cfg.ativa ? (d.cfg.escopo === "teste" ? "Respondendo só os telefones de teste." : "Respondendo todos os leads que escrevem.") : "Não responde ninguém de verdade. Teste no simulador até sentir confiança."}</span>
+      {isAdmin && <label className="flex items-center gap-2 text-sm text-slate-600" title="O seu WhatsApp (o que recebe os alertas de lead)">Meu WhatsApp:
+        <select value={d.cfg.numeroDono || "consultivo"} disabled={salvando} onChange={(e) => salvar({ numeroDono: e.target.value as "consultivo" | "lead" }, e.target.value === "lead" ? "Seu WhatsApp agora é tratado como lead (teste)." : "Seu WhatsApp voltou a ser consultivo.")} className="rounded-md border border-slate-200 px-2 py-1 text-sm">
+          <option value="consultivo">Consultivo (falo com o sistema sobre os leads)</option>
+          <option value="lead">Simular lead pelo WhatsApp</option>
+        </select></label>}
       {isAdmin && <>
         <select value={d.cfg.escopo} disabled={salvando} onChange={(e) => salvar({ escopo: e.target.value as Cfg["escopo"] }, "Escopo atualizado.")} className="rounded-md border border-slate-200 px-2 py-1 text-sm">
           <option value="teste">Só telefone de teste ({d.cfg.telefonesTeste.join(", ")})</option>
@@ -197,15 +211,17 @@ export function IaTab({ isAdmin }: { isAdmin: boolean }) {
     <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
       <div className="flex flex-col rounded-lg border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2">
-          <span className="text-sm font-bold text-slate-900">Simulador: você é o lead</span>
+          <span className="text-sm font-bold text-slate-900">Simulador: você é o lead (igual ao WhatsApp, sem enviar nada)</span>
           <label className="flex items-center gap-2 text-xs text-slate-600">Quiz preenchido
             <select value={perfil} onChange={(e) => { setPerfil(e.target.value as keyof typeof PERFIS); setMsgs([]); }} className="rounded-md border border-slate-200 px-2 py-1 text-xs">
               {Object.entries(PERFIS).map(([k, p]) => <option key={k} value={k}>{p.nome}</option>)}
             </select>
           </label>
         </div>
+        {perfil === "custom" && <div className="grid grid-cols-2 gap-2 border-b border-slate-100 bg-white p-2 text-xs text-slate-600 md:grid-cols-3"><label className="flex flex-col gap-0.5">Nome<input value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value.slice(0, 30) })} className="rounded-md border border-slate-200 px-1.5 py-1" /></label><label className="flex flex-col gap-0.5">Faturamento<select value={form.fat} onChange={(e) => { setForm({ ...form, fat: e.target.value }); setMsgs([]); }} className="rounded-md border border-slate-200 px-1.5 py-1"><option>Ainda não faturo</option><option>Até R$ 10.000</option><option>R$ 10.000 - R$ 30.000</option><option>R$ 30.000 - R$ 50.000</option><option>R$ 50.000 - R$ 100.000</option><option>Acima de R$ 100.000</option></select></label><label className="flex flex-col gap-0.5">Investe em ads<select value={form.ads} onChange={(e) => { setForm({ ...form, ads: e.target.value }); setMsgs([]); }} className="rounded-md border border-slate-200 px-1.5 py-1"><option>Ainda não invisto</option><option>Até R$ 2.000</option><option>R$ 2.000 – R$ 5.000</option><option>R$ 5.000 – R$ 20.000</option><option>Acima de R$ 20.000</option></select></label><label className="flex flex-col gap-0.5">Quem gerencia<select value={form.quem} onChange={(e) => { setForm({ ...form, quem: e.target.value }); setMsgs([]); }} className="rounded-md border border-slate-200 px-1.5 py-1"><option>Eu mesmo</option><option>Funcionário interno</option><option>Agência / assessoria externa</option></select></label><label className="flex flex-col gap-0.5">Sabe o ACOS<select value={form.acos} onChange={(e) => { setForm({ ...form, acos: e.target.value }); setMsgs([]); }} className="rounded-md border border-slate-200 px-1.5 py-1"><option>Não sei</option><option>Sim, abaixo de 10%</option><option>Sim, acima de 10%</option></select></label><label className="flex flex-col gap-0.5">Objetivo<select value={form.objetivo} onChange={(e) => { setForm({ ...form, objetivo: e.target.value }); setMsgs([]); }} className="rounded-md border border-slate-200 px-1.5 py-1"><option>Gastar menos para vender o mesmo</option><option>Vender mais com o mesmo investimento</option><option>Crescer com margem</option></select></label></div>}
         <div className="flex max-h-[420px] min-h-[260px] flex-col gap-2 overflow-y-auto bg-slate-50 p-3">
-          {!msgs.length && <p className="text-sm text-slate-500">Escreva como um lead escreveria, ou use um dos exemplos abaixo. Teste principalmente pedir preço, tentar tirar dados e falar faturamentos diferentes.</p>}
+          {abertura && <div className="max-w-[85%] self-start rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-slate-900"><div className="mb-1 text-[11px] font-bold uppercase text-emerald-700">Template que o lead recebe</div>{abertura}</div>}
+          {!msgs.length && <p className="text-sm text-slate-500">Responda como o lead responderia ao template. A IA usa o formulário acima e os horários reais da sua agenda, mas não marca nem envia nada. "Limpar" zera a conversa.</p>}
           {msgs.map((m, i) => <div key={i} className={cn("max-w-[85%] rounded-lg px-3 py-2 text-sm", m.de === "lead" ? "self-end bg-blue-600 text-white" : "self-start border border-slate-200 bg-white text-slate-900")}>
             {m.texto}
             {m.turno && (m.turno.bloqueada || m.turno.origem === "regra") && <div className="mt-1 text-xs font-bold text-amber-700">{m.turno.bloqueada ? "⚠ Filtro barrou a resposta da IA" : "Resposta por regra (sem IA)"}{m.turno.motivos.length ? `: ${m.turno.motivos.join("; ")}` : ""}</div>}

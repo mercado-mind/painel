@@ -39,6 +39,8 @@ export async function contextoDoLead(lead: { id: string; commercial?: any }): Pr
     .map((f: any) => ({ l: String(f?.label || "").replace(/\s+/g, " ").trim().slice(0, 60), v: String(f?.value ?? "").replace(/\s+/g, " ").trim().slice(0, 120) }))
     .filter((f: { l: string; v: string }) => f.l && f.v && !/^meta\b|controle|utm|fbclid|gclid/i.test(f.l)).slice(0, 12);
   const linhas = quiz.map((f: { l: string; v: string }) => `- ${f.l}: ${f.v}`);
+  // Começou o formulário e não terminou: a IA retoma e coleta (uma pergunta por vez) antes de decidir o caminho.
+  if (!quiz.some((f: { l: string }) => /fatur/i.test(f.l))) linhas.push('- FORMULÁRIO INCOMPLETO: ele começou e não terminou; não temos faturamento nem investimento em anúncios. Ele recebeu a mensagem "vi que você começou o nosso quiz e não chegou ao final". Retome leve ("vi que você começou o formulário e não finalizou, me conta rapidinho") e descubra, UMA pergunta por mensagem: o que ele vende no Mercado Livre, quanto fatura por mês e se já investe em anúncios. Não ofereça reunião, comunidade ou curso antes de saber o faturamento. Com o faturamento, siga o caminho normal.');
   try {
     const { data: tr } = await supabase.from("sdr_trilhas").select("trilha, enviados").eq("lead_id", lead.id).maybeSingle();
     if (tr) {
@@ -170,7 +172,7 @@ async function convidarSeMarcado(leadId: string, email: string | null): Promise<
 
 /** Na cadência com a agenda do Google ligada, a IA recebe os horários livres de verdade (e só propõe esses). */
 const cheio = (at: number) => new Date(at).getUTCMinutes() === 0;
-async function livresParaIa(meet: boolean, now: number, email: string | null = null): Promise<string> {
+export async function livresParaIa(meet: boolean, now: number, email: string | null = null): Promise<string> {
   if (!agendaGoogleAtiva()) return "";
   try {
     // Meet: 1 hora, terminando até 17h. Ligação: 30 min, até 17h30.
@@ -559,7 +561,9 @@ export async function retomarSilenciosos(now = Date.now(), maxPorRodada = 5): Pr
   const { data: rows } = await supabase.from("sdr_wa_messages").select("phone_key, from_me, source, at").eq("instance", instance).gte("at", new Date(now - 4 * 86_400_000).toISOString()).order("at", { ascending: true }).limit(5000);
   const estado = await readCfg<Record<string, { base: string; n: number; at?: string }>>(RETOMADA_KEY, {});
   const testes = new Set(cfg.telefonesTeste.map((t) => phoneKey(t)).filter(Boolean) as string[]);
-  const cands = candidatosRetomada((rows || []) as any[], estado, now).filter((c) => cfg.escopo !== "teste" || testes.has(c.pk)).slice(0, maxPorRodada);
+  const { alertaNumero } = await import("./sdrEvolution");
+  const dono = cfg.numeroDono !== "lead" ? String(alertaNumero() || "").replace(/\D/g, "").slice(-8) : "";
+  const cands = candidatosRetomada((rows || []) as any[], estado, now).filter((c) => (cfg.escopo !== "teste" || testes.has(c.pk)) && (!dono || c.pk.slice(-8) !== dono)).slice(0, maxPorRodada);
   const feitos: string[] = [];
   for (const c of cands) {
     const r = await retomarUm(c.pk, c.n, cfg, instance, apiKey, now).catch((e) => `erro ${String(e?.message || e).slice(0, 60)}`);
