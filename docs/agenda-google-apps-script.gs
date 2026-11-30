@@ -16,6 +16,8 @@ function doPost(e) {
     if (b.action === 'livres') return out(livres(b));
     if (b.action === 'marcar') return out(marcar(b));
     if (b.action === 'convidar') return out(convidar(b));
+    if (b.action === 'mover') return out(mover(b));
+    if (b.action === 'cancelar') return out(cancelar(b));
     return out({ ok: false, erro: 'acao' });
   } catch (err) { return out({ ok: false, erro: String(err).slice(0, 200) }); }
 }
@@ -69,8 +71,8 @@ function marcar(b) {
       start: { dateTime: ini.toISOString(), timeZone: TZ },
       end: { dateTime: fim.toISOString(), timeZone: TZ },
       attendees: b.email ? [{ email: b.email }] : [],
-      conferenceData: { createRequest: { requestId: Utilities.getUuid(), conferenceSolutionKey: { type: 'hangoutsMeet' } } },
     };
+    if (!b.semMeet) ev.conferenceData = { createRequest: { requestId: Utilities.getUuid(), conferenceSolutionKey: { type: 'hangoutsMeet' } } };
     const r = Calendar.Events.insert(ev, CAL, { conferenceDataVersion: 1, sendUpdates: b.email ? 'all' : 'none' });
     const video = ((r.conferenceData && r.conferenceData.entryPoints) || []).filter(function (x) { return x.entryPointType === 'video'; })[0];
     return { ok: true, id: r.id, link: r.hangoutLink || (video && video.uri) || null };
@@ -82,6 +84,28 @@ function convidar(b) {
   const lista = ev.attendees || [];
   if (!lista.some(function (x) { return x.email === b.email; })) lista.push({ email: b.email });
   Calendar.Events.patch({ attendees: lista }, CAL, b.id, { sendUpdates: 'all' });
+  return { ok: true };
+}
+
+/** Remarcação: muda o horário do MESMO evento (mantém o link do Meet e avisa o convidado). Ignora o próprio evento na checagem de ocupado. */
+function mover(b) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const atual = Calendar.Events.get(CAL, b.id);
+    const ini = new Date(b.inicio), fim = new Date(ini.getTime() + (b.duracao || 30) * 60000);
+    const aS = new Date(atual.start.dateTime).getTime(), aE = new Date(atual.end.dateTime).getTime();
+    const outros = ocupados(ini, fim).filter(function (x) { return !(x[0] >= aS && x[1] <= aE); });
+    if (outros.length) return { ok: false, erro: 'ocupado' };
+    Calendar.Events.patch({ start: { dateTime: ini.toISOString(), timeZone: TZ }, end: { dateTime: fim.toISOString(), timeZone: TZ } }, CAL, b.id, { sendUpdates: 'all' });
+    const r = Calendar.Events.get(CAL, b.id);
+    return { ok: true, id: b.id, link: r.hangoutLink || null };
+  } finally { lock.releaseLock(); }
+}
+
+/** Tira o evento da agenda (troca de ligação para Meet, ou lead desmarcou). */
+function cancelar(b) {
+  try { Calendar.Events.remove(CAL, b.id, { sendUpdates: 'all' }); } catch (err) { /* já não existe */ }
   return { ok: true };
 }
 
