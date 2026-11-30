@@ -15,6 +15,7 @@ import { dcGet, listOf, leadRow, messageRow, phoneKey } from "./comercialSync";
 import { formRevenue } from "./comercialSdr";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg, type TurnoIa } from "./sdrIa";
 import { SDR_IA_LOG_KEY, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
+import { agendaGoogleAtiva, horariosLivres, marcarMeet, resumoLivres, rotuloHorario, emailDoLead, type Marcado } from "./sdrGoogleAgenda";
 import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, mostrarDigitando, digitando, type EvoMsg } from "./sdrEvolution";
 
 /** Fila só quando precisa (abrir no import prenderia o processo nos testes). */
@@ -124,6 +125,15 @@ async function gravarSaida(row: Omit<WaRow, "push_name"> & { instance: string })
   await supabase.from("sdr_wa_messages").upsert(row, { onConflict: "id" });
 }
 
+/** Na cadência com a agenda do Google ligada, a IA recebe os horários livres de verdade (e só propõe esses). */
+async function livresParaIa(meet: boolean, now: number): Promise<string> {
+  if (!meet || !agendaGoogleAtiva()) return "";
+  try {
+    const l = resumoLivres(await horariosLivres(now));
+    return l.length ? `\n- Horários livres na agenda para o Google Meet (proponha só estes, dois por vez; a data vai no campo ligacao): ${l.join("; ")}\n- Peça o e-mail dele para mandar o convite da agenda.` : "";
+  } catch { return ""; }
+}
+
 /** Passos da cadência depois da tentativa de ligação: quem já recebeu algum deles e responde recebe a oferta do Google Meet. */
 const PASSOS_MEET = new Set(["P1", "P2", "P3", "P4", "P5", "P6", "P7", "R1", "M1"]);
 export async function naCadenciaMeet(leadId: string): Promise<boolean> {
@@ -228,10 +238,23 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
     : botao === "depois" ? `Tranquilo! O convite fica em aberto: quando fizer sentido, é só responder aqui que ${cfg.responsavel} te liga.` : null;
   const t: TurnoIa = fixa
     ? { resposta: fixa, bloqueada: false, motivos: [`botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
-    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), lead ? await contextoDoLead(lead) : "", meet);
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now), meet);
   const ehMeet = meet && t.caminho === "publicidade";
-  const comLink = ehMeet && !!cfg.meetLink && !!t.ligacao && !t.ligacaoInvalida;
-  const resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : comLink ? `${t.resposta}\n\nLink da videochamada: ${cfg.meetLink}` : t.resposta;
+  // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
+  let google: Marcado | null = null;
+  const emailLead = emailDoLead(msgs.filter((m) => !m.from_me).map((m) => m.body));
+  if (ehMeet && agendaGoogleAtiva() && lead && t.ligacao && !t.ligacaoInvalida)
+    google = await marcarMeet({ inicio: t.ligacao.at, nome: lead.name || ultima.push_name || "Lead", email: emailLead, telefone: ultima.phone || pk, notas: `Fatura: ${formRevenue(lead) || lead.revenue || "não informado"}` });
+  const ocupado = !!google && !google.ok;
+  const linkMeet = google?.ok ? google.link : ehMeet ? cfg.meetLink || null : null;
+  const comLink = ehMeet && !!linkMeet && !!t.ligacao && !t.ligacaoInvalida && !ocupado;
+  let resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
+  if (ocupado) {
+    const outros = await horariosLivres(now).then((l) => l.filter((x) => x !== t.ligacao?.at).slice(0, 2).map(rotuloHorario)).catch(() => [] as string[]);
+    resposta = outros.length === 2 ? `Esse horário acabou de ser ocupado na agenda. Pode ser ${outros[0]} ou ${outros[1]}?` : "Esse horário acabou de ser ocupado na agenda. Me diz outro dia e horário que eu confiro?";
+  } else if (comLink) {
+    resposta = `${t.resposta}\n\n${google?.ok ? `Já está na agenda${emailLead ? ` e o convite foi para ${emailLead}` : ""}. ` : ""}Link da videochamada: ${linkMeet}`;
+  }
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);
   // Acumulado do mês (visão geral do painel): tokens, US$ e respostas.
@@ -258,11 +281,11 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (out.ok) await gravarSaida({ id: out.id || `ia-${pk}-${now}`, instance, phone_key: pk, phone: ultima.phone ?? null, lead_id: lead?.id ?? null, from_me: true, source: "ia", body: resposta, at: new Date(now).toISOString() });
 
   let ligacaoTxt: string | null = null;
-  if (out.ok && lead && t.ligacao && !t.ligacaoInvalida && await marcarLigacao(lead, t.ligacao, corpo, now, ehMeet)) {
+  if (out.ok && lead && t.ligacao && !t.ligacaoInvalida && !ocupado && await marcarLigacao(lead, t.ligacao, corpo, now, ehMeet, linkMeet)) {
     ligacaoTxt = t.ligacao.label;
     // Avisa na hora quem liga (com código para responder depois). Telefone de teste também avisa: é o teste do fluxo.
     const { avisarLigacaoMarcada } = await import("./sdrAlerta");
-    await avisarLigacaoMarcada({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, t.ligacao.at, now, ehMeet ? (comLink ? "meet-link" : "meet") : "ligacao").catch(() => undefined);
+    await avisarLigacaoMarcada({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, t.ligacao.at, now, ehMeet ? (google?.ok ? "meet-agenda" : comLink ? "meet-link" : "meet") : "ligacao", { link: linkMeet, email: emailLead }).catch(() => undefined);
   }
   // Não tenta de novo a mesma mensagem (gastaria token a cada rodada); a próxima mensagem do lead abre outra tentativa.
   const atual = await readCfg<Estado>(ESTADO_KEY, {});
