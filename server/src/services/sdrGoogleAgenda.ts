@@ -18,16 +18,18 @@ async function chamar<T>(body: Record<string, unknown>, fetcher: typeof fetch = 
   return j as T;
 }
 
-let cache: { at: number; slots: number[] } | null = null;
-/** Inícios livres (30 min, de 15 em 15) nos próximos dias úteis, a partir de 10 min de agora: o quanto antes, melhor. Cache de 2 min. */
-export async function horariosLivres(now = Date.now(), fetcher: typeof fetch = fetch): Promise<number[]> {
-  if (cache && now - cache.at < 2 * 60_000) return cache.slots.filter((s) => s >= now + 10 * 60_000);
-  const r = await chamar<{ slots: string[] }>({ action: "livres", desde: new Date(Math.ceil((now + 10 * 60_000) / (5 * 60_000)) * 5 * 60_000).toISOString(), dias: 15, ini: "08:15", fim: "17:30", almoco: ["12:00", "13:00"], duracao: 30, passo: 15 }, fetcher);
+let cache: Record<string, { at: number; slots: number[] }> = {};
+/** Inícios livres de 15 em 15 nos próximos dias úteis, a partir de 10 min de agora: o quanto antes, melhor. Cache de 2 min.
+ *  Ligação: 30 min, até 17h30. Meet: 1 hora (é o tempo da análise), terminando até 17h (último início 16h). */
+export async function horariosLivres(now = Date.now(), fetcher: typeof fetch = fetch, meet = false): Promise<number[]> {
+  const k = meet ? "meet" : "ligacao", c = cache[k];
+  if (c && now - c.at < 2 * 60_000) return c.slots.filter((s) => s >= now + 10 * 60_000);
+  const r = await chamar<{ slots: string[] }>({ action: "livres", desde: new Date(Math.ceil((now + 10 * 60_000) / (5 * 60_000)) * 5 * 60_000).toISOString(), dias: 15, ini: "08:15", fim: meet ? "17:00" : "17:30", almoco: ["12:00", "13:00"], duracao: meet ? 60 : 30, passo: 15 }, fetcher);
   const slots = (r.slots || []).map((s) => Date.parse(s)).filter(Number.isFinite).sort((a, b) => a - b);
-  cache = { at: now, slots };
+  cache[k] = { at: now, slots };
   return slots;
 }
-export const limparCacheAgenda = () => { cache = null; };
+export const limparCacheAgenda = () => { cache = {}; };
 
 const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 export const rotuloHorario = (at: number) => { const p = new Date(at - BR_MS); return `${DIAS[p.getUTCDay()]} ${String(p.getUTCDate()).padStart(2, "0")}/${String(p.getUTCMonth() + 1).padStart(2, "0")} ${String(p.getUTCHours()).padStart(2, "0")}:${String(p.getUTCMinutes()).padStart(2, "0")}`; };
@@ -49,10 +51,10 @@ export function janelasLivres(slots: number[], dias = 10, passo = 15 * 60_000): 
 
 export type Marcado = { ok: true; id: string; link: string | null } | { ok: false; erro: string };
 /** Cria o evento com Meet. Com e-mail, o Google manda o convite para o lead. "ocupado" = alguém pegou o horário. */
-export async function marcarMeet(p: { inicio: number; nome: string; email: string | null; telefone: string | null; notas: string; titulo?: string }, fetcher: typeof fetch = fetch): Promise<Marcado> {
+export async function marcarMeet(p: { inicio: number; nome: string; email: string | null; telefone: string | null; notas: string; titulo?: string; duracao?: number }, fetcher: typeof fetch = fetch): Promise<Marcado> {
   try {
     const r = await chamar<{ id: string; link?: string }>({
-      action: "marcar", inicio: new Date(p.inicio).toISOString(), duracao: 30,
+      action: "marcar", inicio: new Date(p.inicio).toISOString(), duracao: p.duracao || 60,
       titulo: p.titulo || `Análise de publicidade · ${p.nome} (Mercado Mind)`,
       descricao: [`Lead: ${p.nome}`, p.telefone ? `WhatsApp: ${p.telefone}` : "", p.notas, "Marcado pela IA do atendimento."].filter(Boolean).join("\n"),
       email: p.email || "",
