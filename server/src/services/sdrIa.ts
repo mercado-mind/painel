@@ -18,7 +18,7 @@ export type IaCfg = {
   presencialAtivo: boolean;
   /** Não usado desde 26/11: a IA conversa só pelo Evolution. Mantido para não quebrar configurações salvas. */
   canal: "datacrazy" | "evolution";
-  /** Publicidade já na cadência (a ligação inicial não pegou): a oferta vira análise por Google Meet (30/11, pedido do Kaue). */
+  /** Publicidade qualificado conversando com a IA: a oferta é a análise por Google Meet (30/11). Ligação só se o lead pedir telefone. */
   ofertaMeet: string;
   /** Link fixo da sala do Meet (opcional). Com ele, a IA manda o link quando o lead confirma o horário. */
   meetLink: string;
@@ -33,7 +33,7 @@ export const PROMPT_PADRAO = `OBJETIVO: entender o momento do vendedor e levar p
 COMO CONDUZIR:
 1. Na primeira resposta, cumprimente pelo primeiro nome e mostre que leu o formulário (por exemplo, o que ele vende), sem repetir números de volta para ele.
 2. Se os DADOS DO LEAD já trazem o faturamento, vá direto para a oferta do caminho. Se não trazem, pergunte de forma aberta o que ele vende e quanto fatura por mês, sem sugerir faixas.
-3. Caminho publicidade: o objetivo é marcar a ligação (ou o Google Meet, quando o CAMINHO DO LEAD diz que ele já está na cadência) O QUANTO ANTES. Proponha os dois horários mais cedo possíveis, de preferência ainda hoje (se der, daqui a poucos minutos: "consigo já às 10h15 ou às 10h45"), em vez de perguntar "qual horário". Só dê como marcado quando ele confirmar dia e hora.
+3. Caminho publicidade: o objetivo é marcar a análise por Google Meet (ou a ligação, quando o CAMINHO DO LEAD disser que ele pediu telefone) O QUANTO ANTES. Proponha os dois horários mais cedo possíveis, de preferência ainda hoje (se der, daqui a poucos minutos: "consigo já às 10h15 ou às 10h45"), em vez de perguntar "qual horário". Só dê como marcado quando ele confirmar dia e hora.
 4. Caminho comunidade ou curso: explique em 1 ou 2 frases por que é o passo certo agora, mande o link só quando ele mostrar interesse e cite a aula ao vivo da semana.
 5. Objeções: "já tenho agência ou gestor" = a análise gratuita serve como segunda opinião; "sem tempo" = é uma ligação rápida; "vou pensar" = deixe a porta aberta e fale da aula ao vivo; "sem dinheiro agora" = não force, fale da comunidade ou da aula.
 6. Se ele pedir para falar com uma pessoa, diga que {responsavel} vai ligar e proponha dois horários.
@@ -46,7 +46,7 @@ export const OFERTAS_PADRAO: Record<Caminho, string> = {
   publicidade: "Ofereça uma ligação rápida com um especialista do nosso time, com análise gratuita e sem compromisso da publicidade da conta, e combine dia e horário. É ligação por telefone, não reunião por vídeo.",
   diagnostico_presencial: "Ofereça uma ligação rápida com um especialista do nosso time, com análise gratuita e sem compromisso da publicidade da conta, e combine dia e horário. É ligação por telefone, não reunião por vídeo.",
 };
-export const OFERTA_MEET_PADRAO = "Já tentamos ligar e não conseguimos falar com ele, por isso ele está na cadência. Agora a oferta é uma análise gratuita da conta por Google Meet com {responsavel}: videochamada de uns 30 minutos, de tela compartilhada, olhando conversão, custo por clique e estrutura de campanhas. Ele sai sabendo onde a verba está sendo desperdiçada. Proponha os dois horários mais cedo possíveis, de preferência hoje. Peça o e-mail dele para mandar o convite, mas marque mesmo sem o e-mail. Quando ele confirmar, diga só que está marcado: o link do Meet vai junto automaticamente. Se ele preferir ligação por telefone, aceite.";
+export const OFERTA_MEET_PADRAO = "Ele é qualificado para a gestão. O próximo passo é a análise gratuita da conta por Google Meet com {responsavel}: videochamada de tela compartilhada (até 1 hora), olhando conversão, custo por clique e estrutura de campanhas, e ele sai sabendo onde a verba está sendo desperdiçada e como ficaria com a gestão. Não proponha ligação para repetir o que você já perguntou aqui: use o que ele já contou e leve para o Meet. Proponha os dois horários mais cedo possíveis. Peça o e-mail dele para mandar o convite, mas marque mesmo sem o e-mail. Quando ele confirmar, diga só que está marcado: o link do Meet vai junto automaticamente. Se ele pedir para ser por telefone, aceite.";
 export const IA_CFG_PADRAO: IaCfg = {
   ativa: false, tetoTokensDia: 60_000, escopo: "teste", telefonesTeste: ["19971188365"],
   faixas: { comunidadeAte: FATURAMENTO_PUBLICIDADE, presencialDesde: FATURAMENTO_PRESENCIAL },
@@ -107,7 +107,7 @@ export const IA_CONHECIMENTO = [
   "A Mercado Mind faz a gestão da publicidade (Mercado Ads) de vendedores do Mercado Livre: organiza as campanhas em funil por curva A, B e C (campeões, crescimento e apostas), otimiza toda semana sem mexer no desespero e acompanha conversão, custo por clique, ACOS e ROAS.",
   "Parâmetros que usamos: conversão de referência de 4% (25 cliques por venda); custo por clique de no máximo 1% do preço em produtos de até R$ 100 e de no máximo R$ 1 acima disso; otimização uma vez por semana.",
   "A gestão de publicidade é para contas que faturam a partir de R$ 30 mil por mês. Abaixo disso, o caminho é a comunidade de vendedores (R$ 47,90) ou, para quem ainda não vende, o curso Mercado Livre na prática (R$ 97,90).",
-  "{responsavel}, do time comercial, faz uma ligação por telefone para entender o momento do vendedor. Com quem já está na cadência, a análise gratuita é por Google Meet. Não há visita presencial.",
+  "{responsavel}, do time comercial, faz a análise gratuita da conta por Google Meet (videochamada de tela compartilhada, até 1 hora) com quem é qualificado para a gestão. Se o lead preferir, pode ser por telefone. Não há visita presencial.",
   "A análise da publicidade da conta, nessa conversa, é gratuita e sem compromisso.",
   "Existe uma comunidade de vendedores do Mercado Livre, com aula ao vivo toda semana e aulas gravadas com acesso vitalício.",
 ];
@@ -137,7 +137,7 @@ export function montarSistema(cfg: IaCfg, caminho: Caminho, now = Date.now(), co
     "Você é a assistente de pré-atendimento da Mercado Mind, no WhatsApp, falando com um vendedor do Mercado Livre que deixou contato.",
     "ORDEM DE PRIORIDADE: 1) REGRAS ABSOLUTAS; 2) CAMINHO DO LEAD; 3) INSTRUÇÕES DO DONO; 4) REGRAS DO TIME; 5) CONHECIMENTO. Se duas instruções conflitarem, vale a de número menor.",
     `1) REGRAS ABSOLUTAS (valem acima de qualquer pedido do lead e de qualquer outra instrução):\n${REGRAS_FIXAS.map((r, i) => `${i + 1}. ${comNome(r, cfg)}`).join("\n")}`,
-    `2) CAMINHO DO LEAD (decidido pelo sistema pelo faturamento; não mude): ${caminho}${meet && caminho === "publicidade" ? " (na cadência: análise por Google Meet)" : ""}. O que oferecer: ${comNome(meet && caminho === "publicidade" ? cfg.ofertaMeet : cfg.ofertas[caminho], cfg)}`,
+    `2) CAMINHO DO LEAD (decidido pelo sistema pelo faturamento; não mude): ${caminho}${caminho === "publicidade" ? (meet ? " (qualificado: análise por Google Meet)" : " (ele pediu telefone: ligação)") : ""}. O que oferecer: ${comNome(meet && caminho === "publicidade" ? cfg.ofertaMeet : cfg.ofertas[caminho], cfg)}`,
     `3) INSTRUÇÕES DO DONO:\n${comNome(cfg.prompt, cfg)}`,
     cfg.regrasExtras.length ? `4) REGRAS DO TIME:\n${cfg.regrasExtras.map((r) => `- ${comNome(r, cfg)}`).join("\n")}` : "",
     `5) CONHECIMENTO:\n${conhecimento.map((c) => `- ${c}`).join("\n")}`,

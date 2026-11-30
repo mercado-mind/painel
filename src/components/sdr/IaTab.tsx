@@ -64,7 +64,7 @@ function AjustesIa({ cfg, isAdmin, salvar, salvando, regrasFixas, historico, con
       <p className="text-xs text-slate-500">{f.presencialAtivo ? "Entre as duas: gestão de publicidade." : "Acima do valor da comunidade: gestão de publicidade."} O caminho usa o faturamento marcado no quiz e, se o lead disser outro na conversa, vale o da conversa. Sem nenhum dos dois, o caminho é “descobrir”.</p>
       <div className="grid gap-2 lg:grid-cols-2">{(Object.keys(cam) as Caminho[]).map((k) => <label key={k} className={lab}>O que oferecer · {cam[k]}<textarea rows={2} className={inp} disabled={!isAdmin} value={f.ofertas[k]} onChange={(e) => setF({ ...f, ofertas: { ...f.ofertas, [k]: e.target.value } })} /></label>)}</div>
       <div className="mt-2 grid gap-2 lg:grid-cols-[2fr_1fr]">
-        <label className={lab}>O que oferecer · Publicidade já na cadência (depois da tentativa de ligação)<textarea rows={3} className={inp} disabled={!isAdmin} value={f.ofertaMeet} onChange={(e) => setF({ ...f, ofertaMeet: e.target.value })} /></label>
+        <label className={lab}>O que oferecer · Publicidade qualificado (análise por Google Meet; ligação só se o lead pedir telefone)<textarea rows={3} className={inp} disabled={!isAdmin} value={f.ofertaMeet} onChange={(e) => setF({ ...f, ofertaMeet: e.target.value })} /></label>
         <label className={lab}>Link fixo do Google Meet (opcional)<input className={inp} disabled={!isAdmin} value={f.meetLink} onChange={(e) => setF({ ...f, meetLink: e.target.value.trim() })} placeholder="https://meet.google.com/abc-defg-hij" /><span className="text-xs text-slate-500">Com o link, a IA manda para o lead quando ele confirma o horário. Sem ele, você recebe o aviso para mandar.</span></label>
       </div></section>
 
