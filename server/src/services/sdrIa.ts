@@ -224,6 +224,7 @@ export function expoeAgenda(texto: string, textoDoLead = ""): string | null {
   const doLead = horas(textoDoLead), minhas = [...horas(texto)].filter((h) => !doLead.has(h));
   if (minhas.length > 2) return "ofereceu mais de 2 horários";
   if (/horas?\s+cheias?|de\s+\d+\s+em\s+\d+\s*min|hor[áa]rios?\s+(certos|livres\s+(dele|do\s+kaue|hoje))|agenda\s+(est[áa]\s+|t[áa]\s+)?(livre|vazia|aberta|tranquila)|(foi\s+mal|desculp\w*)\s+(a|pela)\s+confus|liga\s+s[óo]\s+at[ée]/i.test(texto)) return "explicou a agenda";
+  if (/(vou|deixa\s+eu|posso)\s+(te\s+)?(passar|mandar|dar|deixar)\s+(s[óo]\s+)?(\d|dois|duas|uns?|umas?|algumas?)\s+(op[çc][õo]es|hor[áa]rios?)|(pra|para)\s+ficar\s+mais\s+(simples|f[áa]cil)|(pra|para)\s+facilitar|vou\s+simplificar|simplificando/i.test(texto)) return "narrou o que está fazendo (soa robô)";
   return null;
 }
 
