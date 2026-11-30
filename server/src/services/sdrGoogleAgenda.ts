@@ -22,7 +22,7 @@ let cache: { at: number; slots: number[] } | null = null;
 /** Inícios livres (30 min, de 15 em 15) nos próximos dias úteis, a partir de 10 min de agora: o quanto antes, melhor. Cache de 2 min. */
 export async function horariosLivres(now = Date.now(), fetcher: typeof fetch = fetch): Promise<number[]> {
   if (cache && now - cache.at < 2 * 60_000) return cache.slots.filter((s) => s >= now + 10 * 60_000);
-  const r = await chamar<{ slots: string[] }>({ action: "livres", desde: new Date(Math.ceil((now + 10 * 60_000) / (5 * 60_000)) * 5 * 60_000).toISOString(), dias: 6, ini: "08:15", fim: "17:30", almoco: ["12:00", "13:00"], duracao: 30, passo: 15 }, fetcher);
+  const r = await chamar<{ slots: string[] }>({ action: "livres", desde: new Date(Math.ceil((now + 10 * 60_000) / (5 * 60_000)) * 5 * 60_000).toISOString(), dias: 15, ini: "08:15", fim: "17:30", almoco: ["12:00", "13:00"], duracao: 30, passo: 15 }, fetcher);
   const slots = (r.slots || []).map((s) => Date.parse(s)).filter(Number.isFinite).sort((a, b) => a - b);
   cache = { at: now, slots };
   return slots;
@@ -36,8 +36,8 @@ export function resumoLivres(slots: number[]): string[] {
   return [...slots].sort((a, b) => a - b).slice(0, 6).map(rotuloHorario);
 }
 const hhmm = (at: number) => { const p = new Date(at - BR_MS); return `${String(p.getUTCHours()).padStart(2, "0")}:${String(p.getUTCMinutes()).padStart(2, "0")}`; };
-/** Todas as janelas livres por dia (até 3 dias), juntando inícios seguidos: "seg 30/11: 13:00 a 14:00, 15:00 a 17:00". Assim a IA nunca acha que a lista acabou. */
-export function janelasLivres(slots: number[], dias = 3, passo = 15 * 60_000): string[] {
+/** Todas as janelas livres por dia útil (até 10 dias úteis = esta semana e a que vem), juntando inícios seguidos: "seg 30/11: 13:00 a 14:00, 15:00 a 17:00". Assim a IA nunca acha que a lista acabou. */
+export function janelasLivres(slots: number[], dias = 10, passo = 15 * 60_000): string[] {
   const porDia = new Map<string, number[]>();
   for (const s of [...slots].sort((a, b) => a - b)) { const d = rotuloHorario(s).slice(0, 9); (porDia.get(d) || porDia.set(d, []).get(d)!).push(s); }
   return [...porDia.entries()].slice(0, dias).map(([d, l]) => {
