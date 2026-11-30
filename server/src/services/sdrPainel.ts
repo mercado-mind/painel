@@ -112,17 +112,19 @@ export async function painelSdr(dias: number, comTestes: boolean, estadoNumero: 
   const { data: leadsTel } = await supabase.from("crm_leads").select("id, phone_key").in("id", [...new Set([...(alertasR.data || []).map((x: any) => x.lead_id), ...((agendaR.data || []) as Agenda[]).map((x) => x.lead_id)])].slice(0, 900));
   const telDoLead = new Map<string, string>(((leadsTel || []) as any[]).map((l) => [String(l.id), String(l.phone_key || "")]));
   for (const t of trilhasTodas) if (t.phone_key) telDoLead.set(t.lead_id, t.phone_key);
-  const ehTeste = (leadId: string | null | undefined, tel?: string | null) => testes8.has(fim8(tel || (leadId ? telDoLead.get(leadId) : "")));
+  // Teste: telefone de teste OU nome com "teste"/"simulação" (lead de teste apagado do CRM perde o telefone, mas o nome fica nos registros).
+  const nomeTeste = (n?: string | null) => /\bteste\b|simula[cç][aã]o|simulacao|simulacoa/i.test(String(n || ""));
+  const ehTeste = (leadId: string | null | undefined, tel?: string | null, nome?: string | null) => nomeTeste(nome) || testes8.has(fim8(tel || (leadId ? telDoLead.get(leadId) : "")));
   const ok = <T,>(rows: T[], f: (r: T) => boolean) => (comTestes ? rows : rows.filter((r) => !f(r)));
 
-  const alertas = ok((alertasR.data || []) as Alerta[], (x) => ehTeste(x.lead_id));
+  const alertas = ok((alertasR.data || []) as Alerta[], (x) => ehTeste(x.lead_id, null, (x as any).lead_name));
   const quiz = alertas.filter((x) => !SEM_QUIZ(x.created_at) && Date.parse(x.created_at) >= desde);
-  const trilhas = ok(trilhasTodas, (x) => ehTeste(x.lead_id, x.phone_key));
+  const trilhas = ok(trilhasTodas, (x) => ehTeste(x.lead_id, x.phone_key, (x as any).nome));
   const trilhasPeriodo = trilhas.filter((t) => Date.parse(t.entrou_em) >= desde);
-  const agenda = ok((agendaR.data || []) as Agenda[], (x) => ehTeste(x.lead_id));
+  const agenda = ok((agendaR.data || []) as Agenda[], (x) => ehTeste(x.lead_id, null, x.lead_name));
   const msgs = ok((msgsR.data || []) as Msg[], (x) => testes8.has(fim8(x.phone_key)));
   const notas = ok((notasR.data || []) as Nota[], (x) => ehTeste(x.lead_id));
-  const iaLogP = ok((iaLog || []).filter((l) => Date.parse(l.at) >= desde), (l) => (l.leadId?.startsWith("tel:") ? true : ehTeste(l.leadId)));
+  const iaLogP = ok((iaLog || []).filter((l) => Date.parse(l.at) >= desde), (l) => (l.leadId?.startsWith("tel:") ? true : ehTeste(l.leadId, null, l.nome)));
 
   const respostasIa = msgs.filter((m) => m.source === "ia");
   const conversasIa = new Set(respostasIa.map((m) => m.phone_key));
@@ -178,7 +180,7 @@ export async function painelSdr(dias: number, comTestes: boolean, estadoNumero: 
   ];
 
   const log = montarLog({ alertas, iaLog: iaLogP, agenda, trilhas, notas }, desde);
-  const proximas = ((proximasR.data || []) as Agenda[]).filter((g) => comTestes || !ehTeste(g.lead_id)).map((g) => ({ id: g.id, leadId: g.lead_id, nome: g.lead_name, at: g.at, porIa: /^ia$/i.test(g.created_by || "") || g.source === "ia" }));
+  const proximas = ((proximasR.data || []) as Agenda[]).filter((g) => comTestes || !ehTeste(g.lead_id, null, g.lead_name)).map((g) => ({ id: g.id, leadId: g.lead_id, nome: g.lead_name, at: g.at, porIa: /^ia$/i.test(g.created_by || "") || g.source === "ia" }));
 
   return {
     dias, comTestes, geradoEm: iso(now),
