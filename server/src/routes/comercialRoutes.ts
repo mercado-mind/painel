@@ -1033,7 +1033,7 @@ router.post("/sdr/ia/simular", async (req, res) => {
           .map((f: any) => ({ l: String(f?.label || "").trim().slice(0, 60), v: String(f?.value || "").trim().slice(0, 120) })).filter((f: any) => f.l && f.v);
         const contexto = quiz.map((f: any) => `- ${f.l}: ${f.v}`).join("\n");
         const fat = faturamentoDoQuiz(quiz.find((f: any) => /faturamento/i.test(f.l))?.v ?? null);
-        const t = await turnoSimulado(hist, key, model, PRICES[model], Date.now(), cfg, fat, contexto);
+        const t = await turnoSimulado(hist, key, model, PRICES[model], Date.now(), cfg, fat, contexto, req.body?.meet === true);
         if (t.tokens) await writeCfg(SDR_IA_USO_KEY, { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 });
         return res.json({ turno: t, modelo: model });
     } catch (e: any) { return res.status(503).json({ error: "A IA não respondeu agora. Tente de novo." }); }

@@ -280,7 +280,7 @@ async function codigoDe(leadId: string, now: number): Promise<string> {
 }
 const AVISO_MARCADA_KEY = "sdr_aviso_ligacao_marcada";
 /** A IA combinou uma ligação: avisa na hora quem liga, com código, faturamento e telefone. */
-export async function avisarLigacaoMarcada(lead: { id: string; name: string | null; revenue?: string | null; phone?: string | null }, at: number, now = Date.now()): Promise<boolean> {
+export async function avisarLigacaoMarcada(lead: { id: string; name: string | null; revenue?: string | null; phone?: string | null }, at: number, now = Date.now(), tipo: "ligacao" | "meet" | "meet-link" = "ligacao"): Promise<boolean> {
   const numero = alertaNumero(), inst = alertaInstance();
   if (!numero || !inst) return false;
   // A IA reconfirmando a mesma ligação não gera um segundo aviso.
@@ -289,7 +289,13 @@ export async function avisarLigacaoMarcada(lead: { id: string; name: string | nu
   if (feitos[k]) return true;
   const codigo = await codigoDe(lead.id, now);
   const tel = telefoneLegivel(lead.phone);
-  const texto = [`📅 *Ligação marcada pela IA* · *#${codigo}*`, `*${lead.name || "Lead"}*${lead.revenue ? ` · fatura ${lead.revenue}` : ""}`, `Quando: *${brData(at)}*${tel ? ` · ${tel}` : ""}`, "Te lembro 10 min antes. Depois, responda com o código: *falei* + resumo, ou *não atendeu*."].join("\n");
+  const texto = [
+    tipo === "ligacao" ? `📅 *Ligação marcada pela IA* · *#${codigo}*` : `📹 *Google Meet marcado pela IA* · *#${codigo}*`,
+    `*${lead.name || "Lead"}*${lead.revenue ? ` · fatura ${lead.revenue}` : ""}`,
+    `Quando: *${brData(at)}*${tel ? ` · ${tel}` : ""}`,
+    tipo === "meet" ? "⚠️ Mande o link do Meet para ele pelo WhatsApp antes do horário (sem link fixo configurado na aba IA)." : tipo === "meet-link" ? "O link fixo do Meet já foi enviado para ele." : "",
+    "Te lembro 10 min antes. Depois, responda com o código: *falei* + resumo, ou *não atendeu*.",
+  ].filter(Boolean).join("\n");
   const out = await enviarTexto(inst, numero, texto).catch(() => ({ ok: false } as any));
   if (out.ok) {
     await registrarAviso(lead, lead.revenue ?? null, out.id || null, now);
@@ -332,7 +338,7 @@ const LEMBRETE_KEY = "sdr_agenda_lembrete_kaue";
 export async function lembrarLigacoes(now = Date.now()): Promise<number> {
   const numero = alertaNumero(), inst = alertaInstance();
   if (!numero || !inst) return 0;
-  const { data } = await supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, approx").eq("status", "agendada").gte("at", new Date(now).toISOString()).lte("at", new Date(now + 11 * 60_000).toISOString());
+  const { data } = await supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, approx, note").eq("status", "agendada").gte("at", new Date(now).toISOString()).lte("at", new Date(now + 11 * 60_000).toISOString());
   if (!data?.length) return 0;
   const feitos = await readCfg<Record<string, string>>(LEMBRETE_KEY, {});
   let n = 0;
@@ -341,7 +347,7 @@ export async function lembrarLigacoes(now = Date.now()): Promise<number> {
     if (feitos[k] || r.approx) continue;
     const { data: l } = await supabase.from("crm_leads").select("phone, revenue").eq("id", r.lead_id).maybeSingle();
     const tel = telefoneLegivel((l as any)?.phone);
-    const out = await enviarTexto(inst, numero, `⏰ *Em 10 min:* ligar para *${r.lead_name || "o lead"}* · *#${await codigoDe(r.lead_id, now)}*${tel ? ` · ${tel}` : ""}${(l as any)?.revenue ? ` · fatura ${(l as any).revenue}` : ""}.`).catch(() => ({ ok: false } as any));
+    const out = await enviarTexto(inst, numero, `⏰ *Em 10 min:* ${/google meet/i.test(String(r.note || "")) ? "Google Meet com" : "ligar para"} *${r.lead_name || "o lead"}* · *#${await codigoDe(r.lead_id, now)}*${tel ? ` · ${tel}` : ""}${(l as any)?.revenue ? ` · fatura ${(l as any).revenue}` : ""}.`).catch(() => ({ ok: false } as any));
     if (out.ok) { feitos[k] = new Date(now).toISOString(); n++; await registrarAviso({ id: r.lead_id, name: r.lead_name }, (l as any)?.revenue ?? null, out.id || null, now); }
   }
   const limpo = Object.fromEntries(Object.entries(feitos).filter(([, v]) => now - Date.parse(v) < 7 * 86_400_000));

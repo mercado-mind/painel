@@ -97,3 +97,13 @@ test("dentroDoHorario respeita dias e horas de Brasília", async () => {
   assert.equal(dentroDoHorario(cfg, Date.parse("2026-11-24T23:30:00Z")), false); // terça 20h30
   assert.equal(dentroDoHorario(cfg, Date.parse("2026-11-29T15:00:00Z")), false); // domingo
 });
+
+test("publicidade na cadência recebe a oferta do Google Meet", async () => {
+  const { montarSistema, IA_CFG_PADRAO, cleanIaCfg } = await import("../src/services/sdrIa");
+  const comMeet = montarSistema(IA_CFG_PADRAO, "publicidade", 0, "", true);
+  assert.match(comMeet, /Google Meet com/);
+  assert.doesNotMatch(montarSistema(IA_CFG_PADRAO, "publicidade", 0, "", false), /na cadência: análise por Google Meet/);
+  assert.doesNotMatch(montarSistema(IA_CFG_PADRAO, "comunidade", 0, "", true), /na cadência: análise por Google Meet/);
+  assert.equal(cleanIaCfg({ meetLink: "https://meet.google.com/abc-defg-hij" }).meetLink, "https://meet.google.com/abc-defg-hij");
+  assert.equal(cleanIaCfg({ meetLink: "https://evil.com/x" }).meetLink, "");
+});

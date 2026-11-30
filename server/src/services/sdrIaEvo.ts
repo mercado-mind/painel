@@ -120,6 +120,16 @@ async function gravarSaida(row: Omit<WaRow, "push_name"> & { instance: string })
   await supabase.from("sdr_wa_messages").upsert(row, { onConflict: "id" });
 }
 
+/** Passos da cadência depois da tentativa de ligação: quem já recebeu algum deles e responde recebe a oferta do Google Meet. */
+const PASSOS_MEET = new Set(["P1", "P2", "P3", "P4", "P5", "P6", "P7", "R1", "M1"]);
+export async function naCadenciaMeet(leadId: string): Promise<boolean> {
+  try {
+    const { data } = await supabase.from("sdr_trilhas").select("trilha, enviados").eq("lead_id", leadId).maybeSingle();
+    if (!data) return false;
+    return (Array.isArray(data.enviados) ? data.enviados : []).some((x: any) => !x?.erro && !x?.pulado && x?.modo === "real" && PASSOS_MEET.has(String(x?.cod)));
+  } catch { return false; }
+}
+
 /**
  * Botões de resposta rápida dos templates (P1, P2, P3, P5, P6, M1, R1). Clicar manda o texto do botão como mensagem.
  * "ligar": pediu ligação · "analise": pediu a análise · "depois": adiou · "horario": escolheu um período (a IA propõe horários).
@@ -202,6 +212,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   // Botões: "pode ligar" no horário de ligar e "agora não" têm resposta fixa; "quero a análise" e os períodos vão para a IA.
   // Pedido de ligação ou de análise no horário de ligar avisa quem liga na hora.
   const botao = botaoDoLead(corpo);
+  const meet = lead ? await naCadenciaMeet(lead.id) : false;
   const { horarioDeLigar } = await import("./sdrAlerta");
   const podeLigar = horarioDeLigar(now);
   if (lead && podeLigar && (botao === "ligar" || botao === "analise")) {
@@ -213,8 +224,10 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
     : botao === "depois" ? `Tranquilo! O convite fica em aberto: quando fizer sentido, é só responder aqui que ${cfg.responsavel} te liga.` : null;
   const t: TurnoIa = fixa
     ? { resposta: fixa, bloqueada: false, motivos: [`botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
-    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), lead ? await contextoDoLead(lead) : "");
-  const resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), lead ? await contextoDoLead(lead) : "", meet);
+  const ehMeet = meet && t.caminho === "publicidade";
+  const comLink = ehMeet && !!cfg.meetLink && !!t.ligacao && !t.ligacaoInvalida;
+  const resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : comLink ? `${t.resposta}\n\nLink da videochamada: ${cfg.meetLink}` : t.resposta;
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);
   // Acumulado do mês (visão geral do painel): tokens, US$ e respostas.
@@ -241,11 +254,11 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (out.ok) await gravarSaida({ id: out.id || `ia-${pk}-${now}`, instance, phone_key: pk, phone: ultima.phone ?? null, lead_id: lead?.id ?? null, from_me: true, source: "ia", body: resposta, at: new Date(now).toISOString() });
 
   let ligacaoTxt: string | null = null;
-  if (out.ok && lead && t.ligacao && !t.ligacaoInvalida && await marcarLigacao(lead, t.ligacao, corpo, now)) {
+  if (out.ok && lead && t.ligacao && !t.ligacaoInvalida && await marcarLigacao(lead, t.ligacao, corpo, now, ehMeet)) {
     ligacaoTxt = t.ligacao.label;
     // Avisa na hora quem liga (com código para responder depois). Telefone de teste também avisa: é o teste do fluxo.
     const { avisarLigacaoMarcada } = await import("./sdrAlerta");
-    await avisarLigacaoMarcada({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, t.ligacao.at, now).catch(() => undefined);
+    await avisarLigacaoMarcada({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, t.ligacao.at, now, ehMeet ? (comLink ? "meet-link" : "meet") : "ligacao").catch(() => undefined);
   }
   // Não tenta de novo a mesma mensagem (gastaria token a cada rodada); a próxima mensagem do lead abre outra tentativa.
   const atual = await readCfg<Estado>(ESTADO_KEY, {});
