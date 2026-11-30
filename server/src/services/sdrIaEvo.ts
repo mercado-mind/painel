@@ -138,15 +138,19 @@ async function convidarSeMarcado(leadId: string, email: string | null): Promise<
 }
 
 /** Na cadência com a agenda do Google ligada, a IA recebe os horários livres de verdade (e só propõe esses). */
+const cheio = (at: number) => new Date(at).getUTCMinutes() === 0;
 async function livresParaIa(meet: boolean, now: number, email: string | null = null): Promise<string> {
   if (!agendaGoogleAtiva()) return "";
   try {
     // Meet: 1 hora, terminando até 17h. Ligação: 30 min, até 17h30.
-    const todos = await horariosLivres(now, fetch, meet);
+    // Horários cheios (9h, 10h, 14h...): fica fácil o lead escolher. Exceção: se dá para fazer JÁ (próximos 30 min), oferece "agora".
+    const brutos = await horariosLivres(now, fetch, meet);
+    const todos = brutos.filter(cheio);
+    const ja = brutos[0] && brutos[0] - now <= 30 * 60_000 && !cheio(brutos[0]) ? brutos[0] : null;
     const l = resumoLivres(todos);
-    if (!l.length) return "";
+    if (!l.length && !ja) return "";
     const oque = meet ? "o Google Meet (a análise leva até 1 hora; se ele perguntar, diga isso)" : "a ligação do Kaue";
-    const base = `\n- Agenda do Kaue para ${oque}. Os dois mais cedo: ${l.slice(0, 2).join("; ")}. Proponha SEMPRE esses dois primeiro (o quanto antes, melhor; se o primeiro é daqui a poucos minutos, diga que dá para fazer já).\n- TODAS as janelas livres (cada horário de início possível, de 15 em 15 min): ${janelasLivres(todos).join(" | ")}. Se ele pedir outro horário ou período, ofereça o livre MAIS PRÓXIMO do que ele pediu (ex.: pediu 19h → ofereça o último do dia). Se ele pedir outro dia ou a semana que vem, aceite e ofereça os dois mais cedo daquele dia/semana (pode perguntar uma vez, sem insistir, se não dá para encaixar antes; se ele disser que não, não pergunte de novo). Nunca diga que um horário é "o último" sem conferir aqui, nunca invente horário fora destas janelas. A data vai no campo ligacao.`;
+    const base = `\n- Agenda do Kaue para ${oque}.${ja ? ` DÁ PARA FAZER JÁ, daqui a poucos minutos: ofereça isso primeiro ("consigo agora mesmo") e, se ele topar, ligacao = ${rotuloHorario(ja)}.` : ""} Os dois horários mais cedo: ${l.slice(0, 2).join("; ")}. Proponha SEMPRE esses (o quanto antes, melhor).\n- Todas as horas cheias livres (cada uma é um início possível): ${janelasLivres(todos, 10, 60 * 60_000).join(" | ")}. Se ele pedir outro horário, dia ou a semana que vem, ofereça o livre MAIS PRÓXIMO do que ele pediu (ex.: pediu 19h → o último do dia); pode perguntar uma vez, sem insistir, se não dá para antes. Fale como gente ("às 14h", "amanhã às 9h"): nunca explique como a agenda funciona, nunca cite intervalos ou faixas, nunca invente horário fora desta lista. A data vai no campo ligacao.`;
     if (!meet) return base;
     return base + (email ? `\n- O e-mail dele já está aqui (${email}): o convite vai para ele automaticamente ao marcar. Não peça o e-mail de novo.` : "\n- Peça o e-mail dele para mandar o convite da agenda, mas não espere o e-mail para marcar.");
   } catch { return ""; }
@@ -281,7 +285,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   const comLink = ehMeet && !!linkMeet && !!t.ligacao && !t.ligacaoInvalida && !ocupado;
   let resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
   if (ocupado) {
-    const outros = await horariosLivres(now, fetch, ehMeet).then((l) => l.filter((x) => x !== t.ligacao?.at).slice(0, 2).map(rotuloHorario)).catch(() => [] as string[]);
+    const outros = await horariosLivres(now, fetch, ehMeet).then((l) => l.filter((x) => x !== t.ligacao?.at && cheio(x)).slice(0, 2).map(rotuloHorario)).catch(() => [] as string[]);
     resposta = outros.length === 2 ? `Esse horário acabou de ser ocupado na agenda. Pode ser ${outros[0]} ou ${outros[1]}?` : "Esse horário acabou de ser ocupado na agenda. Me diz outro dia e horário que eu confiro?";
   } else if (comLink) {
     resposta = `${t.resposta}\n\nLink da videochamada: ${linkMeet}`;
