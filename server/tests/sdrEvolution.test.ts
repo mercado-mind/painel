@@ -219,9 +219,9 @@ test("botões dos templates viram ação conhecida", async () => {
   assert.equal(botaoDoLead("quanto custa?"), null);
 });
 
-test("resposta em até 3 mensagens", async () => {
+test("resposta em até 4 mensagens, sem ponto final no fim", async () => {
   const { partesDaResposta } = await import("../src/services/sdrIaEvo");
-  assert.deepEqual(partesDaResposta("Show!\n\nTe ligo às 10h."), ["Show!", "Te ligo às 10h."]);
+  assert.deepEqual(partesDaResposta("Show!\n\nTe ligo às 10h."), ["Show!", "Te ligo às 10h"]);
   assert.deepEqual(partesDaResposta("uma só"), ["uma só"]);
-  assert.equal(partesDaResposta("a\n\nb\n\nc\n\nd").length, 3);
+  assert.equal(partesDaResposta("a\n\nb\n\nc\n\nd\n\ne").length, 4);
 });

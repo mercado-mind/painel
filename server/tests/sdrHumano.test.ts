@@ -51,3 +51,14 @@ test("tacosEstimado a partir das faixas do formulário", async () => {
   assert.equal(tacosEstimado("R$ 30.000 - R$ 50.000", "R$ 5.000 – R$ 20.000 / mês")!.min > 5, true);
   assert.equal(tacosEstimado("R$ 50.000 - R$ 100.000", "Não invisto"), null);
 });
+
+test("partesDaResposta quebra em balões e humaniza a pontuação", async () => {
+  const { partesDaResposta, humanizar } = await import("../src/services/sdrIaEvo");
+  assert.equal(humanizar("Perfeito — seguimos por aqui mesmo!!"), "Perfeito, seguimos por aqui mesmo!");
+  assert.equal(humanizar("Show, fechou."), "Show, fechou");
+  assert.equal(humanizar("Quem cuida hoje?"), "Quem cuida hoje?");
+  const p = partesDaResposta("Perfeito, seguimos por aqui mesmo.\n\nOlhei o que você preencheu. Você fatura entre 50 e 100 mil e investe de 2 a 5 mil em ads, e isso pode te deixar com um TACOS acima dos nossos clientes, que rodam abaixo de 5%. Hoje quem cuida dos seus anúncios?");
+  assert.equal(p[0], "Perfeito, seguimos por aqui mesmo");
+  assert.ok(p.length >= 3 && p.length <= 4);
+  assert.ok(p.every((x) => x.length <= 160));
+});
