@@ -62,3 +62,26 @@ test("partesDaResposta quebra em balões e humaniza a pontuação", async () => 
   assert.ok(p.length >= 3 && p.length <= 4);
   assert.ok(p.every((x) => x.length <= 160));
 });
+
+test("pediuCancelar e candidatosRetomada", async () => {
+  const { pediuCancelar, candidatosRetomada, ESPERAS_RETOMADA } = await import("../src/services/sdrIaEvo");
+  assert.equal(pediuCancelar("cara, cancela por favor"), true);
+  assert.equal(pediuCancelar("surgiu compromissos"), true);
+  assert.equal(pediuCancelar("não vou conseguir hoje"), true);
+  assert.equal(pediuCancelar("pode ser às 15h"), false);
+  const t0 = Date.UTC(2026, 10, 30, 15, 0);
+  const iso = (m: number) => new Date(t0 + m * 60_000).toISOString();
+  const msgs = [
+    { phone_key: "a", from_me: true, source: "whatsapp", at: iso(0) },
+    { phone_key: "a", from_me: false, source: "whatsapp", at: iso(5) },
+    { phone_key: "a", from_me: true, source: "ia", at: iso(6) },
+    { phone_key: "b", from_me: true, source: "ia", at: iso(6) }, // nunca respondeu: não é retomada (é trilha)
+    { phone_key: "c", from_me: false, source: "whatsapp", at: iso(5) },
+    { phone_key: "c", from_me: true, source: "ia", at: iso(6) },
+    { phone_key: "c", from_me: false, source: "whatsapp", at: iso(7) }, // respondeu: a IA conversa normal
+  ];
+  assert.deepEqual(candidatosRetomada(msgs, {}, t0 + 60 * 60_000), []);
+  assert.deepEqual(candidatosRetomada(msgs, {}, t0 + 6 * 60_000 + ESPERAS_RETOMADA[0]).map((c) => [c.pk, c.n]), [["a", 0]]);
+  const est = { a: { base: iso(5), n: 3 } };
+  assert.deepEqual(candidatosRetomada(msgs, est, t0 + 5 * 86_400_000), []);
+});

@@ -238,6 +238,11 @@ async function eventoAberto(leadId: string): Promise<{ ev: string; meet: boolean
   return ev ? { ev, meet: /^Google Meet/i.test(note) } : null;
 }
 
+/** O lead pediu para cancelar/desmarcar o horário marcado? */
+export function pediuCancelar(t: string): boolean {
+  return /\b(cancel[ae]r?|desmarc[ae]r?|n[ãa]o vou (conseguir|poder)|n[ãa]o (consigo|posso) mais|n[ãa]o vai dar|surgiu (um |uns )?(imprevisto|compromisso)|tive um imprevisto)/i.test(t);
+}
+
 /** O lead pediu para ser por telefone? Aí a IA marca ligação, não Meet. */
 export function pediuTelefone(textos: string[]): boolean {
   return textos.some((t) => /\b(me\s+liga|pode\s+(me\s+)?ligar|liga\s+pra\s+mim|prefiro\s+(por\s+)?(liga[çc][ãa]o|telefone)|por\s+telefone|s[óo]\s+(por\s+)?liga[çc][ãa]o|n[ãa]o\s+(consigo|posso|gosto)\s+(de\s+)?(v[íi]deo|meet|videochamada))/i.test(t));
@@ -357,9 +362,22 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   const fixa = botao === "ligar" && podeLigar ? `Combinado! ${fixos._quem} vai te ligar nos próximos minutos. Fica de olho no telefone.`
     : botao === "depois" ? `Tranquilo! O convite fica em aberto: quando fizer sentido, é só responder aqui que ${cfg.responsavel} te liga.` : null;
   const textoFixo = convite || fixa;
+  // Lead cancelou o horário marcado: tira da agenda (não deixa lembrete nem "já tô na sala") e a IA remarca na hora, sem desistir.
+  let avisoCancel = "";
+  if (lead && !textoFixo && pediuCancelar(corpo)) {
+    const { data: abertas } = await supabase.from("sdr_agenda").select("id, note").eq("lead_id", lead.id).eq("status", "agendada");
+    if (abertas?.length) {
+      for (const a of abertas as any[]) {
+        const ev = /ev:([\w-]+)/.exec(String(a.note || ""))?.[1];
+        if (ev && agendaGoogleAtiva()) await cancelarEvento(ev);
+        await supabase.from("sdr_agenda").update({ status: "cancelada", updated_at: new Date(now).toISOString() }).eq("id", a.id);
+      }
+      avisoCancel = "\n- ELE ACABOU DE CANCELAR o horário que estava marcado (já tirei da agenda). NÃO desista dele: ele preencheu o formulário porque tem uma dor e o lead custou para chegar. Acolha numa frase curta (sem drama) e, na mesma resposta, já ofereça 2 novos horários, os mais próximos (de preferência hoje ou amanhã). Se ele disser que não sabe quando, pergunte se fica melhor ainda essa semana ou na próxima. Cancelar NÃO é falta de interesse: a intenção é \"outro\".";
+    }
+  }
   const t: TurnoIa = textoFixo
     ? { resposta: textoFixo, bloqueada: false, motivos: [convite ? "e-mail do convite (resposta por regra)" : `botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
-    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead), meet);
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel, meet);
   const ehMeet = meet && t.caminho === "publicidade";
   // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
   let google: Marcado | null = null;
@@ -482,4 +500,103 @@ export async function varrerPendentes(now = Date.now()): Promise<{ ok: boolean; 
   const res: string[] = [];
   for (const pk of pend) res.push((await runSdrIaEvo(pk, now)).summary);
   return { ok: true, summary: pend.length ? `${pend.length} pendente(s): ${res.join(" · ")}` : "nenhuma conversa esperando" };
+}
+
+
+/* ---------- Retomada: o lead parou de responder no meio da conversa ---------- */
+const RETOMADA_KEY = "sdr_ia_retomadas";
+/** Esperas depois da ÚLTIMA mensagem nossa: 1ª retomada 2 h, 2ª ~1 dia, 3ª ~2 dias. Depois disso a trilha volta (3 dias úteis sem resposta). */
+export const ESPERAS_RETOMADA = [2 * 3600_000, 20 * 3600_000, 44 * 3600_000];
+export const INSTRUCAO_RETOMADA = [
+  "1ª RETOMADA (ele sumiu há umas 2 h): UMA mensagem curta retomando exatamente de onde parou, como quem volta no assunto (ex.: refaz a última pergunta de outro jeito, ou reforça os 2 horários). Sem \"vi que você não respondeu\", sem cobrança.",
+  "2ª RETOMADA (ele sumiu desde ontem): UMA mensagem curta que agregue algo novo ligado à dor dele (um dado do diagnóstico do formulário, ou o que ele ganha na reunião) e termine com uma pergunta simples de sim/não ou com 2 horários.",
+  "3ª e ÚLTIMA RETOMADA: UMA mensagem leve, sem pressão, deixando a porta aberta (ex.: \"vou deixar reservado um horário pra você essa semana, se fizer sentido é só me falar\") e oferecendo 2 horários. Não diga que é a última.",
+];
+/** Hora em Brasília está boa para chamar alguém (9h às 19h, segunda a sábado)? */
+export function horaBoaDeRetomar(now: number): boolean {
+  const p = new Date(now - 3 * 3600_000), h = p.getUTCHours(), d = p.getUTCDay();
+  return d >= 1 && d <= 6 && h >= 9 && h < 19;
+}
+/** Quem está esperando retomada: a última mensagem é da IA, o lead já tinha respondido antes, e passou o tempo da próxima retomada. */
+export function candidatosRetomada(msgs: { phone_key: string; from_me: boolean; source: string; at: string }[], estado: Record<string, { base: string; n: number }>, now: number): { pk: string; n: number; base: string }[] {
+  const por = new Map<string, typeof msgs>();
+  for (const m of msgs) (por.get(m.phone_key) || por.set(m.phone_key, []).get(m.phone_key)!).push(m);
+  const out: { pk: string; n: number; base: string }[] = [];
+  for (const [pk, l] of por) {
+    const ord = [...l].sort((a, b) => ms(a.at) - ms(b.at)), ult = ord.at(-1)!;
+    if (!ult.from_me || ult.source !== "ia") continue;
+    const ultLead = [...ord].reverse().find((m) => !m.from_me);
+    if (!ultLead) continue;
+    const st = estado[pk], n = st && st.base === ultLead.at ? st.n : 0;
+    if (n >= ESPERAS_RETOMADA.length) continue;
+    if (now - ms(ult.at) < ESPERAS_RETOMADA[n]) continue;
+    out.push({ pk, n, base: ultLead.at });
+  }
+  return out;
+}
+
+/** Rotina (a cada 15 min, junto da varredura): manda até 3 retomadas, geradas pela IA no contexto da conversa. */
+export async function retomarSilenciosos(now = Date.now(), maxPorRodada = 5): Promise<string> {
+  const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
+  if (!cfg.ativa || !dentroDoHorario(cfg, now) || !horaBoaDeRetomar(now)) return "retomada: fora do horário";
+  const instance = sdrInstance(), apiKey = sdrApiKey();
+  if (!instance || !evoCfg() || !apiKey) return "retomada: sem Evolution ou chave";
+  if (!(await instanciaConectada(instance))) return "retomada: número desconectado";
+  const { data: rows } = await supabase.from("sdr_wa_messages").select("phone_key, from_me, source, at").eq("instance", instance).gte("at", new Date(now - 4 * 86_400_000).toISOString()).order("at", { ascending: true }).limit(5000);
+  const estado = await readCfg<Record<string, { base: string; n: number; at?: string }>>(RETOMADA_KEY, {});
+  const testes = new Set(cfg.telefonesTeste.map((t) => phoneKey(t)).filter(Boolean) as string[]);
+  const cands = candidatosRetomada((rows || []) as any[], estado, now).filter((c) => cfg.escopo !== "teste" || testes.has(c.pk)).slice(0, maxPorRodada);
+  const feitos: string[] = [];
+  for (const c of cands) {
+    const r = await retomarUm(c.pk, c.n, cfg, instance, apiKey, now).catch((e) => `erro ${String(e?.message || e).slice(0, 60)}`);
+    // Grava a tentativa mesmo se pulou (não fica tentando a cada 15 min); a próxima mensagem do lead zera a contagem.
+    estado[c.pk] = { base: c.base, n: c.n + 1, at: new Date(now).toISOString() };
+    feitos.push(`${c.pk.slice(-4)}: ${r}`);
+  }
+  if (cands.length) await writeCfg(RETOMADA_KEY, estado);
+  return cands.length ? `retomadas: ${feitos.join(" · ")}` : "retomada: ninguém esperando";
+}
+
+async function retomarUm(pk: string, n: number, cfg: IaCfg, instance: string, apiKey: string, now: number): Promise<string> {
+  const { data: cadastros } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at").eq("phone_key", pk).order("created_at", { ascending: false }).limit(10);
+  const lead: any = cadastros?.[0] || null;
+  if (!lead) return "sem lead";
+  if ((cadastros || []).some((x: any) => bloqueadoPorTag(x.tags, cfg))) return "tag que bloqueia";
+  const st = (await readCfg<Estado>(ESTADO_KEY, {}))[pk];
+  const dc = (await readCfg<Record<string, { parou?: boolean }>>(ESTADO_DC_KEY, {}))[lead.id];
+  if (st?.parou || dc?.parou) return "pediu para parar";
+  // Reunião ou ligação marcada no futuro: quem cuida são os lembretes.
+  // Também quem já teve a reunião nos últimos 3 dias (a conversa seguinte é do Kaue, não da IA).
+  const { data: ag } = await supabase.from("sdr_agenda").select("id").eq("lead_id", lead.id).eq("status", "agendada").gt("at", new Date(now - 3 * 86_400_000).toISOString()).limit(1);
+  if (ag?.length) return "tem horário marcado (ou reunião recente)";
+  const { data: rows } = await supabase.from("sdr_wa_messages").select("id, phone_key, phone, lead_id, from_me, source, body, at, push_name").eq("phone_key", pk).eq("instance", instance).order("at", { ascending: false }).limit(30);
+  const msgs = (rows || []) as WaRow[];
+  const ord = [...msgs].sort((a, b) => ms(a.at) - ms(b.at));
+  if (humanoAssumiu(ord.map((m) => ({ at: m.at, nossa: m.from_me, humana: m.from_me && m.source === "whatsapp" && m.body !== "[template]" && !ehAvisoDoSistema(m.body) })), now)) return "time assumiu";
+  const dia = new Date(now - 3 * 3600_000).toISOString().slice(0, 10);
+  let uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
+  if (uso.dia !== dia) uso = { dia, tokens: 0, usd: 0 };
+  if (uso.tokens >= cfg.tetoTokensDia) return "teto de tokens";
+  const wanted = process.env.SDR_IA_MODEL?.trim() || "claude-sonnet-5-5", model = wanted in PRICES ? wanted : "claude-sonnet-5-5";
+  const meet = !pediuTelefone(msgs.filter((m) => !m.from_me).map((m) => m.body));
+  const ultNossa = ord.filter((m) => m.from_me).at(-1);
+  const horas = ultNossa ? Math.round((now - ms(ultNossa.at)) / 3600_000) : 0;
+  const contexto = (await contextoDoLead(lead)) + await livresParaIa(meet, now, emailDoLead(msgs.filter((m) => !m.from_me).map((m) => m.body)))
+    + `\n- ${INSTRUCAO_RETOMADA[n]} Faz ${horas} h que ele não responde. Mensagem curta, no máximo 2 balões, no mesmo tom da conversa.`;
+  const hist = [...historico(msgs), { de: "lead" as const, texto: "(o lead não respondeu a sua última mensagem; faça a retomada conforme as instruções)" }];
+  const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(formRevenue(lead) || lead.revenue), contexto, meet);
+  uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
+  await writeCfg(SDR_IA_USO_KEY, uso);
+  if (t.bloqueada || !t.resposta.trim()) return `barrada (${t.motivos.join(", ").slice(0, 60)})`;
+  const tel = ord.find((m) => m.phone)?.phone || pk;
+  const partes = partesDaResposta(t.resposta).slice(0, 2);
+  for (let i = 0; i < partes.length; i++) {
+    await mostrarDigitando(instance, tel, Math.min(2500, 600 + partes[i].length * 15));
+    const o = await enviarTexto(instance, tel, partes[i], undefined, undefined, 0);
+    if (!o.ok) return `não enviada: ${String(o.error || "").slice(0, 60)}`;
+    await gravarSaida({ id: o.id || `ia-ret-${pk}-${now}-${i}`, instance, phone_key: pk, phone: tel, lead_id: lead.id, from_me: true, source: "ia", body: partes[i], at: new Date(Date.now()).toISOString() });
+  }
+  const log: IaLog = { at: new Date(now).toISOString(), leadId: lead.id, nome: lead.name || "Lead", lead: `(retomada ${n + 1}/3: sem resposta há ${horas} h)`, ia: t.resposta, bloqueada: false, motivos: [`retomada ${n + 1}`], intencao: t.intencao } as any;
+  await writeCfg(SDR_IA_LOG_KEY, [...(await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])), log].slice(-100));
+  return `retomada ${n + 1} enviada`;
 }
