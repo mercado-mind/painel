@@ -300,6 +300,33 @@ export async function avisarLigacaoMarcada(lead: { id: string; name: string | nu
   }
   return !!out.ok;
 }
+const AVISO_PEDIDO_KEY = "sdr_aviso_pedido_lead";
+/** O lead clicou num botão pedindo ligação ou análise: avisa quem liga na hora (uma vez a cada 6 h por lead e tipo). */
+export async function avisarPedidoDoLead(lead: { id: string; name: string | null; revenue?: string | null; phone?: string | null }, tipo: "ligar" | "analise", clicou: string, now = Date.now()): Promise<boolean> {
+  const numero = alertaNumero(), inst = alertaInstance();
+  if (!numero || !inst) return false;
+  const feitos = await readCfg<Record<string, string>>(AVISO_PEDIDO_KEY, {});
+  const k = `${lead.id}:${tipo}`;
+  if (feitos[k] && now - Date.parse(feitos[k]) < 6 * 3600_000) return true;
+  const codigo = await codigoDe(lead.id, now);
+  const tel = telefoneLegivel(lead.phone);
+  const titulo = tipo === "ligar" ? "pediu para ligar agora" : "quer a análise gratuita";
+  const texto = [
+    `🔥 *${lead.name || "Lead"} ${titulo}* · *#${codigo}*`,
+    `Clicou em "${clicou.slice(0, 40)}"${lead.revenue ? ` · fatura ${lead.revenue}` : ""}`,
+    tel ? `Ligar: ${tel}` : "Telefone: ver no DataCrazy",
+    tipo === "ligar" ? "A IA respondeu que você liga nos próximos minutos." : "A IA está propondo dois horários para ele.",
+    "Depois, responda com o código: *falei* + resumo, ou *não atendeu*.",
+  ].join("\n");
+  const out = await enviarTexto(inst, numero, texto).catch(() => ({ ok: false } as any));
+  if (out.ok) {
+    await registrarAviso(lead, lead.revenue ?? null, out.id || null, now);
+    for (const [kk, v] of Object.entries(feitos)) if (now - Date.parse(v) > 7 * 86_400_000) delete feitos[kk];
+    feitos[k] = new Date(now).toISOString();
+    await writeCfg(AVISO_PEDIDO_KEY, feitos).catch(() => undefined);
+  }
+  return !!out.ok;
+}
 /** 10 min antes de cada ligação da agenda: lembrete para quem liga. Uma vez por ligação. */
 const LEMBRETE_KEY = "sdr_agenda_lembrete_kaue";
 export async function lembrarLigacoes(now = Date.now()): Promise<number> {

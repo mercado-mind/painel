@@ -203,3 +203,18 @@ test("filtro de saída: deixa passar oferta da comunidade/curso e parâmetros em
   assert.equal(filtrarSaida("A gestão custa R$ 1.500 por mês").ok, false);
   assert.equal(filtrarSaida("Veja em https://site-estranho.com").ok, false);
 });
+
+test("botões dos templates viram ação conhecida", async () => {
+  const { botaoDoLead } = await import("../src/services/sdrIaEvo");
+  assert.equal(botaoDoLead("Pode ligar agora"), "ligar");
+  assert.equal(botaoDoLead("Pode me ligar"), "ligar");
+  assert.equal(botaoDoLead("Quero a análise gratuita"), "analise");
+  assert.equal(botaoDoLead("Quero a análise"), "analise");
+  assert.equal(botaoDoLead("Quero saber"), "analise");
+  assert.equal(botaoDoLead("Agora não"), "depois");
+  assert.equal(botaoDoLead("Ainda não"), "depois");
+  assert.equal(botaoDoLead("Mais tarde hoje"), "horario");
+  assert.equal(botaoDoLead("Amanhã cedo"), "horario");
+  assert.equal(botaoDoLead("pode me ligar amanhã às 10h, hoje não dá"), null);
+  assert.equal(botaoDoLead("quanto custa?"), null);
+});

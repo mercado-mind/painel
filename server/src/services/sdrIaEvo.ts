@@ -10,11 +10,10 @@
  */
 import { supabase } from "../config/supabase";
 import { readCfg, writeCfg } from "./comercialData";
-import { parseSlot } from "./sdrAgenda";
 import { PRICES, sdrApiKey } from "./sdrRobot";
 import { dcGet, listOf, leadRow, messageRow, phoneKey } from "./comercialSync";
 import { formRevenue } from "./comercialSdr";
-import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg } from "./sdrIa";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg, type TurnoIa } from "./sdrIa";
 import { SDR_IA_LOG_KEY, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
 import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, mostrarDigitando, digitando, type EvoMsg } from "./sdrEvolution";
 
@@ -121,6 +120,21 @@ async function gravarSaida(row: Omit<WaRow, "push_name"> & { instance: string })
   await supabase.from("sdr_wa_messages").upsert(row, { onConflict: "id" });
 }
 
+/**
+ * Botões de resposta rápida dos templates (P1, P2, P3, P5, P6, M1, R1). Clicar manda o texto do botão como mensagem.
+ * "ligar": pediu ligação · "analise": pediu a análise · "depois": adiou · "horario": escolheu um período (a IA propõe horários).
+ */
+export type Botao = "ligar" | "analise" | "depois" | "horario";
+export function botaoDoLead(texto: string): Botao | null {
+  const t = norm(texto).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[.!]+$/, "").trim();
+  if (t.length > 40) return null;
+  if (/^(pode (me )?ligar( agora)?|pode ser agora)$/.test(t)) return "ligar";
+  if (/^(quero a analise( gratuita)?|quero saber)$/.test(t)) return "analise";
+  if (/^(agora nao|ainda nao)$/.test(t)) return "depois";
+  if (/^(mais tarde hoje|amanha cedo)$/.test(t)) return "horario";
+  return null;
+}
+
 /** Responde um telefone (job "sdr-evo"). `msgId`: a mensagem que disparou; se o lead já mandou outra depois, quem responde é o aviso dela. */
 export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: string): Promise<{ ok: boolean; summary: string }> {
   const pk = phoneKey(pkRaw);
@@ -164,7 +178,6 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (!teste && await iaDesde(DIA_MS) >= MAX_POR_DIA) { await marcarAte(pk, ultima.at); return { ok: true, summary: `limite de ${MAX_POR_DIA} respostas da IA em 24h para este número` }; }
 
   const corpo = msgs.filter((m) => !m.from_me && (!st.ate || ms(m.at) > ms(st.ate))).sort((a, b) => ms(a.at) - ms(b.at)).map((m) => m.body).join("\n").trim() || ultima.body;
-  if (corpo.length <= 40 && parseSlot(corpo, ms(ultima.at))) return { ok: true, summary: "resposta de botão de horário (agenda trata)" };
   if (lead) {
     const textosIa = msgs.filter((m) => m.source.startsWith("ia")).map((m) => m.body);
     let dcr: Conferencia;
@@ -186,7 +199,21 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (uso.dia !== dia) uso = { dia, tokens: 0, usd: 0 };
   if (uso.tokens >= cfg.tetoTokensDia) return { ok: true, summary: "teto diário de tokens atingido" };
   const wanted = process.env.SDR_IA_MODEL?.trim() || "claude-sonnet-5-5", model = wanted in PRICES ? wanted : "claude-sonnet-5-5";
-  const t = await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), lead ? await contextoDoLead(lead) : "");
+  // Botões: "pode ligar" no horário de ligar e "agora não" têm resposta fixa; "quero a análise" e os períodos vão para a IA.
+  // Pedido de ligação ou de análise no horário de ligar avisa quem liga na hora.
+  const botao = botaoDoLead(corpo);
+  const { horarioDeLigar } = await import("./sdrAlerta");
+  const podeLigar = horarioDeLigar(now);
+  if (lead && podeLigar && (botao === "ligar" || botao === "analise")) {
+    const { avisarPedidoDoLead } = await import("./sdrAlerta");
+    await avisarPedidoDoLead({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, botao, corpo, now).catch(() => undefined);
+  }
+  const fixos = respostasFixas(cfg);
+  const fixa = botao === "ligar" && podeLigar ? `Combinado! ${fixos._quem} vai te ligar nos próximos minutos. Fica de olho no telefone.`
+    : botao === "depois" ? `Tranquilo! O convite fica em aberto: quando fizer sentido, é só responder aqui que ${cfg.responsavel} te liga.` : null;
+  const t: TurnoIa = fixa
+    ? { resposta: fixa, bloqueada: false, motivos: [`botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), lead ? await contextoDoLead(lead) : "");
   const resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);
