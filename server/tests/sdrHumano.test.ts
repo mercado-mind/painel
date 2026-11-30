@@ -41,3 +41,13 @@ test("pediuTelefone: só quando o lead pede telefone", async () => {
   assert.equal(pediuTelefone(["prefiro seguir por mensagem", "e amanhã como está de horário?"]), false);
   assert.equal(pediuTelefone(["não consigo atender agora"]), false);
 });
+
+test("tacosEstimado a partir das faixas do formulário", async () => {
+  const { tacosEstimado, faixaReais } = await import("../src/services/sdrIaEvo");
+  assert.deepEqual(faixaReais("R$ 50.000 - R$ 100.000"), [50000, 100000]);
+  assert.deepEqual(faixaReais("R$ 2.000 – R$ 5.000"), [2000, 5000]);
+  assert.deepEqual(faixaReais("R$ 5 mil a 20 mil / mês"), [5000, 20000]);
+  assert.equal(tacosEstimado("R$ 50.000 - R$ 100.000", "R$ 2.000 – R$ 5.000")?.texto, "entre 2% e 10%");
+  assert.equal(tacosEstimado("R$ 30.000 - R$ 50.000", "R$ 5.000 – R$ 20.000 / mês")!.min > 5, true);
+  assert.equal(tacosEstimado("R$ 50.000 - R$ 100.000", "Não invisto"), null);
+});

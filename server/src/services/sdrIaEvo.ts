@@ -48,7 +48,26 @@ export async function contextoDoLead(lead: { id: string; commercial?: any }): Pr
       linhas.push(`- Trilha: ${NOME_TRILHA[tr.trilha as keyof typeof NOME_TRILHA] || tr.trilha}${passo ? ` (última mensagem recebida: ${passo.titulo})` : ""}`);
     }
   } catch { /* sem trilha */ }
+  const fat = quiz.find((f: { l: string }) => /fatur/i.test(f.l))?.v, ads = quiz.find((f: { l: string }) => /investe|ads|an[uú]ncio/i.test(f.l))?.v;
+  const t = tacosEstimado(fat, ads);
+  if (t) linhas.push(`- TACOS estimado pelo formulário (investimento em ads ÷ faturamento): ${t.texto}. Referência dos nossos clientes: TACOS abaixo de 5%.${t.min > 5 ? " Ele está ACIMA da referência: gasta mais do que deveria." : t.max > 5 ? " Pode estar acima da referência (depende de onde ele está na faixa)." : " Está dentro da referência: o ângulo é escalar as vendas com o mesmo nível de investimento."}`);
   return linhas.join("\n");
+}
+
+/** Faixa em reais a partir do texto do quiz ("R$ 50.000 - R$ 100.000", "R$ 2 mil a 5 mil", "Acima de R$ 100 mil"). */
+export function faixaReais(txt: string | undefined | null): [number, number] | null {
+  if (!txt) return null;
+  const nums = [...String(txt).toLowerCase().matchAll(/(\d+(?:[.,]\d+)*)\s*(mil|k)?/g)].map((m) => { let n = Number(m[1].replace(/\.(?=\d{3}\b)/g, "").replace(",", ".")); if (m[2]) n *= 1000; return n; }).filter((n) => n > 0);
+  if (!nums.length) return null;
+  if (nums.length === 1) return /acima|mais de|\+/i.test(txt) ? [nums[0], nums[0] * 2] : /at[ée]|menos de/i.test(txt) ? [0, nums[0]] : [nums[0], nums[0]];
+  return [Math.min(nums[0], nums[1]), Math.max(nums[0], nums[1])];
+}
+/** TACOS estimado em % (faixa): mínimo = menor investimento ÷ maior faturamento; máximo = maior investimento ÷ menor faturamento. */
+export function tacosEstimado(fat: string | undefined | null, ads: string | undefined | null): { min: number; max: number; texto: string } | null {
+  const f = faixaReais(fat), a = faixaReais(ads);
+  if (!f || !a || f[1] <= 0 || a[1] <= 0) return null;
+  const min = Math.round((a[0] / f[1]) * 1000) / 10, max = f[0] > 0 ? Math.round((a[1] / f[0]) * 1000) / 10 : Math.round((a[1] / f[1]) * 1000) / 10;
+  return { min, max, texto: min === max ? `cerca de ${min}%` : `entre ${min}% e ${max}%` };
 }
 
 export type WaRow = { id: string; phone_key: string; phone?: string | null; lead_id: string | null; from_me: boolean; source: string; body: string; at: string; push_name?: string | null };
@@ -153,7 +172,7 @@ async function livresParaIa(meet: boolean, now: number, email: string | null = n
     // Horários cheios (9h, 10h, 14h...): fica fácil o lead escolher. Exceção: se dá para fazer JÁ (próximos 30 min), oferece "agora".
     const brutos = await horariosLivres(now, fetch, meet);
     const todos = brutos.filter(cheio);
-    const ja = brutos[0] && brutos[0] - now <= 30 * 60_000 && !cheio(brutos[0]) ? brutos[0] : null;
+    const ja = !meet && brutos[0] && brutos[0] - now <= 30 * 60_000 && !cheio(brutos[0]) ? brutos[0] : null;
     const l = resumoLivres(todos);
     if (!l.length && !ja) return "";
     const oque = meet ? "o Google Meet (a análise leva até 1 hora; se ele perguntar, diga isso)" : "a ligação do Kaue";
