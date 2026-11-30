@@ -92,3 +92,9 @@ test("resposta automática do fluxo do DataCrazy não conta como humano do time"
   assert.equal(ehAvisoDoSistema("Combinado, Thiago! Te ligo daqui a 1 hora."), true);
   assert.equal(ehAvisoDoSistema("Fala meu querido, tudo certo?"), false);
 });
+
+test("filtro deixa passar os pacotes da pesquisa de mercado", async () => {
+  const { filtrarSaida } = await import("../src/services/sdrIa");
+  assert.equal(filtrarSaida("tem pacote de 10 pesquisas por R$ 700,00, 20 por R$ 1.000,00 e 50 por R$ 1.200,00").ok, true);
+  assert.equal(filtrarSaida("a gestão custa R$ 2.500 por mês").ok, false);
+});

@@ -461,6 +461,10 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
     const { avisarLigacaoMarcada } = await import("./sdrAlerta");
     await avisarLigacaoMarcada({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, t.ligacao.at, now, ehMeet ? (google?.ok ? "meet-agenda" : comLink ? "meet-link" : "meet") : "ligacao", { link: linkMeet, email: emailLead }).catch(() => undefined);
   }
+  if (out.ok && lead && t.intencao === "quer_pesquisa") {
+    const { avisarPedidoDoLead } = await import("./sdrAlerta");
+    await avisarPedidoDoLead({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, "pesquisa", corpo, now).catch(() => undefined);
+  }
   // Não tenta de novo a mesma mensagem (gastaria token a cada rodada); a próxima mensagem do lead abre outra tentativa.
   const atual = await readCfg<Estado>(ESTADO_KEY, {});
   atual[pk] = { ate: ultima.at, n: st.n + (out.ok ? 1 : 0), parou: t.intencao === "sem_interesse" ? true : undefined };
