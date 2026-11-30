@@ -38,16 +38,18 @@ export function telefoneLegivel(raw: unknown): string | null {
   return n.length >= 8 ? `+55 ${ddd} ${n.slice(0, n.length - 4)}-${n.slice(-4)}` : `+${d}`;
 }
 
-export type DadosAlerta = { codigo?: string; nome: string; telefone: string | null; faturamento: string | null; vende: string | null; marketplace: string | null; anuncio: string | null };
+export type DadosAlerta = { codigo?: string; nome: string; telefone: string | null; faturamento: string | null; vende: string | null; marketplace: string | null; anuncio: string | null; ads?: string | null };
 /** Texto do alerta (curto: ele lê no celular e liga). */
 export function textoAlerta(d: DadosAlerta, now: number): string {
   return [
     `📞 *Lead para ligar agora* · #${d.codigo || "----"}`,
     `*${d.nome}*${d.faturamento ? ` · fatura ${d.faturamento}` : ""}`,
+    d.ads ? `Investe em ads: ${d.ads}` : "",
     d.vende ? `Vende: ${d.vende}` : "",
     d.marketplace ? `Onde: ${d.marketplace}` : "",
     d.anuncio ? `Veio do anúncio: ${d.anuncio}` : "",
     d.telefone ? `Ligar: ${d.telefone}` : "Telefone não veio no cadastro: ver no DataCrazy",
+    `Abertura: "Oi, ${d.nome.split(" ")[0]}! Aqui é o Kaue, da Mercado Mind. Vi que você pediu a análise da publicidade da sua conta. Tem 5 minutinhos?"`,
     `Se não atender: tente de novo às ${horaBr(now + 10 * 60_000)} e às ${horaBr(now + 30 * 60_000)}.`,
     "Depois, responda marcando esta mensagem (ou com o código): *falei* + um resumo da conversa, ou *não atendeu*. Sem resposta sua, a cadência segue sozinha.",
   ].filter(Boolean).join("\n");
@@ -76,6 +78,7 @@ async function lerLead(leadId: string, key: string): Promise<{ dados: DadosAlert
       nome: String(lead?.name || "Sem nome").slice(0, 80), telefone: telefoneLegivel(lead?.phone || lead?.rawPhone),
       faturamento: revenue, vende: campo(cs, /o que (voc[eê] )?vende|produto|nicho|categoria/i), marketplace: campo(cs, /marketplace|onde (voc[eê] )?vende|canal/i),
       anuncio: campo(cs, /an[uú]ncio/i) || campo(cs, /campanha/i),
+      ads: campo(cs, /investe|ads|an[uú]ncios pagos/i),
     },
   };
 }
