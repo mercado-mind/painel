@@ -110,14 +110,14 @@ const first = (n: string | null) => (n || "").trim().split(/\s+/)[0] || "";
 /** Lembretes do Google Meet (30/11): pelo Evolution, que não tem a janela de 24 h do WhatsApp oficial. */
 async function lembreteMeet(r: Row, min: number, now: number): Promise<"ok" | "nada" | "erro"> {
   const link = /https:\/\/meet\.google\.com\/[a-z0-9-]+/i.exec(String(r.note || ""))?.[0] || null;
-  const hora = new Date(Date.parse(r.at) - 3 * 3600_000).toISOString().slice(11, 16);
+  const hora = new Date(Date.parse(r.at) - 3 * 3600_000).toISOString().slice(11, 16).replace(/:00$/, "h").replace(":", "h");
   let campo: "remind30_at" | "calling_at" | null = null, texto = "";
   if (!r.calling_at && min <= 1 && min > -15) {
     campo = "calling_at";
-    texto = link ? `${first(r.lead_name)}, tá na hora da nossa análise! Link da videochamada: ${link}` : `${first(r.lead_name)}, tá na hora da nossa análise! O link do Google Meet chega por aqui em instantes.`;
+    texto = link ? `${first(r.lead_name)}, já tô na sala te esperando\n${link}` : `${first(r.lead_name)}, tá na hora da nossa conversa, o link chega por aqui em instantes`;
   } else if (!r.remind30_at && min <= 30 && min > 6) {
     campo = "remind30_at";
-    texto = `Oi ${first(r.lead_name)}! Passando para confirmar nossa análise por Google Meet hoje às ${hora}. Está confirmado para você?`;
+    texto = `opa ${first(r.lead_name)}, tudo certo pra nossa conversa hoje às ${hora}?`;
   }
   if (!campo) return "nada";
   const iso = new Date(now).toISOString();

@@ -51,13 +51,13 @@ export function janelasLivres(slots: number[], dias = 10, passo = 15 * 60_000): 
 
 export type Marcado = { ok: true; id: string; link: string | null } | { ok: false; erro: string };
 /** Cria o evento com Meet. Com e-mail, o Google manda o convite para o lead. "ocupado" = alguém pegou o horário. */
-export async function marcarMeet(p: { inicio: number; nome: string; email: string | null; telefone: string | null; notas: string; titulo?: string; duracao?: number }, fetcher: typeof fetch = fetch): Promise<Marcado> {
+export async function marcarMeet(p: { inicio: number; nome: string; email: string | null; telefone: string | null; notas: string; titulo?: string; duracao?: number; semMeet?: boolean }, fetcher: typeof fetch = fetch): Promise<Marcado> {
   try {
     const r = await chamar<{ id: string; link?: string }>({
       action: "marcar", inicio: new Date(p.inicio).toISOString(), duracao: p.duracao || 60,
       titulo: p.titulo || `Análise de publicidade · ${p.nome} (Mercado Mind)`,
       descricao: [`Lead: ${p.nome}`, p.telefone ? `WhatsApp: ${p.telefone}` : "", p.notas, "Marcado pela IA do atendimento."].filter(Boolean).join("\n"),
-      email: p.email || "",
+      email: p.email || "", semMeet: !!p.semMeet,
     }, fetcher);
     limparCacheAgenda();
     return { ok: true, id: r.id, link: r.link || null };
@@ -73,4 +73,17 @@ export async function convidarNoMeet(eventId: string, email: string, fetcher: ty
 export function emailDoLead(textos: string[]): string | null {
   for (const t of [...textos].reverse()) { const m = /[\w.+-]+@[\w-]+(\.[\w-]+)+/.exec(t); if (m) return m[0].toLowerCase().slice(0, 120); }
   return null;
+}
+
+/** Remarcação no mesmo evento (o Meet e o convite continuam os mesmos; o convidado recebe a atualização). */
+export async function moverEvento(id: string, inicio: number, duracao: number, fetcher: typeof fetch = fetch): Promise<Marcado> {
+  try {
+    const r = await chamar<{ ok: boolean; id: string; link?: string | null; erro?: string }>({ action: "mover", id, inicio: new Date(inicio).toISOString(), duracao }, fetcher);
+    limparCacheAgenda();
+    return { ok: true, id: r.id || id, link: r.link || null };
+  } catch (e: any) { return { ok: false, erro: String(e?.message || "falha").replace(/^agenda do Google: /, "") }; }
+}
+/** Tira o evento antigo da agenda (troca de ligação para Meet). */
+export async function cancelarEvento(id: string, fetcher: typeof fetch = fetch): Promise<boolean> {
+  try { await chamar({ action: "cancelar", id }, fetcher); limparCacheAgenda(); return true; } catch { return false; }
 }

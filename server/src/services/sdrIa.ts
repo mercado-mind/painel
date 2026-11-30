@@ -55,8 +55,8 @@ olhei aqui o que você preencheu, você fatura entre 50 e 100 mil e investe de 2
 dependendo de onde você tá nessa faixa, seu TACOS pode estar bem acima dos nossos clientes, que rodam abaixo de 5%. hoje quem cuida dos seus anúncios?"`;
 export const OFERTAS_PADRAO: Record<Caminho, string> = {
   descobrir: "Ainda não sabemos o faturamento: pergunte de forma aberta o que ele vende e quanto fatura por mês.",
-  comunidade: "Explique com cuidado que a gestão de publicidade é para contas a partir de R$ 30 mil por mês e que, até lá, o caminho é a comunidade de vendedores: aula ao vivo toda semana com as estratégias das contas que gerimos, análise de contas reais e aulas gravadas com acesso vitalício, por R$ 47,90 (pagamento único). Link: https://hub.la/g/hNpXgeggm8FxyBckZm9a",
-  curso: "Explique com cuidado que a gestão de publicidade é para contas que já faturam a partir de R$ 30 mil por mês e que, para quem está começando, o passo é o curso Mercado Livre na prática: do zero às primeiras vendas (escolha de produto, margem, cadastro que converte e publicidade), R$ 97,90 em até 12x. Link: https://hub.la/g/4R0DxqT0c36UALa4fmz5",
+  comunidade: "Explique com cuidado que a gestão de publicidade é para contas a partir de R$ 30 mil por mês e que, até lá, o caminho é a comunidade de vendedores: aula ao vivo toda semana com as estratégias das contas que gerimos, análise de contas reais e aulas gravadas com acesso vitalício, por R$ 47,90 (pagamento único). Link: https://pay.hub.la/hNpXgeggm8FxyBckZm9a",
+  curso: "Explique com cuidado que a gestão de publicidade é para contas que já faturam a partir de R$ 30 mil por mês e que, para quem está começando, o passo é o curso Mercado Livre na prática: do zero às primeiras vendas (escolha de produto, margem, cadastro que converte e publicidade), R$ 97,90 em até 12x. Link: https://pay.hub.la/4R0DxqT0c36UALa4fmz5",
   publicidade: "Ofereça uma ligação rápida com um especialista do nosso time, com análise gratuita e sem compromisso da publicidade da conta, e combine dia e horário. É ligação por telefone, não reunião por vídeo.",
   diagnostico_presencial: "Ofereça uma ligação rápida com um especialista do nosso time, com análise gratuita e sem compromisso da publicidade da conta, e combine dia e horário. É ligação por telefone, não reunião por vídeo.",
 };
@@ -229,7 +229,7 @@ const PERMITIDOS = [
   /\b(30\s?mil|47,90|97,90|49,90)\s?reais\b/gi,
   // Parâmetros públicos do método (template P2): custo por clique até R$ 100 de preço, R$ 1 acima disso, R$ 0,80 no exemplo.
   /R\$\s?(100|1|0,80)(?![\d.,]*\d)\b/g,
-  /https?:\/\/hub\.la\/g\/(hNpXgeggm8FxyBckZm9a|4R0DxqT0c36UALa4fmz5|2XFtuS1S0QZbw1gR4Ryy)\b/g,
+  /https?:\/\/(pay\.hub\.la\/|hub\.la\/g\/)(hNpXgeggm8FxyBckZm9a|4R0DxqT0c36UALa4fmz5)\b/g,
   /https?:\/\/chat\.whatsapp\.com\/I7tukPWifTzJcMPLoltOrn\b/g,
 ];
 /** Acha o JSON da resposta mesmo com texto antes, cerca ```json ou lixo depois. Sem JSON nenhum: usa o texto puro como resposta. */

@@ -15,7 +15,7 @@ import { dcGet, listOf, leadRow, messageRow, phoneKey } from "./comercialSync";
 import { formRevenue } from "./comercialSdr";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg, type TurnoIa } from "./sdrIa";
 import { SDR_IA_LOG_KEY, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
-import { agendaGoogleAtiva, horariosLivres, marcarMeet, resumoLivres, janelasLivres, rotuloHorario, emailDoLead, convidarNoMeet, type Marcado } from "./sdrGoogleAgenda";
+import { agendaGoogleAtiva, horariosLivres, marcarMeet, moverEvento, cancelarEvento, resumoLivres, janelasLivres, rotuloHorario, emailDoLead, convidarNoMeet, type Marcado } from "./sdrGoogleAgenda";
 import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, mostrarDigitando, digitando, type EvoMsg } from "./sdrEvolution";
 
 /** Fila só quando precisa (abrir no import prenderia o processo nos testes). */
@@ -160,7 +160,7 @@ async function convidarSeMarcado(leadId: string, email: string | null): Promise<
   if (!r || !ev || /convidado:/.test(String(r.note))) return null;
   if (!(await convidarNoMeet(ev, email))) return null;
   await supabase.from("sdr_agenda").update({ note: `${r.note} · convidado:${email}`, updated_at: new Date().toISOString() }).eq("id", r.id);
-  return `Pronto! Mandei o convite da agenda para ${email}. Até ${rotuloHorario(Date.parse(r.at)).replace(/^\w+ /, "")}!`;
+  return `pronto, te mandei o convite no ${email}\n\nnos vemos ${(() => { const d = rotuloHorario(Date.parse(r.at)); const hj = rotuloHorario(Date.now()).slice(0, 9) === d.slice(0, 9); return `${hj ? "hoje" : `dia ${d.slice(4, 9)}`} às ${d.slice(10).replace(":00", "h")}`; })()}`;
 }
 
 /** Na cadência com a agenda do Google ligada, a IA recebe os horários livres de verdade (e só propõe esses). */
@@ -229,6 +229,13 @@ export async function esperarTemplate(pk: string, instance: string, maxMs = 50_0
     if (t?.length) return "chegou";
   }
   return "desistiu";
+}
+
+/** Evento da agenda ainda aberto para este lead (sdr_agenda agendada com "ev:" na nota). */
+async function eventoAberto(leadId: string): Promise<{ ev: string; meet: boolean } | null> {
+  const { data } = await supabase.from("sdr_agenda").select("note, at").eq("lead_id", leadId).eq("status", "agendada").order("at", { ascending: false }).limit(1);
+  const note = String(data?.[0]?.note || ""), ev = /ev:([\w-]+)/.exec(note)?.[1];
+  return ev ? { ev, meet: /^Google Meet/i.test(note) } : null;
 }
 
 /** O lead pediu para ser por telefone? Aí a IA marca ligação, não Meet. */
@@ -357,8 +364,18 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
   let google: Marcado | null = null;
   // Ligação também bloqueia o horário na agenda do Kaue (sem convite para o lead); Meet manda convite se houver e-mail.
-  if (agendaGoogleAtiva() && lead && t.ligacao && !t.ligacaoInvalida && (ehMeet || t.caminho === "publicidade"))
-    google = await marcarMeet({ inicio: t.ligacao.at, nome: lead.name || ultima.push_name || "Lead", email: ehMeet ? emailLead : null, telefone: ultima.phone || pk, notas: `${ehMeet ? "Google Meet" : "LIGAÇÃO por telefone"} · Fatura: ${formRevenue(lead) || lead.revenue || "não informado"}`, titulo: ehMeet ? undefined : `Ligação · ${lead.name || "Lead"} (Mercado Mind)`, duracao: ehMeet ? 60 : 30 });
+  if (agendaGoogleAtiva() && lead && t.ligacao && !t.ligacaoInvalida && (ehMeet || t.caminho === "publicidade")) {
+    // Remarcação: já existe evento deste lead na agenda? Mesmo tipo = move o MESMO evento (mantém link e convite);
+    // tipo diferente (ligação virou Meet) = apaga o antigo e cria o novo. Nunca fica horário duplicado.
+    const ant = await eventoAberto(lead.id);
+    if (ant && ant.meet === ehMeet) google = await moverEvento(ant.ev, t.ligacao.at, ehMeet ? 60 : 30);
+    if (!google || (!google.ok && (google as { erro: string }).erro !== "ocupado")) {
+      if (ant && ant.meet !== ehMeet) await cancelarEvento(ant.ev);
+      google = await marcarMeet({ inicio: t.ligacao.at, nome: lead.name || ultima.push_name || "Lead", email: ehMeet ? emailLead : null, telefone: ultima.phone || pk, notas: `${ehMeet ? "Google Meet" : "LIGAÇÃO por telefone"} · Fatura: ${formRevenue(lead) || lead.revenue || "não informado"}`, titulo: ehMeet ? undefined : `Ligação · ${lead.name || "Lead"} (Mercado Mind)`, duracao: ehMeet ? 60 : 30, semMeet: !ehMeet });
+      // Mover falhou por outro motivo (script antigo, evento apagado à mão) e criou um novo: tira o antigo para não duplicar.
+      if (google.ok && ant && ant.meet === ehMeet && ant.ev !== google.id) await cancelarEvento(ant.ev);
+    }
+  }
   const ocupado = !!google && !google.ok;
   const linkMeet = ehMeet ? (google?.ok ? google.link : cfg.meetLink || null) : null;
   const comLink = ehMeet && !!linkMeet && !!t.ligacao && !t.ligacaoInvalida && !ocupado;
