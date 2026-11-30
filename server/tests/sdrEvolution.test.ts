@@ -218,3 +218,10 @@ test("botões dos templates viram ação conhecida", async () => {
   assert.equal(botaoDoLead("pode me ligar amanhã às 10h, hoje não dá"), null);
   assert.equal(botaoDoLead("quanto custa?"), null);
 });
+
+test("resposta em até 3 mensagens", async () => {
+  const { partesDaResposta } = await import("../src/services/sdrIaEvo");
+  assert.deepEqual(partesDaResposta("Show!\n\nTe ligo às 10h."), ["Show!", "Te ligo às 10h."]);
+  assert.deepEqual(partesDaResposta("uma só"), ["uma só"]);
+  assert.equal(partesDaResposta("a\n\nb\n\nc\n\nd").length, 3);
+});

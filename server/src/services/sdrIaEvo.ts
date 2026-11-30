@@ -146,6 +146,13 @@ async function livresParaIa(meet: boolean, now: number, email: string | null = n
   } catch { return ""; }
 }
 
+/** Divide a resposta em até 3 mensagens (linha em branco = nova mensagem); o resto vai junto na última. */
+export function partesDaResposta(texto: string): string[] {
+  const p = String(texto || "").split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+  if (p.length <= 3) return p.length ? p : [String(texto || "").trim()];
+  return [p[0], p[1], p.slice(2).join("\n\n")];
+}
+
 /** Passos da cadência depois da tentativa de ligação: quem já recebeu algum deles e responde recebe a oferta do Google Meet. */
 const PASSOS_MEET = new Set(["P1", "P2", "P3", "P4", "P5", "P6", "P7", "R1", "M1"]);
 export async function naCadenciaMeet(leadId: string): Promise<boolean> {
@@ -290,9 +297,19 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   // O "digitando…" já aparece desde o começo (enquanto a IA pensa); aqui só a revisão final antes de enviar.
 
   // Envio: só pelo Evolution. Desconectado ou recusado = não responde (a próxima mensagem do lead, ou a reconexão + rotina de 15 min, tenta de novo).
-  const out: { ok: boolean; id?: string; error?: string; incerto?: boolean } = conectada ? await enviarTexto(instance, ultima.phone || ultima.phone_key, resposta, undefined, undefined, 0) : { ok: false, error: "número do atendimento desconectado" };
+  // Como gente escreve no WhatsApp: até 3 mensagens curtas (separadas por linha em branco), com um "digitando…" curto entre elas.
+  const partes = partesDaResposta(resposta);
+  let out: { ok: boolean; id?: string; error?: string; incerto?: boolean } = { ok: false, error: "número do atendimento desconectado" };
+  if (conectada) {
+    for (let i = 0; i < partes.length; i++) {
+      if (i > 0) { await mostrarDigitando(instance, ultima.phone || ultima.phone_key, Math.min(2500, 600 + partes[i].length * 15)); }
+      const o = await enviarTexto(instance, ultima.phone || ultima.phone_key, partes[i], undefined, undefined, 0);
+      if (o.ok) await gravarSaida({ id: o.id || `ia-${pk}-${now}-${i}`, instance, phone_key: pk, phone: ultima.phone ?? null, lead_id: lead?.id ?? null, from_me: true, source: "ia", body: partes[i], at: new Date(Date.now()).toISOString() });
+      if (i === 0 || !o.ok) out = o.ok && i > 0 ? out : o;
+      if (!o.ok) break;
+    }
+  }
   const erro = out.ok ? null : String(out.error || "falha no envio").slice(0, 160) + (out.incerto ? " (pode ter saído; não reenviei)" : "");
-  if (out.ok) await gravarSaida({ id: out.id || `ia-${pk}-${now}`, instance, phone_key: pk, phone: ultima.phone ?? null, lead_id: lead?.id ?? null, from_me: true, source: "ia", body: resposta, at: new Date(now).toISOString() });
 
   let ligacaoTxt: string | null = null;
   if (out.ok && lead && t.ligacao && !t.ligacaoInvalida && !ocupado && await marcarLigacao(lead, t.ligacao, corpo, now, ehMeet, linkMeet, google?.ok ? google.id : null)) {
