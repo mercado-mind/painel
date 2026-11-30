@@ -30,9 +30,9 @@ export async function registerSdrMonitorSchedule() {
         { name: "sdr-novos", data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 20 } });
     await q.upsertJobScheduler("sdr-fecha-dia-v1", { pattern: "10 19 * * 1-5", tz: "America/Sao_Paulo" },
         { name: "sdr-fecha-dia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
-    // IA: quem dispara é o aviso do DataCrazy (webhook). Esta rodada é a reserva, caso um aviso se perca: a cada 15 min,
+    // IA: quem dispara é o aviso do WhatsApp (webhook). Esta rodada é a reserva (aviso perdido, reinício do servidor): a cada 3 min,
     // e só lê o DataCrazy com a IA ligada e dentro do horário da aba IA (padrão 8h–20h, seg–sáb).
-    await q.upsertJobScheduler("sdr-ia-v1", { pattern: "*/15 * * * *", tz: "America/Sao_Paulo" },
+    await q.upsertJobScheduler("sdr-ia-v1", { pattern: "*/3 * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-ia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Agenda de ligações: avisos de 30 e 5 min a partir do banco do painel; só fala com o WhatsApp quando há aviso a mandar.
     await q.upsertJobScheduler("sdr-agenda-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
