@@ -10,7 +10,7 @@ import { bumpPulse } from "./sdrLead";
 import { SDR_IA_CFG_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, type IaCfg } from "./sdrIa";
 
 export const SDR_IA_LOG_KEY = "sdr_ia_log", SDR_IA_DIAG_KEY = "sdr_ia_diag";
-export type IaLog = { at: string; leadId: string; nome: string; lead: string; ia: string; bloqueada: boolean; motivos: string[]; intencao: string; ligacao?: string | null; erro?: string };
+export type IaLog = { at: string; leadId: string; nome: string; lead: string; ia: string; iaOriginal?: string; bloqueada: boolean; motivos: string[]; intencao: string; ligacao?: string | null; erro?: string };
 export const norm = (t: unknown) => String(t ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
 const LEMBRETE = /eu te ligo|te ligando agora/i;
 /** Tags que tiram o lead da IA. "Presencial 100k+" só bloqueia com o diagnóstico presencial ligado (desligado em 26/11). */

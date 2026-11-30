@@ -15,7 +15,7 @@ import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPu
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
 import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, jobIdSeguro, PASSOS, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
-import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, REGRAS_FIXAS, cleanIaCfg, montarSistema, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, REGRAS_FIXAS, cleanIaCfg, montarSistema, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg } from "../services/sdrIa";
 import { sdrInstance, evoCfg, estadoInstancia, conectarInstancia, webhookSecret, juntarMensagens } from "../services/sdrEvolution";
 import { PRICES, sdrApiKey } from "../services/sdrRobot";
 import { SDR_IA_LOG_KEY, SDR_IA_DIAG_KEY, type IaLog } from "../services/sdrIaRunner";
@@ -1028,7 +1028,12 @@ router.post("/sdr/ia/simular", async (req, res) => {
         const ultimo = String(hist[hist.length - 1]?.texto || "");
         // Preço e bastidores respondem por regra, sem chamar a IA; só as outras mensagens precisam da chave.
         if (!key && !(/valor|preço|preco|custa|mensalidade|cérebro|prompt|instru/i.test(ultimo))) return res.status(503).json({ error: "A chave da IA (ANTHROPIC_API_KEY_SDR) não está configurada neste ambiente." });
-        const t = await turnoSimulado(hist, key, model, PRICES[model], Date.now(), cfg);
+        // Perfil do quiz (opcional): a IA recebe as respostas como se o lead tivesse preenchido o formulário.
+        const quiz = (Array.isArray(req.body?.quiz) ? req.body.quiz : []).slice(0, 12)
+          .map((f: any) => ({ l: String(f?.label || "").trim().slice(0, 60), v: String(f?.value || "").trim().slice(0, 120) })).filter((f: any) => f.l && f.v);
+        const contexto = quiz.map((f: any) => `- ${f.l}: ${f.v}`).join("\n");
+        const fat = faturamentoDoQuiz(quiz.find((f: any) => /faturamento/i.test(f.l))?.v ?? null);
+        const t = await turnoSimulado(hist, key, model, PRICES[model], Date.now(), cfg, fat, contexto);
         if (t.tokens) await writeCfg(SDR_IA_USO_KEY, { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 });
         return res.json({ turno: t, modelo: model });
     } catch (e: any) { return res.status(503).json({ error: "A IA não respondeu agora. Tente de novo." }); }

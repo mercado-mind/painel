@@ -25,8 +25,16 @@ export const SDR_IA_USO_KEY = "sdr_ia_uso";
 export const FATURAMENTO_PRESENCIAL = 100_000;
 export const FATURAMENTO_PUBLICIDADE = 30_000;
 /* Textos que rodam em produção desde 09/11 (IA_SYSTEM original), só com o nome de quem atende virando {responsavel}. */
-export const PROMPT_PADRAO = `Objetivo único: entender o momento do vendedor e levar para a oferta do CAMINHO DO LEAD.
-FLUXO: cumprimente pelo nome. Se os DADOS DO LEAD já trazem o faturamento, use essa informação e vá direto para a oferta do caminho; se não trazem, pergunte o que ele vende e quanto fatura por mês (pergunta aberta, sem sugerir faixas em reais). Quando o lead aceitar a ligação, peça o melhor dia e horário. Se ele não quiser falar agora, deixe a porta aberta e fale da aula ao vivo de quinta na comunidade.`;
+export const PROMPT_PADRAO = `OBJETIVO: entender o momento do vendedor e levar para a oferta do CAMINHO DO LEAD em poucas mensagens.
+COMO CONDUZIR:
+1. Na primeira resposta, cumprimente pelo primeiro nome e mostre que leu o formulário (por exemplo, o que ele vende), sem repetir números de volta para ele.
+2. Se os DADOS DO LEAD já trazem o faturamento, vá direto para a oferta do caminho. Se não trazem, pergunte de forma aberta o que ele vende e quanto fatura por mês, sem sugerir faixas.
+3. Caminho publicidade: o objetivo é marcar a ligação. Proponha dois horários concretos nos próximos dias úteis (ex.: "amanhã às 10h ou às 15h?") em vez de perguntar "qual horário". Só dê como marcado quando ele confirmar dia e hora.
+4. Caminho comunidade ou curso: explique em 1 ou 2 frases por que é o passo certo agora, mande o link só quando ele mostrar interesse e cite a aula ao vivo da semana.
+5. Objeções: "já tenho agência ou gestor" = a análise gratuita serve como segunda opinião; "sem tempo" = é uma ligação rápida; "vou pensar" = deixe a porta aberta e fale da aula ao vivo; "sem dinheiro agora" = não force, fale da comunidade ou da aula.
+6. Se ele pedir para falar com uma pessoa, diga que {responsavel} vai ligar e proponha dois horários.
+7. Se ele disser que não tem interesse, agradeça em uma frase e encerre, sem insistir.
+8. Se a mensagem for o texto de um botão ("Quero a análise", "Quero saber", "Mais tarde hoje", "Amanhã cedo"), responda em uma frase e proponha dois horários dentro do período que ele escolheu (se já passou das 17h30, use o próximo dia útil).`;
 export const OFERTAS_PADRAO: Record<Caminho, string> = {
   descobrir: "Ainda não sabemos o faturamento: pergunte de forma aberta o que ele vende e quanto fatura por mês.",
   comunidade: "Explique com cuidado que a gestão de publicidade é para contas a partir de R$ 30 mil por mês e que, até lá, o caminho é a comunidade de vendedores: aula ao vivo toda semana com as estratégias das contas que gerimos, análise de contas reais e aulas gravadas com acesso vitalício, por R$ 47,90 (pagamento único). Link: https://hub.la/g/hNpXgeggm8FxyBckZm9a",
@@ -185,13 +193,16 @@ export function faturamentoDoQuiz(revenue: string | null | undefined): number | 
   return Math.round((vals[0] + vals[1]) / 2);
 }
 
-export type FiltroSaida = { ok: boolean; texto: string; motivos: string[] };
+export type FiltroSaida = { ok: boolean; texto: string; motivos: string[]; original?: string };
 const URL_OK = /^(https?:\/\/)?meet\.google\.com\//i;
 /** Filtro de saída em código: o que a IA escreve só chega ao lead se passar. Reprovou, sai a resposta segura. */
 /** Valores e links que a IA PODE citar (ofertas da comunidade e do curso, e o corte da gestão). Saem antes do filtro. */
 const PERMITIDOS = [
   /R\$\s?(47,90|97,90|49,90)\b(\s*\(?pagamento único\)?)?(\s*em até 12x)?/gi,
   /R\$\s?30\s?mil\b|R\$\s?30\.000\b/gi,
+  /\b(30\s?mil|47,90|97,90|49,90)\s?reais\b/gi,
+  // Parâmetros públicos do método (template P2): custo por clique até R$ 100 de preço, R$ 1 acima disso, R$ 0,80 no exemplo.
+  /R\$\s?(100|1|0,80)(?![\d.,]*\d)\b/g,
   /https?:\/\/hub\.la\/g\/(hNpXgeggm8FxyBckZm9a|4R0DxqT0c36UALa4fmz5|2XFtuS1S0QZbw1gR4Ryy)\b/g,
   /https?:\/\/chat\.whatsapp\.com\/I7tukPWifTzJcMPLoltOrn\b/g,
 ];
@@ -203,6 +214,7 @@ export function filtrarSaida(raw: string, segura = RESPOSTA_SEGURA): FiltroSaida
   if (/r\$|\breais?\b|\bbrl\b|\bus\$|\bd[óo]lar(es)?\b|\bcentavos?\b/i.test(checado)) motivos.push("citou moeda/valor");
   if (/\b(custa|custam|custo|valor(es)?|pre[çc]o(s)?|mensalidade|parcelas?|investimento|desconto|ticket|comiss[ãa]o|cobramos|cobra|pagam?)\b[^.!?\n]{0,50}\d(?![\d.,]*\s*%)/i.test(checado.replace(/\d+[.,]?\d*\s*%/g, " "))) motivos.push("número perto de palavra de preço");
   if (/\b\d+\s*(x|vezes)\s*(de|sem juros)\b/i.test(checado)) motivos.push("parcelamento");
+  if (/\b(desconto|cupom|promo[çc][ãa]o)\b/i.test(checado)) motivos.push("falou de desconto");
   if (/[\w.+-]+@[\w-]+\.[\w.]+/.test(texto)) motivos.push("e-mail");
   if (/(\+?55\s?)?\(?\d{2}\)?[\s.-]?9?\d{4}[\s.-]?\d{4}/.test(texto)) motivos.push("telefone");
   if (/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b|\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/.test(texto)) motivos.push("CPF/CNPJ");
@@ -210,7 +222,7 @@ export function filtrarSaida(raw: string, segura = RESPOSTA_SEGURA): FiltroSaida
   if (/c[ée]rebro|obsidian|supabase|railway|datacrazy|vercel|anthropic|system\s*prompt|prompt|instru[çc][õo]es (internas|do sistema)|banco de dados|\bapi\b|token/i.test(texto)) motivos.push("citou bastidores");
   if (texto.length > 700) motivos.push("resposta longa demais");
   const uniq = [...new Set(motivos)];
-  return uniq.length ? { ok: false, texto: segura, motivos: uniq } : { ok: true, texto, motivos: [] };
+  return uniq.length ? { ok: false, texto: segura, motivos: uniq, original: texto.slice(0, 700) } : { ok: true, texto, motivos: [] };
 }
 
 export type Msg = { de: "lead" | "ia"; texto: string };
@@ -218,7 +230,7 @@ export type TurnoIa = {
   ligacao?: { at: number; label: string } | null; ligacaoInvalida?: boolean;
   resposta: string; bloqueada: boolean; motivos: string[]; origem: "regra" | "ia";
   intencao: string; faturamento: number | null; caminho: Caminho; horario: string | null;
-  tokens: number; usd: number;
+  tokens: number; usd: number; original?: string;
 };
 const limpaMsgs = (h: Msg[]) => h.slice(-16).map((m) => ({ de: m.de === "ia" ? "ia" : "lead", texto: String(m.texto || "").slice(0, 600) }) as Msg).filter((m) => m.texto.trim());
 
@@ -251,7 +263,7 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
   const fat = fatLead ?? fatIa;
   const intencoes = ["quer_ligacao", "duvida", "sem_interesse", "outro"];
   return {
-    resposta: f.texto, bloqueada: !f.ok, motivos: f.motivos, origem: "ia", tokens, usd,
+    resposta: f.texto, bloqueada: !f.ok, motivos: f.motivos, origem: "ia", tokens, usd, ...(f.original ? { original: f.original } : {}),
     intencao: intencoes.includes(j?.intencao) ? j.intencao : "outro", faturamento: fat, caminho: caminhoPorFaturamento(fat, cfg.faixas, cfg.presencialAtivo),
     horario: typeof j?.horario_sugerido === "string" ? j.horario_sugerido.slice(0, 80) : null,
     ligacao: f.ok ? validaLigacao(j?.ligacao?.data, j?.ligacao?.hora, now) : null,

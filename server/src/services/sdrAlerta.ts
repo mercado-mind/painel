@@ -38,16 +38,18 @@ export function telefoneLegivel(raw: unknown): string | null {
   return n.length >= 8 ? `+55 ${ddd} ${n.slice(0, n.length - 4)}-${n.slice(-4)}` : `+${d}`;
 }
 
-export type DadosAlerta = { codigo?: string; nome: string; telefone: string | null; faturamento: string | null; vende: string | null; marketplace: string | null; anuncio: string | null };
+export type DadosAlerta = { codigo?: string; nome: string; telefone: string | null; faturamento: string | null; vende: string | null; marketplace: string | null; anuncio: string | null; ads?: string | null };
 /** Texto do alerta (curto: ele lê no celular e liga). */
 export function textoAlerta(d: DadosAlerta, now: number): string {
   return [
     `📞 *Lead para ligar agora* · #${d.codigo || "----"}`,
     `*${d.nome}*${d.faturamento ? ` · fatura ${d.faturamento}` : ""}`,
+    d.ads ? `Investe em ads: ${d.ads}` : "",
     d.vende ? `Vende: ${d.vende}` : "",
     d.marketplace ? `Onde: ${d.marketplace}` : "",
     d.anuncio ? `Veio do anúncio: ${d.anuncio}` : "",
     d.telefone ? `Ligar: ${d.telefone}` : "Telefone não veio no cadastro: ver no DataCrazy",
+    `Abertura: "Oi, ${d.nome.split(" ")[0]}! Aqui é o Kaue, da Mercado Mind. Vi que você pediu a análise da publicidade da sua conta. Tem 5 minutinhos?"`,
     `Se não atender: tente de novo às ${horaBr(now + 10 * 60_000)} e às ${horaBr(now + 30 * 60_000)}.`,
     "Depois, responda marcando esta mensagem (ou com o código): *falei* + um resumo da conversa, ou *não atendeu*. Sem resposta sua, a cadência segue sozinha.",
   ].filter(Boolean).join("\n");
@@ -76,6 +78,7 @@ async function lerLead(leadId: string, key: string): Promise<{ dados: DadosAlert
       nome: String(lead?.name || "Sem nome").slice(0, 80), telefone: telefoneLegivel(lead?.phone || lead?.rawPhone),
       faturamento: revenue, vende: campo(cs, /o que (voc[eê] )?vende|produto|nicho|categoria/i), marketplace: campo(cs, /marketplace|onde (voc[eê] )?vende|canal/i),
       anuncio: campo(cs, /an[uú]ncio/i) || campo(cs, /campanha/i),
+      ads: campo(cs, /investe|ads|an[uú]ncios pagos/i),
     },
   };
 }
@@ -294,6 +297,33 @@ export async function avisarLigacaoMarcada(lead: { id: string; name: string | nu
     for (const [kk, v] of Object.entries(feitos)) if (Date.parse(v) < limite) delete feitos[kk];
     feitos[k] = new Date(now).toISOString();
     await writeCfg(AVISO_MARCADA_KEY, feitos).catch(() => undefined);
+  }
+  return !!out.ok;
+}
+const AVISO_PEDIDO_KEY = "sdr_aviso_pedido_lead";
+/** O lead clicou num botão pedindo ligação ou análise: avisa quem liga na hora (uma vez a cada 6 h por lead e tipo). */
+export async function avisarPedidoDoLead(lead: { id: string; name: string | null; revenue?: string | null; phone?: string | null }, tipo: "ligar" | "analise", clicou: string, now = Date.now()): Promise<boolean> {
+  const numero = alertaNumero(), inst = alertaInstance();
+  if (!numero || !inst) return false;
+  const feitos = await readCfg<Record<string, string>>(AVISO_PEDIDO_KEY, {});
+  const k = `${lead.id}:${tipo}`;
+  if (feitos[k] && now - Date.parse(feitos[k]) < 6 * 3600_000) return true;
+  const codigo = await codigoDe(lead.id, now);
+  const tel = telefoneLegivel(lead.phone);
+  const titulo = tipo === "ligar" ? "pediu para ligar agora" : "quer a análise gratuita";
+  const texto = [
+    `🔥 *${lead.name || "Lead"} ${titulo}* · *#${codigo}*`,
+    `Clicou em "${clicou.slice(0, 40)}"${lead.revenue ? ` · fatura ${lead.revenue}` : ""}`,
+    tel ? `Ligar: ${tel}` : "Telefone: ver no DataCrazy",
+    tipo === "ligar" ? "A IA respondeu que você liga nos próximos minutos." : "A IA está propondo dois horários para ele.",
+    "Depois, responda com o código: *falei* + resumo, ou *não atendeu*.",
+  ].join("\n");
+  const out = await enviarTexto(inst, numero, texto).catch(() => ({ ok: false } as any));
+  if (out.ok) {
+    await registrarAviso(lead, lead.revenue ?? null, out.id || null, now);
+    for (const [kk, v] of Object.entries(feitos)) if (now - Date.parse(v) > 7 * 86_400_000) delete feitos[kk];
+    feitos[k] = new Date(now).toISOString();
+    await writeCfg(AVISO_PEDIDO_KEY, feitos).catch(() => undefined);
   }
   return !!out.ok;
 }
