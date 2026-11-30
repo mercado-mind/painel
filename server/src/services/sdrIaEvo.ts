@@ -380,9 +380,18 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
       avisoCancel = "\n- ELE ACABOU DE CANCELAR o horário que estava marcado (já tirei da agenda). NÃO desista dele: ele preencheu o formulário porque tem uma dor e o lead custou para chegar. Acolha numa frase curta (sem drama) e, na mesma resposta, já ofereça 2 novos horários, os mais próximos (de preferência hoje ou amanhã). Se ele disser que não sabe quando, pergunte se fica melhor ainda essa semana ou na próxima. Cancelar NÃO é falta de interesse: a intenção é \"outro\".";
     }
   }
+  // A reunião/ligação que ELE já tem marcada: o horário dela não aparece na lista de livres (está ocupado por ele mesmo).
+  let avisoReserva = "";
+  if (lead && !avisoCancel) {
+    const { data: res } = await supabase.from("sdr_agenda").select("at, note").eq("lead_id", lead.id).eq("status", "agendada").gt("at", new Date(now - 30 * 60_000).toISOString()).order("at", { ascending: true }).limit(1);
+    if (res?.[0]) {
+      const nota = String(res[0].note || ""), ehM = /^Google Meet/i.test(nota), link = /https:\/\/meet\.google\.com\/[a-z0-9-]+/i.exec(nota)?.[0];
+      avisoReserva = `\n- ELE JÁ TEM ${ehM ? "REUNIÃO por Google Meet" : "LIGAÇÃO"} MARCADA E CONFIRMADA para ${rotuloHorario(Date.parse(res[0].at))}${link ? ` (link válido: ${link})` : ""}. Esse horário está reservado para ele, por isso não aparece na lista de livres. Nunca diga que não ficou fechado nem que o link não vale. Não ofereça horários de novo: só se ELE pedir para mudar ou cancelar. Se perguntar, confirme dia e hora.`;
+    }
+  }
   const t: TurnoIa = textoFixo
     ? { resposta: textoFixo, bloqueada: false, motivos: [convite ? "e-mail do convite (resposta por regra)" : `botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
-    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel, meet);
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva, meet);
   const ehMeet = meet && t.caminho === "publicidade";
   // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
   let google: Marcado | null = null;
