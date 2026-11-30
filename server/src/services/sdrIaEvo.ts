@@ -176,6 +176,10 @@ export function partesDaResposta(texto: string): string[] {
 
 /** Passos da cadência depois da tentativa de ligação: quem já recebeu algum deles e responde recebe a oferta do Google Meet. */
 const PASSOS_MEET = new Set(["P1", "P2", "P3", "P4", "P5", "P6", "P7", "R1", "M1"]);
+/** O lead pediu para ser por telefone? Aí a IA marca ligação, não Meet. */
+export function pediuTelefone(textos: string[]): boolean {
+  return textos.some((t) => /\b(me\s+liga|pode\s+(me\s+)?ligar|liga\s+pra\s+mim|prefiro\s+(por\s+)?(liga[çc][ãa]o|telefone)|por\s+telefone|s[óo]\s+(por\s+)?liga[çc][ãa]o|n[ãa]o\s+(consigo|posso|gosto)\s+(de\s+)?(v[íi]deo|meet|videochamada))/i.test(t));
+}
 export async function naCadenciaMeet(leadId: string): Promise<boolean> {
   try {
     const { data } = await supabase.from("sdr_trilhas").select("trilha, enviados").eq("lead_id", leadId).maybeSingle();
@@ -275,7 +279,9 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   // Botões: "pode ligar" no horário de ligar e "agora não" têm resposta fixa; "quero a análise" e os períodos vão para a IA.
   // Pedido de ligação ou de análise no horário de ligar avisa quem liga na hora.
   const botao = botaoDoLead(ultima.body);
-  const meet = lead ? await naCadenciaMeet(lead.id) : false;
+  // Qualificado (caminho publicidade) conversando com a IA vai para a análise por Google Meet: a IA já fez as perguntas da ligação.
+  // Ligação por telefone só se ele pedir ("me liga", "prefiro por telefone") ou clicar "Pode ligar".
+  const meet = !pediuTelefone(msgs.filter((m) => !m.from_me).map((m) => m.body)) && botao !== "ligar";
   const { horarioDeLigar } = await import("./sdrAlerta");
   const podeLigar = horarioDeLigar(now);
   if (lead && podeLigar && (botao === "ligar" || botao === "analise")) {

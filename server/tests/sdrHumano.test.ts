@@ -32,3 +32,12 @@ test("respostasDeRobo: humano rápido não conta, automação instantânea conta
   const robo = [{ at: t(0), source: "ia", from_me: true }, { at: t(2), source: "whatsapp", from_me: false }, { at: t(20), source: "ia", from_me: true }, { at: t(21), source: "whatsapp", from_me: false }];
   assert.equal(respostasDeRobo(robo), 2);
 });
+
+test("pediuTelefone: só quando o lead pede telefone", async () => {
+  const { pediuTelefone } = await import("../src/services/sdrIaEvo");
+  assert.equal(pediuTelefone(["prefiro por telefone"]), true);
+  assert.equal(pediuTelefone(["pode me ligar amanhã"]), true);
+  assert.equal(pediuTelefone(["não consigo vídeo agora"]), true);
+  assert.equal(pediuTelefone(["prefiro seguir por mensagem", "e amanhã como está de horário?"]), false);
+  assert.equal(pediuTelefone(["não consigo atender agora"]), false);
+});
