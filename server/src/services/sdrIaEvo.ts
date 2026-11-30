@@ -15,7 +15,7 @@ import { dcGet, listOf, leadRow, messageRow, phoneKey } from "./comercialSync";
 import { formRevenue } from "./comercialSdr";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg, type TurnoIa } from "./sdrIa";
 import { SDR_IA_LOG_KEY, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
-import { agendaGoogleAtiva, horariosLivres, marcarMeet, resumoLivres, rotuloHorario, emailDoLead, convidarNoMeet, type Marcado } from "./sdrGoogleAgenda";
+import { agendaGoogleAtiva, horariosLivres, marcarMeet, resumoLivres, janelasLivres, rotuloHorario, emailDoLead, convidarNoMeet, type Marcado } from "./sdrGoogleAgenda";
 import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, mostrarDigitando, digitando, type EvoMsg } from "./sdrEvolution";
 
 /** Fila só quando precisa (abrir no import prenderia o processo nos testes). */
@@ -141,10 +141,12 @@ async function convidarSeMarcado(leadId: string, email: string | null): Promise<
 async function livresParaIa(meet: boolean, now: number, email: string | null = null): Promise<string> {
   if (!agendaGoogleAtiva()) return "";
   try {
-    const l = resumoLivres(await horariosLivres(now));
+    // Meet só até 17h (combinado das 8 às 5); ligação vai até 17h30 (último início 17h).
+    const todos = (await horariosLivres(now)).filter((x) => !meet || new Date(x - 3 * 3600_000).getUTCHours() * 60 + new Date(x - 3 * 3600_000).getUTCMinutes() <= 16 * 60 + 30);
+    const l = resumoLivres(todos);
     if (!l.length) return "";
     const oque = meet ? "o Google Meet" : "a ligação do Kaue";
-    const base = `\n- Horários livres na agenda do Kaue para ${oque}, do mais cedo para o mais tarde: ${l.join("; ")}. Proponha SEMPRE os dois primeiros (o quanto antes, melhor; se o primeiro é daqui a poucos minutos, diga que dá para fazer já). Nunca invente horário fora desta lista; só use outro da lista se ele pedir. A data vai no campo ligacao.`;
+    const base = `\n- Agenda do Kaue para ${oque}. Os dois mais cedo: ${l.slice(0, 2).join("; ")}. Proponha SEMPRE esses dois primeiro (o quanto antes, melhor; se o primeiro é daqui a poucos minutos, diga que dá para fazer já).\n- TODAS as janelas livres (cada horário de início possível, de 15 em 15 min): ${janelasLivres(todos).join(" | ")}. Se ele pedir outro horário ou período, ofereça o livre MAIS PRÓXIMO do que ele pediu (ex.: pediu 19h → ofereça o último do dia). Nunca diga que um horário é "o último" sem conferir aqui, nunca invente horário fora destas janelas. A data vai no campo ligacao.`;
     if (!meet) return base;
     return base + (email ? `\n- O e-mail dele já está aqui (${email}): o convite vai para ele automaticamente ao marcar. Não peça o e-mail de novo.` : "\n- Peça o e-mail dele para mandar o convite da agenda, mas não espere o e-mail para marcar.");
   } catch { return ""; }
