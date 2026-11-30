@@ -107,3 +107,9 @@ test("publicidade na cadência recebe a oferta do Google Meet", async () => {
   assert.equal(cleanIaCfg({ meetLink: "https://meet.google.com/abc-defg-hij" }).meetLink, "https://meet.google.com/abc-defg-hij");
   assert.equal(cleanIaCfg({ meetLink: "https://evil.com/x" }).meetLink, "");
 });
+
+test("e-mail que o próprio lead escreveu pode voltar na resposta; outro não", async () => {
+  const { filtrarSaida } = await import("../src/services/sdrIa");
+  assert.equal(filtrarSaida("Vou enviar o convite para joao@loja.com.br, e o link vai junto.", "x", ["Joao@Loja.com.br"]).ok, true);
+  assert.equal(filtrarSaida("Fale com vendas@outra.com", "x", ["joao@loja.com.br"]).ok, false);
+});

@@ -218,7 +218,7 @@ const PERMITIDOS = [
   /https?:\/\/hub\.la\/g\/(hNpXgeggm8FxyBckZm9a|4R0DxqT0c36UALa4fmz5|2XFtuS1S0QZbw1gR4Ryy)\b/g,
   /https?:\/\/chat\.whatsapp\.com\/I7tukPWifTzJcMPLoltOrn\b/g,
 ];
-export function filtrarSaida(raw: string, segura = RESPOSTA_SEGURA): FiltroSaida {
+export function filtrarSaida(raw: string, segura = RESPOSTA_SEGURA, emailsDoLead: string[] = []): FiltroSaida {
   const texto = String(raw ?? "").replace(/\s+\n/g, "\n").trim();
   const motivos: string[] = [];
   if (!texto) motivos.push("resposta vazia");
@@ -228,7 +228,9 @@ export function filtrarSaida(raw: string, segura = RESPOSTA_SEGURA): FiltroSaida
   if (/\b(custa|custam|custo|valor(es)?|pre[çc]o(s)?|mensalidade|parcelas?|investimento|desconto|ticket|comiss[ãa]o|cobramos|cobra|pagam?)\b[^.!?\n]{0,50}\d(?![\d.,]*\s*%)/i.test(checado.replace(/\d+[.,]?\d*\s*%/g, " "))) motivos.push("número perto de palavra de preço");
   if (/\b\d+\s*(x|vezes)\s*(de|sem juros)\b/i.test(checado)) motivos.push("parcelamento");
   if (/\b(desconto|cupom|promo[çc][ãa]o)\b/i.test(checado)) motivos.push("falou de desconto");
-  if (/[\w.+-]+@[\w-]+\.[\w.]+/.test(texto)) motivos.push("e-mail");
+  // E-mail só passa se for o que o próprio lead escreveu (confirmação do convite).
+  const ok = new Set(emailsDoLead.map((e) => e.toLowerCase()));
+  if ((texto.match(/[\w.+-]+@[\w-]+\.[\w.]+/g) || []).some((e) => !ok.has(e.replace(/[.,;:!?]+$/, "").toLowerCase()))) motivos.push("e-mail");
   if (/(\+?55\s?)?\(?\d{2}\)?[\s.-]?9?\d{4}[\s.-]?\d{4}/.test(texto)) motivos.push("telefone");
   if (/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b|\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/.test(texto)) motivos.push("CPF/CNPJ");
   for (const u of checado.match(/(?:https?:\/\/|www\.)\S+/gi) || []) if (!URL_OK.test(u)) motivos.push("link não permitido");
@@ -271,7 +273,8 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
   let j: any = null;
   try { j = JSON.parse(txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1)); } catch { /* cai na resposta segura */ }
   if (!j) console.error("[SDR-IA] sem JSON na resposta do modelo:", r.stop_reason, JSON.stringify(txt.slice(0, 160)));
-  const f = filtrarSaida(j?.resposta ?? "", respostasFixas(cfg).segura);
+  const emailsLead = hist.filter((m) => m.de === "lead").flatMap((m) => m.texto.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []);
+  const f = filtrarSaida(j?.resposta ?? "", respostasFixas(cfg).segura, emailsLead);
   const fatIa = typeof j?.faturamento_mensal === "number" && Number.isFinite(j.faturamento_mensal) ? Math.round(j.faturamento_mensal) : null;
   const fat = fatLead ?? fatIa;
   const intencoes = ["quer_ligacao", "duvida", "sem_interesse", "outro"];
@@ -280,6 +283,7 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
     intencao: intencoes.includes(j?.intencao) ? j.intencao : "outro", faturamento: fat, caminho: caminhoPorFaturamento(fat, cfg.faixas, cfg.presencialAtivo),
     horario: typeof j?.horario_sugerido === "string" ? j.horario_sugerido.slice(0, 80) : null,
     ligacao: f.ok ? validaLigacao(j?.ligacao?.data, j?.ligacao?.hora, now) : null,
-    ligacaoInvalida: !!j?.ligacao && !(f.ok && validaLigacao(j?.ligacao?.data, j?.ligacao?.hora, now)),
+    // Inválida só quando o horário não passa na regra; resposta barrada pelo filtro já sai como resposta segura.
+    ligacaoInvalida: f.ok && !!j?.ligacao && !validaLigacao(j?.ligacao?.data, j?.ligacao?.hora, now),
   };
 }
