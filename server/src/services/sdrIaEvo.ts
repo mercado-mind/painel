@@ -138,11 +138,11 @@ async function convidarSeMarcado(leadId: string, email: string | null): Promise<
 }
 
 /** Na cadência com a agenda do Google ligada, a IA recebe os horários livres de verdade (e só propõe esses). */
-async function livresParaIa(meet: boolean, now: number): Promise<string> {
+async function livresParaIa(meet: boolean, now: number, email: string | null = null): Promise<string> {
   if (!meet || !agendaGoogleAtiva()) return "";
   try {
     const l = resumoLivres(await horariosLivres(now));
-    return l.length ? `\n- Horários livres na agenda para o Google Meet, do mais cedo para o mais tarde: ${l.join("; ")}. Proponha SEMPRE os dois primeiros (o quanto antes, melhor; se o primeiro é daqui a poucos minutos, diga que dá para fazer já). Só use outro se ele pedir. A data vai no campo ligacao.\n- Peça o e-mail dele para mandar o convite da agenda, mas não espere o e-mail para marcar.` : "";
+    return l.length ? `\n- Horários livres na agenda para o Google Meet, do mais cedo para o mais tarde: ${l.join("; ")}. Proponha SEMPRE os dois primeiros (o quanto antes, melhor; se o primeiro é daqui a poucos minutos, diga que dá para fazer já). Só use outro se ele pedir. A data vai no campo ligacao.${email ? `\n- O e-mail dele já está aqui (${email}): o convite vai para ele automaticamente ao marcar. Não peça o e-mail de novo.` : "\n- Peça o e-mail dele para mandar o convite da agenda, mas não espere o e-mail para marcar."}` : "";
   } catch { return ""; }
 }
 
@@ -235,6 +235,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (uso.dia !== dia) uso = { dia, tokens: 0, usd: 0 };
   if (uso.tokens >= cfg.tetoTokensDia) return { ok: true, summary: "teto diário de tokens atingido" };
   const wanted = process.env.SDR_IA_MODEL?.trim() || "claude-sonnet-5-5", model = wanted in PRICES ? wanted : "claude-sonnet-5-5";
+  const emailLead = emailDoLead(msgs.filter((m) => !m.from_me).map((m) => m.body));
   // "digitando…" já, enquanto a IA pensa (sem esperar: não atrasa a resposta).
   void mostrarDigitando(instance, ultima.phone || ultima.phone_key, 20_000).catch(() => undefined);
   // E-mail que chegou depois de o Meet estar marcado: põe o lead como convidado no evento e confirma na hora, sem IA.
@@ -255,11 +256,10 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   const textoFixo = convite || fixa;
   const t: TurnoIa = textoFixo
     ? { resposta: textoFixo, bloqueada: false, motivos: [convite ? "e-mail do convite (resposta por regra)" : `botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
-    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now), meet);
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead), meet);
   const ehMeet = meet && t.caminho === "publicidade";
   // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
   let google: Marcado | null = null;
-  const emailLead = emailDoLead(msgs.filter((m) => !m.from_me).map((m) => m.body));
   if (ehMeet && agendaGoogleAtiva() && lead && t.ligacao && !t.ligacaoInvalida)
     google = await marcarMeet({ inicio: t.ligacao.at, nome: lead.name || ultima.push_name || "Lead", email: emailLead, telefone: ultima.phone || pk, notas: `Fatura: ${formRevenue(lead) || lead.revenue || "não informado"}` });
   const ocupado = !!google && !google.ok;
@@ -270,7 +270,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
     const outros = await horariosLivres(now).then((l) => l.filter((x) => x !== t.ligacao?.at).slice(0, 2).map(rotuloHorario)).catch(() => [] as string[]);
     resposta = outros.length === 2 ? `Esse horário acabou de ser ocupado na agenda. Pode ser ${outros[0]} ou ${outros[1]}?` : "Esse horário acabou de ser ocupado na agenda. Me diz outro dia e horário que eu confiro?";
   } else if (comLink) {
-    resposta = `${t.resposta}\n\nLink da videochamada: ${linkMeet}${google?.ok && !emailLead ? "\nSe quiser o convite na sua agenda, me passa seu e-mail que eu mando." : ""}`;
+    resposta = `${t.resposta}\n\nLink da videochamada: ${linkMeet}`;
   }
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);
