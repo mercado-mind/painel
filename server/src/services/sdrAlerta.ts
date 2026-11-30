@@ -274,13 +274,13 @@ async function registrarAviso(lead: { id: string; name: string | null }, revenue
   return codigo;
 }
 /** Código já usado nos alertas deste lead (ou um novo, sem repetir). */
-async function codigoDe(leadId: string, now: number): Promise<string> {
+export async function codigoDe(leadId: string, now: number): Promise<string> {
   const { data } = await supabase.from("sdr_alertas_ligacao").select("codigo").eq("lead_id", leadId).maybeSingle();
   return (data as any)?.codigo || await codigoUnico(leadId, now);
 }
 const AVISO_MARCADA_KEY = "sdr_aviso_ligacao_marcada";
 /** A IA combinou uma ligação: avisa na hora quem liga, com código, faturamento e telefone. */
-export async function avisarLigacaoMarcada(lead: { id: string; name: string | null; revenue?: string | null; phone?: string | null }, at: number, now = Date.now(), tipo: "ligacao" | "meet" | "meet-link" = "ligacao"): Promise<boolean> {
+export async function avisarLigacaoMarcada(lead: { id: string; name: string | null; revenue?: string | null; phone?: string | null }, at: number, now = Date.now(), tipo: "ligacao" | "meet" | "meet-link" | "meet-agenda" = "ligacao", extra: { link?: string | null; email?: string | null } = {}): Promise<boolean> {
   const numero = alertaNumero(), inst = alertaInstance();
   if (!numero || !inst) return false;
   // A IA reconfirmando a mesma ligação não gera um segundo aviso.
@@ -294,6 +294,7 @@ export async function avisarLigacaoMarcada(lead: { id: string; name: string | nu
     `*${lead.name || "Lead"}*${lead.revenue ? ` · fatura ${lead.revenue}` : ""}`,
     `Quando: *${brData(at)}*${tel ? ` · ${tel}` : ""}`,
     tipo === "meet" ? "⚠️ Mande o link do Meet para ele pelo WhatsApp antes do horário (sem link fixo configurado na aba IA)." : tipo === "meet-link" ? "O link fixo do Meet já foi enviado para ele." : "",
+    tipo === "meet-agenda" ? `Já está na sua agenda com o Meet${extra.email ? `; convite enviado para ${extra.email}` : " (ele não passou e-mail)"}.${extra.link ? `\nLink: ${extra.link}` : ""}\n30 min antes eu peço a confirmação para ele e, na hora, mando o link para vocês dois.` : "",
     "Te lembro 10 min antes. Depois, responda com o código: *falei* + resumo, ou *não atendeu*.",
   ].filter(Boolean).join("\n");
   const out = await enviarTexto(inst, numero, texto).catch(() => ({ ok: false } as any));

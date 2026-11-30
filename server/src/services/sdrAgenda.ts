@@ -102,10 +102,46 @@ export async function sendConversationText(convId: string, leadId: string, text:
   return { ok: true };
 }
 
-type Row = { id: number; lead_id: string; lead_name: string | null; at: string; status: string; remind30_at: string | null; remind5_at: string | null; calling_at: string | null; approx?: boolean };
+type Row = { id: number; lead_id: string; lead_name: string | null; at: string; status: string; remind30_at: string | null; remind5_at: string | null; calling_at: string | null; approx?: boolean; note?: string | null };
 /** Última resposta do lead já examinada por lead (evita reler a mesma conversa a cada minuto). */
 const lidoAte = new Map<string, string>();
 const first = (n: string | null) => (n || "").trim().split(/\s+/)[0] || "";
+
+/** Lembretes do Google Meet (30/11): pelo Evolution, que não tem a janela de 24 h do WhatsApp oficial. */
+async function lembreteMeet(r: Row, min: number, now: number): Promise<"ok" | "nada" | "erro"> {
+  const link = /https:\/\/meet\.google\.com\/[a-z0-9-]+/i.exec(String(r.note || ""))?.[0] || null;
+  const hora = new Date(Date.parse(r.at) - 3 * 3600_000).toISOString().slice(11, 16);
+  let campo: "remind30_at" | "calling_at" | null = null, texto = "";
+  if (!r.calling_at && min <= 1 && min > -15) {
+    campo = "calling_at";
+    texto = link ? `${first(r.lead_name)}, tá na hora da nossa análise! Link da videochamada: ${link}` : `${first(r.lead_name)}, tá na hora da nossa análise! O link do Google Meet chega por aqui em instantes.`;
+  } else if (!r.remind30_at && min <= 30 && min > 6) {
+    campo = "remind30_at";
+    texto = `Oi ${first(r.lead_name)}! Passando para confirmar nossa análise por Google Meet hoje às ${hora}. Está confirmado para você?`;
+  }
+  if (!campo) return "nada";
+  const iso = new Date(now).toISOString();
+  // Marca antes de enviar: se o envio falhar, não repete a cada minuto.
+  await supabase.from("sdr_agenda").update({ [campo]: iso, ...(campo === "calling_at" ? { remind30_at: r.remind30_at || iso, remind5_at: iso } : {}), updated_at: iso }).eq("id", r.id);
+  const { data: lead } = await supabase.from("crm_leads").select("phone_key, revenue").eq("id", r.lead_id).maybeSingle();
+  const pk = (lead as any)?.phone_key as string | undefined;
+  const { data: ult } = pk ? await supabase.from("sdr_wa_messages").select("phone, instance").eq("phone_key", pk).not("phone", "is", null).order("at", { ascending: false }).limit(1).maybeSingle() : { data: null as any };
+  const { enviarTexto, sdrInstance } = await import("./sdrEvolution");
+  const inst = sdrInstance();
+  if (!inst || !pk) { await supabase.from("sdr_agenda").update({ remind_error: "sem telefone ou número do atendimento", updated_at: iso }).eq("id", r.id); return "erro"; }
+  const out = await enviarTexto(inst, (ult as any)?.phone || `55${pk}`, texto);
+  if (out.ok) await supabase.from("sdr_wa_messages").upsert({ id: out.id || `meet-${r.id}-${campo}`, instance: inst, phone_key: pk, phone: (ult as any)?.phone ?? null, lead_id: r.lead_id, from_me: true, source: "ia-lembrete", body: texto, at: iso }, { onConflict: "id" });
+  else await supabase.from("sdr_agenda").update({ remind_error: String(out.error || "falha").slice(0, 200), updated_at: iso }).eq("id", r.id);
+  if (campo === "calling_at") {
+    try {
+      const { codigoDe } = await import("./sdrAlerta");
+      const { alertaNumero, alertaInstance } = await import("./sdrEvolution");
+      const numero = alertaNumero(), ai = alertaInstance();
+      if (numero && ai) await enviarTexto(ai, numero, `📹 *Agora:* Google Meet com *${r.lead_name || "o lead"}* · *#${await codigoDe(r.lead_id, now)}*${(lead as any)?.revenue ? ` · fatura ${(lead as any).revenue}` : ""}\n${link ? `Link: ${link}` : "⚠️ Sem link na agenda: mande o link para ele agora."}\nDepois, responda com o código: *falei* + resumo, ou *não atendeu*.`);
+    } catch { /* o lembrete do lead já foi */ }
+  }
+  return out.ok ? "ok" : "erro";
+}
 
 /** Roda a cada minuto: lembretes da agenda e leitura dos horários que os leads escolheram pelos botões. */
 export async function runSdrAgenda(now = Date.now()): Promise<{ ok: boolean; summary: string }> {
@@ -114,10 +150,16 @@ export async function runSdrAgenda(now = Date.now()): Promise<{ ok: boolean; sum
   let sent = 0, created = 0, errors = 0;
   // 1) Lembretes.
   const from = new Date(now - 20 * 60_000).toISOString(), to = new Date(now + 31 * 60_000).toISOString();
-  const { data: rows } = await supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, status, remind30_at, remind5_at, calling_at, approx").eq("status", "agendada").gte("at", from).lte("at", to);
+  const { data: rows } = await supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, status, remind30_at, remind5_at, calling_at, approx, note").eq("status", "agendada").gte("at", from).lte("at", to);
   for (const r of (rows || []) as Row[]) {
     if (r.approx) continue; // horário só por período ("à tarde"): nenhum aviso automático até o Henrique confirmar a hora exata
     const at = Date.parse(r.at), min = (at - now) / 60_000;
+    // Google Meet da cadência: 30 min antes pede a confirmação; na hora manda o link para o lead e para você (pelo WhatsApp do atendimento).
+    if (/^Google Meet/.test(String(r.note || ""))) {
+      const r2 = await lembreteMeet(r, min, now).catch(() => "erro");
+      if (r2 === "ok") sent++; else if (r2 === "erro") errors++;
+      continue;
+    }
     const due: [keyof Row, string][] = [];
     if (!r.remind30_at && min <= 30 && min > 6) due.push(["remind30_at", `Oi ${first(r.lead_name)}, daqui a uns 30 minutos eu te ligo, combinado? Se precisar mudar o horário, é só me avisar por aqui.`]);
     if (!r.remind5_at && min <= 5 && min > -2) due.push(["remind5_at", `${first(r.lead_name)}, em 5 minutinhos eu te ligo! Pode deixar o celular por perto.`]);
