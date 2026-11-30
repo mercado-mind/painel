@@ -50,7 +50,12 @@ export async function contextoDoLead(lead: { id: string; commercial?: any }): Pr
   } catch { /* sem trilha */ }
   const fat = quiz.find((f: { l: string }) => /fatur/i.test(f.l))?.v, ads = quiz.find((f: { l: string }) => /investe|ads|an[uú]ncio/i.test(f.l))?.v;
   const t = tacosEstimado(fat, ads);
-  if (t) linhas.push(`- TACOS estimado pelo formulário (investimento em ads ÷ faturamento): ${t.texto}. Referência dos nossos clientes: TACOS abaixo de 5%.${t.min > 5 ? " Ele está ACIMA da referência: gasta mais do que deveria." : t.max > 5 ? " Pode estar acima da referência (depende de onde ele está na faixa)." : " Está dentro da referência: o ângulo é escalar as vendas com o mesmo nível de investimento."}`);
+  // Não passa a faixa calculada para a IA (ex.: "entre 15% e 66%" soa chute): só a conclusão contra a referência de 5%.
+  if (t) linhas.push(t.min > 5
+    ? "- TACOS (investimento em ads ÷ faturamento) pelo que ele preencheu: ACIMA de 5%. Nossos clientes rodam abaixo de 5%. Diga assim, sem citar faixa ou percentual calculado: \"pelo que você preencheu, seu TACOS tá acima de 5%, e acima disso já é dinheiro saindo pelo ralo\"."
+    : t.max > 5
+      ? "- TACOS pelo que ele preencheu: pode estar acima de 5% (nossos clientes rodam abaixo de 5%). Não cite faixa nem percentual calculado: diga que pode estar acima de 5% e pergunte quanto ele vende de fato pelos anúncios por mês para cravar."
+      : "- TACOS pelo que ele preencheu: abaixo de 5%, dentro do que nossos clientes rodam. O ângulo é escalar as vendas com o mesmo nível de investimento. Não cite percentual calculado.");
   return linhas.join("\n");
 }
 
