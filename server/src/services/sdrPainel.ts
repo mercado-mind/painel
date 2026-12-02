@@ -8,7 +8,7 @@ import { readCfg } from "./comercialData";
 import { phoneKey } from "./comercialSync";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, type IaCfg } from "./sdrIa";
 import { SDR_IA_LOG_KEY, type IaLog } from "./sdrIaRunner";
-import { NOME_TRILHA, CATEGORIAS_SAIDA, PASSOS_TRILHA, PASSO_AULA, PASSOS_POS, resultadosPorTrilha, type Trilha } from "./sdrTrilhas";
+import { NOME_TRILHA, CATEGORIAS_SAIDA, TODOS_PASSOS, PASSO_AULA, PASSOS_POS, resultadosPorTrilha, type Trilha } from "./sdrTrilhas";
 
 export const SDR_IA_USO_MES_KEY = "sdr_ia_uso_mes";
 export type UsoMes = Record<string, { tokens: number; usd: number; respostas: number }>;
@@ -58,7 +58,7 @@ export function tempoResposta(msgs: Msg[]): number | null {
   return Math.round(ts[Math.floor(ts.length / 2)]);
 }
 
-const titulo = (cod: string) => [...PASSOS_TRILHA, PASSO_AULA, ...PASSOS_POS].find((p) => p.cod === cod)?.titulo || cod;
+const titulo = (cod: string) => [...TODOS_PASSOS(), PASSO_AULA, ...PASSOS_POS].find((p) => p.cod === cod)?.titulo || cod;
 const corta = (t: string, n = 140) => { const s = String(t || "").replace(/\s+/g, " ").trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
 /** Log único do que aconteceu, do mais novo para o mais antigo. */

@@ -10,7 +10,7 @@
 import { FATURAMENTO_PUBLICIDADE, faturamentoDoQuiz } from "./sdrIa";
 
 export type Trilha = "publicidade" | "comunidade" | "curso";
-export type Var = "nome" | "faturamento" | "ads" | "tema" | "prazo" | "hora";
+export type Var = "nome" | "faturamento" | "ads" | "tema" | "prazo" | "hora" | "material" | "link";
 export type Passo = {
   cod: string; tpl: string; trilha: Trilha; dia: number; titulo: string; vars: Var[];
   /** D0: P0a só em horário de ligação, P0b só fora; P1 só se ninguém falou com o lead. */
@@ -53,6 +53,34 @@ export const PASSOS_POS: (Passo & { motivo: RegExp; diasDepois: number })[] = [
   { cod: "K1", tpl: "mm_pos_k1_v1", trilha: "curso", dia: 14, diasDepois: 14, motivo: /comprou o curso/i, titulo: "Próximo degrau: comunidade R$ 47,90", vars: ["nome"] },
   { cod: "R1", tpl: "mm_pos_r1_v1", trilha: "publicidade", dia: 21, diasDepois: 15, motivo: /terminou a trilha \(de molho/i, titulo: "Retomada: análise gratuita", vars: ["nome"] },
 ];
+
+/**
+ * Trilha do Instagram (02/12): quem pega material no Instagram entra na trilha do faturamento, mas com outro começo e outro
+ * ritmo. A primeira mensagem entrega o material (em vez do "vi que você preencheu o formulário de gestão"), os toques ficam
+ * a cada 2 dias (nunca em dias seguidos, fora o "termina hoje" da ação de 48 h) e a trilha fecha com uma porta aberta no D14.
+ * R$ 30 mil ou mais (publicidade) não perde o tempo: o material já vem com a oferta da análise, e a ligação segue valendo.
+ */
+export const PASSOS_IG: Passo[] = [
+  { cod: "G0", tpl: "mm_ig_g0_v1", trilha: "comunidade", dia: 0, depoisMin: 0, titulo: "Instagram: material + maior dificuldade", vars: ["nome", "material", "link"] },
+  { cod: "G0D", tpl: "mm_ig_g0d_v1", trilha: "publicidade", dia: 0, depoisMin: 0, titulo: "Instagram: material + análise gratuita", vars: ["nome", "material", "link"] },
+  { cod: "GF", tpl: "mm_ig_fim_v1", trilha: "comunidade", dia: 14, titulo: "Instagram: porta aberta", vars: ["nome"] },
+];
+const ROTEIRO_IG: Record<Trilha, [string, number][]> = {
+  publicidade: [["G0D", 0], ["P1", 0], ["P2", 2], ["P3", 4], ["P5", 6], ["P7", 8], ["GF", 14]],
+  comunidade: [["G0", 0], ["C2", 2], ["C3", 4], ["C4", 6], ["C5", 7], ["GF", 14]],
+  curso: [["G0", 0], ["I2", 2], ["I3", 4], ["I4", 6], ["I5", 7], ["GF", 14]],
+};
+export type Origem = "instagram" | null | undefined;
+/** Passos da trilha na ordem; para o Instagram, o roteiro próprio (com os dias do Instagram). */
+export function passosDa(t: Trilha, origem?: Origem): Passo[] {
+  if (origem !== "instagram") return PASSOS_TRILHA.filter((p) => p.trilha === t);
+  return ROTEIRO_IG[t].map(([cod, dia]) => {
+    const p = [...PASSOS_IG, ...PASSOS_TRILHA].find((x) => x.cod === cod)!;
+    return { ...p, trilha: t, dia };
+  });
+}
+/** Todos os passos que existem (para títulos e para a IA saber qual foi a última mensagem). */
+export const TODOS_PASSOS = (): Passo[] => [...PASSOS_TRILHA, ...PASSOS_IG];
 
 export const NOME_TRILHA: Record<Trilha, string> = { publicidade: "Publicidade", comunidade: "Comunidade", curso: "Curso" };
 
@@ -130,8 +158,7 @@ export function textoPrazo(t: number): string {
 export const mesmoDiaBr = (a: number, b: number) => brDia(a) === brDia(b);
 
 export type Envio = { cod: string; at: string; modo: "simulacao" | "real"; erro?: string | null; pulado?: boolean; confirmado?: boolean | null };
-export type EstadoTrilha = { trilha: Trilha; entrouEm: number; enviados: Envio[]; prazoAt?: number | null };
-const passosDa = (t: Trilha) => PASSOS_TRILHA.filter((p) => p.trilha === t);
+export type EstadoTrilha = { trilha: Trilha; entrouEm: number; enviados: Envio[]; prazoAt?: number | null; origem?: Origem };
 
 /**
  * Próximo passo da trilha e quando ele sai (ou null = trilha terminou).
@@ -143,7 +170,7 @@ export function proximoPasso(e: EstadoTrilha, cfg: Pick<TrilhasCfg, "dias" | "ja
   const feitos = new Set(e.enviados.filter((x) => !x.erro || x.pulado).map((x) => x.cod));
   const emHorario = emHorarioDeLigar(e.entrouEm);
   const ultimoEnvio = Math.max(e.entrouEm, ...e.enviados.filter((x) => !x.erro).map((x) => Date.parse(x.at)));
-  for (const p of passosDa(e.trilha)) {
+  for (const p of passosDa(e.trilha, e.origem)) {
     if (feitos.has(p.cod)) continue;
     if (p.quando === "em_horario" && !emHorario) continue;
     if (p.quando === "fora_horario" && emHorario) continue;
@@ -168,10 +195,10 @@ export function proximoPasso(e: EstadoTrilha, cfg: Pick<TrilhasCfg, "dias" | "ja
 }
 
 /** Valores das variáveis do template, na ordem {{1}}, {{2}}, ... */
-export function valoresDoPasso(p: Passo, d: { nome: string; faturamento: string | null; ads: string | null; prazo?: string | null }, cfg: Pick<TrilhasCfg, "aulaHora" | "aulaTema">): { ok: boolean; valores: string[]; falta?: string } {
+export function valoresDoPasso(p: Passo, d: { nome: string; faturamento: string | null; ads: string | null; prazo?: string | null; material?: { nome: string; link: string } | null }, cfg: Pick<TrilhasCfg, "aulaHora" | "aulaTema">): { ok: boolean; valores: string[]; falta?: string } {
   const primeiro = (d.nome || "").trim().split(/\s+/)[0] || "tudo bem";
   // Ads em branco não pode travar a boas-vindas do lead de publicidade (30/11: Bianca ficou sem mensagem).
-  const m: Record<Var, string | null> = { nome: primeiro, faturamento: d.faturamento, ads: d.ads || "um valor a confirmar", tema: cfg.aulaTema || null, prazo: d.prazo || null, hora: cfg.aulaHora || null };
+  const m: Record<Var, string | null> = { nome: primeiro, faturamento: d.faturamento, ads: d.ads || "um valor a confirmar", tema: cfg.aulaTema || null, prazo: d.prazo || null, hora: cfg.aulaHora || null, material: d.material?.nome || null, link: d.material?.link || null };
   const falta = p.vars.find((v) => !m[v]);
   if (falta) return { ok: false, valores: [], falta };
   return { ok: true, valores: p.vars.map((v) => String(m[v])) };

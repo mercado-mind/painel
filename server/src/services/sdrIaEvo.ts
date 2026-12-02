@@ -42,12 +42,13 @@ export async function contextoDoLead(lead: { id: string; commercial?: any }): Pr
   // Começou o formulário e não terminou: a IA retoma e coleta (uma pergunta por vez) antes de decidir o caminho.
   if (!quiz.some((f: { l: string }) => /fatur/i.test(f.l))) linhas.push('- FORMULÁRIO INCOMPLETO: ele começou e não terminou; não temos faturamento nem investimento em anúncios. Ele recebeu a mensagem "vi que você começou o nosso quiz e não chegou ao final". Retome leve ("vi que você começou o formulário e não finalizou, me conta rapidinho") e descubra, UMA pergunta por mensagem: o que ele vende no Mercado Livre, quanto fatura por mês e se já investe em anúncios. Não ofereça reunião, comunidade ou curso antes de saber o faturamento. Com o faturamento, siga o caminho normal.');
   try {
-    const { data: tr } = await supabase.from("sdr_trilhas").select("trilha, enviados").eq("lead_id", lead.id).maybeSingle();
+    const { data: tr } = await supabase.from("sdr_trilhas").select("trilha, enviados, origem, material").eq("lead_id", lead.id).maybeSingle();
     if (tr) {
-      const { PASSOS_TRILHA, PASSO_AULA, PASSOS_POS, NOME_TRILHA } = await import("./sdrTrilhas");
+      const { TODOS_PASSOS, PASSO_AULA, PASSOS_POS, NOME_TRILHA } = await import("./sdrTrilhas");
       const env = (Array.isArray(tr.enviados) ? tr.enviados : []).filter((x: any) => !x.erro);
-      const ult = env[env.length - 1], passo = ult ? [...PASSOS_TRILHA, PASSO_AULA, ...PASSOS_POS].find((p) => p.cod === ult.cod) : null;
+      const ult = env[env.length - 1], passo = ult ? [...TODOS_PASSOS(), PASSO_AULA, ...PASSOS_POS].find((p) => p.cod === ult.cod) : null;
       linhas.push(`- Trilha: ${NOME_TRILHA[tr.trilha as keyof typeof NOME_TRILHA] || tr.trilha}${passo ? ` (última mensagem recebida: ${passo.titulo})` : ""}`);
+      if ((tr as any).origem === "instagram") linhas.push(await contextoInstagram((tr as any).material, tr.trilha));
     }
   } catch { /* sem trilha */ }
   const fat = quiz.find((f: { l: string }) => /fatur/i.test(f.l))?.v, ads = quiz.find((f: { l: string }) => /investe|ads|an[uú]ncio/i.test(f.l))?.v;
@@ -59,6 +60,23 @@ export async function contextoDoLead(lead: { id: string; commercial?: any }): Pr
       ? "- TACOS pelo que ele preencheu: pode estar acima de 5% (nossos clientes rodam abaixo de 5%). Não cite faixa nem percentual calculado: diga que pode estar acima de 5% e pergunte quanto ele vende de fato pelos anúncios por mês para cravar."
       : "- TACOS pelo que ele preencheu: abaixo de 5%, dentro do que nossos clientes rodam. O ângulo é escalar as vendas com o mesmo nível de investimento. Não cite percentual calculado.");
   return linhas.join("\n") + await import("./sdrAulas").then((a) => a.textoAulaParaIa()).catch(() => "");
+}
+
+/**
+ * 02/12: lead que pegou material no Instagram. Não preencheu o formulário de gestão; pediu um material. A IA ajuda primeiro,
+ * sempre aponta o próximo passo (curso, comunidade ou análise) e faz o mini-diagnóstico quando ele já vende.
+ */
+async function contextoInstagram(chave: string | null, trilha: string): Promise<string> {
+  const { materialIg, bibliotecaParaIa } = await import("./sdrMateriaisIg");
+  const m = await materialIg(chave).catch(() => null);
+  const destino = trilha === "curso" ? "o curso Mercado Livre na prática" : trilha === "publicidade" ? "a análise gratuita da publicidade por Google Meet (gestão)" : "a comunidade";
+  return [
+    `- ORIGEM: Instagram do Kaue. Ele pegou ${m ? `${m.nome} (${m.link})` : "um material"} pelo formulário curto. NÃO veio do formulário de gestão: nunca diga "vi que você preencheu o formulário de gestão" nem "o quiz".`,
+    `- Se disser que o material não abriu, reenvie o link acima na hora.`,
+    `- Caminho deste lead: ${destino}. Ajude de verdade primeiro (uma dica ou um número sobre o que ele contou) e termine apontando esse próximo passo, sem empurrar. "Agora não" se respeita.`,
+    trilha !== "curso" ? `- Mini-diagnóstico (se ele já vende e ainda não contou): pergunte, UMA por mensagem, quanto fatura por mês e quanto gasta com anúncio no Mercado Livre por mês. Com os dois, diga em palavras simples "de cada 100 reais que você vende, uns X vão pra anúncio" e compare com a referência de até 5 a cada 100. Não use a sigla TACOS sem explicar.` : "",
+    `- Biblioteca (pode mandar 1 material por dia, o que combinar com a dúvida dele, sempre com o link):\n${bibliotecaParaIa()}`,
+  ].filter(Boolean).join("\n");
 }
 
 /** Faixa em reais a partir do texto do quiz ("R$ 50.000 - R$ 100.000", "R$ 2 mil a 5 mil", "Acima de R$ 100 mil"). */
