@@ -67,3 +67,51 @@ export function summarizeCategoryAttributes(attrs: any[]) {
     }));
     return [...list.filter((a) => a.required), ...list.filter((a) => !a.required)];
 }
+
+/** Código do anúncio que vem no link (variação escolhida em item_id:… vale mais). */
+export function itemIdFromLink(input: string): string | null {
+    const text = decode(String(input || ""));
+    const chosen = text.match(/item_id[:=](MLB-?\d{6,13})/i);
+    const any = chosen || text.match(/(?:^|[^A-Z0-9])(MLB-?\d{6,13})(?![0-9])/i);
+    if (!any || /\/p\/MLB/i.test(text) && !chosen) return null;
+    return any[1].toUpperCase().replace("-", "");
+}
+
+/** Código do produto do vendedor que vem no link (/up/MLBU…). */
+export function userProductIdFromLink(input: string): string | null {
+    const m = decode(String(input || "")).match(/(MLBU\d{6,13})/i);
+    return m ? m[1].toUpperCase() : null;
+}
+
+const LOGISTIC: Record<string, string> = { fulfillment: "Full", cross_docking: "Coleta", drop_off: "Agência", xd_drop_off: "Agência", self_service: "Flex" };
+const LISTING: Record<string, string> = { gold_pro: "Premium", gold_special: "Clássico" };
+
+/** Ofertas (anúncios) de um produto de catálogo: preço, vendedor, frete e categoria de publicação. */
+export function summarizeOffers(offers: any[], paths: Record<string, string[] | null>, linkItemId: string | null) {
+    const list = (offers || []).map((o: any) => ({
+        itemId: String(o.item_id || "").toUpperCase(),
+        sellerId: o.seller_id ?? null,
+        officialStore: Boolean(o.official_store_id),
+        price: typeof o.price === "number" ? o.price : null,
+        originalPrice: typeof o.original_price === "number" ? o.original_price : null,
+        listingType: LISTING[o.listing_type_id] || o.listing_type_id || null,
+        logistic: LOGISTIC[o?.shipping?.logistic_type] || o?.shipping?.logistic_type || null,
+        freeShipping: o?.shipping?.free_shipping ?? null,
+        condition: o.condition ?? null,
+        categoryId: o.category_id ?? null,
+        categoryPath: o.category_id ? (paths[o.category_id] || null) : null,
+        isLinkItem: Boolean(linkItemId && String(o.item_id).toUpperCase() === linkItemId),
+    })).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+    const prices = list.map((o) => o.price).filter((p): p is number => p !== null);
+    const counts = new Map<string, number>();
+    for (const o of list) if (o.categoryId) counts.set(o.categoryId, (counts.get(o.categoryId) || 0) + 1);
+    const mainCategoryId = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+    return {
+        list,
+        count: list.length,
+        minPrice: prices.length ? Math.min(...prices) : null,
+        maxPrice: prices.length ? Math.max(...prices) : null,
+        avgPrice: prices.length ? Math.round((prices.reduce((a, b) => a + b, 0) / prices.length) * 100) / 100 : null,
+        mainCategoryId,
+    };
+}
