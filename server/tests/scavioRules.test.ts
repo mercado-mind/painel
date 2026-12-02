@@ -21,6 +21,29 @@ test("normaliza specs/pictures/categories em vários formatos", () => {
     assert.equal(n.variations[0].label, "Cor: Azul");
 });
 
+test("JSON real do Scavio (/product): specs, pictures, categoria e variações { attribute, options }", () => {
+    const n = normalizeScavioProduct({ data: {
+        item_id: "MLM3571336480", product_id: "MLM1027172667", domain_id: "MLM-CELLPHONES",
+        title: "Apple iPhone 15 (128 GB)", description: "iPhone 15", price: 15690.53, original_price: 16999,
+        currency: "MXN", category_id: "MLM1055",
+        categories: [{ name: "Celulares y Telefonía", url: "x" }, { name: "Celulares y Smartphones", url: "y" }],
+        specs: [{ name: "Marca", value: "Apple" }, { name: "Memoria interna", value: "128 GB" }],
+        pictures: ["https://http2.mlstatic.com/a.jpg", "https://http2.mlstatic.com/b.jpg"],
+        variations: [{ attribute: "color", options: [
+            { value: "Azul", product_id: "MLM1027172667", selected: true },
+            { value: "Negro", product_id: "MLM1027172677", selected: false },
+        ] }],
+    }});
+    assert.deepEqual(n.categoryPath, ["Celulares y Telefonía", "Celulares y Smartphones"]);
+    assert.equal(n.specs.length, 2);
+    assert.equal(n.pictures.length, 2);
+    assert.equal(n.price, 15690.53);
+    assert.deepEqual(n.variations, [
+        { productId: "MLM1027172667", label: "color: Azul" },
+        { productId: "MLM1027172677", label: "color: Negro" },
+    ]);
+});
+
 test("categories como string com separador", () => {
     const n = normalizeScavioProduct({ data: { categories: "Casa > Decoração › Caixas" } });
     assert.deepEqual(n.categoryPath, ["Casa", "Decoração", "Caixas"]);
