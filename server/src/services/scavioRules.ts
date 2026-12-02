@@ -66,13 +66,27 @@ function toCategoryPath(raw: any): string[] {
 
 function toVariations(raw: any): { productId: string | null; label: string }[] {
     if (!Array.isArray(raw)) return [];
-    return raw.map((v) => {
-        const attrs = v?.attributes || v?.attribute_combinations || [];
-        const label = Array.isArray(attrs)
-            ? attrs.map((a: any) => `${a?.name ?? ""}: ${a?.value_name ?? a?.value ?? ""}`.trim()).filter(Boolean).join(" · ")
-            : str(v?.name) || "";
-        return { productId: str(v?.product_id ?? v?.id), label: label || (str(v?.name) ?? "variação") };
-    });
+    const out: { productId: string | null; label: string }[] = [];
+    for (const v of raw) {
+        // Forma real do Scavio: { attribute: "color", options: [{ value, product_id, selected }] }
+        if (Array.isArray(v?.options)) {
+            const attr = str(v?.attribute) || "";
+            for (const o of v.options) {
+                const val = str(o?.value);
+                if (val) out.push({ productId: str(o?.product_id ?? o?.id), label: attr ? `${attr}: ${val}` : val });
+            }
+            continue;
+        }
+        // Formatos alternativos (ML cru): { attributes | attribute_combinations: [...] }
+        const attrs = v?.attributes || v?.attribute_combinations;
+        if (Array.isArray(attrs)) {
+            const label = attrs.map((a: any) => `${a?.name ?? ""}: ${a?.value_name ?? a?.value ?? ""}`.trim()).filter(Boolean).join(" · ");
+            out.push({ productId: str(v?.product_id ?? v?.id), label: label || (str(v?.name) ?? "variação") });
+        } else if (v?.name || v?.value) {
+            out.push({ productId: str(v?.product_id ?? v?.id), label: str(v?.value) ?? str(v?.name) ?? "variação" });
+        }
+    }
+    return out;
 }
 
 export function normalizeScavioProduct(data: any): NormalizedReference {
