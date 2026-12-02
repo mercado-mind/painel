@@ -12,12 +12,13 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { FichaProvider, LeadFicha, useFicha } from "@/components/sdr/LeadFicha";
-import { AgendaTab } from "@/components/sdr/AgendaTab";
 import { FocoView , FocoErro } from "@/components/sdr/FocoTab";
 import { MudancasTab } from "@/components/sdr/MudancasTab";
 import { AvisoLigacao } from "@/components/sdr/AvisoLigacao";
 import { CadenciaTab, HojeCard } from "@/components/sdr/CadenciaTab";
 import { IaTab } from "@/components/sdr/IaTab";
+import { TrilhasTab } from "@/components/sdr/TrilhasTab";
+import { VisaoGeralTab } from "@/components/sdr/VisaoGeralTab";
 import { EmContatoPainel } from "@/components/sdr/EmContato";
 import { montarFluxo, relogioDesde } from "@/components/sdr/fluxo";
 import { ActivityView, useDefaultComercialParams } from "./Comercial";
@@ -69,13 +70,17 @@ export type SdrData = {
 
 /* Reorganização de 24/11: a Operação SDR vira a gestão do atendimento por IA. Saíram Primeiro contato, Em contato, Mudanças e Rodadas
    (atendimento manual e rodadas que consultavam o DataCrazy). Os componentes ficam no arquivo para voltar, se preciso. */
+/* 27/11: "Visão geral" vira a tela de entrada (status, KPIs, funil, checklist e log). "Hoje" era da cadência antiga (D1–D7)
+   e saiu do menu; o link antigo (?aba=hoje) abre a Visão geral. A cadência antiga fica em Automatizar até ser desligada na estreia. */
+/* 30/11: menu enxuto, 3 telas. Agenda de ligações, Conversas (cópia diária do CRM), Rotinas e templates, Custos e Configurações
+   eram do modelo antigo (ligação do Henrique, cadência D1–D7) e saíram do menu. Os endereços antigos (?aba=...) continuam abrindo. */
 const GROUPS: [string, [string, string][]][] = [
-  ["Acompanhar", [["hoje", "Hoje"], ["conversas", "Conversas"], ["agenda", "Agenda de ligações"]]],
-  ["Automatizar", [["cadencia", "Cadência"], ["automacoes", "Automações"]]],
-  ["IA", [["ia", "IA"]]],
-  ["Ajustes", [["custos", "Custos"], ["config", "Configurações"]]],
+  ["Visão geral", [["visao", "Visão geral"]]],
+  ["Cadência", [["trilhas", "Trilhas"]]],
+  ["IA e ajustes", [["ia", "IA"]]],
 ];
-const TABS: [string, string][] = GROUPS.flatMap(([, t]) => t);
+const FORA_DO_MENU: [string, string][] = [["conversas", "Conversas"], ["automacoes", "Rotinas e templates"], ["cadencia", "Cadência antiga (D1–D7)"], ["custos", "Custos"], ["config", "Configurações"]];
+const TABS: [string, string][] = [...GROUPS.flatMap(([, t]) => t), ...FORA_DO_MENU];
 const ST: Record<string, [string, string]> = {
   aligar: ["A ligar", "bg-slate-100 text-slate-600 border border-slate-200"], naoatendeu: ["Não atendeu", "bg-amber-50 text-amber-800"],
   atendeu: ["Atendeu", "bg-indigo-50 text-indigo-700"], reuniao: ["Reunião agendada", "bg-emerald-100 text-emerald-800"], venda: ["Venda", "bg-emerald-600 text-white"], perdido: ["Perdido", "bg-red-50 text-red-700"],
@@ -200,11 +205,16 @@ export function useSdrData() {
 export default function ComercialSdr() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const tab = TABS.some(([k]) => k === params.get("aba")) ? params.get("aba")! : "hoje";
-  const group = GROUPS.find(([, t]) => t.some(([k]) => k === tab)) || GROUPS[0];
+  const pedida = params.get("aba") === "hoje" ? "visao" : params.get("aba");
+  const tab = TABS.some(([k]) => k === pedida) ? pedida! : "visao";
+  const foraDoMenu = FORA_DO_MENU.find(([k]) => k === tab);
+  const group = GROUPS.find(([, t]) => t.some(([k]) => k === tab)) || (foraDoMenu ? ["", []] as [string, [string, string][]] : GROUPS[0]);
   const goTab = (k: string) => setParams({ aba: k }, { replace: true });
   const q = useSdrData();
   const d = q.data;
+  // Administrador sem esperar o painel geral (as abas que abrem na hora precisam saber para liberar os controles).
+  const eu = useQuery<{ isAdmin: boolean }>({ queryKey: ["sdr-eu"], queryFn: () => apiRequest("/api/comercial/sdr/eu") as Promise<any>, staleTime: 5 * 60_000, retry: false });
+  const isAdmin = !!(eu.data?.isAdmin ?? d?.isAdmin);
   const [ficha, setFicha] = useState<{ id: string; name: string } | null>(null);
   const comercialParams = useDefaultComercialParams();
 
@@ -244,18 +254,23 @@ export default function ComercialSdr() {
         {group[1].length > 1 && <nav className="flex gap-1 overflow-x-auto" role="tablist">
           {group[1].map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => goTab(k)}
             className={cn("whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-bold", tab === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>
-            {t}{d && k === "agenda" && espera.pendentesAgenda ? <SeloAba n={espera.pendentesAgenda} tom="blue" title="Ligações marcadas para hoje" /> : null}</button>)}
+            {t}</button>)}
         </nav>}
       </div>
 
-      {q.isLoading ? <div className="flex min-h-[220px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>
+      {foraDoMenu && <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Tela antiga ({foraDoMenu[1]}), fora do menu desde 30/11. <button type="button" className="font-semibold underline" onClick={() => goTab("visao")}>Voltar para a Visão geral</button></div>}
+      {/* Abas que têm os próprios dados abrem na hora, sem esperar o painel geral (antes o ?aba=ia direto ficava girando). */}
+      {["visao", "cadencia", "trilhas", "ia"].includes(tab) ? <>
+          {tab === "visao" && <VisaoGeralTab irPara={goTab} />}
+          {tab === "cadencia" && <CadenciaTab isAdmin={isAdmin} />}
+          {tab === "trilhas" && <TrilhasTab isAdmin={isAdmin} />}
+          {tab === "ia" && <IaTab isAdmin={isAdmin} />}
+        </>
+        : q.isLoading ? <div className="flex min-h-[220px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-blue-600" /></div>
         : q.error ? <Card className="border-amber-200 bg-amber-50"><CardContent className="p-4 text-sm text-amber-800">{(q.error as Error).message || "Erro ao carregar."}</CardContent></Card>
         : d && <>
           {tab === "hoje" && <HojeTab d={d} />}
           {tab === "conversas" && <div className="space-y-5"><ActivityView params={comercialParams} onMeta={() => undefined} compact /><ConversasTab d={d} /></div>}
-          {tab === "agenda" && <AgendaTab />}
-          {tab === "cadencia" && <CadenciaTab isAdmin={!!d.isAdmin} />}
-          {tab === "ia" && <IaTab isAdmin={!!d.isAdmin} />}
           {tab === "automacoes" && <AutomacoesTab d={d} irPara={goTab} />}
           {tab === "custos" && <CustosTab d={d} />}
           {tab === "config" && <ConfigTab cfg={d.config} history={d.history} isAdmin={!!d.isAdmin} />}

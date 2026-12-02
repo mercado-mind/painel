@@ -4,7 +4,8 @@ import { getSdrRoundQueue } from "../queues/comercialQueue";
 import { readCfg } from "../services/comercialData";
 import { phoneKey } from "../services/comercialSync";
 import { SDR_IA_CFG_KEY, IA_CFG_PADRAO, cleanIaCfg, type IaCfg } from "../services/sdrIa";
-import { parseWebhook, secretOk, sdrInstance } from "../services/sdrEvolution";
+import { parseWebhook, secretOk, sdrInstance, recebidasSemTelefone, enviarTexto, alertaNumero, alertaInstance } from "../services/sdrEvolution";
+import { comandoDoAlerta, doNumeroDoAlerta, idsDeAlertas, leadPeloNome } from "../services/sdrAlerta";
 
 /**
  * Webhook do Evolution para a IA de atendimento (instância SDR_EVO_INSTANCE).
@@ -17,7 +18,35 @@ const router = Router();
 router.post("/sdr", async (req, res) => {
   if (!secretOk(req.headers["x-evo-token"] ?? req.query.t)) return res.status(401).json({ error: "Não autorizado." });
   const inst = sdrInstance();
-  const msgs = parseWebhook(req.body).filter((m) => !inst || m.instance === inst);
+  let msgs = parseWebhook(req.body).filter((m) => !inst || m.instance === inst);
+  // Lead que escreveu de uma conta que o WhatsApp só identifica pelo "lid" (sem telefone): a IA não consegue responder,
+  // então avisa o Kaue na hora para ele responder pelo celular (antes a mensagem sumia calada).
+  for (const x of recebidasSemTelefone(req.body).filter((m) => !inst || m.instance === inst)) {
+    const n = alertaNumero(), ai = alertaInstance();
+    if (n && ai) await enviarTexto(ai, n, `📩 *Mensagem sem telefone* de *${x.nome || "contato"}* no número do atendimento:\n"${x.texto}"\nO WhatsApp não mandou o telefone dessa conta, então a IA não consegue responder. Responda pelo celular do atendimento.`).catch(() => undefined);
+    console.log("[SDR-EVO] mensagem só com lid (sem telefone): alerta ao Kaue", x.nome || "", x.lid);
+  }
+  // Sua resposta ao alerta de ligação (marcando a mensagem, com o código ou começando com falei/não atendeu): vira comando, não conversa com a IA.
+  const seus = msgs.filter(doNumeroDoAlerta);
+  if (seus.length) {
+    const alertas = await idsDeAlertas().catch(() => new Set<string>());
+    const comandos: typeof seus = [];
+    for (const m of seus) {
+      const c = comandoDoAlerta(m.body, !!m.quoted && alertas.has(m.quoted));
+      // Por nome, só vira comando se o nome bate com UM alerta recente; senão segue para a IA como conversa normal.
+      if (c && (c.codigo || (m.quoted && alertas.has(m.quoted)) || (c.nome && await leadPeloNome(c.nome).catch(() => null)))) comandos.push(m);
+    }
+    if (comandos.length) {
+      try { const q = getSdrRoundQueue(); for (const m of comandos) await q.add("sdr-alerta-resposta", { body: m.body, quoted: m.quoted || null }, { jobId: `alerta-resp-${m.id}`, attempts: 2, removeOnComplete: 50, removeOnFail: 50 }); } catch { /* sem fila: ignora */ }
+      msgs = msgs.filter((m) => !comandos.includes(m));
+    }
+    // Modo operador: a última coisa que ele recebeu foi um alerta de lead → o que ele escreve é conversa de dono, não de lead.
+    const resto = seus.filter((m) => !comandos.includes(m) && String(m.body || "").trim());
+    if (resto.length && await import("../services/sdrOperador").then((o) => o.modoOperador()).catch(() => false)) {
+      try { const q = getSdrRoundQueue(); await q.add("sdr-operador", { body: resto.map((m) => m.body).join("\n") }, { jobId: `operador-${resto[resto.length - 1].id}`, attempts: 1, removeOnComplete: 50, removeOnFail: 50 }); } catch { /* sem fila: ignora */ }
+      msgs = msgs.filter((m) => !resto.includes(m));
+    }
+  }
   if (!msgs.length) return res.json({ ok: true, ignored: true });
   let guardar = msgs;
   const leadDe = new Map<string, string>();
@@ -42,10 +71,10 @@ router.post("/sdr", async (req, res) => {
   } catch { return res.status(503).json({ error: "Não foi possível gravar." }); }
   try {
     const q = getSdrRoundQueue();
-    // Um aviso por mensagem do lead, 8 s depois. Quando roda, só responde se aquela ainda é a última mensagem dele:
-    // assim quem manda várias seguidas recebe UMA resposta, 8 s depois da última.
+    // Um aviso por mensagem do lead, 12 s depois. Quando roda, só responde se aquela ainda é a última mensagem dele:
+    // assim quem manda várias seguidas recebe UMA resposta, 12 s depois da última.
     for (const m of guardar.filter((x) => !x.from_me)) {
-      await q.add("sdr-evo", { phoneKey: m.phone_key, msgId: m.id }, { jobId: `evo-${m.id}`, delay: 8_000, attempts: 1, removeOnComplete: 200, removeOnFail: 200 });
+      await q.add("sdr-evo", { phoneKey: m.phone_key, msgId: m.id }, { jobId: `evo-${m.id}`, delay: 6_000, attempts: 1, removeOnComplete: 200, removeOnFail: 200 });
     }
   } catch { /* a mensagem ficou gravada; a rotina de 15 min pega o que ficar sem resposta */ }
   return res.json({ ok: true });

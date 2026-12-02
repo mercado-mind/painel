@@ -1,4 +1,5 @@
 import './config/env';
+import { isCommercePlan } from './utils/commercePlans';
 import { supabase } from './config/supabase';
 import { redis } from './config/redis';
 import { closeCommerceDailyQueue, commerceDailyJobId, CommerceDailyJob, getCommerceDailyQueue } from './queues/commerceDailyQueue';
@@ -6,9 +7,6 @@ import { INITIAL_COMMERCE_BACKFILL_DAYS } from './services/commerceBackfillPlann
 import { CommerceDailyJobStore } from './services/commerceDailyJobStore';
 import { CommerceAccount, CommerceCoverage, planCommerceJobs } from './services/commerceDailyPlanner';
 import { previousLocalDate, rollingDates } from './utils/commerceDaily';
-
-const normalizedPlan = (value: unknown) => String(value || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
 async function eligibleAccounts(ownerId?: string): Promise<CommerceAccount[]> {
     let tokenQuery = supabase.from('ml_tokens')
@@ -29,7 +27,7 @@ async function eligibleAccounts(ownerId?: string): Promise<CommerceAccount[]> {
     const accounts = new Map<string, CommerceAccount>();
     for (const token of tokens || []) {
         const currentOwnerId = String(token.owner_id);
-        if (active.has(currentOwnerId) && normalizedPlan(token.plano) === 'gestao' && !accounts.has(currentOwnerId)) {
+        if (active.has(currentOwnerId) && isCommercePlan(token.plano) && !accounts.has(currentOwnerId)) {
             accounts.set(currentOwnerId, token as CommerceAccount);
         }
     }
@@ -111,7 +109,7 @@ export async function dispatchCommerceInitialBackfill(
  * Dias específicos de um cliente (ex.: tela Evolução do cliente pedindo os dias que faltam do período aberto).
  * Mesmo caminho da coleta inicial e da diária: mesma fila, mesmo registro em ml_commerce_daily_jobs e mesmo id
  * por cliente+dia (não duplica). Dia que já falhou não é refeito aqui: a coleta diária cuida dos últimos 30 dias.
- * Só para quem está na coleta (plano Gestão, robô ativo, acesso ativo).
+ * Só para quem está na coleta (plano Gestão ou Publicidade, robô ativo, acesso ativo).
  */
 export async function dispatchCommerceDates(
     ownerId: string,

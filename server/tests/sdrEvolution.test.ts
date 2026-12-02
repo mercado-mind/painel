@@ -113,7 +113,7 @@ test("diagnóstico presencial desligado: R$ 100 mil+ segue como publicidade; tag
   assert.equal(caminhoPorFaturamento(150_000), "publicidade");
   assert.equal(caminhoPorFaturamento(150_000, undefined, true), "diagnostico_presencial");
   assert.equal(caminhoPorFaturamento(20_000), "comunidade");
-  assert.equal(caminhoPorFaturamento(faturamentoDoQuiz("Não fatura")), "comunidade");
+  assert.equal(caminhoPorFaturamento(faturamentoDoQuiz("Não fatura")), "curso");
   assert.equal(caminhoPorFaturamento(faturamentoDoQuiz("30–50k")), "publicidade");
   assert.equal(faturamentoDoQuiz("Não informado"), null);
   const cfg = cleanIaCfg({});
@@ -182,4 +182,46 @@ test("revisão: ordem por tempo real, não por texto", () => {
     { id: "b", phone_key: "1", lead_id: null, from_me: false, source: "whatsapp", body: "primeira", at: "2026-11-26T12:00:05+00:00" },
   ]);
   assert.deepEqual(h.map((x) => x.texto), ["primeira", "segunda"]);
+});
+
+test("digitando antes de enviar: presença 'composing' e envio sem segundo atraso", async () => {
+  const { mostrarDigitando } = await import("../src/services/sdrEvolution");
+  const chamadas: any[] = [];
+  const fake: any = async (url: string, init: any) => { chamadas.push({ url, body: JSON.parse(init.body) }); return { ok: true, json: async () => ({ key: { id: "X" } }) }; };
+  await mostrarDigitando("MM ATENDIMENTO", "19971188365", 3000, { url: "https://evo.test", key: "k" }, fake);
+  await enviarTexto("MM ATENDIMENTO", "19971188365", "Olá", { url: "https://evo.test", key: "k" }, fake, 0);
+  assert.equal(chamadas[0].url, "https://evo.test/chat/sendPresence/MM%20ATENDIMENTO");
+  assert.deepEqual(chamadas[0].body, { number: "5519971188365", presence: "composing", delay: 3000 });
+  assert.equal(chamadas[1].body.delay, 0);
+});
+
+import { filtrarSaida } from "../src/services/sdrIa";
+test("filtro de saída: deixa passar oferta da comunidade/curso e parâmetros em %, barra preço da gestão", () => {
+  assert.equal(filtrarSaida("A comunidade custa R$ 47,90 (pagamento único). Link: https://pay.hub.la/hNpXgeggm8FxyBckZm9a").ok, true);
+  assert.equal(filtrarSaida("O curso sai por R$ 97,90 em até 12x: https://pay.hub.la/4R0DxqT0c36UALa4fmz5").ok, true);
+  assert.equal(filtrarSaida("Usamos conversão de referência de 4% e custo por clique de no máximo 1% do preço.").ok, true);
+  assert.equal(filtrarSaida("A gestão custa R$ 1.500 por mês").ok, false);
+  assert.equal(filtrarSaida("Veja em https://site-estranho.com").ok, false);
+});
+
+test("botões dos templates viram ação conhecida", async () => {
+  const { botaoDoLead } = await import("../src/services/sdrIaEvo");
+  assert.equal(botaoDoLead("Pode ligar agora"), "ligar");
+  assert.equal(botaoDoLead("Pode me ligar"), "ligar");
+  assert.equal(botaoDoLead("Quero a análise gratuita"), "analise");
+  assert.equal(botaoDoLead("Quero a análise"), "analise");
+  assert.equal(botaoDoLead("Quero saber"), "analise");
+  assert.equal(botaoDoLead("Agora não"), "depois");
+  assert.equal(botaoDoLead("Ainda não"), "depois");
+  assert.equal(botaoDoLead("Mais tarde hoje"), "horario");
+  assert.equal(botaoDoLead("Amanhã cedo"), "horario");
+  assert.equal(botaoDoLead("pode me ligar amanhã às 10h, hoje não dá"), null);
+  assert.equal(botaoDoLead("quanto custa?"), null);
+});
+
+test("resposta em até 4 mensagens, sem ponto final no fim", async () => {
+  const { partesDaResposta } = await import("../src/services/sdrIaEvo");
+  assert.deepEqual(partesDaResposta("Show!\n\nTe ligo às 10h."), ["Show!", "Te ligo às 10h"]);
+  assert.deepEqual(partesDaResposta("uma só"), ["uma só"]);
+  assert.equal(partesDaResposta("a\n\nb\n\nc\n\nd\n\ne").length, 4);
 });

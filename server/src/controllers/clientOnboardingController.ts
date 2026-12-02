@@ -52,6 +52,11 @@ const CONTRACT_LABELS: Record<ClientContractType, string> = { d0: "D0", monthly:
 const ALLOWED_LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const MAX_LOGO_SIZE = 5 * 1024 * 1024;
 const INTERNAL_ASSIGNEE = 118123786;
+/** Responsáveis das tarefas que nascem junto com "Dados do cliente" (IDs do ClickUp). */
+const ONBOARDING_TEAM_TASKS = [
+    { key: "task_fake_sales", name: "Vendas fakes", assignee: 106049124 }, // Cauã
+    { key: "task_ads_adjustment", name: "Reajuste na publicidade", assignee: 118135361 }, // Luan
+] as const;
 
 type ProvisioningState = Record<string, string | boolean>;
 type OnboardingAuthUser = {
@@ -189,7 +194,15 @@ async function ensureClickUpTasks(args: {
         await updateLink(tokenHash, { provisioning_state: state, clickup_task_id: dataTask.id });
     }
 
-    // Só a tarefa "Dados do cliente" (com a logo e, depois, a planilha de custo anexadas).
+    // Junto com "Dados do cliente": "Vendas fakes" (Cauã) e "Reajuste na publicidade" (Luan), na mesma lista e status.
+    for (const t of ONBOARDING_TEAM_TASKS) {
+        await ensure(t.key, {
+            name: t.name, description: `Cliente: ${args.storeName}\nPlano: ${args.planLabel}`, assignees: [t.assignee],
+            ...(state.list_statuses_general === true ? { status: "demanda stand by" } : {}),
+        });
+    }
+
+    // A logo e, depois, a planilha de custo vão na tarefa "Dados do cliente".
     // As demais etapas do onboarding o cliente faz no próprio link; o time acompanha na aba Clientes.
     await updateLink(tokenHash, { provisioning_state: state, clickup_tasks_created_at: new Date().toISOString() });
     return state;

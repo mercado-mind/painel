@@ -30,14 +30,17 @@ export async function registerSdrMonitorSchedule() {
         { name: "sdr-novos", data: {}, opts: { attempts: 1, removeOnComplete: 20, removeOnFail: 20 } });
     await q.upsertJobScheduler("sdr-fecha-dia-v1", { pattern: "10 19 * * 1-5", tz: "America/Sao_Paulo" },
         { name: "sdr-fecha-dia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
-    // IA: quem dispara é o aviso do DataCrazy (webhook). Esta rodada é a reserva, caso um aviso se perca: a cada 15 min,
+    // IA: quem dispara é o aviso do WhatsApp (webhook). Esta rodada é a reserva (aviso perdido, reinício do servidor): a cada 3 min,
     // e só lê o DataCrazy com a IA ligada e dentro do horário da aba IA (padrão 8h–20h, seg–sáb).
-    await q.upsertJobScheduler("sdr-ia-v1", { pattern: "*/15 * * * *", tz: "America/Sao_Paulo" },
+    await q.upsertJobScheduler("sdr-ia-v1", { pattern: "*/3 * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-ia", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Agenda de ligações: avisos de 30 e 5 min a partir do banco do painel; só fala com o WhatsApp quando há aviso a mandar.
     await q.upsertJobScheduler("sdr-agenda-v1", { pattern: "* * * * *", tz: "America/Sao_Paulo" },
         { name: "sdr-agenda", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Robô da cadência D1-D7 e convite da aula (quarta 12:30): só na faixa dos lotes, 10h às 15h55, dias úteis.
+    // Cadência por trilha: a cada 15 min confere quem saiu e manda o passo que venceu (só com as trilhas ligadas).
+    await q.upsertJobScheduler("sdr-trilhas-v1", { pattern: "*/15 * * * *", tz: "America/Sao_Paulo" },
+        { name: "sdr-trilhas", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });
     // Lista dos leads de R$ 30 mil+ que chegaram fora do horário de ligar (seg a sex, 08h15).
     await q.upsertJobScheduler("sdr-alerta-lista-v1", { pattern: "15 8 * * 1-5", tz: "America/Sao_Paulo" },
         { name: "sdr-alerta-lista", data: {}, opts: { attempts: 1, removeOnComplete: 10, removeOnFail: 10 } });

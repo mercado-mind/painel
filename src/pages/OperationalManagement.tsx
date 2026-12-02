@@ -11,6 +11,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import BaseHealthPage from "@/components/BaseHealth";
+import ReferenceItemLookup from "@/components/ReferenceItemLookup";
 import { useClickUpEvents } from "@/hooks/useClickUpEvents";
 import { useToast } from "@/hooks/use-toast";
 import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
@@ -787,11 +788,12 @@ export default function OperationalManagement() {
   const isSettings = location.pathname.endsWith("/configuracoes");
   const isApprovals = location.pathname.endsWith("/aprovar-tarefas");
   const isBaseHealth = location.pathname.endsWith("/saude-base");
+  const isLookup = location.pathname.endsWith("/consultar-anuncio");
   const settingsTab = new URLSearchParams(location.search).get("aba") === "robo" ? "robo" : "capacidade";
   return (
     <div className="flex min-h-screen w-full flex-col bg-slate-50">
       <header className="sticky top-0 z-10 flex h-16 items-center border-b bg-white px-6">
-        <h1 className="text-lg font-bold text-slate-900">{OPERATIONAL_MANAGEMENT_TITLE} · {isSettings ? "Configurações" : isApprovals ? "Aprovar Tarefas" : isBaseHealth ? "Saúde da base" : "Dashboard"}</h1>
+        <h1 className="text-lg font-bold text-slate-900">{OPERATIONAL_MANAGEMENT_TITLE} · {isSettings ? "Configurações" : isApprovals ? "Aprovar Tarefas" : isBaseHealth ? "Saúde da base" : isLookup ? "Consultar catálogo" : "Dashboard"}</h1>
       </header>
       <div className="mx-auto w-full max-w-[1500px] space-y-6 p-4 sm:p-6 lg:p-8">
         {isSettings && (
@@ -801,7 +803,7 @@ export default function OperationalManagement() {
             ))}
           </div>
         )}
-        {isSettings ? (settingsTab === "robo" ? <RobotSettingsView /> : <CapacitySettingsView />) : isApprovals ? <DueDateApprovalsView /> : isBaseHealth ? <BaseHealthPage /> : <CapacityDashboardView />}
+        {isSettings ? (settingsTab === "robo" ? <RobotSettingsView /> : <CapacitySettingsView />) : isApprovals ? <DueDateApprovalsView /> : isBaseHealth ? <BaseHealthPage /> : isLookup ? <ReferenceItemLookup /> : <CapacityDashboardView />}
       </div>
     </div>
   );

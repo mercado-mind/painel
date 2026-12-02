@@ -15,7 +15,7 @@ import { QUALIF_QUESTIONS, SDR_FICHAS_KEY, SDR_PULSE_KEY, FICHA_FRESH_MS, bumpPu
 import { SDR_CRM_WRITES_KEY, crmWriteEnabled, type CrmWrite, type CrmWriteJob } from "../services/sdrCrmWrite";
 import { TAG_ATIVA, TAG_AULA_QUARTA, TAG_AULA_QUINTA, conviteAulaAgora, cleanCadenciaCfg, janelaAberta, motivoFora, proximaJanela, enviosEstimados, cadenciaHoje, jobIdSeguro, PASSOS, brParts as cadBrParts, type CadenciaCfg } from "../services/sdrCadencia";
 import { NEW_WINDOW_H, type ChegandoState } from "../services/sdrNovos";
-import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, REGRAS_FIXAS, cleanIaCfg, montarSistema, turnoSimulado, type IaCfg, type Msg } from "../services/sdrIa";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, IA_CONHECIMENTO, REGRAS_FIXAS, cleanIaCfg, montarSistema, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg } from "../services/sdrIa";
 import { sdrInstance, evoCfg, estadoInstancia, conectarInstancia, webhookSecret, juntarMensagens } from "../services/sdrEvolution";
 import { PRICES, sdrApiKey } from "../services/sdrRobot";
 import { SDR_IA_LOG_KEY, SDR_IA_DIAG_KEY, type IaLog } from "../services/sdrIaRunner";
@@ -934,7 +934,9 @@ router.get("/sdr/ia/config", async (req, res) => {
     try {
         const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
         const uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
-        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, regrasFixas: REGRAS_FIXAS, previa: Object.fromEntries((["descobrir", "comunidade", "publicidade", "diagnostico_presencial"] as const).map((k) => [k, montarSistema(cfg, k)])), historico: (await readCfg<any[]>("sdr_ia_historico", [])).slice(-20).reverse(), chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
+        const pad = await import("../services/sdrIa");
+        const usoDias = await readCfg<Record<string, any>>("sdr_ia_uso_dias", {});
+        return res.json({ usoDias: Object.entries(usoDias).sort().slice(-14).map(([d, v]) => ({ dia: d, tokens: v.tokens || 0, usd: v.usd || 0 })), cfg, padroes: { produtos: pad.PRODUTOS_PADRAO, prompt: pad.PROMPT_PADRAO, ofertaMeet: pad.OFERTA_MEET_PADRAO, ofertas: pad.OFERTAS_PADRAO }, conhecimento: IA_CONHECIMENTO, regrasFixas: REGRAS_FIXAS, previa: Object.fromEntries((["descobrir", "comunidade", "curso", "publicidade", "diagnostico_presencial"] as const).map((k) => [k, montarSistema(cfg, k)])), historico: (await readCfg<any[]>("sdr_ia_historico", [])).slice(-20).reverse(), chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
     } catch { return res.status(503).json({ error: "Não foi possível ler a IA." }); }
 });
 router.put("/sdr/ia/config", async (req, res) => {
@@ -944,11 +946,114 @@ router.put("/sdr/ia/config", async (req, res) => {
         if (cfg.ativa && !sdrApiKey()) return res.status(409).json({ error: "Falta a chave da IA (ANTHROPIC_API_KEY_SDR) no servidor." });
         const antes = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
         const mudou = (Object.keys(cfg) as (keyof IaCfg)[]).filter((k) => JSON.stringify(cfg[k]) !== JSON.stringify(antes[k]));
-        await writeCfg(SDR_IA_CFG_KEY, cfg);
+        // Textos iguais ao padrão do código não são gravados: assim as melhorias do padrão continuam valendo (em 30/11 um prompt
+        // antigo salvo aqui anulou várias correções).
+        const { PROMPT_PADRAO, OFERTA_MEET_PADRAO, OFERTAS_PADRAO } = await import("../services/sdrIa");
+        const gravar: any = { ...cfg };
+        if (gravar.prompt === PROMPT_PADRAO) delete gravar.prompt;
+        if (gravar.ofertaMeet === OFERTA_MEET_PADRAO) delete gravar.ofertaMeet;
+        // Só grava as ofertas que mudaram (as outras continuam acompanhando o padrão do código).
+        const ofs = Object.fromEntries(Object.entries(gravar.ofertas || {}).filter(([k, v]) => v !== (OFERTAS_PADRAO as any)[k]));
+        if (Object.keys(ofs).length) gravar.ofertas = ofs; else delete gravar.ofertas;
+        const { PRODUTOS_PADRAO } = await import("../services/sdrIa");
+        if (JSON.stringify(gravar.produtos) === JSON.stringify(PRODUTOS_PADRAO)) delete gravar.produtos;
+        await writeCfg(SDR_IA_CFG_KEY, gravar);
         if (mudou.length) { const h = await readCfg<any[]>("sdr_ia_historico", []); await writeCfg("sdr_ia_historico", [...h, { at: new Date().toISOString(), by: String((req as any).user?.email || "admin"), campos: mudou }].slice(-100)); }
         return res.json({ cfg });
     }
     catch { return res.status(503).json({ error: "Não foi possível salvar." }); }
+});
+/** Cadência por trilha (27/11): configuração, quem está em cada trilha e passo, quem saiu e por quê, e o que cada passo manda. */
+/** Visão geral da Operação SDR (27/11): status, KPIs do período, funil, próximas ligações, checklist e log. Só banco do painel. */
+/** Calendário das aulas ao vivo: próximas quintas com tema, horário, descrição e banner. */
+router.get("/sdr/aulas", async (_req, res) => {
+  try {
+    const a = await import("../services/sdrAulas");
+    const { cleanTrilhasCfg, TRILHAS_CFG_KEY } = await import("../services/sdrTrilhas");
+    const t = cleanTrilhasCfg(await readCfg(TRILHAS_CFG_KEY, {}));
+    const salvas = await a.lerAulas();
+    return res.json({ aulas: a.proximasQuintas(salvas, Date.now(), 12, t.aulaHora, t.aulaTema), daSemana: a.aulaDaSemana(salvas) });
+  } catch (e: any) { return res.status(500).json({ error: e?.message || "Não foi possível ler as aulas." }); }
+});
+router.put("/sdr/aulas", async (req, res) => {
+  if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador muda as aulas." });
+  try {
+    const a = await import("../services/sdrAulas");
+    const aula = a.limparAula(req.body);
+    if (!aula) return res.status(400).json({ error: "Data inválida." });
+    await a.salvarAula(aula);
+    return res.json({ ok: true, aula });
+  } catch (e: any) { return res.status(500).json({ error: e?.message || "Não foi possível salvar a aula." }); }
+});
+router.post("/sdr/aulas/imagem", async (req, res) => {
+  if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador muda as aulas." });
+  try {
+    const { subirImagemAula } = await import("../services/sdrAulas");
+    return res.json({ url: await subirImagemAula(String(req.body?.base64 || ""), String(req.body?.tipo || ""), String(req.body?.data || "")) });
+  } catch (e: any) { return res.status(400).json({ error: e?.message || "Não foi possível subir a imagem." }); }
+});
+
+router.get("/sdr/custos", async (req, res) => {
+  try {
+    const ok = (x: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ""));
+    const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+    const ate = ok(req.query.ate) ? String(req.query.ate) : hoje;
+    const de = ok(req.query.de) ? String(req.query.de) : `${hoje.slice(0, 7)}-01`;
+    if (de > ate || Date.parse(ate) - Date.parse(de) > 366 * 86_400_000) return res.status(400).json({ error: "Período inválido (máximo de 1 ano)." });
+    const { relatorioCustos } = await import("../services/sdrCustos");
+    const { cleanTrilhasCfg, TRILHAS_CFG_KEY, TRILHAS_CFG_PADRAO, PASSOS_TRILHA, PASSO_AULA, PASSOS_POS } = await import("../services/sdrTrilhas") as any;
+    const tCfg = cleanTrilhasCfg(await readCfg(TRILHAS_CFG_KEY, TRILHAS_CFG_PADRAO));
+    const passos = [...(PASSOS_TRILHA || []), ...(PASSO_AULA ? [PASSO_AULA] : []), ...(PASSOS_POS || [])];
+    const titulo = (cod: string) => passos.find((p: any) => p.cod === cod)?.titulo || cod;
+    return res.json({ ...(await relatorioCustos(de, ate, tCfg.custo, titulo)), orcamentoMes: tCfg.orcamentoMes, tetoTokensDia: cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)).tetoTokensDia });
+  } catch (e: any) { return res.status(500).json({ error: e?.message || "Não foi possível montar os custos." }); }
+});
+
+router.get("/sdr/painel", async (req, res) => {
+    try {
+        const { painelSdr } = await import("../services/sdrPainel");
+        const inst = sdrInstance();
+        const d = await painelSdr(Number(req.query.dias) || 7, req.query.testes === "1", async () => (inst && evoCfg() ? estadoInstancia(inst) : "sem_configuracao"));
+        return res.json({ ...d, isAdmin: isActiveAdmin((req as any).user) });
+    } catch (e: any) { console.error("[SDR-PAINEL]", e?.message || e); return res.status(503).json({ error: "Não foi possível montar a visão geral." }); }
+});
+/** Quem está vendo (as abas que abrem sem o painel geral precisam saber se é administrador). */
+router.get("/sdr/eu", async (req, res) => res.json({ isAdmin: isActiveAdmin((req as any).user) }));
+router.get("/sdr/trilhas", async (_req, res) => {
+    try {
+        const { trilhasCfg, GRUPO_KEY, gastoDoMes } = await import("../services/sdrTrilhasRunner");
+        const { PASSOS_TRILHA, PASSO_AULA, PASSOS_POS, NOME_TRILHA } = await import("../services/sdrTrilhas");
+        const desde = new Date(Date.now() - 30 * 86_400_000).toISOString();
+        const { data, error } = await supabase.from("sdr_trilhas").select("lead_id, nome, trilha, faturamento, ads, entrou_em, enviados, prazo_at, proximo_cod, proximo_em, saiu_em, motivo_saida, pausado_em").or(`saiu_em.is.null,saiu_em.gte.${desde}`).order("entrou_em", { ascending: false }).limit(400);
+        if (error) return res.status(503).json({ error: "As trilhas ainda não estão no banco deste ambiente." });
+        const cfg = await trilhasCfg();
+        const { resultadosPorTrilha } = await import("../services/sdrTrilhas");
+        const { data: todas } = await supabase.from("sdr_trilhas").select("trilha, saiu_em, motivo_saida, pausado_em, retomado_em, enviados").gte("entrou_em", new Date(Date.now() - 60 * 86_400_000).toISOString()).limit(5000);
+        return res.json({ cfg, gasto: await gastoDoMes(cfg), resultados: resultadosPorTrilha((todas || []) as any[], cfg.custo), grupo: await readCfg(GRUPO_KEY, null), passos: [...PASSOS_TRILHA, PASSO_AULA, ...PASSOS_POS.map(({ motivo, ...p }) => p)], nomes: NOME_TRILHA, leads: data || [] });
+    } catch { return res.status(503).json({ error: "Não foi possível ler as trilhas." }); }
+});
+router.post("/sdr/trilhas/config", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador muda as trilhas." });
+    const { cleanTrilhasCfg, TRILHAS_CFG_KEY } = await import("../services/sdrTrilhas");
+    const cfg = cleanTrilhasCfg(req.body || {});
+    // O modo real depende dos fluxos por template no DataCrazy (depois da aprovação da Meta): até lá o painel recusa.
+    if (cfg.modo === "real" && process.env.SDR_TRILHAS_REAL?.trim() !== "true") return res.status(409).json({ error: "O envio real ainda não está ligado: falta aprovar os templates e montar os fluxos no DataCrazy. Use a simulação." });
+    try { await writeCfg(TRILHAS_CFG_KEY, cfg); return res.json({ cfg }); }
+    catch { return res.status(503).json({ error: "Não foi possível salvar." }); }
+});
+/** Leads antigos (últimos N dias, sem cadência) entram nas trilhas. ?previa=1 só conta. */
+router.post("/sdr/trilhas/antigos", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador coloca leads antigos na trilha." });
+    try {
+        const { inscreverAntigos } = await import("../services/sdrTrilhasRunner");
+        return res.json(await inscreverAntigos(Number(req.body?.dias) || 21, req.query.previa === "1"));
+    } catch { return res.status(503).json({ error: "Não foi possível colocar os leads antigos." }); }
+});
+router.post("/sdr/trilhas/:leadId/tirar", async (req, res) => {
+    if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador tira lead da trilha." });
+    const { tirarDaTrilha } = await import("../services/sdrTrilhasRunner");
+    const motivo = String(req.body?.motivo || "tirado pelo painel").replace(/\s+/g, " ").trim().slice(0, 120) || "tirado pelo painel";
+    return (await tirarDaTrilha(String(req.params.leadId), `${motivo} (${who(req)})`)) ? res.json({ ok: true }) : res.status(503).json({ error: "Não foi possível tirar." });
 });
 /** Número do atendimento no Evolution (26/11): estado da conexão e, para o admin, o QR Code para conectar. */
 router.get("/sdr/ia/evolution", async (_req, res) => {
@@ -980,8 +1085,18 @@ router.post("/sdr/ia/simular", async (req, res) => {
         const ultimo = String(hist[hist.length - 1]?.texto || "");
         // Preço e bastidores respondem por regra, sem chamar a IA; só as outras mensagens precisam da chave.
         if (!key && !(/valor|preço|preco|custa|mensalidade|cérebro|prompt|instru/i.test(ultimo))) return res.status(503).json({ error: "A chave da IA (ANTHROPIC_API_KEY_SDR) não está configurada neste ambiente." });
-        const t = await turnoSimulado(hist, key, model, PRICES[model], Date.now(), cfg);
+        // Perfil do quiz (opcional): a IA recebe as respostas como se o lead tivesse preenchido o formulário.
+        const quiz = (Array.isArray(req.body?.quiz) ? req.body.quiz : []).slice(0, 12)
+          .map((f: any) => ({ l: String(f?.label || "").trim().slice(0, 60), v: String(f?.value || "").trim().slice(0, 120) })).filter((f: any) => f.l && f.v);
+        // Mesmo contexto do WhatsApp: formulário (com TACOS / aviso de formulário incompleto) + horários reais da agenda. Não marca nada.
+        const { contextoDoLead, livresParaIa, pediuTelefone } = await import("../services/sdrIaEvo");
+        const meetSim = !pediuTelefone(hist.filter((m) => m.de === "lead").map((m) => String(m.texto || "")));
+        const contexto = (await contextoDoLead({ id: "00000000-0000-0000-0000-000000000000", commercial: quiz.map((f: any) => ({ label: f.l, value: f.v })) }).catch(() => quiz.map((f: any) => `- ${f.l}: ${f.v}`).join("\n")))
+          + (req.body?.semAgenda ? "" : await livresParaIa(meetSim, Date.now()).catch(() => ""));
+        const fat = faturamentoDoQuiz(quiz.find((f: any) => /faturamento/i.test(f.l))?.v ?? null);
+        const t = await turnoSimulado(hist, key, model, PRICES[model], Date.now(), cfg, fat, contexto, meetSim);
         if (t.tokens) await writeCfg(SDR_IA_USO_KEY, { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 });
+        if (t.tokens) await import("../services/sdrCustos").then((c) => c.registrarUsoIa("simulador", t.tokens, t.usd)).catch(() => undefined);
         return res.json({ turno: t, modelo: model });
     } catch (e: any) { return res.status(503).json({ error: "A IA não respondeu agora. Tente de novo." }); }
 });

@@ -72,7 +72,7 @@ export function textoDe(m: any): string {
   return "";
 }
 
-export type EvoMsg = { id: string; instance: string; phone: string; phone_key: string; from_me: boolean; body: string; at: string; push_name: string | null };
+export type EvoMsg = { id: string; instance: string; phone: string; phone_key: string; from_me: boolean; body: string; at: string; push_name: string | null; quoted?: string | null };
 const PRIVADO = /@s\.whatsapp\.net$/;
 const NAO_PRIVADO = /@(g\.us|broadcast|newsletter)$/;
 const segundos = (v: any): number => { const n = Number(typeof v === "object" && v ? v.low ?? v.toString?.() : v); return Number.isFinite(n) ? n : NaN; };
@@ -99,7 +99,28 @@ export function parseWebhook(body: any): EvoMsg[] {
     if (!pk) continue;
     const ts = segundos(d?.messageTimestamp);
     const at = Number.isFinite(ts) && ts > 0 ? new Date(ts < 1e12 ? ts * 1000 : ts).toISOString() : new Date().toISOString();
-    out.push({ id: String(k.id), instance, phone, phone_key: pk, from_me: k.fromMe === true, body: texto.slice(0, 2000), at, push_name: d?.pushName ? String(d.pushName).slice(0, 80) : null });
+    // Resposta marcando uma mensagem: o id da mensagem citada (usado na resposta ao alerta de ligação).
+    const ctx = d?.contextInfo || d?.message?.extendedTextMessage?.contextInfo || d?.message?.ephemeralMessage?.message?.extendedTextMessage?.contextInfo || null;
+    const quoted = ctx?.stanzaId ? String(ctx.stanzaId) : null;
+    out.push({ id: String(k.id), instance, phone, phone_key: pk, from_me: k.fromMe === true, body: texto.slice(0, 2000), at, push_name: d?.pushName ? String(d.pushName).slice(0, 80) : null, quoted });
+  }
+  return out;
+}
+
+/** Mensagens recebidas que só vieram com o "lid" (sem o telefone): o sistema não consegue ligar a um lead e antes descartava calado. */
+export function recebidasSemTelefone(body: any): { id: string; instance: string; lid: string; nome: string | null; texto: string }[] {
+  const event = String(body?.event || "").toLowerCase().replace("_", ".");
+  if (event !== "messages.upsert") return [];
+  const instance = String(body?.instance || "").trim();
+  const items = Array.isArray(body?.data) ? body.data : body?.data ? [body.data] : [];
+  const out: { id: string; instance: string; lid: string; nome: string | null; texto: string }[] = [];
+  for (const d of items) {
+    const k = d?.key || {};
+    if (!k.id || k.fromMe === true || k.participant || NAO_PRIVADO.test(String(k.remoteJid || ""))) continue;
+    if ([k.remoteJid, k.remoteJidAlt, k.senderPn].some((v) => PRIVADO.test(String(v || "")))) continue;
+    if (!/@lid$/i.test(String(k.remoteJid || ""))) continue;
+    const texto = textoDe(d) || "[áudio, foto ou outro tipo de mensagem]";
+    out.push({ id: String(k.id), instance, lid: String(k.remoteJid), nome: d?.pushName ? String(d.pushName).slice(0, 80) : null, texto: texto.slice(0, 300) });
   }
   return out;
 }
@@ -115,19 +136,30 @@ export function numeroEvo(raw: string): string {
 
 /** Envia texto por uma instância. Devolve o id da mensagem (para o eco do webhook não ser lido como "humano falou"). */
 /** `incerto`: o pedido saiu mas não houve resposta (tempo esgotado/rede): a mensagem PODE ter sido enviada; não reenviar por outro canal. */
-export async function enviarTexto(instance: string, numero: string, texto: string, cfg = evoCfg(), fetcher: typeof fetch = fetch): Promise<{ ok: boolean; id?: string; error?: string; incerto?: boolean }> {
+export async function enviarTexto(instance: string, numero: string, texto: string, cfg = evoCfg(), fetcher: typeof fetch = fetch, delayMs?: number): Promise<{ ok: boolean; id?: string; error?: string; incerto?: boolean }> {
   if (!cfg) return { ok: false, error: "Evolution não configurado (EVOLUTION_API_URL/EVOLUTION_API_KEY)." };
   const text = String(texto || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, 4000);
   if (!text) return { ok: false, error: "Mensagem vazia." };
   try {
     const res = await fetcher(`${cfg.url}/message/sendText/${encodeURIComponent(instance)}`, {
       method: "POST", headers: { apikey: cfg.key, "Content-Type": "application/json" },
-      body: JSON.stringify({ number: numeroEvo(numero), text, delay: digitando(text) }), signal: AbortSignal.timeout(40_000),
+      body: JSON.stringify({ number: numeroEvo(numero), text, delay: delayMs ?? digitando(text) }), signal: AbortSignal.timeout(40_000),
     });
     if (!res.ok) return { ok: false, error: `Evolution respondeu ${res.status}` };
     const j: any = await res.json().catch(() => ({}));
     return { ok: true, id: j?.key?.id ? String(j.key.id) : undefined };
   } catch (e: any) { return { ok: false, incerto: true, error: e?.name === "TimeoutError" ? "Evolution não respondeu a tempo" : "Falha de rede com o Evolution" }; }
+}
+
+/** Mostra "digitando…" para o lead por `ms` (a IA confere se chegou mensagem nova antes de enviar). Falha aqui não impede o envio. */
+export async function mostrarDigitando(instance: string, numero: string, ms: number, cfg = evoCfg(), fetcher: typeof fetch = fetch): Promise<void> {
+  if (!cfg) return;
+  try {
+    await fetcher(`${cfg.url}/chat/sendPresence/${encodeURIComponent(instance)}`, {
+      method: "POST", headers: { apikey: cfg.key, "Content-Type": "application/json" },
+      body: JSON.stringify({ number: numeroEvo(numero), presence: "composing", delay: ms }), signal: AbortSignal.timeout(ms + 15_000),
+    });
+  } catch { /* sem "digitando", segue */ }
 }
 
 /** A instância está conectada? (para o plano B: se não estiver, a IA responde pelo DataCrazy). */

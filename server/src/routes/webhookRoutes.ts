@@ -56,6 +56,8 @@ router.post("/hubla-callback", async (req, res) => {
   }
   try {
     const header = (name: string) => { const v = req.headers[name]; return typeof v === "string" ? v.trim() : null; };
+    // Cadência por trilha: compra paga de curso ou comunidade tira o lead da trilha (não muda a resposta do webhook).
+    if (String(req.headers["x-hubla-sandbox"] || "").toLowerCase() !== "true") await import("../services/sdrTrilhasRunner").then(async (m) => { const { parseHublaEvent } = await import("../services/hublaRules"); console.log("[SDR-TRILHAS] Hubla:", await m.registrarCompraHubla(parseHublaEvent(req.body))); }).catch((e) => console.error("[SDR-TRILHAS] Hubla:", e?.message || e));
     return res.json(await HublaExtensionService.handleWebhook(req.body, {
       sandbox: header("x-hubla-sandbox")?.toLowerCase() === "true",
       production: process.env.VERCEL_ENV === "production" || (!process.env.VERCEL_ENV && process.env.NODE_ENV === "production"),
