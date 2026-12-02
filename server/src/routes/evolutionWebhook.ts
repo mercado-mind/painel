@@ -4,7 +4,7 @@ import { getSdrRoundQueue } from "../queues/comercialQueue";
 import { readCfg } from "../services/comercialData";
 import { phoneKey } from "../services/comercialSync";
 import { SDR_IA_CFG_KEY, IA_CFG_PADRAO, cleanIaCfg, type IaCfg } from "../services/sdrIa";
-import { parseWebhook, secretOk, sdrInstance } from "../services/sdrEvolution";
+import { parseWebhook, secretOk, sdrInstance, recebidasSemTelefone, enviarTexto, alertaNumero, alertaInstance } from "../services/sdrEvolution";
 import { comandoDoAlerta, doNumeroDoAlerta, idsDeAlertas, leadPeloNome } from "../services/sdrAlerta";
 
 /**
@@ -19,6 +19,13 @@ router.post("/sdr", async (req, res) => {
   if (!secretOk(req.headers["x-evo-token"] ?? req.query.t)) return res.status(401).json({ error: "Não autorizado." });
   const inst = sdrInstance();
   let msgs = parseWebhook(req.body).filter((m) => !inst || m.instance === inst);
+  // Lead que escreveu de uma conta que o WhatsApp só identifica pelo "lid" (sem telefone): a IA não consegue responder,
+  // então avisa o Kaue na hora para ele responder pelo celular (antes a mensagem sumia calada).
+  for (const x of recebidasSemTelefone(req.body).filter((m) => !inst || m.instance === inst)) {
+    const n = alertaNumero(), ai = alertaInstance();
+    if (n && ai) await enviarTexto(ai, n, `📩 *Mensagem sem telefone* de *${x.nome || "contato"}* no número do atendimento:\n"${x.texto}"\nO WhatsApp não mandou o telefone dessa conta, então a IA não consegue responder. Responda pelo celular do atendimento.`).catch(() => undefined);
+    console.log("[SDR-EVO] mensagem só com lid (sem telefone): alerta ao Kaue", x.nome || "", x.lid);
+  }
   // Sua resposta ao alerta de ligação (marcando a mensagem, com o código ou começando com falei/não atendeu): vira comando, não conversa com a IA.
   const seus = msgs.filter(doNumeroDoAlerta);
   if (seus.length) {
