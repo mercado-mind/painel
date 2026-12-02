@@ -10,10 +10,10 @@ import { Ajuda } from "./Ajuda";
 type Trilha = "publicidade" | "comunidade" | "curso";
 type Envio = { cod: string; at: string; modo: "simulacao" | "real"; erro?: string | null; pulado?: boolean };
 type Passo = { cod: string; tpl: string; trilha: Trilha; dia: number; titulo: string; vars: string[] };
-type Lead = { lead_id: string; nome: string | null; trilha: Trilha; faturamento: string | null; ads: string | null; entrou_em: string; enviados: Envio[]; prazo_at: string | null; proximo_cod: string | null; proximo_em: string | null; saiu_em: string | null; motivo_saida: string | null; pausado_em?: string | null };
+type Lead = { lead_id: string; nome: string | null; trilha: Trilha; faturamento: string | null; ads: string | null; entrou_em: string; enviados: Envio[]; prazo_at: string | null; proximo_cod: string | null; proximo_em: string | null; saiu_em: string | null; motivo_saida: string | null; pausado_em?: string | null; origem?: string | null; material?: string | null };
 type Cfg = { ativa: boolean; modo: "simulacao" | "real"; dias: number[]; janela: string; fimEnvio: string; aulaHora: string; aulaTema: string; soTelefones: string[]; orcamentoMes: number; custo: number };
 type Resultado = { trilha: Trilha; entraram: number; naTrilha: number; conversando: number; saidas: Record<string, number>; respondeu: number; enviosReais: number; custo: number };
-type Resp = { cfg: Cfg; resultados?: Resultado[]; gasto?: { envios: number; gasto: number }; grupo: { at: string; jid: string | null; telefones: number; semTelefone: number; erro: string | null } | null; passos: Passo[]; nomes: Record<Trilha, string>; leads: Lead[] };
+type Resp = { cfg: Cfg; resultados?: Resultado[]; gasto?: { envios: number; gasto: number }; grupo: { at: string; jid: string | null; telefones: number; semTelefone: number; erro: string | null } | null; passos: Passo[]; passosIg?: Passo[]; nomes: Record<Trilha, string>; leads: Lead[] };
 
 const TRILHAS: Trilha[] = ["publicidade", "comunidade", "curso"];
 const QUEM: Record<Trilha, string> = { publicidade: "Fatura R$ 30 mil ou mais (ou em branco): ligação e análise gratuita", comunidade: "Fatura até R$ 30 mil: comunidade R$ 47,90, depois grátis por 48 h", curso: "Não fatura: curso R$ 97,90, depois R$ 49,90 por 48 h" };
@@ -90,7 +90,7 @@ function Coluna({ t, d, leads }: { t: Trilha; d: Resp; leads: Lead[] }) {
 function Lista({ leads, d, isAdmin, saiu }: { leads: Lead[]; d: Resp; isAdmin: boolean; saiu: boolean }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
-  const titulo = useMemo(() => Object.fromEntries(d.passos.map((p) => [p.cod, p.titulo])), [d.passos]);
+  const titulo = useMemo(() => Object.fromEntries([...d.passos, ...(d.passosIg || [])].map((p) => [p.cod, p.titulo])), [d.passos, d.passosIg]);
   if (!leads.length) return <p className="px-4 py-6 text-sm text-slate-500">{saiu ? "Ninguém saiu nos últimos 30 dias." : "Nenhum lead na trilha agora."}</p>;
   const tirar = async (l: Lead) => {
     const motivo = window.prompt(`Tirar ${l.nome || "o lead"} da trilha. Motivo (ex.: falei com ele por telefone):`, "falou com o time por telefone");
@@ -103,7 +103,7 @@ function Lista({ leads, d, isAdmin, saiu }: { leads: Lead[]; d: Resp; isAdmin: b
     <thead><tr className="border-b border-slate-100 text-left text-xs text-slate-500"><th className="px-4 py-2">Lead</th><th className="px-2 py-2">Trilha</th><th className="px-2 py-2">Quiz</th><th className="px-2 py-2">Já recebeu</th><th className="px-2 py-2">{saiu ? "Saiu" : "Próximo"}</th>{isAdmin && !saiu && <th />}</tr></thead>
     <tbody>{leads.map((l) => { const env = (l.enviados || []); return <tr key={l.lead_id} className="border-b border-slate-50 align-top">
       <td className="px-4 py-2"><div className="font-bold text-slate-900">{l.nome || "Sem nome"}</div><div className="text-xs text-slate-500">entrou {quando(l.entrou_em)}</div></td>
-      <td className="px-2 py-2 text-xs font-bold text-slate-700">{d.nomes[l.trilha]}</td>
+      <td className="px-2 py-2 text-xs font-bold text-slate-700">{d.nomes[l.trilha]}{l.origem === "instagram" && <span title={`Pegou material no Instagram${l.material ? ` (${l.material})` : ""}: começa pelo material e os toques saem a cada 2 dias.`} className="ml-1 rounded bg-pink-50 px-1.5 py-0.5 text-[10px] font-bold text-pink-700">Instagram</span>}</td>
       <td className="px-2 py-2 text-xs text-slate-600">{l.faturamento || "faturamento em branco"}{l.ads ? <span className="block text-slate-400">ads: {l.ads}</span> : null}</td>
       <td className="px-2 py-2 text-xs">{env.length ? <div className="flex flex-wrap gap-1">{env.map((e, i) => <span key={i} title={`${titulo[e.cod] || e.cod} · ${quando(e.at)}${e.erro ? ` · não saiu: ${e.erro}` : ""}`} className={cn("rounded px-1.5 py-0.5 font-bold", e.pulado ? "bg-slate-100 text-slate-400 line-through" : e.erro ? "bg-red-50 text-red-700" : e.modo === "simulacao" ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800")}>{e.cod}</span>)}</div> : <span className="text-slate-400">nada ainda</span>}</td>
       <td className="px-2 py-2 text-xs">{saiu ? <><div className="font-bold text-slate-800">{l.motivo_saida}</div><div className="text-slate-500">{quando(l.saiu_em)}</div></> : l.pausado_em ? <><div className="font-bold text-blue-800">Pausado: em conversa com a IA</div><div className="text-slate-500">desde {quando(l.pausado_em)} · volta se ele sumir 3 dias úteis</div></> : l.proximo_cod ? <><div className="font-bold text-slate-800">{l.proximo_cod} · {titulo[l.proximo_cod]}</div><div className="text-slate-500">{quando(l.proximo_em)}</div></> : <span className="text-slate-500">só o convite da aula</span>}</td>

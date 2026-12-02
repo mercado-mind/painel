@@ -25,6 +25,28 @@ router.post("/sdr/vars", async (req, res) => {
     } catch { return res.status(503).json({ error: "Indisponível." }); }
 });
 
+/**
+ * 02/12: formulário do Instagram (ig-automacao-kaue) pergunta se o número tem WhatsApp antes de liberar o material.
+ * Sem segredo (a página é pública); só devolve sim/não e tem teto por endereço e no total, para não virar consulta em massa.
+ */
+const tetoWa = new Map<string, { n: number; ate: number }>();
+const dentroDoTetoWa = (chave: string, max: number) => {
+    const agora = Date.now(), x = tetoWa.get(chave);
+    if (!x || x.ate < agora) { tetoWa.set(chave, { n: 1, ate: agora + 3600_000 }); return true; }
+    x.n++; return x.n <= max;
+};
+router.post("/ig/whatsapp", async (req, res) => {
+    const tel = String(req.body?.telefone || "").replace(/\D/g, "");
+    if (!/^(55)?\d{10,11}$/.test(tel)) return res.status(400).json({ existe: false });
+    const ip = String(req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim();
+    if (!dentroDoTetoWa(`ip:${ip}`, 120) || !dentroDoTetoWa("total", 300)) return res.json({ existe: null });
+    try {
+        const { temWhatsapp, sdrInstance } = await import("../services/sdrEvolution");
+        const inst = sdrInstance();
+        return res.json({ existe: inst ? await temWhatsapp(inst, tel) : null });
+    } catch { return res.json({ existe: null }); }
+});
+
 router.post("/sdr", async (req, res) => {
     const secret = process.env.SDR_WEBHOOK_TOKEN?.trim();
     if (!secret) return res.status(503).json({ error: "Webhook desligado." });

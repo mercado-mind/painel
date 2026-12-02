@@ -38,7 +38,7 @@ export function telefoneLegivel(raw: unknown): string | null {
   return n.length >= 8 ? `+55 ${ddd} ${n.slice(0, n.length - 4)}-${n.slice(-4)}` : `+${d}`;
 }
 
-export type DadosAlerta = { codigo?: string; nome: string; telefone: string | null; faturamento: string | null; vende: string | null; marketplace: string | null; anuncio: string | null; ads?: string | null; incompleto?: boolean };
+export type DadosAlerta = { codigo?: string; material?: string | null; nome: string; telefone: string | null; faturamento: string | null; vende: string | null; marketplace: string | null; anuncio: string | null; ads?: string | null; incompleto?: boolean };
 /** Texto do alerta (curto: ele lê no celular e liga). */
 export function textoAlerta(d: DadosAlerta, now: number): string {
   return [
@@ -50,13 +50,16 @@ export function textoAlerta(d: DadosAlerta, now: number): string {
     d.marketplace ? `Onde: ${d.marketplace}` : "",
     d.anuncio ? `Veio do anúncio: ${d.anuncio}` : "",
     d.telefone ? `Ligar: ${d.telefone}` : "Telefone não veio no cadastro: ver no DataCrazy",
-    `Abertura: "Oi, ${d.nome.split(" ")[0]}! Aqui é o Kaue, da Mercado Mind. Vi que você pediu a análise da publicidade da sua conta. Tem 5 minutinhos?"`,
+    d.material ? `📲 Veio do Instagram: pegou ${d.material}.` : "",
+    d.material
+      ? `Abertura: "Oi, ${d.nome.split(" ")[0]}! Aqui é o Kaue. Vi que você pegou ${d.material} no meu Instagram. Como você fatura acima de 30 mil, queria entender como está a publicidade da sua conta. Tem 5 minutinhos?"`
+      : `Abertura: "Oi, ${d.nome.split(" ")[0]}! Aqui é o Kaue, da Mercado Mind. Vi que você pediu a análise da publicidade da sua conta. Tem 5 minutinhos?"`,
     `Se não atender: tente de novo às ${horaBr(now + 10 * 60_000)} e às ${horaBr(now + 30 * 60_000)}.`,
     "Depois, responda marcando esta mensagem (ou com o código): *falei* + um resumo da conversa, ou *não atendeu*. Sem resposta sua, a cadência segue sozinha.",
   ].filter(Boolean).join("\n");
 }
 
-async function lerLead(leadId: string, key: string): Promise<{ dados: DadosAlerta; revenue: string | null; ads: string | null; phoneKey: string | null } | null> {
+async function lerLead(leadId: string, key: string): Promise<{ dados: DadosAlerta; revenue: string | null; ads: string | null; phoneKey: string | null; source: string | null } | null> {
   const deadline = Date.now() + 40_000;
   const lead = await dcGet(`leads/${leadId}`, {}, key, deadline);
   if (!lead) return null;
@@ -75,6 +78,7 @@ async function lerLead(leadId: string, key: string): Promise<{ dados: DadosAlert
   const revenue = campo(cs, /faturamento/i);
   return {
     revenue, ads: campo(cs, /investe|ads|an[uú]ncios pagos/i), phoneKey: phoneKey(lead?.phone || lead?.rawPhone) || null,
+    source: String(lead?.source ?? lead?.data?.source ?? "").trim() || null,
     dados: {
       nome: String(lead?.name || "Sem nome").slice(0, 80), telefone: telefoneLegivel(lead?.phone || lead?.rawPhone),
       faturamento: revenue, vende: campo(cs, /o que (voc[eê] )?vende|produto|nicho|categoria/i), marketplace: campo(cs, /marketplace|onde (voc[eê] )?vende|canal/i),
@@ -121,9 +125,15 @@ export async function runAlertaLigacao(leadId: string, now = Date.now(), ultimaT
   // Trilha primeiro: se o registro do alerta falhar, a nova tentativa ainda inscreve (e a trilha ignora quem já está nela).
   // Sem faturamento (começou o formulário e não terminou): não entra em trilha de publicidade às cegas. Recebe o template de
   // quiz incompleto (fluxo do DataCrazy disparado pela tag "Quiz não concluído") e a IA qualifica quando ele responder.
+  // 02/12: pegou material no Instagram → roteiro próprio da trilha (entrega o material primeiro).
+  const { materialDaOrigem, materialIg } = await import("./sdrMateriaisIg");
+  let source = lido.source;
+  if (!source) { const { data: m } = await supabase.from("crm_leads").select("source").eq("id", leadId).maybeSingle(); source = (m as any)?.source || null; }
+  const chaveMaterial = materialDaOrigem(source);
+  if (chaveMaterial) lido.dados.material = (await materialIg(chaveMaterial).catch(() => null))?.nome || chaveMaterial;
   const incompleto = !lido.revenue;
   lido.dados.incompleto = incompleto;
-  const trilha = incompleto ? await marcarQuizIncompleto(leadId, now).catch((e) => `quiz incompleto: erro ${String(e?.message || e).slice(0, 80)}`) : await import("./sdrTrilhasRunner").then((m) => m.inscreverNaTrilha({ leadId, nome: lido.dados.nome, phoneKey: lido.phoneKey, faturamento: lido.revenue, ads: lido.ads }, now)).catch((e) => `trilha: erro ${String(e?.message || e).slice(0, 80)}`);
+  const trilha = incompleto ? await marcarQuizIncompleto(leadId, now).catch((e) => `quiz incompleto: erro ${String(e?.message || e).slice(0, 80)}`) : await import("./sdrTrilhasRunner").then((m) => m.inscreverNaTrilha({ leadId, nome: lido.dados.nome, phoneKey: lido.phoneKey, faturamento: lido.revenue, ads: lido.ads, origem: chaveMaterial ? "instagram" : null, material: chaveMaterial }, now)).catch((e) => `trilha: erro ${String(e?.message || e).slice(0, 80)}`);
   const codigo = (ja as any)?.codigo || await codigoUnico(leadId, now); // mantém o código que você já recebeu deste lead
   lido.dados.codigo = codigo;
   const linha = { lead_id: leadId, lead_name: lido.dados.nome, revenue: lido.revenue, alerta, codigo, created_at: new Date(now).toISOString(), sent_at: null, error: null, msg_id: null };
