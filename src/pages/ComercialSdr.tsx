@@ -12,7 +12,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { FichaProvider, LeadFicha, useFicha } from "@/components/sdr/LeadFicha";
-import { AgendaTab } from "@/components/sdr/AgendaTab";
 import { FocoView , FocoErro } from "@/components/sdr/FocoTab";
 import { MudancasTab } from "@/components/sdr/MudancasTab";
 import { AvisoLigacao } from "@/components/sdr/AvisoLigacao";
@@ -80,7 +79,7 @@ const GROUPS: [string, [string, string][]][] = [
   ["Cadência", [["trilhas", "Trilhas"]]],
   ["IA e ajustes", [["ia", "IA"]]],
 ];
-const FORA_DO_MENU: [string, string][] = [["agenda", "Agenda de ligações"], ["conversas", "Conversas"], ["automacoes", "Rotinas e templates"], ["cadencia", "Cadência antiga (D1–D7)"], ["custos", "Custos"], ["config", "Configurações"]];
+const FORA_DO_MENU: [string, string][] = [["conversas", "Conversas"], ["automacoes", "Rotinas e templates"], ["cadencia", "Cadência antiga (D1–D7)"], ["custos", "Custos"], ["config", "Configurações"]];
 const TABS: [string, string][] = [...GROUPS.flatMap(([, t]) => t), ...FORA_DO_MENU];
 const ST: Record<string, [string, string]> = {
   aligar: ["A ligar", "bg-slate-100 text-slate-600 border border-slate-200"], naoatendeu: ["Não atendeu", "bg-amber-50 text-amber-800"],
@@ -255,15 +254,14 @@ export default function ComercialSdr() {
         {group[1].length > 1 && <nav className="flex gap-1 overflow-x-auto" role="tablist">
           {group[1].map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => goTab(k)}
             className={cn("whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-bold", tab === k ? "border-blue-700 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-700")}>
-            {t}{d && k === "agenda" && espera.pendentesAgenda ? <SeloAba n={espera.pendentesAgenda} tom="blue" title="Ligações marcadas para hoje" /> : null}</button>)}
+            {t}</button>)}
         </nav>}
       </div>
 
       {foraDoMenu && <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Tela antiga ({foraDoMenu[1]}), fora do menu desde 30/11. <button type="button" className="font-semibold underline" onClick={() => goTab("visao")}>Voltar para a Visão geral</button></div>}
       {/* Abas que têm os próprios dados abrem na hora, sem esperar o painel geral (antes o ?aba=ia direto ficava girando). */}
-      {["visao", "agenda", "cadencia", "trilhas", "ia"].includes(tab) ? <>
+      {["visao", "cadencia", "trilhas", "ia"].includes(tab) ? <>
           {tab === "visao" && <VisaoGeralTab irPara={goTab} />}
-          {tab === "agenda" && <AgendaTab />}
           {tab === "cadencia" && <CadenciaTab isAdmin={isAdmin} />}
           {tab === "trilhas" && <TrilhasTab isAdmin={isAdmin} />}
           {tab === "ia" && <IaTab isAdmin={isAdmin} />}

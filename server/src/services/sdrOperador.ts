@@ -60,6 +60,11 @@ Responda SOMENTE com JSON: {"resposta": "texto para o Kaue", "acao": "falei" | "
   const client = new Anthropic({ apiKey, timeout: 45_000, maxRetries: 1 });
   const req: any = { model, max_tokens: 600, system, messages: [{ role: "user", content: String(body).slice(0, 1200) }] };
   const r: any = await client.messages.create(req);
+  try {
+    const u = r?.usage || {}, pr = PRICES[model];
+    const usd = ((u.input_tokens || 0) * pr[0] + (u.output_tokens || 0) * pr[1]) / 1e6;
+    await import("./sdrCustos").then((c) => c.registrarUsoIa("operador", (u.input_tokens || 0) + (u.output_tokens || 0), usd, now));
+  } catch { /* só estatística */ }
   const j = extrairJson(r.content.map((b: any) => (b.type === "text" ? b.text : "")).join(""));
   const acao = j?.acao === "falei" || j?.acao === "naoatendeu" ? j.acao : "nenhuma";
   const cod = /^\d{4}$/.test(String(j?.codigo || "")) ? String(j.codigo) : al[0]?.codigo;

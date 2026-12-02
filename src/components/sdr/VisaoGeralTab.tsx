@@ -7,6 +7,7 @@ import {
 import { apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useFicha } from "./LeadFicha";
+import { CustosDetalhe } from "./CustosDetalhe";
 
 type Trilha = "publicidade" | "comunidade" | "curso";
 type Evento = { at: string; tipo: "quiz" | "alerta" | "ia" | "lead" | "ligacao" | "trilha" | "saida" | "voce" | "erro"; nome: string; texto: string; leadId?: string | null };
@@ -15,14 +16,14 @@ type Painel = {
   status: { ia: { ativa: boolean; escopo: string; horario: { ini: string; fim: string; dias: number[] } }; trilhas: { ativa: boolean; modo: "simulacao" | "real"; realLiberado: boolean }; numero: string; numeroCaiuEm: string | null; grupo: { ok: boolean; telefones: number; at: string } | null };
   kpis: {
     quiz: number; qualificados: number; porTrilha: { trilha: Trilha; nome: string; n: number }[]; alertasEnviados: number; alertasPendentes: number; alertasErro: number;
-    falei: number; naoAtendeu: number; ligacoesMarcadas: number; ligacoesPelaIa: number; conversasIa: number; respostasIa: number; leadsQueFalaram: number;
+    falei: number; naoAtendeu: number; ligacoesMarcadas: number; ligacoesPelaIa: number; reunioesMeet?: number; reunioesLigacao?: number; conversasIa: number; respostasIa: number; leadsQueFalaram: number;
     tempoRespostaSeg: number | null; bloqueadas: number; errosIa: number; trilhaAtivos: number; trilhaPausados: number; compras: number;
     custoIaHoje: number; tokensHoje: number; tetoTokensDia: number; custoIaMes: number | null; respostasIaMes: number | null; gastoTemplatesMes: number; enviosTemplatesMes: number; tetoTemplatesMes: number;
   };
   saidas: Record<string, number>;
   funil: { etapa: string; n: number }[];
   resultados: { trilha: Trilha; entraram: number; naTrilha: number; conversando: number; respondeu: number; enviosReais: number; custo: number; saidas: Record<string, number> }[];
-  proximas: { id: number; leadId: string; nome: string | null; at: string; porIa: boolean }[];
+  proximas: { id: number; leadId: string; nome: string | null; at: string; porIa: boolean; meet?: boolean; link?: string | null }[];
   checklist: { id: string; titulo: string; ok: boolean | null; detalhe: string }[];
   log: Evento[];
 };
@@ -53,6 +54,7 @@ const TIPO: Record<Evento["tipo"], { rotulo: string; icon: typeof Bot; cor: stri
 export function VisaoGeralTab({ irPara }: { irPara: (aba: string) => void }) {
   const [dias, setDias] = useState(7);
   const [testes, setTestes] = useState(false);
+  const [verCustos, setVerCustos] = useState(false);
   const q = useQuery<Painel>({
     queryKey: ["sdr-painel", dias, testes],
     queryFn: () => apiRequest(`/api/comercial/sdr/painel?dias=${dias}${testes ? "&testes=1" : ""}`, { noCache: true }) as Promise<Painel>,
@@ -79,10 +81,11 @@ export function VisaoGeralTab({ irPara }: { irPara: (aba: string) => void }) {
       : q.isError && !d ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{(q.error as Error)?.message || "Não foi possível montar a visão geral."}</div>
       : d && <>
         <Status d={d} irPara={irPara} />
-        <Kpis d={d} />
+        <Kpis d={d} abrirCustos={() => { setVerCustos(true); setTimeout(() => document.getElementById("custos-detalhe")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }} />
+        {verCustos && <div id="custos-detalhe"><CustosDetalhe fechar={() => setVerCustos(false)} /></div>}
         <div className="grid gap-4 xl:grid-cols-5">
           <div className="xl:col-span-3"><Funil d={d} /></div>
-          <div className="xl:col-span-2"><Proximas d={d} irPara={irPara} /></div>
+          <div className="xl:col-span-2"><Proximas d={d} /></div>
         </div>
         <div className="grid gap-4 xl:grid-cols-5">
           <div className="xl:col-span-3"><Trilhas d={d} irPara={irPara} /></div>
@@ -149,7 +152,7 @@ function Barra({ v, max, tom = "bg-blue-600" }: { v: number; max: number; tom?: 
   const p = max > 0 ? Math.min(100, (v / max) * 100) : 0;
   return <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className={cn("h-full rounded-full", p >= 100 ? "bg-red-500" : p >= 80 ? "bg-amber-500" : tom)} style={{ width: `${p}%` }} /></div>;
 }
-function Kpis({ d }: { d: Painel }) {
+function Kpis({ d, abrirCustos }: { d: Painel; abrirCustos: () => void }) {
   const k = d.kpis, periodo = PERIODOS.find(([n]) => n === d.dias)?.[1] || `${d.dias} dias`;
   const custoIaMes = k.custoIaMes != null ? k.custoIaMes * USD : null;
   return <div className="space-y-3">
@@ -159,8 +162,8 @@ function Kpis({ d }: { d: Painel }) {
         sub={<>{k.qualificados} com R$ 30 mil+ ({pct(k.qualificados, k.quiz)}) · {k.porTrilha.map((t) => `${t.nome} ${t.n}`).join(" · ")}</>} />
       <Kpi icon={PhoneCall} rotulo="Alertas no seu WhatsApp" valor={k.alertasEnviados}
         sub={<>{k.alertasPendentes ? <b className="text-amber-700">{k.alertasPendentes} na lista das 08h15</b> : "Nenhum pendente"}{k.alertasErro ? <> · <b className="text-red-700">{k.alertasErro} com erro</b></> : null}</>} />
-      <Kpi icon={CalendarClock} rotulo="Ligações marcadas" valor={k.ligacoesMarcadas} destaque="verde"
-        sub={<>{k.ligacoesPelaIa} marcadas pela IA na conversa</>} />
+      <Kpi icon={CalendarClock} rotulo="Reuniões marcadas" valor={k.ligacoesMarcadas} destaque="verde"
+        sub={<>{k.reunioesMeet ?? 0} por Google Meet · {k.reunioesLigacao ?? 0} por telefone (lead pediu) · {k.ligacoesPelaIa} pela IA</>} />
       <Kpi icon={CheckCircle2} rotulo="Suas ligações" valor={<>{k.falei}<span className="text-base font-semibold text-slate-400"> / {k.falei + k.naoAtendeu}</span></>} destaque="verde"
         sub={<>falou com o lead · {k.naoAtendeu} não atenderam (pelo código do alerta)</>} />
       <Kpi icon={Bot} rotulo="Conversas da IA" valor={k.conversasIa}
@@ -169,7 +172,8 @@ function Kpis({ d }: { d: Painel }) {
         sub={<>{k.trilhaPausados} conversando com a IA (cadência pausada)</>} />
       <Kpi icon={ShoppingBag} rotulo="Compras" valor={k.compras} destaque="verde" sub="comunidade ou curso pelo Hubla, de quem estava nas trilhas" />
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500"><Coins className="h-3.5 w-3.5 text-amber-600" />Custos do mês</div>
+        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500"><Coins className="h-3.5 w-3.5 text-amber-600" />Custos do mês
+          <button type="button" onClick={abrirCustos} className="ml-auto text-[11px] font-bold normal-case tracking-normal text-blue-700 hover:underline">Ver detalhes</button></div>
         <div className="mt-2 flex items-baseline justify-between text-sm"><span className="text-slate-600">Templates</span><b className="tabular-nums text-slate-900">{brl(k.gastoTemplatesMes)} <span className="font-normal text-slate-400">/ {brl(k.tetoTemplatesMes)}</span></b></div>
         <Barra v={k.gastoTemplatesMes} max={k.tetoTemplatesMes} tom="bg-amber-500" />
         <div className="mt-2.5 flex items-baseline justify-between text-sm"><span className="text-slate-600">IA</span><b className="tabular-nums text-slate-900">{custoIaMes != null ? `≈ ${brl(custoIaMes)}` : "—"}</b></div>
@@ -196,19 +200,20 @@ function Funil({ d }: { d: Painel }) {
   </Card>;
 }
 
-/* ---------- Próximas ligações ---------- */
-function Proximas({ d, irPara }: { d: Painel; irPara: (aba: string) => void }) {
+/* ---------- Agenda (reuniões e ligações) ---------- */
+function Proximas({ d }: { d: Painel }) {
   const abrir = useFicha();
   const hoje = diaSP(new Date().toISOString());
-  return <Card title="Próximas ligações" sub="Da Agenda. Você recebe o aviso no WhatsApp 10 min antes."
-    right={<button type="button" onClick={() => irPara("agenda")} className="text-xs font-bold text-blue-700 hover:underline">Abrir agenda</button>} className="h-full">
-    {d.proximas.length ? <ul className="-my-1 divide-y divide-slate-100">{d.proximas.slice(0, 7).map((p) =>
+  return <Card title="Agenda" sub="Reuniões por Google Meet e ligações que o lead pediu. Você recebe o aviso no WhatsApp antes." className="h-full">
+    {d.proximas.length ? <ul className="-my-1 divide-y divide-slate-100">{d.proximas.slice(0, 8).map((p) =>
       <li key={p.id} className="flex items-center gap-3 py-2.5">
         <span className={cn("w-16 shrink-0 rounded-md px-2 py-1 text-center text-xs font-bold tabular-nums", diaSP(p.at) === hoje ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-700")}>{diaSP(p.at) === hoje ? hora(p.at) : new Date(p.at).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" })}</span>
         <button type="button" onClick={() => abrir?.({ id: p.leadId, name: p.nome || "Lead" })} className="min-w-0 flex-1 truncate text-left text-sm font-semibold text-slate-900 hover:text-blue-700">{p.nome || "Lead"}</button>
-        <span className="shrink-0 text-xs text-slate-500">{diaSP(p.at) === hoje ? "hoje" : dataHora(p.at).split(",")[0]}{p.porIa ? " · IA" : ""}</span>
+        <span className={cn("shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold", p.meet ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-800")}>{p.meet ? "Meet" : "Ligação"}</span>
+        {p.meet && p.link && <a href={p.link} target="_blank" rel="noreferrer" className="shrink-0 text-xs font-bold text-blue-700 hover:underline">Entrar</a>}
+        <span className="shrink-0 text-xs text-slate-500">{diaSP(p.at) === hoje ? "hoje" : hora(p.at)}{p.porIa ? " · IA" : ""}</span>
       </li>)}</ul>
-      : <div className="flex flex-col items-center justify-center gap-2 py-6 text-center text-sm text-slate-500"><PhoneOff className="h-5 w-5 text-slate-300" />Nenhuma ligação marcada.</div>}
+      : <div className="flex flex-col items-center justify-center gap-2 py-6 text-center text-sm text-slate-500"><PhoneOff className="h-5 w-5 text-slate-300" />Nada marcado. Quando a IA marcar uma reunião ou o lead pedir ligação, aparece aqui.</div>}
   </Card>;
 }
 

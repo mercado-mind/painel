@@ -23,7 +23,8 @@ export type ItemCheck = { id: string; titulo: string; ok: boolean | null; detalh
 
 type Alerta = { lead_id: string; lead_name: string | null; revenue: string | null; alerta: boolean; created_at: string; sent_at: string | null; error: string | null; codigo: string | null };
 type LinhaTrilha = { lead_id: string; nome: string | null; phone_key: string | null; trilha: Trilha; entrou_em: string; saiu_em: string | null; motivo_saida: string | null; pausado_em: string | null; retomado_em: string | null; enviados: any[] | null };
-type Agenda = { id: number; lead_id: string; lead_name: string | null; at: string; status: string; source: string | null; created_by: string | null; created_at: string };
+type Agenda = { id: number; lead_id: string; lead_name: string | null; at: string; status: string; source: string | null; created_by: string | null; created_at: string; note?: string | null };
+const ehMeetAg = (g: Agenda) => /^Google Meet/i.test(String(g.note || ""));
 type Msg = { phone_key: string; lead_id: string | null; from_me: boolean; source: string; at: string };
 type Nota = { lead_id: string; body: string; created_at: string };
 
@@ -72,7 +73,7 @@ export function montarLog(a: { alertas: Alerta[]; iaLog: IaLog[]; agenda: Agenda
     ev.push({ at: l.at, tipo: l.erro ? "erro" : "ia", nome: l.nome, leadId: l.leadId?.startsWith("tel:") ? null : l.leadId, texto: l.erro ? `IA não respondeu: ${corta(l.erro, 90)}` : `IA: “${corta(l.ia, 150)}”${l.bloqueada ? " · filtro de segurança ajustou" : ""}${l.ligacao ? ` · marcou ${l.ligacao}` : ""}` });
     if (l.lead) ev.push({ at: iso(Date.parse(l.at) - 1000), tipo: "lead", nome: l.nome, leadId: l.leadId?.startsWith("tel:") ? null : l.leadId, texto: `Lead: “${corta(l.lead, 150)}”` });
   }
-  for (const g of a.agenda) ev.push({ at: g.created_at, tipo: "ligacao", nome: g.lead_name || "Lead", leadId: g.lead_id, texto: `Ligação ${g.status === "cancelada" ? "cancelada" : g.status === "remarcada" ? "remarcada" : "marcada"} para ${new Date(g.at).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })}${g.created_by ? ` · por ${/^ia$/i.test(g.created_by) ? "IA" : g.created_by}` : ""}` });
+  for (const g of a.agenda) ev.push({ at: g.created_at, tipo: "ligacao", nome: g.lead_name || "Lead", leadId: g.lead_id, texto: `${ehMeetAg(g) ? "Reunião (Meet)" : "Ligação"} ${g.status === "cancelada" ? "cancelada" : g.status === "remarcada" ? "remarcada" : "marcada"} para ${new Date(g.at).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })}${g.created_by ? ` · por ${/^ia$/i.test(g.created_by) ? "IA" : g.created_by}` : ""}` });
   for (const t of a.trilhas) {
     for (const e of t.enviados || []) if (e?.at) ev.push({ at: e.at, tipo: e.erro ? "erro" : "trilha", nome: t.nome || "Lead", leadId: t.lead_id, texto: `${NOME_TRILHA[t.trilha]} · ${e.cod} ${titulo(e.cod)} · ${e.pulado ? "pulado" : e.erro ? `erro: ${corta(String(e.erro), 60)}` : e.modo === "real" ? "enviado" : "simulado"}` });
     if (t.pausado_em) ev.push({ at: t.pausado_em, tipo: "trilha", nome: t.nome || "Lead", leadId: t.lead_id, texto: `${NOME_TRILHA[t.trilha]} · pausou: o lead respondeu e a IA conversa` });
@@ -95,10 +96,10 @@ export async function painelSdr(dias: number, comTestes: boolean, estadoNumero: 
   const [alertasR, trilhasR, agendaR, msgsR, notasR, proximasR, iaLog, usoDia, usoMes, grupo, vigia, estado] = await Promise.all([
     supabase.from("sdr_alertas_ligacao").select("lead_id, lead_name, revenue, alerta, created_at, sent_at, error, codigo").or(`created_at.gte.${desdeIso},sent_at.gte.${desdeIso}`).limit(2000),
     supabase.from("sdr_trilhas").select("lead_id, nome, phone_key, trilha, entrou_em, saiu_em, motivo_saida, pausado_em, retomado_em, enviados").or(`entrou_em.gte.${desdeIso},saiu_em.is.null`).limit(3000),
-    supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, status, source, created_by, created_at").gte("created_at", desdeIso).order("created_at", { ascending: false }).limit(1000),
+    supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, status, source, created_by, created_at, note").gte("created_at", desdeIso).order("created_at", { ascending: false }).limit(1000),
     supabase.from("sdr_wa_messages").select("phone_key, lead_id, from_me, source, at").gte("at", desdeIso).order("at", { ascending: true }).limit(8000),
     supabase.from("sdr_lead_notas").select("lead_id, body, created_at").like("author", "Kaue%").gte("created_at", desdeIso).limit(1000),
-    supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, status, source, created_by, created_at").eq("status", "agendada").gte("at", iso(now - 2 * 3600_000)).order("at", { ascending: true }).limit(12),
+    supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, status, source, created_by, created_at, note").eq("status", "agendada").gte("at", iso(now - 2 * 3600_000)).order("at", { ascending: true }).limit(12),
     readCfg<IaLog[]>(SDR_IA_LOG_KEY, []),
     readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia: "", tokens: 0, usd: 0 }),
     readCfg<UsoMes>(SDR_IA_USO_MES_KEY, {}),
@@ -148,6 +149,8 @@ export async function painelSdr(dias: number, comTestes: boolean, estadoNumero: 
     falei, naoAtendeu,
     ligacoesMarcadas: new Set(agenda.filter((g) => g.status !== "cancelada").map((g) => g.lead_id)).size,
     ligacoesPelaIa: new Set(porIa.map((g) => g.lead_id)).size,
+    reunioesMeet: new Set(agenda.filter((g) => g.status !== "cancelada" && ehMeetAg(g)).map((g) => g.lead_id)).size,
+    reunioesLigacao: new Set(agenda.filter((g) => g.status !== "cancelada" && !ehMeetAg(g)).map((g) => g.lead_id)).size,
     conversasIa: conversasIa.size,
     respostasIa: respostasIa.length,
     leadsQueFalaram: leadsFalaram.size,
@@ -180,7 +183,7 @@ export async function painelSdr(dias: number, comTestes: boolean, estadoNumero: 
   ];
 
   const log = montarLog({ alertas, iaLog: iaLogP, agenda, trilhas, notas }, desde);
-  const proximas = ((proximasR.data || []) as Agenda[]).filter((g) => comTestes || !ehTeste(g.lead_id, null, g.lead_name)).map((g) => ({ id: g.id, leadId: g.lead_id, nome: g.lead_name, at: g.at, porIa: /^ia$/i.test(g.created_by || "") || g.source === "ia" }));
+  const proximas = ((proximasR.data || []) as Agenda[]).filter((g) => comTestes || !ehTeste(g.lead_id, null, g.lead_name)).map((g) => ({ id: g.id, leadId: g.lead_id, nome: g.lead_name, at: g.at, meet: ehMeetAg(g), link: /https:\/\/meet\.google\.com\/[a-z0-9-]+/i.exec(String(g.note || ""))?.[0] || null, porIa: /^ia$/i.test(g.created_by || "") || g.source === "ia" }));
 
   return {
     dias, comTestes, geradoEm: iso(now),

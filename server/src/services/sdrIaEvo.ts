@@ -462,6 +462,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   }
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);
+  if (t.tokens) await import("./sdrCustos").then((c) => c.registrarUsoIa("resposta", t.tokens, t.usd, now)).catch(() => undefined);
   // Acumulado do mês (visão geral do painel): tokens, US$ e respostas.
   try {
     const { SDR_IA_USO_MES_KEY } = await import("./sdrPainel");
@@ -668,6 +669,7 @@ async function retomarUm(pk: string, n: number, cfg: IaCfg, instance: string, ap
   const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(formRevenue(lead) || lead.revenue), contexto, meet);
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);
+  if (t.tokens) await import("./sdrCustos").then((c) => c.registrarUsoIa("retomada", t.tokens, t.usd, now)).catch(() => undefined);
   if (t.bloqueada || !t.resposta.trim()) return `barrada (${t.motivos.join(", ").slice(0, 60)})`;
   const tel = ord.find((m) => m.phone)?.phone || pk;
   const partes = partesDaResposta(t.resposta).slice(0, 2);
