@@ -182,9 +182,24 @@ export function conviteAulaAgora(e: EstadoTrilha, now: number): boolean {
   if (e.trilha !== "comunidade") return false;
   const d = brDia(now), m = (now - inicioDia(d)) / 60_000;
   if (dow(d) !== 3 || m < toMin("12:30") || m >= toMin("12:45")) return false;
-  if (now - e.entrouEm < DIA) return false;
-  const convites = e.enviados.filter((x) => x.cod === "A1" && !x.erro);
+  // 02/12: quem entrou até 2 h antes já recebe (antes era 24 h e quem chegava na terça/quarta perdia a aula da semana).
+  if (now - e.entrouEm < 2 * 3600_000) return false;
+  const convites = e.enviados.filter((x) => (x.cod === "A1" || x.cod === "A1h") && !x.erro);
   return convites.length < MAX_CONVITES_AULA && !convites.some((x) => mesmoDiaBr(Date.parse(x.at), now));
+}
+/** Mensagens comuns pelo número do atendimento (não são template pago): plano B e o convite de quinta de manhã. */
+export const SEM_CUSTO = new Set(["B0", "A1h"]);
+/**
+ * Quinta, 09:00–09:15: quem ficou sem o convite de quarta (entrou depois do meio-dia de quarta) recebe o aviso "hoje tem aula".
+ * O template A1 diz "amanhã", então este vai como mensagem comum pelo número do atendimento (sem custo).
+ */
+export function conviteAulaHoje(e: EstadoTrilha, now: number): boolean {
+  if (e.trilha !== "comunidade") return false;
+  const d = brDia(now), m = (now - inicioDia(d)) / 60_000;
+  if (dow(d) !== 4 || m < toMin("09:00") || m >= toMin("09:15")) return false;
+  if (now - e.entrouEm < 3600_000) return false;
+  const convites = e.enviados.filter((x) => (x.cod === "A1" || x.cod === "A1h") && !x.erro);
+  return convites.length < MAX_CONVITES_AULA && !convites.some((x) => now - Date.parse(x.at) < 36 * 3600_000);
 }
 
 /** Mês de Brasília (AAAA-MM) de um instante. */
@@ -192,7 +207,7 @@ export const mesBr = (t: number) => new Date(t - BR).toISOString().slice(0, 7);
 /** Quantos envios reais (sem erro) saíram no mês de `now`, somando todas as trilhas. */
 export function enviosReaisNoMes(linhas: { enviados: Envio[] | null }[], now: number): number {
   const m = mesBr(now);
-  return linhas.reduce((n, l) => n + (l.enviados || []).filter((x) => x.modo === "real" && !x.erro && x.cod !== "B0" && mesBr(Date.parse(x.at)) === m).length, 0);
+  return linhas.reduce((n, l) => n + (l.enviados || []).filter((x) => x.modo === "real" && !x.erro && !SEM_CUSTO.has(x.cod) && mesBr(Date.parse(x.at)) === m).length, 0);
 }
 
 /* ---------- Resultados por trilha ---------- */
@@ -214,7 +229,7 @@ export function resultadosPorTrilha(linhas: { trilha: Trilha; saiu_em: string | 
       const cat = CATEGORIAS_SAIDA.find(([, re]) => re.test(l.motivo_saida || ""));
       saidas[cat ? cat[0] : "Outro"]++;
     }
-    const envios = ls.reduce((n, l) => n + (l.enviados || []).filter((x) => x.modo === "real" && !x.erro && !x.pulado && x.cod !== "B0").length, 0);
+    const envios = ls.reduce((n, l) => n + (l.enviados || []).filter((x) => x.modo === "real" && !x.erro && !x.pulado && !SEM_CUSTO.has(x.cod)).length, 0);
     return {
       trilha: t, entraram: ls.length, naTrilha: ls.filter((l) => !l.saiu_em && !l.pausado_em).length, conversando: ls.filter((l) => !l.saiu_em && l.pausado_em).length,
       saidas, respondeu: ls.filter((l) => l.pausado_em || l.retomado_em).length, enviosReais: envios, custo: Math.round(envios * custo * 100) / 100,

@@ -44,7 +44,7 @@ export async function relatorioCustos(de: string, ate: string, custoTemplate: nu
   for (const l of (tr || []) as { lead_id: string; trilha: string; enviados: Envio[] | null }[]) {
     for (const e of l.enviados || []) {
       const t = Date.parse(e.at);
-      if (e.modo !== "real" || e.erro || e.pulado || e.cod === "B0" || !(t >= ini && t <= fim)) continue;
+      if (e.modo !== "real" || e.erro || e.pulado || e.cod === "B0" || e.cod === "A1h" || !(t >= ini && t <= fim)) continue;
       const b = base[diaSp(t)];
       if (b) { b.envios++; b.templates = Math.round((b.templates + custoTemplate) * 100) / 100; }
       const p = porPasso.get(e.cod) || { cod: e.cod, titulo: titulo(e.cod), trilha: l.trilha, envios: 0, custo: 0 };
