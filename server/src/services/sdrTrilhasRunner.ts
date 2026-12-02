@@ -8,7 +8,7 @@ import { supabase } from "../config/supabase";
 import { readCfg, writeCfg } from "./comercialData";
 import { evoCfg } from "./sdrEvolution";
 import {
-  TRILHAS_CFG_KEY, cleanTrilhasCfg, trilhaDoQuiz, proximoPasso, valoresDoPasso, textoPrazo, conviteAulaAgora, PASSO_AULA,
+  TRILHAS_CFG_KEY, cleanTrilhasCfg, trilhaDoQuiz, proximoPasso, valoresDoPasso, textoPrazo, conviteAulaAgora, conviteAulaHoje, PASSO_AULA,
   enviosReaisNoMes, mesBr, PASSOS_POS,
   type TrilhasCfg, type EstadoTrilha, type Envio, type Passo, type Trilha,
 } from "./sdrTrilhas";
@@ -363,6 +363,18 @@ async function rodarLead(r: TrilhaRow, cfg: TrilhasCfg, now: number, grupo: Grup
     const x = await enviarPasso(r, PASSO_AULA, cfg, null, now);
     if (x.erro?.startsWith("falta ")) pular("A1", x.erro); else registrar(x);
     feito = x.erro ? `convite da aula não saiu (${x.erro})` : "convite da aula";
+  } else if (podeEnviar && cfg.modo === "real" && conviteAulaHoje(e, now) && cfg.aulaTema) {
+    const pk = String(r.phone_key || "").replace(/\D/g, ""), inst = sdrInstance();
+    const tel = pk.length === 10 ? `55${pk.slice(0, 2)}9${pk.slice(2)}` : "";
+    const nome = String(r.nome || "").trim().split(/\s+/)[0] || "tudo bem";
+    const texto = `Oi ${nome}, hoje tem aula ao vivo da comunidade, às ${cfg.aulaHora}. O tema é ${cfg.aulaTema}. Traz sua dúvida que a gente resolve lá!`;
+    const o: any = tel && inst && evoCfg() ? await enviarTexto(inst, tel, texto).catch(() => ({ ok: false })) : { ok: false, error: "sem telefone ou atendimento" };
+    if (o?.ok) {
+      const { gravarSaida } = await import("./sdrIaEvo");
+      await gravarSaida({ id: o.id || `a1h-${r.lead_id}-${now}`, instance: inst!, phone_key: r.phone_key || "", phone: tel, lead_id: r.lead_id, from_me: true, source: "ia", body: texto, at: iso }).catch(() => undefined);
+    }
+    enviados.push({ cod: "A1h", at: iso, modo: "real", erro: o?.ok ? null : String(o?.error || "não saiu").slice(0, 80), confirmado: o?.ok ? true : undefined } as any);
+    feito = o?.ok ? "convite da aula (hoje, pelo atendimento)" : "convite de hoje não saiu";
   }
   let prox = proximoPasso({ ...e, enviados }, cfg, now);
   // Passos de boas-vindas atrasados demais, ou "tentamos te ligar" depois de uma conversa: pula e segue para o próximo.
