@@ -1,0 +1,119 @@
+/**
+ * Normalização da resposta do Scavio Product (sem rede).
+ * A doc do Scavio (scavio.dev/docs/mercadolibre-product) lista os campos de `data`, mas mostra
+ * os subcampos de specs/pictures/categories só como contagem. Por isso tratamos vários formatos
+ * possíveis e, em homologação, guardamos também a resposta crua para confirmar o formato real.
+ */
+export type NormalizedSpec = { id: string | null; name: string; value: string };
+export type NormalizedReference = {
+    itemId: string | null;
+    productId: string | null;
+    userProductId: string | null;
+    url: string | null;
+    title: string | null;
+    description: string | null;
+    brand: string | null;
+    condition: string | null;
+    price: number | null;
+    originalPrice: number | null;
+    currency: string | null;
+    categoryId: string | null;
+    domainId: string | null;
+    categoryPath: string[];
+    specs: NormalizedSpec[];
+    pictures: string[];
+    variations: { productId: string | null; label: string }[];
+    soldLabel: string | null;
+};
+
+const str = (v: unknown): string | null => (v === null || v === undefined || v === "" ? null : String(v));
+const num = (v: unknown): number | null => (typeof v === "number" && !Number.isNaN(v) ? v : (v != null && !Number.isNaN(Number(v)) ? Number(v) : null));
+const https = (u: string) => u.replace(/^http:/, "https:");
+
+/** specs pode vir como [{name,value}], [{name,value_name}], [{id,name,value}], [{label,value}] ou {chave: valor}. */
+function toSpecs(raw: any): NormalizedSpec[] {
+    if (!raw) return [];
+    const out: NormalizedSpec[] = [];
+    const push = (id: any, name: any, value: any) => {
+        const n = str(name); const v = str(value);
+        if (n && v) out.push({ id: str(id), name: n, value: v });
+    };
+    if (Array.isArray(raw)) {
+        for (const s of raw) {
+            if (s && typeof s === "object") push(s.id ?? s.attribute_id, s.name ?? s.label ?? s.attribute_name, s.value ?? s.value_name ?? s.values);
+        }
+    } else if (typeof raw === "object") {
+        for (const [k, v] of Object.entries(raw)) push(null, k, v);
+    }
+    return out;
+}
+
+/** pictures pode vir como ["url"], [{url}], [{secure_url}] ou [{src}]. */
+function toPictures(raw: any): string[] {
+    if (!Array.isArray(raw)) return [];
+    return raw
+        .map((p) => (typeof p === "string" ? p : p?.url ?? p?.secure_url ?? p?.src ?? null))
+        .filter((u): u is string => Boolean(u))
+        .map(https);
+}
+
+/** categories pode vir como ["Casa","Caixas"], [{name}], [{id,name}] ou um caminho em string "Casa > Caixas". */
+function toCategoryPath(raw: any): string[] {
+    if (typeof raw === "string") return raw.split(/\s*[>›/]\s*/).filter(Boolean);
+    if (!Array.isArray(raw)) return [];
+    return raw.map((c) => (typeof c === "string" ? c : c?.name ?? c?.title ?? null)).filter((n): n is string => Boolean(n));
+}
+
+function toVariations(raw: any): { productId: string | null; label: string }[] {
+    if (!Array.isArray(raw)) return [];
+    return raw.map((v) => {
+        const attrs = v?.attributes || v?.attribute_combinations || [];
+        const label = Array.isArray(attrs)
+            ? attrs.map((a: any) => `${a?.name ?? ""}: ${a?.value_name ?? a?.value ?? ""}`.trim()).filter(Boolean).join(" · ")
+            : str(v?.name) || "";
+        return { productId: str(v?.product_id ?? v?.id), label: label || (str(v?.name) ?? "variação") };
+    });
+}
+
+export function normalizeScavioProduct(data: any): NormalizedReference {
+    const d = data?.data ?? data ?? {};
+    return {
+        itemId: str(d.item_id),
+        productId: str(d.product_id),
+        userProductId: str(d.user_product_id),
+        url: str(d.url),
+        title: str(d.title),
+        description: str(d.description),
+        brand: str(d.brand),
+        condition: str(d.condition),
+        price: num(d.price),
+        originalPrice: num(d.original_price),
+        currency: str(d.currency),
+        categoryId: str(d.category_id),
+        domainId: str(d.domain_id),
+        categoryPath: toCategoryPath(d.categories ?? d.category_path),
+        specs: toSpecs(d.specs ?? d.attributes),
+        pictures: toPictures(d.pictures),
+        variations: toVariations(d.variations),
+        soldLabel: str(d.sold_label),
+    };
+}
+
+/** Normaliza um texto para casar nomes de campos (sem acento, minúsculo). */
+export const normName = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
+
+/**
+ * Para cada campo obrigatório da categoria (vindo da API oficial do ML), tenta achar o valor
+ * correspondente nas specs do Scavio, casando pelo nome. O que não casar fica em branco para o cliente.
+ */
+export function prefillRequiredFields(
+    requiredFields: { id: string; name: string }[],
+    specs: NormalizedSpec[],
+): { id: string; name: string; value: string; fromReference: boolean }[] {
+    const byName = new Map(specs.map((s) => [normName(s.name), s.value]));
+    const byId = new Map(specs.filter((s) => s.id).map((s) => [s.id as string, s.value]));
+    return requiredFields.map((f) => {
+        const hit = byId.get(f.id) ?? byName.get(normName(f.name));
+        return { id: f.id, name: f.name, value: hit ?? "", fromReference: Boolean(hit) };
+    });
+}
