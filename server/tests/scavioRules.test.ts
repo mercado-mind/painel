@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { normalizeScavioProduct, prefillRequiredFields } from "../src/services/scavioRules";
+
+test("normaliza specs/pictures/categories em vários formatos", () => {
+    const n = normalizeScavioProduct({ data: {
+        item_id: "MLB7630349296", product_id: "MLB123", title: "Kit 4 Caixa MDF", description: "desc",
+        price: 39.9, original_price: 49.9, currency: "BRL", category_id: "MLB1", domain_id: "MLB-BOXES",
+        categories: [{ name: "Casa" }, { name: "Caixas" }],
+        specs: [{ name: "Marca", value: "Genérica" }, { id: "COLOR", name: "Cor", value_name: "Branco" }, { name: "Vazio", value: "" }],
+        pictures: ["http://img/1.jpg", { url: "https://img/2.jpg" }, { secure_url: "https://img/3.jpg" }],
+        variations: [{ product_id: "MLB124", attributes: [{ name: "Cor", value_name: "Azul" }] }],
+    }});
+    assert.equal(n.itemId, "MLB7630349296");
+    assert.equal(n.price, 39.9);
+    assert.deepEqual(n.categoryPath, ["Casa", "Caixas"]);
+    assert.equal(n.specs.length, 2); // o vazio é descartado
+    assert.equal(n.specs[1].id, "COLOR");
+    assert.equal(n.pictures[0], "https://img/1.jpg"); // http -> https
+    assert.equal(n.pictures.length, 3);
+    assert.equal(n.variations[0].label, "Cor: Azul");
+});
+
+test("categories como string com separador", () => {
+    const n = normalizeScavioProduct({ data: { categories: "Casa > Decoração › Caixas" } });
+    assert.deepEqual(n.categoryPath, ["Casa", "Decoração", "Caixas"]);
+});
+
+test("specs como objeto chave/valor", () => {
+    const n = normalizeScavioProduct({ data: { specs: { Material: "MDF", Altura: "20cm" } } });
+    assert.equal(n.specs.length, 2);
+    assert.equal(n.specs.find((s) => s.name === "Material")?.value, "MDF");
+});
+
+test("pré-preenche obrigatórios casando por id e por nome", () => {
+    const req = [{ id: "BRAND", name: "Marca" }, { id: "COLOR", name: "Cor" }, { id: "GTIN", name: "Código universal" }];
+    const specs = [{ id: null, name: "Marca", value: "Genérica" }, { id: "COLOR", name: "Cor", value: "Branco" }];
+    const out = prefillRequiredFields(req, specs);
+    assert.equal(out[0].value, "Genérica"); assert.equal(out[0].fromReference, true);  // por nome
+    assert.equal(out[1].value, "Branco"); assert.equal(out[1].fromReference, true);     // por id
+    assert.equal(out[2].value, ""); assert.equal(out[2].fromReference, false);          // sem match
+});
