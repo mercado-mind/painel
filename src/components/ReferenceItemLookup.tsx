@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Search, Loader2, ExternalLink, CheckCircle2, XCircle, Star } from "lucide-react";
+import { Search, Loader2, ExternalLink, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiGet } from "@/lib/api";
@@ -11,21 +11,23 @@ type Product = {
   pictures: string[]; mainFeatures: string[]; description: string | null;
   buyBoxWinner: { itemId: string; price: number | null } | null;
 };
-type Offer = {
-  itemId: string; sellerId: number | null; officialStore: boolean; price: number | null; originalPrice: number | null;
-  listingType: string | null; logistic: string | null; freeShipping: boolean | null; categoryId: string | null;
-  categoryPath: string[] | null; isLinkItem: boolean;
+type Listing = {
+  id: string; title: string | null; permalink: string | null; thumbnail: string | null; price: number | null; originalPrice: number | null;
+  condition: string | null; listingType: string | null; categoryId: string | null; categoryPath: string[] | null;
+  catalogProductId: string | null; officialStore: boolean; seller: { id: number | null; nickname: string | null };
+  logistic: string | null; freeShipping: boolean | null; stockRange: number | null; soldQuantity: number | null;
+  attributes: { id: string; name: string; value: string | null }[]; foundBy: string | null; position: number | null;
 };
 type Result = {
   query: { kind: "product" | "gtin" | "text"; id?: string; value?: string; from?: "link" | "text" } | null;
   linkItemId: string | null;
   calls: Call[];
-  match: { searched: boolean; checked: number; timedOut: boolean; found: boolean; productId: string | null };
+  listing: Listing | null;
   product: Product | null;
-  offers: null | { list: Offer[]; count: number; minPrice: number | null; maxPrice: number | null; avgPrice: number | null };
+  productIsFromListing: boolean;
   candidates: { id: string; name: string; status: string; domainId: string }[];
   totalFound: number;
-  category: null | { id: string; path: string[] | null; source: string; requiredFields: { id: string; name: string }[]; otherFields: number };
+  category: null | { id: string; path: string[] | null; requiredFields: { id: string; name: string }[]; otherFields: number };
 };
 
 const brl = (v: number | null) => (v === null ? "—" : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
@@ -55,7 +57,7 @@ export default function ReferenceItemLookup() {
     try {
       const res: Result = await apiGet("/api/reference-item", { link: input.trim(), ...(product ? { product } : {}) });
       // Ao escolher um produto da lista, mantém a lista da primeira busca.
-      setData((prev) => (product && prev ? { ...res, candidates: prev.candidates, totalFound: prev.totalFound, match: prev.match } : res));
+      setData((prev) => (product && prev ? { ...res, candidates: prev.candidates, totalFound: prev.totalFound, listing: prev.listing, category: prev.category, linkItemId: prev.linkItemId } : res));
     } catch (e: any) { setError(e?.message || "Não foi possível consultar."); }
     finally { setLoading(false); }
   };
@@ -67,7 +69,7 @@ export default function ReferenceItemLookup() {
     <div className="space-y-4">
       <div className={card}>
         <h2 className="text-base font-semibold text-slate-900">Consultar catálogo do Mercado Livre</h2>
-        <p className="mt-1 text-xs text-slate-500">Cole um link do Mercado Livre, o nome do produto ou o EAN. A busca vai na base de produtos do Mercado Livre (até 1.000 resultados) e procura o anúncio do link entre as ofertas de cada produto.</p>
+        <p className="mt-1 text-xs text-slate-500">Cole um link do Mercado Livre, o nome do produto ou o EAN. Com link, a tela procura aquele anúncio exato na busca do Mercado Livre (pelo MLB e, se precisar, pelo nome, até 1.000 resultados). A ficha técnica e as fotos vêm da base de produtos do Mercado Livre.</p>
         <form className="mt-3 flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); run(); }}>
           <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Link, nome do produto ou EAN" className="flex-1" />
           <Button type="submit" disabled={loading || !input.trim()}>
@@ -85,12 +87,10 @@ export default function ReferenceItemLookup() {
             {data.totalFound > 0 && <> · {data.totalFound.toLocaleString("pt-BR")} produtos na base{data.candidates.length < data.totalFound ? ` (trouxemos ${data.candidates.length})` : ""}</>}
           </p>
           {data.linkItemId && (
-            <p className={`mt-2 rounded-lg px-3 py-2 text-sm ${data.match.found ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>
-              {data.match.found
-                ? <>Achamos o anúncio do link (<b>{data.linkItemId}</b>) nas ofertas deste produto.</>
-                : data.match.searched
-                  ? <>O anúncio do link (<b>{data.linkItemId}</b>) não apareceu nas ofertas dos {data.match.checked} produtos verificados{data.match.timedOut ? " (paramos pelo tempo)" : ""}. Ele provavelmente não está ligado ao catálogo. Mostrando o produto mais parecido.</>
-                  : <>Anúncio do link: <b>{data.linkItemId}</b>.</>}
+            <p className={`mt-2 rounded-lg px-3 py-2 text-sm ${data.listing ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>
+              {data.listing
+                ? <>Achamos o anúncio do link (<b>{data.linkItemId}</b>) {data.listing.foundBy}{data.listing.position ? `, na posição ${data.listing.position} da busca` : ""}.</>
+                : <>O anúncio do link (<b>{data.linkItemId}</b>) não apareceu na busca do Mercado Livre (nem pelo MLB, nem pelo nome, até 1.000 resultados).</>}
             </p>
           )}
           <h3 className="mt-3 text-sm font-semibold text-slate-900">O que o Mercado Livre devolveu</h3>
@@ -106,38 +106,42 @@ export default function ReferenceItemLookup() {
         </div>
       )}
 
-      {data?.offers && data.offers.count > 0 && (
+      {data?.listing && (() => { const l = data.listing!; return (
         <div className={card}>
-          <h3 className="text-sm font-semibold text-slate-900">Anúncios deste produto ({data.offers.count})</h3>
-          <div className="mt-2 grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-xl bg-slate-50 p-2"><p className="text-xs text-slate-500">Menor preço</p><p className="font-semibold">{brl(data.offers.minPrice)}</p></div>
-            <div className="rounded-xl bg-slate-50 p-2"><p className="text-xs text-slate-500">Preço médio</p><p className="font-semibold">{brl(data.offers.avgPrice)}</p></div>
-            <div className="rounded-xl bg-slate-50 p-2"><p className="text-xs text-slate-500">Maior preço</p><p className="font-semibold">{brl(data.offers.maxPrice)}</p></div>
+          <h3 className="text-sm font-semibold text-slate-900">Anúncio do link</h3>
+          <div className="mt-3 flex gap-4">
+            {l.thumbnail && <img src={l.thumbnail} alt="" className="h-24 w-24 shrink-0 rounded-lg border border-slate-100 object-contain" />}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-start justify-between gap-3">
+                <p className="font-semibold text-slate-900">{l.title}</p>
+                {l.permalink && <a href={l.permalink} target="_blank" rel="noreferrer" className="shrink-0 text-primary"><ExternalLink className="h-4 w-4" /></a>}
+              </div>
+              <p className="mt-1 text-2xl font-bold text-slate-900">{brl(l.price)}{l.originalPrice ? <span className="ml-2 text-sm font-normal text-slate-400 line-through">{brl(l.originalPrice)}</span> : null}</p>
+            </div>
           </div>
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-1.5 pr-3">Anúncio</th><th className="pr-3">Preço</th><th className="pr-3">Tipo</th><th className="pr-3">Envio</th><th>Categoria publicada</th></tr></thead>
-              <tbody>
-                {data.offers.list.map((o) => (
-                  <tr key={o.itemId} className={`border-b border-slate-100 last:border-0 ${o.isLinkItem ? "bg-emerald-50 font-medium" : ""}`}>
-                    <td className="py-1.5 pr-3 font-mono text-xs">{o.isLinkItem && <Star className="mr-1 inline h-3 w-3 text-emerald-600" />}{o.itemId}{o.officialStore ? " · loja oficial" : ""}</td>
-                    <td className="pr-3">{brl(o.price)}{o.originalPrice ? <span className="ml-1 text-xs text-slate-400 line-through">{brl(o.originalPrice)}</span> : null}</td>
-                    <td className="pr-3">{o.listingType || "—"}</td>
-                    <td className="pr-3">{o.logistic || "—"}{o.freeShipping ? " · grátis" : ""}</td>
-                    <td className="text-xs">{o.categoryPath?.join(" › ") || o.categoryId || "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="mt-3">
+            <Row label="Código">{l.id}</Row>
+            <Row label="Categoria publicada">{l.categoryPath?.join(" › ") || l.categoryId || "—"}</Row>
+            <Row label="Tipo">{l.listingType || "—"}</Row>
+            <Row label="Envio">{l.logistic || "—"}{l.freeShipping ? " · frete grátis" : ""}</Row>
+            <Row label="Vendedor">{l.seller.nickname || l.seller.id || "—"}{l.officialStore ? " · loja oficial" : ""}</Row>
+            <Row label="Catálogo">{l.catalogProductId || "não ligado ao catálogo"}</Row>
+            {l.soldQuantity !== null && <Row label="Vendidos">{l.soldQuantity}</Row>}
           </div>
+          {l.attributes.length > 0 && (
+            <>
+              <h4 className="mt-3 text-xs font-semibold uppercase text-slate-500">Ficha técnica do anúncio ({l.attributes.length})</h4>
+              <div className="mt-1">{l.attributes.map((a) => <Row key={a.id} label={a.name}>{a.value}</Row>)}</div>
+            </>
+          )}
         </div>
-      )}
+      ); })()}
 
       {data && (
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-4">
             <div className={card}>
-              <h3 className="text-sm font-semibold text-slate-900">Produto no catálogo</h3>
+              <h3 className="text-sm font-semibold text-slate-900">{data.productIsFromListing ? "Produto de catálogo do anúncio" : "Produto mais parecido no catálogo"}</h3>
               {p ? (
                 <>
                   <div className="mt-2 flex items-start justify-between gap-3">
@@ -152,18 +156,17 @@ export default function ReferenceItemLookup() {
                 </>
               ) : <p className="mt-2 text-sm text-slate-500">Nenhum produto encontrado na base do Mercado Livre.</p>}
             </div>
-            <div className={card}>
-              <h3 className="text-sm font-semibold text-slate-900">Categoria em que foi publicado</h3>
-              {data.category ? (
+            {data.category && (
+              <div className={card}>
+                <h3 className="text-sm font-semibold text-slate-900">Campos da categoria publicada</h3>
                 <div className="mt-2">
                   <Row label="Categoria">{data.category.path?.join(" › ") || data.category.id}</Row>
-                  <Row label="De onde veio">{data.category.source}</Row>
                   <Row label="Campos obrigatórios">{data.category.requiredFields.length}</Row>
                   <Row label="Outros campos">{data.category.otherFields}</Row>
-                  {data.category.requiredFields.length > 0 && <p className="mt-2 text-xs text-slate-500">Obrigatórios: {data.category.requiredFields.map((f) => f.name).join(", ")}</p>}
                 </div>
-              ) : <p className="mt-2 text-sm text-slate-500">Sem anúncios ligados a este produto, então não há categoria de publicação para mostrar.</p>}
-            </div>
+                {data.category.requiredFields.length > 0 && <p className="mt-2 text-xs text-slate-500">Obrigatórios: {data.category.requiredFields.map((f) => f.name).join(", ")}</p>}
+              </div>
+            )}
             {data.candidates.length > 0 && (
               <div className={card}>
                 <h3 className="text-sm font-semibold text-slate-900">Produtos encontrados na base ({data.candidates.length})</h3>
@@ -173,7 +176,7 @@ export default function ReferenceItemLookup() {
                     <button key={c.id} type="button" disabled={loading} onClick={() => run(c.id)}
                       className={`flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-slate-50 ${c.id === p?.id ? "bg-primary/10 font-medium" : ""}`}>
                       <span className="text-slate-800">{c.name}</span>
-                      <span className="shrink-0 text-xs text-slate-500">{c.id === data.match.productId ? "★ anúncio do link · " : ""}{c.status === "active" ? "ativo" : c.status}</span>
+                      <span className="shrink-0 text-xs text-slate-500">{c.status === "active" ? "ativo" : c.status}</span>
                     </button>
                   ))}
                 </div>

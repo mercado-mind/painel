@@ -115,3 +115,28 @@ export function summarizeOffers(offers: any[], paths: Record<string, string[] | 
         mainCategoryId,
     };
 }
+
+/** Anúncio vindo da busca de anúncios (/sites/MLB/search): preço, categoria publicada, vendedor e envio. */
+export function summarizeListing(r: any, categoryPath: string[] | null) {
+    return {
+        id: String(r?.id || "").toUpperCase(),
+        title: r?.title ?? null,
+        permalink: r?.permalink ?? null,
+        thumbnail: r?.thumbnail ? String(r.thumbnail).replace(/^http:/, "https:") : null,
+        price: typeof r?.price === "number" ? r.price : null,
+        originalPrice: typeof r?.original_price === "number" ? r.original_price : null,
+        condition: r?.condition ?? null,
+        listingType: LISTING[r?.listing_type_id] || r?.listing_type_id || null,
+        categoryId: r?.category_id ?? null,
+        categoryPath,
+        catalogProductId: r?.catalog_product_id ?? null,
+        catalogListing: r?.catalog_listing ?? null,
+        officialStore: Boolean(r?.official_store_id),
+        seller: { id: r?.seller?.id ?? r?.seller_id ?? null, nickname: r?.seller?.nickname ?? null },
+        logistic: LOGISTIC[r?.shipping?.logistic_type] || r?.shipping?.logistic_type || null,
+        freeShipping: r?.shipping?.free_shipping ?? null,
+        stockRange: typeof r?.available_quantity === "number" ? r.available_quantity : null,
+        soldQuantity: r?.sold_quantity ?? null,
+        attributes: (r?.attributes || []).map((a: any) => ({ id: a.id, name: a.name, value: a.value_name ?? null })).filter((a: any) => a.value),
+    };
+}
