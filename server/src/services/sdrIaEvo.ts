@@ -607,8 +607,8 @@ export async function varrerPendentes(now = Date.now()): Promise<{ ok: boolean; 
 
 /* ---------- Retomada: o lead parou de responder no meio da conversa ---------- */
 const RETOMADA_KEY = "sdr_ia_retomadas";
-/** Esperas padrão depois da ÚLTIMA mensagem nossa (02/12, mais perto): 40 min, 3 h, ~1 dia, ~2 dias. Ajustáveis na aba IA. */
-export const ESPERAS_RETOMADA = [40 * 60_000, 3 * 3600_000, 20 * 3600_000, 44 * 3600_000];
+/** Esperas padrão depois da ÚLTIMA mensagem nossa: 40 min e 3 h, no mesmo dia. No dia útil seguinte quem volta é a cadência. Ajustáveis na aba IA. */
+export const ESPERAS_RETOMADA = [40 * 60_000, 3 * 3600_000];
 /** Depois de mensagem de alguém do time, a IA só retoma passadas pelo menos 3 h (ela respeita a conversa do time). */
 const ESPERA_MIN_APOS_TIME = 3 * 3600_000;
 export const INSTRUCAO_RETOMADA = [
@@ -617,6 +617,17 @@ export const INSTRUCAO_RETOMADA = [
   "3ª RETOMADA (desde ontem): UMA mensagem que agregue algo novo (a aula ao vivo da semana, um ponto do diagnóstico) e facilite o sim: 2 horários ou o link de novo, se for compra.",
   "ÚLTIMA RETOMADA: UMA mensagem leve, sem pressão, deixando a porta aberta (ex.: \"vou deixar reservado um horário pra você essa semana, se fizer sentido é só me falar\"). Não diga que é a última.",
 ];
+/**
+ * 02/12: o lead pediu tempo ("deixa eu ver", "te aviso", "tô em reunião", "amanhã te falo"). Esperar é respeitar:
+ * "horas" = uma única retomada, só depois de 4 h; "dia" = uma única retomada no dia seguinte, a partir das 10h.
+ */
+export function pediuTempo(texto: string | null | undefined): "horas" | "dia" | null {
+  const t = String(texto || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (!t.trim()) return null;
+  if (/\b(amanha|semana que vem|proxima semana|segunda|terca|quarta|quinta|sexta|outro dia|depois do feriado|fim do mes|mes que vem)\b/.test(t) && /(te (falo|aviso|chamo|retorno|respondo|mando)|vejo|vou ver|falo|retorno|chamo|respondo|converso|pode ser|melhor)/.test(t)) return "dia";
+  if (/(deixa eu ver|vou ver|vou verificar|vou olhar|vou conferir|vou checar|te (aviso|falo|retorno|respondo|chamo|mando)|ja te (falo|retorno|respondo|aviso)|daqui a pouco|mais tarde|depois (eu )?(te )?(vejo|falo|respondo|retorno)|assim que (eu )?(puder|conseguir|ver|der)|to (em reuniao|dirigindo|ocupad|atendendo|no trabalho)|estou (em reuniao|dirigindo|ocupad|atendendo|aguardando|esperando)|aguardando (uma|um|a|o) |esperando (uma|um|a|o) |agora nao (posso|consigo|da)|vou pensar|preciso (ver|falar|conversar|alinhar) com)/.test(t)) return "horas";
+  return null;
+}
 /** Instrução da retomada n (de total): a última sempre é a "porta aberta". */
 export function instrucaoRetomada(n: number, total: number): string {
   if (n >= total - 1) return INSTRUCAO_RETOMADA[3];
@@ -633,6 +644,7 @@ export function horaBoaDeRetomar(now: number, ini = "09:00", fim = "20:00"): boo
  * Quem está esperando retomada: o lead já tinha respondido antes, a última mensagem é nossa (da IA; ou do time, se `aposTime`)
  * e passou o tempo da próxima retomada.
  */
+const diaBr = (t: number) => new Date(t - 3 * 3600_000).toISOString().slice(0, 10);
 export function candidatosRetomada(msgs: { phone_key: string; from_me: boolean; source: string; at: string; body?: string | null }[], estado: Record<string, { base: string; n: number }>, now: number, esperas: number[] = ESPERAS_RETOMADA, aposTime = false): { pk: string; n: number; base: string; doTime: boolean }[] {
   const por = new Map<string, typeof msgs>();
   for (const m of msgs) (por.get(m.phone_key) || por.set(m.phone_key, []).get(m.phone_key)!).push(m);
@@ -646,6 +658,15 @@ export function candidatosRetomada(msgs: { phone_key: string; from_me: boolean; 
     const ultLead = [...ord].reverse().find((m) => !m.from_me);
     if (!ultLead) continue;
     const st = estado[pk], n = st && st.base === ultLead.at ? st.n : 0;
+    // Pediu tempo: uma retomada só, bem mais tarde (a próxima conversa fica com a cadência ou com ele).
+    const tempo = pediuTempo(ultLead.body);
+    if (tempo) {
+      if (n >= 1) continue;
+      if (tempo === "horas" && now - ms(ult.at) < 4 * 3600_000) continue;
+      if (tempo === "dia") { const p = new Date(now - 3 * 3600_000); if (diaBr(now) === diaBr(ms(ultLead.at)) || p.getUTCHours() < 10) continue; }
+      out.push({ pk, n: esperas.length - 1, base: ultLead.at, doTime });
+      continue;
+    }
     if (n >= esperas.length) continue;
     if (now - ms(ult.at) < Math.max(esperas[n], doTime ? ESPERA_MIN_APOS_TIME : 0)) continue;
     out.push({ pk, n, base: ultLead.at, doTime });
@@ -656,7 +677,7 @@ export function candidatosRetomada(msgs: { phone_key: string; from_me: boolean; 
 /** Rotina (a cada 15 min, junto da varredura): manda até 3 retomadas, geradas pela IA no contexto da conversa. */
 export async function retomarSilenciosos(now = Date.now(), maxPorRodada = 5): Promise<string> {
   const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
-  const rc = cfg.retomadas || { esperasMin: [40, 180, 1200, 2640], ini: "09:00", fim: "20:00", aposTime: true };
+  const rc = cfg.retomadas || { esperasMin: [40, 180], ini: "09:00", fim: "20:00", aposTime: true };
   if (!cfg.ativa || !dentroDoHorario(cfg, now) || !horaBoaDeRetomar(now, rc.ini, rc.fim)) return "retomada: fora do horário";
   const instance = sdrInstance(), apiKey = sdrApiKey();
   if (!instance || !evoCfg() || !apiKey) return "retomada: sem Evolution ou chave";
@@ -705,7 +726,7 @@ async function retomarUm(pk: string, n: number, cfg: IaCfg, instance: string, ap
   const ultNossa = ord.filter((m) => m.from_me).at(-1);
   const horas = ultNossa ? Math.round((now - ms(ultNossa.at)) / 3600_000) : 0;
   const contexto = (await contextoDoLead(lead)) + await livresParaIa(meet, now, emailDoLead(msgs.filter((m) => !m.from_me).map((m) => m.body)))
-    + `\n- ${doTime ? `${APOS_TIME} ` : ""}${instrucaoRetomada(n, total)} Faz ${horas} h que ele não responde. Mensagem curta, no máximo 2 balões, no mesmo tom da conversa.`;
+    + `\n- ${doTime ? `${APOS_TIME} ` : ""}${pediuTempo(ord.filter((m) => !m.from_me).at(-1)?.body) ? "ELE TINHA PEDIDO UM TEMPO (ia ver, avisar depois). Agora é UMA mensagem curtíssima e leve perguntando se conseguiu ver, sem pressionar, e já facilitando o próximo passo (2 horários ou o link). Não mande outra depois disso." : instrucaoRetomada(n, total)} Faz ${horas} h que ele não responde. Mensagem curta, no máximo 2 balões, no mesmo tom da conversa.`;
   const hist = [...historico(msgs), { de: "lead" as const, texto: "(o lead não respondeu a sua última mensagem; faça a retomada conforme as instruções)" }];
   const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(formRevenue(lead) || lead.revenue), contexto, meet);
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };

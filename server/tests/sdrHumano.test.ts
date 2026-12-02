@@ -134,12 +134,32 @@ test("aceiteVago: 'Pode ser' depois de dois horários fica com o primeiro", asyn
 test("catálogo: preço e link de produto cadastrado passam no filtro; outro valor não", async () => {
   const { filtrarSaida, PRODUTOS_PADRAO, limparProdutos, catalogoTexto } = await import("../src/services/sdrIa");
   const novo = limparProdutos([...PRODUTOS_PADRAO, { nome: "Mentoria individual", preco: "R$ 2.500,00", link: "https://pay.hub.la/abc123", entrega: "link", ativo: true }]);
+  assert.equal(novo.at(-1)!.ofertas[0].preco, "R$ 2.500,00");
+  // Oferta desligada (comunidade R$ 19,90) não passa; ligada (curso R$ 49,90) passa com o link dela.
+  assert.equal(filtrarSaida("sai por R$ 19,90 https://pay.hub.la/8gOVgCCISmdd61ii6SdM", undefined, [], novo).ok, false);
+  assert.equal(filtrarSaida("fica R$ 49,90 por aqui https://pay.hub.la/zLaTHxmOcdI92s3JrmIZ", undefined, [], novo).ok, true);
   assert.equal(novo.at(-1)!.id, "mentoria-individual");
   assert.equal(filtrarSaida("a mentoria sai por R$ 2.500,00, segue o link https://pay.hub.la/abc123", undefined, [], novo).ok, true);
   assert.equal(filtrarSaida("a mentoria sai por R$ 3.000,00", undefined, [], novo).ok, false);
   assert.equal(filtrarSaida("são 10 pesquisas por R$ 700,00", undefined, [], novo).ok, true);
-  assert.match(catalogoTexto(novo, { responsavel: "o Kaue" }), /Pesquisa de mercado \[id: pesquisa\][\s\S]*o Kaue fecha/);
+  assert.match(catalogoTexto(novo, { responsavel: "o Kaue" }), /Pesquisa de mercado \[id: pesquisa\][\s\S]*R\$ 700,00[\s\S]*o Kaue fecha/);
   // Produto desligado: o preço dele deixa de passar.
   const sem = novo.map((p) => (p.id === "mentoria-individual" ? { ...p, ativo: false } : p));
   assert.equal(filtrarSaida("sai por R$ 2.500,00", undefined, [], sem).ok, false);
+});
+
+test("pediuTempo: esperar quando o lead pede", async () => {
+  const { pediuTempo, candidatosRetomada, ESPERAS_RETOMADA } = await import("../src/services/sdrIaEvo");
+  assert.equal(pediuTempo("Deixa eu ver aqui"), "horas");
+  assert.equal(pediuTempo("[áudio] vou ver minha agenda, tô aguardando uma pessoa e já te falo"), "horas");
+  assert.equal(pediuTempo("amanhã te falo"), "dia");
+  assert.equal(pediuTempo("faturo uns 40 mil"), null);
+  const t0 = Date.UTC(2026, 11, 2, 14, 0); // 11h em SP
+  const iso = (m: number) => new Date(t0 + m * 60_000).toISOString();
+  const msgs = [{ phone_key: "x", from_me: false, source: "whatsapp", at: iso(0), body: "deixa eu ver aqui" }, { phone_key: "x", from_me: true, source: "ia", at: iso(1), body: "fica à vontade" }];
+  assert.deepEqual(candidatosRetomada(msgs, {}, t0 + 60 * 60_000, ESPERAS_RETOMADA), []); // 40 min não vale
+  assert.equal(candidatosRetomada(msgs, {}, t0 + 4 * 3600_000 + 2 * 60_000, ESPERAS_RETOMADA).length, 1);
+  const amanha = [{ ...msgs[0], body: "amanhã te falo" }, msgs[1]];
+  assert.deepEqual(candidatosRetomada(amanha, {}, t0 + 6 * 3600_000, ESPERAS_RETOMADA), []); // mesmo dia: não
+  assert.equal(candidatosRetomada(amanha, {}, t0 + 24 * 3600_000, ESPERAS_RETOMADA).length, 1); // dia seguinte, 11h
 });

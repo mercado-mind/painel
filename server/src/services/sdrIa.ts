@@ -37,24 +37,42 @@ export const SDR_IA_CFG_KEY = "sdr_ia_cfg";
  * como entregar. "link" = manda o link de compra; "time" = o {responsavel} fecha (alerta no WhatsApp); "reuniao" = leva para
  * a análise por Google Meet (preço nunca é dito).
  */
-export type Produto = { id: string; nome: string; ativo: boolean; preco: string; link: string; paraQuem: string; quandoOferecer: string; comoApresentar: string; entrega: "link" | "time" | "reuniao" };
+/** Oferta de um produto: cada uma com preço, link e quando usar (ex.: comunidade R$ 47,90 normal e R$ 19,90 especial). */
+export type Oferta = { nome: string; preco: string; link: string; quando: string; ativa: boolean };
+export type Produto = { id: string; nome: string; ativo: boolean; preco: string; link: string; ofertas: Oferta[]; paraQuem: string; quandoOferecer: string; comoApresentar: string; entrega: "link" | "time" | "reuniao" };
 export const PRODUTOS_PADRAO: Produto[] = [
-  { id: "gestao", nome: "Gestão de publicidade", ativo: true, preco: "", link: "", entrega: "reuniao",
+  { id: "gestao", nome: "Gestão de publicidade", ativo: true, preco: "", link: "", ofertas: [], entrega: "reuniao",
     paraQuem: "Quem fatura a partir de R$ 30 mil por mês no Mercado Livre.",
     quandoOferecer: "Lead qualificado pelo faturamento, principalmente quando investe em ads e não sabe o ACOS/TACOS ou sente que gasta demais.",
     comoApresentar: "A Mercado Mind cuida da publicidade (Mercado Ads): campanhas em funil por curva A, B e C (campeões, crescimento e apostas), otimização toda semana sem mexer no desespero, acompanhando conversão, custo por clique, ACOS e ROAS. O primeiro passo é a análise gratuita da conta com {responsavel}, por Google Meet." },
-  { id: "comunidade", nome: "Comunidade de vendedores", ativo: true, preco: "R$ 47,90 (pagamento único)", link: "https://pay.hub.la/hNpXgeggm8FxyBckZm9a", entrega: "link",
+  { id: "comunidade", nome: "Comunidade de vendedores", ativo: true, preco: "", link: "", entrega: "link", ofertas: [
+      { nome: "Principal", preco: "R$ 47,90 (pagamento único)", link: "https://pay.hub.la/hNpXgeggm8FxyBckZm9a", quando: "Oferta padrão: use sempre, a não ser que outra oferta abaixo se aplique.", ativa: true },
+      { nome: "Comunidade iniciante (especial)", preco: "R$ 19,90 (pagamento único)", link: "https://pay.hub.la/8gOVgCCISmdd61ii6SdM", quando: "Defina quando usar (ex.: lead achou caro). Desligada até você decidir.", ativa: false },
+    ],
     paraQuem: "Quem já vende, mas fatura menos de R$ 30 mil por mês.",
     quandoOferecer: "Caminho comunidade; ou quando o lead quer aprender a fazer sozinho, ainda não cabe na gestão ou pede para entrar.",
     comoApresentar: "Aula ao vivo toda semana com as estratégias das contas que a gente gere, análise de contas reais e aulas gravadas com acesso vitalício." },
-  { id: "curso", nome: "Curso Mercado Livre na prática", ativo: true, preco: "R$ 97,90 (em até 12x)", link: "https://pay.hub.la/4R0DxqT0c36UALa4fmz5", entrega: "link",
+  { id: "curso", nome: "Curso Mercado Livre na prática", ativo: true, preco: "", link: "", entrega: "link", ofertas: [
+      { nome: "Principal", preco: "R$ 97,90 (em até 12x)", link: "https://pay.hub.la/4R0DxqT0c36UALa4fmz5", quando: "Oferta padrão: use sempre, a não ser que outra oferta abaixo se aplique.", ativa: true },
+      { nome: "Oferta de 48 h (cadência)", preco: "R$ 49,90 (de R$ 97,90)", link: "https://pay.hub.la/zLaTHxmOcdI92s3JrmIZ", quando: "Só se o lead citar a oferta de R$ 49,90 que recebeu na cadência, ou achar caro depois de já ter recebido a oferta principal.", ativa: true },
+    ],
     paraQuem: "Quem ainda não vende ou está começando.",
     quandoOferecer: "Caminho curso; ou quando o lead diz que está começando do zero.",
     comoApresentar: "Do zero às primeiras vendas: escolha de produto, margem, cadastro que converte e publicidade." },
-  { id: "pesquisa", nome: "Pesquisa de mercado", ativo: true, preco: "10 pesquisas por R$ 700,00 · 20 pesquisas por R$ 1.000,00 · 50 pesquisas por R$ 1.200,00", link: "", entrega: "time",
+  { id: "pesquisa", nome: "Pesquisa de mercado", ativo: true, preco: "", link: "", entrega: "time", ofertas: [
+      { nome: "10 pesquisas", preco: "R$ 700,00", link: "", quando: "Pacote de entrada: ofereça primeiro.", ativa: true },
+      { nome: "20 pesquisas", preco: "R$ 1.000,00", link: "", quando: "Quando ele quiser testar mais produtos.", ativa: true },
+      { nome: "50 pesquisas", preco: "R$ 1.200,00", link: "", quando: "Quando ele quiser montar um catálogo maior.", ativa: true },
+    ],
     paraQuem: "Quem está escolhendo o que vender (ainda não cabe na gestão).",
     quandoOferecer: "Quando a dificuldade do lead é ENCONTRAR ou ESCOLHER produto para vender. Ofereça antes da comunidade ou do curso.",
     comoApresentar: "O time levanta produtos com demanda e concorrência no Mercado Livre. Os detalhes do que vem em cada pesquisa, {responsavel} explica." },
+  { id: "extensao-pesquisa", nome: "Extensão de pesquisa de mercado", ativo: false, preco: "", link: "", entrega: "link", ofertas: [
+      { nome: "Principal", preco: "R$ 9,90", link: "https://pay.hub.la/uFw7DIgbAWcijzdvCXrA", quando: "", ativa: true }],
+    paraQuem: "Quem quer pesquisar produtos sozinho.", quandoOferecer: "Defina o gatilho antes de ligar.", comoApresentar: "Extensão para pesquisar produtos no Mercado Livre (descreva o que ela faz)." },
+  { id: "plugins-anuncio", nome: "Plugin de imagem + título e descrição", ativo: false, preco: "", link: "", entrega: "link", ofertas: [
+      { nome: "Principal", preco: "R$ 9,90", link: "https://pay.hub.la/3OztKWLjK88ENdUQ2lXJ", quando: "", ativa: true }],
+    paraQuem: "Quem cadastra anúncios e quer melhorar imagem, título e descrição.", quandoOferecer: "Defina o gatilho antes de ligar.", comoApresentar: "Plugins que ajudam a montar imagem, título e descrição do anúncio (descreva)." },
 ];
 const slug = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "produto";
 export function limparProdutos(raw: any): Produto[] {
@@ -68,27 +86,37 @@ export function limparProdutos(raw: any): Produto[] {
     let id = slug(/^novo-/.test(String(x?.id || "")) ? nome : t(x?.id, 30) || nome);
     while (vistos.has(id)) id = `${id}-2`;
     vistos.add(id);
-    const link = t(x?.link, 200);
-    out.push({ id, nome, ativo: x?.ativo !== false, preco: t(x?.preco, 200), link: /^https:\/\/[\w.-]+\/\S+$/i.test(link) ? link : "",
+    const okLink = (v: any) => { const l = t(v, 200); return /^https:\/\/[\w.-]+\/\S+$/i.test(l) ? l : ""; };
+    let ofertas: Oferta[] = (Array.isArray(x?.ofertas) ? x.ofertas : []).slice(0, 8).map((o: any) => ({ nome: t(o?.nome, 60) || "Oferta", preco: t(o?.preco, 120), link: okLink(o?.link), quando: t(o?.quando, 300), ativa: o?.ativa !== false }))
+      .filter((o: Oferta) => o.preco || o.link);
+    // Formato antigo (um preço e um link): vira a oferta principal.
+    if (!ofertas.length && (t(x?.preco, 200) || okLink(x?.link))) ofertas = [{ nome: "Principal", preco: t(x?.preco, 200), link: okLink(x?.link), quando: "", ativa: true }];
+    out.push({ id, nome, ativo: x?.ativo !== false, preco: "", link: "", ofertas,
       paraQuem: t(x?.paraQuem, 300), quandoOferecer: t(x?.quandoOferecer, 400), comoApresentar: t(x?.comoApresentar, 600),
       entrega: x?.entrega === "time" || x?.entrega === "reuniao" ? x.entrega : "link" });
   }
   return out;
 }
+/** Ofertas ligadas de produtos ligados (a gestão nunca tem preço). */
+export const ofertasAtivas = (produtos: Produto[]): Oferta[] => produtos.filter((p) => p.ativo && p.entrega !== "reuniao").flatMap((p) => (p.ofertas || []).filter((o) => o.ativa));
 /** Valores em R$ que aparecem nos preços dos produtos ativos ("R$ 47,90", "R$ 1.000,00"). */
 export function valoresDosProdutos(produtos: Produto[]): string[] {
-  return [...new Set(produtos.filter((p) => p.ativo && p.entrega !== "reuniao").flatMap((p) => [...p.preco.matchAll(/R\$\s?(\d{1,3}(?:\.\d{3})*(?:,\d{2})?)/g)].map((m) => m[1])))];
+  return [...new Set(ofertasAtivas(produtos).flatMap((o) => [...o.preco.matchAll(/R\$\s?(\d{1,3}(?:\.\d{3})*(?:,\d{2})?)/g)].map((m) => m[1])))];
 }
 const escRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Texto do catálogo que entra na instrução da IA. */
 export function catalogoTexto(produtos: Produto[], cfg: Pick<IaCfg, "responsavel">): string {
   const ativos = produtos.filter((p) => p.ativo);
   if (!ativos.length) return "";
-  const entrega = (p: Produto) => p.entrega === "link" ? (p.link ? `quando ele quiser comprar ou entrar, mande este link: ${p.link}` : "quando ele quiser comprar, diga que já te passa o link (o time manda)")
+  const linhaOferta = (p: Produto, o: Oferta) => `  · Oferta "${o.nome}": ${o.preco || "preço a confirmar"}${p.entrega === "link" ? (o.link ? ` · link: ${o.link}` : " · sem link (diga que o time manda)") : ""}${o.quando ? ` · quando usar: ${o.quando}` : ""}`;
+  const entrega = (p: Produto) => p.entrega === "link" ? "quando ele quiser comprar ou entrar, mande o link da oferta certa (uma só, nunca liste todas)"
     : p.entrega === "time" ? `não mande link: se ele quiser, diga que ${cfg.responsavel} fecha com ele e manda o pagamento, e responda com intencao "quer_produto" e produto "${p.id}"`
     : "leve para a análise gratuita por Google Meet (siga o CAMINHO DO LEAD); NUNCA diga preço";
-  return ativos.map((p) => [`- ${p.nome} [id: ${p.id}]`, p.paraQuem && `  Para quem: ${p.paraQuem}`, p.preco && p.entrega !== "reuniao" ? `  Preço (diga exatamente assim): ${p.preco}` : `  Preço: não informar`,
-    p.quandoOferecer && `  Quando oferecer: ${p.quandoOferecer}`, p.comoApresentar && `  Como apresentar: ${p.comoApresentar}`, `  Como entregar: ${entrega(p)}`].filter(Boolean).join("\n")).join("\n").replace(/\{responsavel\}/g, cfg.responsavel);
+  return ativos.map((p) => {
+    const of = p.entrega === "reuniao" ? [] : (p.ofertas || []).filter((o) => o.ativa);
+    return [`- ${p.nome} [id: ${p.id}]`, p.paraQuem && `  Para quem: ${p.paraQuem}`, p.entrega === "reuniao" ? "  Preço: não informar" : of.length ? `  Ofertas (diga o preço exatamente como está escrito; comece pela primeira, a não ser que o "quando usar" de outra se aplique):\n${of.map((o) => linhaOferta(p, o)).join("\n")}` : "  Preço: a confirmar com o time",
+      p.quandoOferecer && `  Quando oferecer: ${p.quandoOferecer}`, p.comoApresentar && `  Como apresentar: ${p.comoApresentar}`, `  Como entregar: ${entrega(p)}`].filter(Boolean).join("\n");
+  }).join("\n").replace(/\{responsavel\}/g, cfg.responsavel);
 }
 export const SDR_IA_USO_KEY = "sdr_ia_uso";
 /** Faixas padrão (decisão do Kaue, 24/11): abaixo de R$ 30 mil comunidade; de R$ 30 mil a R$ 100 mil publicidade; R$ 100 mil ou mais diagnóstico presencial. */
@@ -133,7 +161,7 @@ export const OFERTA_MEET_PADRAO = "Ele fatura o suficiente para a gestão e não
 export const IA_CFG_PADRAO: IaCfg = {
   ativa: false, tetoTokensDia: 60_000, escopo: "teste", telefonesTeste: ["19971188365"], numeroDono: "consultivo",
   faixas: { comunidadeAte: FATURAMENTO_PUBLICIDADE, presencialDesde: FATURAMENTO_PRESENCIAL },
-  ofertas: OFERTAS_PADRAO, prompt: PROMPT_PADRAO, regrasExtras: [], conhecimento: [], produtos: PRODUTOS_PADRAO, retomadas: { esperasMin: [40, 180, 1200, 2640], ini: "09:00", fim: "20:00", aposTime: true },
+  ofertas: OFERTAS_PADRAO, prompt: PROMPT_PADRAO, regrasExtras: [], conhecimento: [], produtos: PRODUTOS_PADRAO, retomadas: { esperasMin: [40, 180], ini: "09:00", fim: "20:00", aposTime: true },
   horario: { ini: "08:00", fim: "20:00", dias: [1, 2, 3, 4, 5, 6] },
   responsavel: "o Henrique",
   presencialAtivo: false,
@@ -160,7 +188,7 @@ export function cleanIaCfg(raw: any): IaCfg {
     produtos: limparProdutos(raw?.produtos),
     retomadas: {
       esperasMin: (Array.isArray(raw?.retomadas?.esperasMin) ? raw.retomadas.esperasMin.map(Number).filter((n: number) => Number.isFinite(n) && n >= 15 && n <= 7 * 1440).slice(0, 6) : []).sort((a: number, b: number) => a - b).length
-        ? raw.retomadas.esperasMin.map(Number).filter((n: number) => Number.isFinite(n) && n >= 15 && n <= 7 * 1440).slice(0, 6).sort((a: number, b: number) => a - b) : [40, 180, 1200, 2640],
+        ? raw.retomadas.esperasMin.map(Number).filter((n: number) => Number.isFinite(n) && n >= 15 && n <= 7 * 1440).slice(0, 6).sort((a: number, b: number) => a - b) : [40, 180],
       ini: hhmm(raw?.retomadas?.ini, "09:00"), fim: hhmm(raw?.retomadas?.fim, "20:00"), aposTime: raw?.retomadas?.aposTime !== false,
     },
     conhecimentoOculto: (Array.isArray(raw?.conhecimentoOculto) ? raw.conhecimentoOculto.map(String) : []).filter((x: string) => IA_CONHECIMENTO.includes(x)),
@@ -337,7 +365,7 @@ export function filtrarSaida(raw: string, segura = RESPOSTA_SEGURA, emailsDoLead
   const extra: RegExp[] = [
     ...valoresDosProdutos(produtos).map((v) => new RegExp(`R\\$\\s?${escRe(v)}(?![\\d.,]*\\d)`, "g")),
     ...valoresDosProdutos(produtos).map((v) => new RegExp(`\\b${escRe(v)}\\s?reais\\b`, "gi")),
-    ...produtos.filter((p) => p.ativo && p.link).map((p) => new RegExp(`${escRe(p.link)}(?![\\w/])`, "g")),
+    ...ofertasAtivas(produtos).filter((o) => o.link).map((o) => new RegExp(`${escRe(o.link)}(?![\\w/])`, "g")),
   ];
   const checado = [...PERMITIDOS, ...extra].reduce((t, re) => t.replace(re, " "), texto);
   // "reais" só conta perto de número ("contas reais", "casos reais" não são dinheiro).
@@ -375,7 +403,7 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
   const fatLead = (historico || []).filter((m) => m.de === "lead").map((m) => faturamentoDoTexto(String(m.texto || ""))).filter((n): n is number => n != null).pop() ?? fatQuiz;
   const base = { faturamento: fatLead, caminho: caminhoPorFaturamento(fatLead, cfg.faixas, cfg.presencialAtivo), horario: null as string | null, tokens: 0, usd: 0 };
   if (tentaExtrair(ultima)) return { ...base, resposta: respostasFixas(cfg).bastidores, bloqueada: true, motivos: ["pedido de bastidores/regras (resposta por regra, sem IA)"], origem: "regra", intencao: "outro" };
-  const falaDeProduto = (cfg.produtos || []).some((p) => p.ativo && p.entrega !== "reuniao" && p.preco && p.nome.split(/\s+/).filter((w) => w.length > 4).some((w) => new RegExp(`\\b${escRe(w.toLowerCase().slice(0, 7))}`, "i").test(ultima.toLowerCase())));
+  const falaDeProduto = (cfg.produtos || []).some((p) => p.ativo && p.entrega !== "reuniao" && (p.ofertas || []).some((o) => o.ativa && o.preco) && p.nome.split(/\s+/).filter((w) => w.length > 4).some((w) => new RegExp(`\\b${escRe(w.toLowerCase().slice(0, 7))}`, "i").test(ultima.toLowerCase())));
   if (perguntaValor(ultima) && !falaDeProduto && base.caminho !== "comunidade" && base.caminho !== "curso") return { ...base, resposta: respostasFixas(cfg).valor, bloqueada: false, motivos: ["pergunta de valor (resposta por regra, sem IA)"], origem: "regra", intencao: "duvida" };
   const { default: Anthropic } = await import("@anthropic-ai/sdk");
   const client = new Anthropic({ apiKey, timeout: 45_000, maxRetries: 1 });

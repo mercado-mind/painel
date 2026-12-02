@@ -56,8 +56,8 @@ function Bloco({ titulo, sub, ajuda, children }: { titulo: string; sub?: string;
 }
 function Rot({ t, a }: { t: string; a: React.ReactNode }) { return <span className="flex items-center gap-1">{t}<Ajuda titulo={t}>{a}</Ajuda></span>; }
 function Padrao({ igual, voltar, disabled }: { igual: boolean; voltar: () => void; disabled?: boolean }) {
-  return igual ? <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700">padrão do sistema</span>
-    : <span className="flex items-center gap-2"><span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">personalizado</span>{!disabled && <button type="button" onClick={voltar} className="text-[11px] font-bold text-blue-700 hover:underline">Voltar ao padrão</button>}</span>;
+  return igual ? <span title="Texto padrão: quando eu melhoro o padrão, ele atualiza sozinho aqui." className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700">padrão do sistema</span>
+    : <span className="flex items-center gap-2"><span title="Este texto está diferente do padrão: ele fica congelado e não recebe as melhorias do padrão. 'Voltar ao padrão' troca pelo texto atual do sistema." className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">personalizado</span>{!disabled && <button type="button" onClick={voltar} className="text-[11px] font-bold text-blue-700 hover:underline">Voltar ao padrão</button>}</span>;
 }
 const fmtMin = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.round((m / 60) * 10) / 10} h`.replace(".", ",") : `${Math.round((m / 1440) * 10) / 10} dia(s)`.replace(".", ","));
 
@@ -100,7 +100,7 @@ function AjustesIa({ sub, cfg, isAdmin, salvar, salvando, regrasFixas, historico
   const ro = !isAdmin;
   const oculto = f.conhecimentoOculto || [];
   const visiveis = (Object.keys(cam) as Caminho[]).filter((k) => k !== "diagnostico_presencial" || f.presencialAtivo);
-  const rt = f.retomadas || { esperasMin: [40, 180, 1200, 2640], ini: "09:00", fim: "20:00", aposTime: true };
+  const rt = f.retomadas || { esperasMin: [40, 180], ini: "09:00", fim: "20:00", aposTime: true };
   // Prévia: só a parte que muda entre os caminhos fica em destaque (o resto do texto é igual para todos).
   const secoes = (previa?.[verCaminho] || "").split(/\n\n(?=\d+b?\) )/);
   const doCaminho = secoes.find((x) => x.startsWith("2) ")) || "";
@@ -167,7 +167,7 @@ function AjustesIa({ sub, cfg, isAdmin, salvar, salvando, regrasFixas, historico
         <div className="flex flex-wrap gap-1">{DIAS.map((d, i) => <button key={d} type="button" disabled={ro} onClick={() => setF({ ...f, horario: { ...f.horario, dias: f.horario.dias.includes(i) ? f.horario.dias.filter((x) => x !== i) : [...f.horario.dias, i].sort() } })}
           className={cn("rounded-full border px-2.5 py-1 text-xs", f.horario.dias.includes(i) ? "border-blue-700 bg-blue-700 text-white" : "border-slate-200 text-slate-600")}>{d}</button>)}</div>
       </Bloco>
-      <Bloco titulo="Retomadas (quando o lead para de responder)" sub={`Hoje: ${rt.esperasMin.map(fmtMin).join(" → ")} depois da nossa última mensagem.`} ajuda={<>O lead já conversou e parou de responder: a IA volta no assunto sozinha, uma mensagem curta de cada vez. Cada número é o tempo de espera desde a última mensagem nossa (a 2ª conta a partir da 1ª retomada, e assim por diante). A última é sempre leve, deixando a porta aberta. Se o lead responder, zera.</>}>
+      <Bloco titulo="Retomadas (quando o lead para de responder)" sub={`No mesmo dia, a IA chama: ${rt.esperasMin.map(fmtMin).join(" e depois ")}. No dia útil seguinte, quem volta é a cadência (template).`} ajuda={<>Como funciona: o lead conversou e parou de responder. No mesmo dia a IA retoma de onde parou (cada tempo conta da última mensagem nossa). Se ele não voltar, no dia útil seguinte a cadência de templates continua de onde estava. Se ele pediu tempo (“deixa eu ver”, “te aviso”, “tô em reunião”), a IA espera: uma mensagem só, depois de 4 h; se ele disse “amanhã”, uma só no dia seguinte, depois das 10h. Se o lead responder, tudo zera.</>}>
         <div className="space-y-1.5">{rt.esperasMin.map((m, i) => <div key={i} className="flex items-center gap-2 text-sm">
           <span className="w-24 text-xs font-semibold text-slate-600">{i === rt.esperasMin.length - 1 ? "Última" : `${i + 1}ª retomada`}</span>
           <input type="number" min={15} className={cn(inp, "w-28")} disabled={ro} value={m} onChange={(e) => setF({ ...f, retomadas: { ...rt, esperasMin: rt.esperasMin.map((x, j) => (j === i ? Number(e.target.value) : x)) } })} />
