@@ -286,6 +286,22 @@ export function casarPorNome(push: string | null, leads: { id: string; name: str
   return achados.length === 1 ? achados[0].id : null;
 }
 
+/**
+ * 02/12 (José): a IA ofereceu "hoje às 10h ou hoje às 11h", ele respondeu "Pode ser" e ela perguntou de novo.
+ * Aceite sem escolher = fica com o PRIMEIRO horário oferecido (o mais próximo). Devolve esse horário ou null.
+ */
+export function aceiteVago(falas: { nossa: boolean; texto: string }[]): string | null {
+  const ult = falas.at(-1);
+  if (!ult || ult.nossa) return null;
+  const t = ult.texto.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[.!👍🙏😊]+/gu, "").trim();
+  if (!/^(pode ser|pode|sim|ok|okay|beleza|blz|fechado|combinado|show|perfeito|bora|vamos|claro|pode marcar|pode sim|sim pode ser|ta bom|tudo bem|pode ser sim|qualquer um|tanto faz|os dois servem|qualquer horario)$/.test(t)) return null;
+  // Nossas mensagens desde a última fala anterior do lead (um bloco de balões).
+  const bloco: string[] = [];
+  for (let i = falas.length - 2; i >= 0 && falas[i].nossa; i--) bloco.unshift(falas[i].texto);
+  const m = /((?:hoje|amanh[aã]|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|dia \d{1,2})[^?\n]{0,25}?\d{1,2}h(?:\d{2})?)\s+ou\s+/i.exec(bloco.join("\n"));
+  return m ? m[1].trim() : null;
+}
+
 /** O lead pediu para ser por telefone? Aí a IA marca ligação, não Meet. */
 export function pediuTelefone(textos: string[]): boolean {
   return textos.some((t) => /\b(me\s+liga|pode\s+(me\s+)?ligar|liga\s+pra\s+mim|prefiro\s+(por\s+)?(liga[çc][ãa]o|telefone)|por\s+telefone|s[óo]\s+(por\s+)?liga[çc][ãa]o|n[ãa]o\s+(consigo|posso|gosto)\s+(de\s+)?(v[íi]deo|meet|videochamada))/i.test(t));
@@ -317,6 +333,9 @@ export function botaoDoLead(texto: string): Botao | null {
 export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: string): Promise<{ ok: boolean; summary: string }> {
   const pk = phoneKey(pkRaw);
   if (!pk) return { ok: false, summary: "telefone inválido" };
+  // Áudio do lead: transcreve sempre, antes de qualquer regra (mesmo com a IA parada ou o time na conversa, o texto
+  // fica no painel). Sem chave da OpenAI, segue como "[áudio]".
+  if (sdrInstance() && evoCfg()) await import("./sdrAudio").then((a) => a.transcreverPendentes(pk, sdrInstance()!)).catch(() => 0);
   const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
   if (!cfg.ativa) return { ok: true, summary: "IA desligada" };
   if (!dentroDoHorario(cfg, now)) return { ok: true, summary: "fora do horário da IA (responde na abertura)" };
@@ -330,8 +349,6 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   // Lead novo que clicou "enviar mensagem no WhatsApp" na página de obrigado antes de o template chegar: espera o template
   // (a boas-vindas que fala da ligação vem primeiro) por até ~50 s; depois a IA responde já com o template na conversa.
   await esperarTemplate(pk, instance);
-  // Áudio do lead: transcreve antes de ler a conversa (sem chave da OpenAI, segue como "[áudio]").
-  await import("./sdrAudio").then((a) => a.transcreverPendentes(pk, instance)).catch(() => 0);
   const { data: rows } = await supabase.from("sdr_wa_messages").select("id, phone_key, phone, lead_id, from_me, source, body, at, push_name").eq("phone_key", pk).eq("instance", instance).order("at", { ascending: false }).limit(30);
   const msgs = (rows || []) as WaRow[];
   const d = decidir(msgs, now, cfg.escopo === "teste");
@@ -423,6 +440,10 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
     }
   }
   // A reunião/ligação que ELE já tem marcada: o horário dela não aparece na lista de livres (está ocupado por ele mesmo).
+  // Aceitou sem escolher entre os 2 horários: marca o primeiro.
+  const ordA = [...msgs].sort((a, b) => ms(a.at) - ms(b.at));
+  const aceito = aceiteVago(ordA.filter((m) => m.body !== "[template]").map((m) => ({ nossa: m.from_me, texto: String(m.body || "") })));
+  const avisoAceite = aceito ? `\n- O LEAD ACEITOU SEM ESCOLHER ("${String(ordA.at(-1)?.body || "").slice(0, 30)}"): NÃO pergunte de novo qual horário. Marque o PRIMEIRO horário que você ofereceu (${aceito}), preencha o horário no JSON e confirme numa frase curta.` : "";
   let avisoReserva = "";
   if (lead && !avisoCancel) {
     const { data: res } = await supabase.from("sdr_agenda").select("at, note").eq("lead_id", lead.id).eq("status", "agendada").gt("at", new Date(now - 30 * 60_000).toISOString()).order("at", { ascending: true }).limit(1);
@@ -433,7 +454,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   }
   const t: TurnoIa = textoFixo
     ? { resposta: textoFixo, bloqueada: false, motivos: [convite ? "e-mail do convite (resposta por regra)" : `botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
-    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva, meet);
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva + avisoAceite, meet);
   const ehMeet = meet && t.caminho === "publicidade";
   // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
   let google: Marcado | null = null;
@@ -666,7 +687,7 @@ async function retomarUm(pk: string, n: number, cfg: IaCfg, instance: string, ap
   const contexto = (await contextoDoLead(lead)) + await livresParaIa(meet, now, emailDoLead(msgs.filter((m) => !m.from_me).map((m) => m.body)))
     + `\n- ${INSTRUCAO_RETOMADA[n]} Faz ${horas} h que ele não responde. Mensagem curta, no máximo 2 balões, no mesmo tom da conversa.`;
   const hist = [...historico(msgs), { de: "lead" as const, texto: "(o lead não respondeu a sua última mensagem; faça a retomada conforme as instruções)" }];
-  const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(formRevenue(lead) || lead.revenue), contexto, meet);
+  const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(formRevenue(lead) || lead.revenue), contexto, meet);
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);
   if (t.tokens) await import("./sdrCustos").then((c) => c.registrarUsoIa("retomada", t.tokens, t.usd, now)).catch(() => undefined);
