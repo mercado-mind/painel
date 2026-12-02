@@ -263,11 +263,11 @@ async function faturamentoDaConversa(pk: string, instance: string): Promise<numb
 const ALIAS_KEY = "sdr_tel_alias";
 /** Cadastros do telefone; se o número não está no CRM, usa o lead ligado a ele (escreveu de outro número). */
 export async function cadastrosDoTelefone(pk: string): Promise<any[]> {
-  const { data } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at, phone").eq("phone_key", pk).order("created_at", { ascending: false }).limit(10);
+  const { data } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at, phone_masked").eq("phone_key", pk).order("created_at", { ascending: false }).limit(10);
   if (data?.length) return data as any[];
   const alias = (await readCfg<Record<string, string>>(ALIAS_KEY, {}))[pk];
   if (!alias) return [];
-  const { data: l } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at, phone").eq("id", alias).limit(1);
+  const { data: l } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at, phone_masked").eq("id", alias).limit(1);
   return (l || []) as any[];
 }
 const semAcento = (t: string) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -536,7 +536,7 @@ export async function runEvoDesconhecido(msg: EvoMsg, now = Date.now()): Promise
     if (!leadId) {
       // Escreveu de um número diferente do formulário: liga ao lead recente de mesmo nome; sem certeza, avisa o Kaue.
       if (!veioDoSite(msg.body) && !(msg.push_name)) return { ok: true, summary: "telefone não é lead: mensagem descartada" };
-      const { data: recentes } = await supabase.from("crm_leads").select("id, name, phone").gte("created_at", new Date(now - 6 * 3600_000).toISOString()).order("created_at", { ascending: false }).limit(50);
+      const { data: recentes } = await supabase.from("crm_leads").select("id, name, phone_masked").gte("created_at", new Date(now - 6 * 3600_000).toISOString()).order("created_at", { ascending: false }).limit(50);
       const casado = casarPorNome(msg.push_name, (recentes || []) as any[]);
       if (casado) {
         const al = await readCfg<Record<string, string>>(ALIAS_KEY, {});
@@ -545,7 +545,7 @@ export async function runEvoDesconhecido(msg: EvoMsg, now = Date.now()): Promise
         const l: any = (recentes || []).find((x: any) => x.id === casado);
         const { alertaNumero, alertaInstance } = await import("./sdrEvolution");
         const n = alertaNumero(), ai = alertaInstance();
-        if (n && ai) await enviarTexto(ai, n, `📩 *${l?.name || msg.push_name}* escreveu de um número diferente do formulário (form: ${l?.phone || "?"} · WhatsApp: +${msg.phone}). Liguei os dois e a IA está respondendo por este número.`).catch(() => undefined);
+        if (n && ai) await enviarTexto(ai, n, `📩 *${l?.name || msg.push_name}* escreveu de um número diferente do formulário (form: ${l?.phone_masked || "?"} · WhatsApp: +${msg.phone}). Liguei os dois e a IA está respondendo por este número.`).catch(() => undefined);
       } else if (veioDoSite(msg.body)) {
         const { alertaNumero, alertaInstance } = await import("./sdrEvolution");
         const n = alertaNumero(), ai = alertaInstance();
