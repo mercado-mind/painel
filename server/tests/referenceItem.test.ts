@@ -30,3 +30,28 @@ test("resumo do produto e campos da categoria (obrigatórios primeiro)", () => {
     assert.deepEqual(f.map((a) => a.id), ["BRAND", "COLOR"]);
     assert.equal(f[0].required, true);
 });
+
+import { itemIdFromLink, userProductIdFromLink, summarizeOffers } from "../src/services/referenceItemRules";
+
+test("códigos do link: anúncio e produto do vendedor", () => {
+    assert.equal(itemIdFromLink(LINK), "MLB5204893853");
+    assert.equal(userProductIdFromLink(LINK), "MLBU5146966384");
+    assert.equal(itemIdFromLink("https://www.mercadolivre.com.br/x/p/MLB123456789"), null);
+    assert.equal(itemIdFromLink("bolinhas de piscina"), null);
+});
+
+test("ofertas: marca o anúncio do link, ordena por preço e acha a categoria mais usada", () => {
+    const s = summarizeOffers([
+        { item_id: "MLB2", price: 80, category_id: "C1", shipping: { logistic_type: "fulfillment", free_shipping: true }, listing_type_id: "gold_pro" },
+        { item_id: "MLB5204893853", price: 59.9, category_id: "C1", shipping: { logistic_type: "cross_docking" }, listing_type_id: "gold_special" },
+        { item_id: "MLB3", price: 70, category_id: "C2" },
+    ], { C1: ["Brinquedos", "Piscinas"] }, "MLB5204893853");
+    assert.equal(s.list[0].itemId, "MLB5204893853");
+    assert.equal(s.list[0].isLinkItem, true);
+    assert.equal(s.list[0].listingType, "Clássico");
+    assert.equal(s.list[2].logistic, "Full");
+    assert.equal(s.minPrice, 59.9);
+    assert.equal(s.avgPrice, 69.97);
+    assert.equal(s.mainCategoryId, "C1");
+    assert.deepEqual(s.list[0].categoryPath, ["Brinquedos", "Piscinas"]);
+});

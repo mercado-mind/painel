@@ -11,7 +11,8 @@ router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, ne
 router.get("/", async (req, res) => {
     const link = String(req.query.link || "");
     try {
-        return res.json(await lookupCatalog((req as AuthenticatedRequest).user!.id, link));
+        const product = String(req.query.product || "").trim().toUpperCase();
+        return res.json(await lookupCatalog((req as AuthenticatedRequest).user!.id, link, /^MLB\d{6,13}$/.test(product) ? product : undefined));
     } catch (error: any) {
         if (error instanceof ReferenceItemError) return res.status(error.status).json({ error: error.message });
         console.error("[ReferenceItem]", error?.message || error);
