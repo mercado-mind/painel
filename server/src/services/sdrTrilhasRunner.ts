@@ -12,7 +12,7 @@ import {
   enviosReaisNoMes, mesBr, PASSOS_POS,
   type TrilhasCfg, type EstadoTrilha, type Envio, type Passo, type Trilha,
 } from "./sdrTrilhas";
-import { enviarTexto, alertaInstance, alertaNumero } from "./sdrEvolution";
+import { enviarTexto, alertaInstance, alertaNumero, sdrInstance } from "./sdrEvolution";
 
 export type TrilhaRow = {
   lead_id: string; phone_key: string | null; nome: string | null; trilha: Trilha; faturamento: string | null; ads: string | null;
@@ -267,10 +267,46 @@ async function confirmarEnvios(r: TrilhaRow, now: number): Promise<{ mudou: bool
   for (const x of pend) {
     const t = Date.parse(x.at);
     if (saidas.some((s) => s >= t - 60_000)) { x.confirmado = true; mudou = true; }
-    else if (now - t > 20 * 60_000) { x.confirmado = false; mudou = true; falhas.push(x.cod); }
+    else if (now - t > (D0_PLANO_B.has(x.cod) ? 6 : 20) * 60_000) { x.confirmado = false; mudou = true; falhas.push(x.cod); }
   }
   return { mudou, falhas };
 }
+/** Primeiras mensagens: se o template não sair, o lead não pode ficar sem contato. */
+const D0_PLANO_B = new Set(["P0a", "P0b", "C1", "I1"]);
+const TEXTO_PLANO_B: Record<string, (nome: string) => string> = {
+  publicidade: (n) => `Oi ${n}, tudo bem? Aqui é da Mercado Mind. Vi que você preencheu nosso formulário de gestão de publicidade. Posso te fazer umas perguntas rápidas por aqui pra entender sua conta?`,
+  comunidade: (n) => `Oi ${n}, tudo bem? Aqui é da Mercado Mind. Vi que você preencheu nosso formulário. Pelo que você marcou, tenho um caminho que faz mais sentido pro seu momento agora. Posso te explicar rapidinho por aqui?`,
+  curso: (n) => `Oi ${n}, tudo bem? Aqui é da Mercado Mind. Vi que você preencheu nosso formulário. Pelo que você marcou, tenho um caminho que faz mais sentido pro seu momento agora. Posso te explicar rapidinho por aqui?`,
+};
+/**
+ * Plano B (02/12): o template de boas-vindas não apareceu (Meta recusou, fluxo falhou). Manda a abertura como mensagem
+ * normal pelo número do atendimento e avisa o Kaue com o telefone para ligar. Uma vez por lead.
+ */
+export async function planoB(r: TrilhaRow, cods: string[], now: number): Promise<string> {
+  const cod = cods.find((c) => D0_PLANO_B.has(c));
+  if (!cod) return "";
+  if ((r.enviados || []).some((x: any) => x.cod === "B0")) return "plano B já feito";
+  const { data: l } = await supabase.from("crm_leads").select("phone, phone_key, name").eq("id", r.lead_id).maybeSingle();
+  const tel = String((l as any)?.phone || "").replace(/\D/g, "");
+  const inst = sdrInstance();
+  const nome = String(r.nome || (l as any)?.name || "").trim().split(/\s+/)[0] || "tudo bem";
+  let enviado = false;
+  if (tel && inst && evoCfg()) {
+    const texto = (TEXTO_PLANO_B[r.trilha] || TEXTO_PLANO_B.comunidade)(nome);
+    const o = await enviarTexto(inst, tel, texto).catch(() => ({ ok: false } as any));
+    if (o?.ok) {
+      enviado = true;
+      const { gravarSaida } = await import("./sdrIaEvo");
+      await gravarSaida({ id: o.id || `planob-${r.lead_id}-${now}`, instance: inst, phone_key: r.phone_key || "", phone: tel, lead_id: r.lead_id, from_me: true, source: "ia", body: texto, at: new Date().toISOString() }).catch(() => undefined);
+    }
+  }
+  r.enviados = [...(r.enviados || []), { cod: "B0", at: new Date(now).toISOString(), modo: "real", erro: enviado ? null : "plano B não saiu", confirmado: enviado } as any];
+  await supabase.from("sdr_trilhas").update({ enviados: r.enviados, updated_at: new Date(now).toISOString() }).eq("lead_id", r.lead_id);
+  const numero = alertaNumero(), ai = alertaInstance();
+  if (numero && ai) await enviarTexto(ai, numero, `⚠️ *Boas-vindas não saiu* para *${r.nome || "lead"}* (${r.trilha}${r.faturamento ? `, ${r.faturamento}` : ""}).\n${enviado ? "Mandei a abertura como mensagem normal pelo atendimento; se ele responder, a IA segue." : "Também não consegui mandar pelo atendimento."}\nTelefone: ${tel ? `+${tel}` : "sem telefone"}. Se puder, liga.`).catch(() => undefined);
+  return enviado ? "plano B enviado" : "plano B falhou";
+}
+
 const FALHAS_KEY = "sdr_trilhas_falhas_aviso";
 async function avisarFalhas(nome: string, cods: string[], now: number) {
   const numero = alertaNumero(), inst = alertaInstance();
@@ -292,7 +328,11 @@ async function rodarLead(r: TrilhaRow, cfg: TrilhasCfg, now: number, grupo: Grup
   const conf = await confirmarEnvios(r, now);
   if (conf.mudou) {
     await supabase.from("sdr_trilhas").update({ enviados: r.enviados, updated_at: iso }).eq("lead_id", r.lead_id);
-    if (conf.falhas.length) await avisarFalhas(r.nome || "lead", conf.falhas, now);
+    if (conf.falhas.length) {
+      const b = await planoB(r, conf.falhas, now).catch(() => "");
+      const resto = conf.falhas.filter((c) => !D0_PLANO_B.has(c));
+      if (resto.length || !b) await avisarFalhas(r.nome || "lead", resto.length ? resto : conf.falhas, now);
+    }
   }
   const sairDeVez = async (motivo: string) => { await supabase.from("sdr_trilhas").update({ saiu_em: iso, motivo_saida: motivo, proximo_cod: null, proximo_em: null, updated_at: iso }).eq("lead_id", r.lead_id).is("saiu_em", null); return `saiu: ${motivo}`; };
   const sair = await motivoParaSair(r, grupo, opts.estadoIa);
