@@ -170,7 +170,8 @@ export function proximoPasso(e: EstadoTrilha, cfg: Pick<TrilhasCfg, "dias" | "ja
 /** Valores das variáveis do template, na ordem {{1}}, {{2}}, ... */
 export function valoresDoPasso(p: Passo, d: { nome: string; faturamento: string | null; ads: string | null; prazo?: string | null }, cfg: Pick<TrilhasCfg, "aulaHora" | "aulaTema">): { ok: boolean; valores: string[]; falta?: string } {
   const primeiro = (d.nome || "").trim().split(/\s+/)[0] || "tudo bem";
-  const m: Record<Var, string | null> = { nome: primeiro, faturamento: d.faturamento, ads: d.ads, tema: cfg.aulaTema || null, prazo: d.prazo || null, hora: cfg.aulaHora || null };
+  // Ads em branco não pode travar a boas-vindas do lead de publicidade (30/11: Bianca ficou sem mensagem).
+  const m: Record<Var, string | null> = { nome: primeiro, faturamento: d.faturamento, ads: d.ads || "um valor a confirmar", tema: cfg.aulaTema || null, prazo: d.prazo || null, hora: cfg.aulaHora || null };
   const falta = p.vars.find((v) => !m[v]);
   if (falta) return { ok: false, valores: [], falta };
   return { ok: true, valores: p.vars.map((v) => String(m[v])) };

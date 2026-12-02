@@ -107,6 +107,24 @@ export function parseWebhook(body: any): EvoMsg[] {
   return out;
 }
 
+/** Mensagens recebidas que só vieram com o "lid" (sem o telefone): o sistema não consegue ligar a um lead e antes descartava calado. */
+export function recebidasSemTelefone(body: any): { id: string; instance: string; lid: string; nome: string | null; texto: string }[] {
+  const event = String(body?.event || "").toLowerCase().replace("_", ".");
+  if (event !== "messages.upsert") return [];
+  const instance = String(body?.instance || "").trim();
+  const items = Array.isArray(body?.data) ? body.data : body?.data ? [body.data] : [];
+  const out: { id: string; instance: string; lid: string; nome: string | null; texto: string }[] = [];
+  for (const d of items) {
+    const k = d?.key || {};
+    if (!k.id || k.fromMe === true || k.participant || NAO_PRIVADO.test(String(k.remoteJid || ""))) continue;
+    if ([k.remoteJid, k.remoteJidAlt, k.senderPn].some((v) => PRIVADO.test(String(v || "")))) continue;
+    if (!/@lid$/i.test(String(k.remoteJid || ""))) continue;
+    const texto = textoDe(d) || "[áudio, foto ou outro tipo de mensagem]";
+    out.push({ id: String(k.id), instance, lid: String(k.remoteJid), nome: d?.pushName ? String(d.pushName).slice(0, 80) : null, texto: texto.slice(0, 300) });
+  }
+  return out;
+}
+
 /** Tempo de "digitando" proporcional ao tamanho da resposta (parece gente, sem rajada). */
 export const digitando = (texto: string) => Math.min(9000, 1500 + Math.round(String(texto || "").length * 35));
 
