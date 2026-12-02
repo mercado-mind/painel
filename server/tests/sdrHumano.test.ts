@@ -106,3 +106,13 @@ test("faturamento dito na conversa continua valendo depois de muitas mensagens",
   assert.equal(fat, 37000);
   assert.equal(caminhoPorFaturamento(fat), "publicidade");
 });
+
+test("casarPorNome liga quem escreve de outro número ao lead recente", async () => {
+  const { casarPorNome, veioDoSite } = await import("../src/services/sdrIaEvo");
+  const leads = [{ id: "a", name: "Cida Rosa" }, { id: "b", name: "José" }, { id: "c", name: "Bianca" }];
+  assert.equal(casarPorNome("Cida Rosa", leads), "a");
+  assert.equal(casarPorNome("cida", leads), "a");
+  assert.equal(casarPorNome("Marcos", leads), null);
+  assert.equal(casarPorNome("Jo", leads), null);
+  assert.equal(veioDoSite("Olá, vim atraves do site pois tenho interesse na gestão de publicidade de vocês"), true);
+});
