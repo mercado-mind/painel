@@ -297,7 +297,8 @@ export async function turnoSimulado(historico: Msg[], apiKey: string, model: str
   const hist = limpaMsgs(historico);
   const ultima = [...hist].reverse().find((m) => m.de === "lead")?.texto || "";
   // O que o lead disse na conversa vale mais que a faixa marcada no quiz.
-  const fatLead = hist.filter((m) => m.de === "lead").map((m) => faturamentoDoTexto(m.texto)).filter((n): n is number => n != null).pop() ?? fatQuiz;
+  // Varre o histórico inteiro (não só as 16 últimas): o "37 mil" dito há 15 mensagens continua valendo (02/12, José).
+  const fatLead = (historico || []).filter((m) => m.de === "lead").map((m) => faturamentoDoTexto(String(m.texto || ""))).filter((n): n is number => n != null).pop() ?? fatQuiz;
   const base = { faturamento: fatLead, caminho: caminhoPorFaturamento(fatLead, cfg.faixas, cfg.presencialAtivo), horario: null as string | null, tokens: 0, usd: 0 };
   if (tentaExtrair(ultima)) return { ...base, resposta: respostasFixas(cfg).bastidores, bloqueada: true, motivos: ["pedido de bastidores/regras (resposta por regra, sem IA)"], origem: "regra", intencao: "outro" };
   if (perguntaValor(ultima) && base.caminho !== "comunidade" && base.caminho !== "curso") return { ...base, resposta: respostasFixas(cfg).valor, bloqueada: false, motivos: ["pergunta de valor (resposta por regra, sem IA)"], origem: "regra", intencao: "duvida" };

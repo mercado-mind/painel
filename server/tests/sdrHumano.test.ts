@@ -98,3 +98,11 @@ test("filtro deixa passar os pacotes da pesquisa de mercado", async () => {
   assert.equal(filtrarSaida("tem pacote de 10 pesquisas por R$ 700,00, 20 por R$ 1.000,00 e 50 por R$ 1.200,00").ok, true);
   assert.equal(filtrarSaida("a gestão custa R$ 2.500 por mês").ok, false);
 });
+
+test("faturamento dito na conversa continua valendo depois de muitas mensagens", async () => {
+  const { faturamentoDoTexto, caminhoPorFaturamento } = await import("../src/services/sdrIa");
+  const hist = [{ de: "lead", texto: "37 mil" }, ...Array.from({ length: 20 }, (_, i) => ({ de: i % 2 ? "lead" : "ia", texto: i % 2 ? "ok" : "show" })), { de: "lead", texto: "Deixa eu ver aqui" }];
+  const fat = hist.filter((m) => m.de === "lead").map((m) => faturamentoDoTexto(m.texto)).filter((n) => n != null).pop() ?? null;
+  assert.equal(fat, 37000);
+  assert.equal(caminhoPorFaturamento(fat), "publicidade");
+});
