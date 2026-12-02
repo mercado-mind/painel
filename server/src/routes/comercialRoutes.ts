@@ -972,7 +972,18 @@ router.get("/sdr/aulas", async (_req, res) => {
     const { cleanTrilhasCfg, TRILHAS_CFG_KEY } = await import("../services/sdrTrilhas");
     const t = cleanTrilhasCfg(await readCfg(TRILHAS_CFG_KEY, {}));
     const salvas = await a.lerAulas();
-    return res.json({ aulas: a.proximasQuintas(salvas, Date.now(), 12, t.aulaHora, t.aulaTema), daSemana: a.aulaDaSemana(salvas) });
+    const { CONVITE_AULA_HORA } = await import("../services/sdrTrilhas");
+    const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+    const prox = salvas.find((x) => x.data >= hoje);
+    // Prazo para desmarcar: quando o convite sai (véspera às 19h). Conta quantos já receberam o convite dessa aula.
+    let prazo: string | null = null, convites = 0;
+    if (prox) {
+      const vespera = new Date(Date.parse(`${prox.data}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+      prazo = new Date(`${vespera}T${CONVITE_AULA_HORA}:00-03:00`).toISOString();
+      const { data: tr } = await supabase.from("sdr_trilhas").select("enviados").eq("trilha", "comunidade").gte("updated_at", `${vespera}T00:00:00-03:00`).limit(2000);
+      convites = (tr || []).filter((r: any) => (r.enviados || []).some((e: any) => (e.cod === "A1" || e.cod === "A1h") && !e.erro && !e.pulado && e.at >= new Date(`${vespera}T00:00:00-03:00`).toISOString())).length;
+    }
+    return res.json({ aulas: a.proximasQuintas(salvas, Date.now(), 12, t.aulaHora, t.aulaTema), daSemana: a.aulaDaSemana(salvas), prazo, convites });
   } catch (e: any) { return res.status(500).json({ error: e?.message || "Não foi possível ler as aulas." }); }
 });
 router.put("/sdr/aulas", async (req, res) => {

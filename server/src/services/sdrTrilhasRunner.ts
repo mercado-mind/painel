@@ -8,7 +8,7 @@ import { supabase } from "../config/supabase";
 import { readCfg, writeCfg } from "./comercialData";
 import { evoCfg } from "./sdrEvolution";
 import {
-  TRILHAS_CFG_KEY, cleanTrilhasCfg, trilhaDoQuiz, proximoPasso, valoresDoPasso, textoPrazo, conviteAulaAgora, conviteAulaHoje, PASSO_AULA,
+  TRILHAS_CFG_KEY, cleanTrilhasCfg, trilhaDoQuiz, proximoPasso, valoresDoPasso, textoPrazo, conviteAulaAgora, conviteAulaHoje, PASSO_AULA, LEMBRETE_AULA_HORA, CONVITE_AULA_HORA,
   enviosReaisNoMes, mesBr, PASSOS_POS,
   type TrilhasCfg, type EstadoTrilha, type Envio, type Passo, type Trilha,
 } from "./sdrTrilhas";
@@ -186,6 +186,27 @@ export async function varsDoLead(leadId: string): Promise<{ cod: string | null; 
   const x = (await readCfg<VarsLead | null>(varsKey(leadId), null)) || (await readCfg<Record<string, VarsLead>>(VARS_KEY, {}))[leadId];
   const v = (i: number) => (x?.v?.[i] && x.v[i].trim()) || "-";
   return { cod: x?.cod ?? null, var1: v(0), var2: v(1), var3: v(2) };
+}
+
+/**
+ * Quarta, 15h: pergunta no WhatsApp do dono se vai ter a aula de amanhã (uma vez por aula).
+ * Ele responde "sem aula" ali mesmo (o modo conversa com o sistema marca no calendário) ou desmarca no painel até as 19h.
+ */
+export async function lembreteAula(now = Date.now()): Promise<string> {
+  const p = new Date(now - 3 * 3600_000), min = p.getUTCHours() * 60 + p.getUTCMinutes();
+  const m = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+  if (p.getUTCDay() !== 3 || min < m(LEMBRETE_AULA_HORA) || min >= m(CONVITE_AULA_HORA)) return "lembrete da aula: fora da hora";
+  const amanha = new Date(now - 3 * 3600_000 + 86_400_000).toISOString().slice(0, 10);
+  const { lerAulas } = await import("./sdrAulas");
+  const a = (await lerAulas()).find((x) => x.data === amanha);
+  if (!a || a.semAula) return "lembrete da aula: sem aula amanhã";
+  const feito = await readCfg<{ data?: string }>("sdr_aula_lembrete", {});
+  if (feito.data === amanha) return "lembrete da aula: já enviado";
+  const n = alertaNumero(), i = alertaInstance();
+  if (!n || !i || !evoCfg()) return "lembrete da aula: sem número";
+  const r: any = await enviarTexto(i, n, `📚 *Amanhã tem aula?* Quinta${a.hora ? ` às ${a.hora}` : ""}: ${a.tema || "SEM TEMA cadastrado"}.\nO convite sai para os leads hoje às 19h. Se NÃO for ter aula, responda *sem aula* até lá (ou desmarque no painel). Se vai ter, não precisa responder.`).catch(() => ({ ok: false }));
+  if (r?.ok) await writeCfg("sdr_aula_lembrete", { data: amanha });
+  return r?.ok ? "lembrete da aula enviado" : "lembrete da aula: falhou";
 }
 
 /* ---------- Compra no Hubla ---------- */
@@ -470,6 +491,8 @@ export async function rodarTrilhas(now = Date.now()): Promise<{ ok: boolean; sum
   // Rede de segurança: lead novo cujo aviso do fluxo se perdeu ainda ganha alerta e trilha.
   try { const { varrerLeadsNovos } = await import("./sdrAlerta"); const v = await varrerLeadsNovos(now); if (!/nenhum lead novo|todos já com alerta/.test(v.summary)) console.log("[SDR-ALERTA]", v.summary); }
   catch (e: any) { console.log("[SDR-ALERTA] varredura: erro", String(e?.message || e).slice(0, 80)); }
+  const lembrete = await lembreteAula(now).catch((e) => `lembrete da aula: erro ${String(e?.message || e).slice(0, 60)}`);
+  if (lembrete === "lembrete da aula enviado") console.log("[SDR-AULA]", lembrete);
   const cfg = await trilhasCfg();
   if (!cfg.ativa) return { ok: true, summary: "trilhas desligadas" };
   const { data, error } = await supabase.from("sdr_trilhas").select("*").is("saiu_em", null).order("entrou_em", { ascending: true }).limit(2000);

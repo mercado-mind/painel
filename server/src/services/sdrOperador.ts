@@ -34,6 +34,19 @@ export async function modoOperador(): Promise<boolean> {
 export async function responderOperador(body: string, now = Date.now()): Promise<{ ok: boolean; summary: string }> {
   const numero = alertaNumero(), inst = alertaInstance(), apiKey = sdrApiKey();
   if (!numero || !inst || !evoCfg() || !apiKey) return { ok: false, summary: "operador: sem número, Evolution ou chave" };
+  // "sem aula" / "vai ter aula": marca a próxima aula do calendário sem passar pela IA.
+  const cmd = String(body || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  const semAula = /^(sem aula|nao vai ter aula|nao (tem|tera|vai ter) aula|cancela(r)? (a )?aula)\b/.test(cmd), vaiTer = /^(vai ter aula|tem aula|confirma(r|do)? (a )?aula|aula confirmada)\b/.test(cmd);
+  if (semAula || vaiTer) {
+    const a = await import("./sdrAulas");
+    const hoje = new Date(now - 3 * 3600_000).toISOString().slice(0, 10);
+    const prox = (await a.lerAulas()).find((x) => x.data >= hoje);
+    const dd = prox ? `${prox.data.slice(8, 10)}/${prox.data.slice(5, 7)}` : "";
+    let txt = "Não achei aula marcada no calendário. Cadastre em IA e ajustes › Cadência e aulas.";
+    if (prox) { await a.salvarAula({ ...prox, semAula }, now); txt = semAula ? `Feito: *sem aula* em ${dd}. Convite, aviso de quinta e menção da IA desligados para essa data.` : `Feito: aula de ${dd}${prox.hora ? ` às ${prox.hora}` : ""} confirmada (${prox.tema || "sem tema ainda"}).`; }
+    await enviarTexto(inst, numero, txt).catch(() => undefined);
+    return { ok: true, summary: `operador: ${semAula ? "sem aula" : "vai ter aula"} ${dd}` };
+  }
   const al = await alertasRecentes(now);
   const ids = al.map((a) => a.lead_id);
   const [leads, notas, trilhas] = await Promise.all([
