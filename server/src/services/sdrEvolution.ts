@@ -151,6 +151,28 @@ export async function enviarTexto(instance: string, numero: string, texto: strin
   } catch (e: any) { return { ok: false, incerto: true, error: e?.name === "TimeoutError" ? "Evolution não respondeu a tempo" : "Falha de rede com o Evolution" }; }
 }
 
+/**
+ * 02/12: o número tem WhatsApp? (formulário do Instagram). true/false quando o Evolution responde; null se não deu para saber.
+ * Confere as duas formas do celular brasileiro (com e sem o 9 extra).
+ */
+export async function temWhatsapp(instance: string, numero: string, cfg = evoCfg(), fetcher: typeof fetch = fetch): Promise<boolean | null> {
+  if (!cfg) return null;
+  const d = String(numero || "").replace(/\D/g, "").replace(/^(?!55)(?=\d{10,11}$)/, "55");
+  if (!/^55\d{10,11}$/.test(d)) return false;
+  const variantes = d.length === 13 ? [d, d.slice(0, 4) + d.slice(5)] : [d, d.slice(0, 4) + "9" + d.slice(4)];
+  try {
+    const res = await fetcher(`${cfg.url}/chat/whatsappNumbers/${encodeURIComponent(instance)}`, {
+      method: "POST", headers: { apikey: cfg.key, "Content-Type": "application/json" },
+      body: JSON.stringify({ numbers: variantes }), signal: AbortSignal.timeout(3_500),
+    });
+    if (!res.ok) return null;
+    const j: any = await res.json().catch(() => null);
+    const lista: any[] = Array.isArray(j) ? j : Array.isArray(j?.numbers) ? j.numbers : [];
+    if (!lista.length) return null;
+    return lista.some((x) => x?.exists === true);
+  } catch { return null; }
+}
+
 /** Mostra "digitando…" para o lead por `ms` (a IA confere se chegou mensagem nova antes de enviar). Falha aqui não impede o envio. */
 export async function mostrarDigitando(instance: string, numero: string, ms: number, cfg = evoCfg(), fetcher: typeof fetch = fetch): Promise<void> {
   if (!cfg) return;

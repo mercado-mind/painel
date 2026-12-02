@@ -18,10 +18,12 @@ export type TrilhaRow = {
   lead_id: string; phone_key: string | null; nome: string | null; trilha: Trilha; faturamento: string | null; ads: string | null;
   entrou_em: string; enviados: Envio[]; prazo_at: string | null; proximo_cod: string | null; proximo_em: string | null;
   saiu_em: string | null; motivo_saida: string | null; pausado_em?: string | null; retomado_em?: string | null;
+  /** 02/12: "instagram" = pegou material no Instagram (roteiro próprio); material = palavra do post (VILAO, FULL...). */
+  origem?: string | null; material?: string | null;
 };
 /** Config das trilhas com o tema e o horário da aula da semana (calendário de aulas), quando cadastrada. */
 export const trilhasCfg = async (): Promise<TrilhasCfg> => (await import("./sdrAulas")).comAulaDaSemana(cleanTrilhasCfg(await readCfg(TRILHAS_CFG_KEY, {})));
-const estadoDe = (r: TrilhaRow): EstadoTrilha => ({ trilha: r.trilha, entrouEm: Date.parse(r.entrou_em), enviados: r.enviados || [], prazoAt: r.prazo_at ? Date.parse(r.prazo_at) : null });
+const estadoDe = (r: TrilhaRow): EstadoTrilha => ({ trilha: r.trilha, entrouEm: Date.parse(r.entrou_em), enviados: r.enviados || [], prazoAt: r.prazo_at ? Date.parse(r.prazo_at) : null, origem: r.origem === "instagram" ? "instagram" : null });
 const tel = (pk: string | null) => String(pk || "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
 
 /* ---------- Grupo da comunidade (só leitura, pelo número dos grupos) ---------- */
@@ -72,12 +74,12 @@ async function descobrirCampos(cfg: TrilhasCfg, now: number) {
 
 /* ---------- Entrada ---------- */
 /** Lead novo: entra na trilha do faturamento (se a trilha estiver ligada e o telefone passar no filtro de teste). */
-export async function inscreverNaTrilha(l: { leadId: string; nome: string; phoneKey: string | null; faturamento: string | null; ads: string | null }, now = Date.now()): Promise<string> {
+export async function inscreverNaTrilha(l: { leadId: string; nome: string; phoneKey: string | null; faturamento: string | null; ads: string | null; origem?: string | null; material?: string | null }, now = Date.now()): Promise<string> {
   const cfg = await trilhasCfg();
   if (!cfg.ativa) return "trilhas desligadas";
   if (cfg.soTelefones.length && !cfg.soTelefones.some((t) => finais(t) === finais(tel(l.phoneKey)))) return "fora do teste (só os telefones de teste entram)";
   const trilha = trilhaDoQuiz(l.faturamento);
-  const row = { lead_id: l.leadId, phone_key: l.phoneKey, nome: l.nome, trilha, faturamento: l.faturamento, ads: l.ads, entrou_em: new Date(now).toISOString() };
+  const row = { lead_id: l.leadId, phone_key: l.phoneKey, nome: l.nome, trilha, faturamento: l.faturamento, ads: l.ads, entrou_em: new Date(now).toISOString(), origem: l.origem || null, material: l.material || null };
   let { error } = await supabase.from("sdr_trilhas").insert(row);
   if (error && (error as any).code === "23505") {
     // Já passou por uma trilha: se terminou/saiu, ou entrou há mais de 30 dias, recomeça do zero na trilha do quiz novo.
@@ -88,12 +90,13 @@ export async function inscreverNaTrilha(l: { leadId: string; nome: string; phone
   }
   if (error) return `não entrou: ${error.message}`;
   const r = await rodarLead({ ...row, enviados: [], prazo_at: null, proximo_cod: null, proximo_em: null, saiu_em: null, motivo_saida: null }, cfg, now, null);
-  return `entrou na trilha ${trilha}: ${r}`;
+  return `entrou na trilha ${trilha}${l.origem === "instagram" ? ` (Instagram, material ${l.material})` : ""}: ${r}`;
 }
 
 /* ---------- Envio ---------- */
 async function enviarPasso(r: TrilhaRow, p: Passo, cfg: TrilhasCfg, prazo: string | null, now: number): Promise<Envio> {
-  const v = valoresDoPasso(p, { nome: r.nome || "", faturamento: r.faturamento, ads: r.ads, prazo }, cfg);
+  const material = p.vars.includes("material") ? await import("./sdrMateriaisIg").then((m) => m.materialIg(r.material)).catch(() => null) : null;
+  const v = valoresDoPasso(p, { nome: r.nome || "", faturamento: r.faturamento, ads: r.ads, prazo, material }, cfg);
   const at = new Date(now).toISOString();
   if (!v.ok) return { cod: p.cod, at, modo: cfg.modo, erro: `falta ${v.falta}` };
   if (cfg.modo === "simulacao") return { cod: p.cod, at, modo: "simulacao" };
@@ -299,7 +302,7 @@ async function confirmarEnvios(r: TrilhaRow, now: number): Promise<{ mudou: bool
   return { mudou, falhas };
 }
 /** Primeiras mensagens: se o template não sair, o lead não pode ficar sem contato. */
-const D0_PLANO_B = new Set(["P0a", "P0b", "C1", "I1"]);
+const D0_PLANO_B = new Set(["P0a", "P0b", "C1", "I1", "G0", "G0D"]);
 const TEXTO_PLANO_B: Record<string, (nome: string) => string> = {
   publicidade: (n) => `Oi ${n}, tudo bem? Aqui é da Mercado Mind. Vi que você preencheu nosso formulário de gestão de publicidade. Posso te fazer umas perguntas rápidas por aqui pra entender sua conta?`,
   comunidade: (n) => `Oi ${n}, tudo bem? Aqui é da Mercado Mind. Vi que você preencheu nosso formulário. Pelo que você marcou, tenho um caminho que faz mais sentido pro seu momento agora. Posso te explicar rapidinho por aqui?`,
@@ -321,7 +324,14 @@ export async function planoB(r: TrilhaRow, cods: string[], now: number): Promise
   const nome = String(r.nome || (l as any)?.name || "").trim().split(/\s+/)[0] || "tudo bem";
   let enviado = false;
   if (tel && inst && evoCfg()) {
-    const texto = (TEXTO_PLANO_B[r.trilha] || TEXTO_PLANO_B.comunidade)(nome);
+    let texto = (TEXTO_PLANO_B[r.trilha] || TEXTO_PLANO_B.comunidade)(nome);
+    // Instagram: o plano B entrega o material (é o que ele pediu), sem falar de formulário de gestão.
+    if (r.origem === "instagram") {
+      const m = await import("./sdrMateriaisIg").then((x) => x.materialIg(r.material)).catch(() => null);
+      texto = m
+        ? `Oi ${nome}! Aqui é o Kaue 👋 Seu material, ${m.nome}, tá aqui: ${m.link}\n\nPra eu te mandar só o que fizer sentido: hoje, qual é a sua maior dificuldade no Mercado Livre?`
+        : `Oi ${nome}! Aqui é o Kaue 👋 Vi que você pegou um material no meu Instagram. Hoje, qual é a sua maior dificuldade no Mercado Livre?`;
+    }
     const o = await enviarTexto(inst, tel, texto).catch(() => ({ ok: false } as any));
     if (o?.ok) {
       enviado = true;
@@ -349,7 +359,7 @@ async function avisarFalhas(nome: string, cods: string[], now: number) {
 }
 
 /** Passos que só fazem sentido perto da entrada: se atrasarem mais que isso, são pulados (não promete ligação horas depois). */
-const VALIDADE_MS: Record<string, number> = { P0a: 2 * 3600_000, P0b: 14 * 3600_000, C1: 24 * 3600_000, I1: 24 * 3600_000, P1: 30 * 3600_000 };
+const VALIDADE_MS: Record<string, number> = { P0a: 2 * 3600_000, P0b: 14 * 3600_000, C1: 24 * 3600_000, I1: 24 * 3600_000, P1: 30 * 3600_000, G0: 24 * 3600_000, G0D: 24 * 3600_000 };
 const MAX_TENTATIVAS = 6;
 
 async function rodarLead(r: TrilhaRow, cfg: TrilhasCfg, now: number, grupo: Grupo | null, opts: { semEnvioReal?: boolean; estadoIa?: Record<string, { parou?: boolean }> } = {}): Promise<string> {

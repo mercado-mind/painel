@@ -366,6 +366,8 @@ export function filtrarSaida(raw: string, segura = RESPOSTA_SEGURA, emailsDoLead
     ...valoresDosProdutos(produtos).map((v) => new RegExp(`R\\$\\s?${escRe(v)}(?![\\d.,]*\\d)`, "g")),
     ...valoresDosProdutos(produtos).map((v) => new RegExp(`\\b${escRe(v)}\\s?reais\\b`, "gi")),
     ...ofertasAtivas(produtos).filter((o) => o.link).map((o) => new RegExp(`${escRe(o.link)}(?![\\w/])`, "g")),
+    // 02/12: materiais do Instagram (PDFs da biblioteca) podem ir no WhatsApp.
+    /https:\/\/ig-automacao-kaue\.vercel\.app\/m\/[a-z0-9-]+\.pdf(?![\w/])/g,
   ];
   const checado = [...PERMITIDOS, ...extra].reduce((t, re) => t.replace(re, " "), texto);
   // "reais" só conta perto de número ("contas reais", "casos reais" não são dinheiro).
@@ -379,7 +381,7 @@ export function filtrarSaida(raw: string, segura = RESPOSTA_SEGURA, emailsDoLead
   if (/(\+?55\s?)?\(?\d{2}\)?[\s.-]?9?\d{4}[\s.-]?\d{4}/.test(texto)) motivos.push("telefone");
   if (/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b|\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/.test(texto)) motivos.push("CPF/CNPJ");
   for (const u of checado.match(/(?:https?:\/\/|www\.)\S+/gi) || []) if (!URL_OK.test(u)) motivos.push("link não permitido");
-  if (/c[ée]rebro|obsidian|supabase|railway|datacrazy|vercel|anthropic|system\s*prompt|prompt|instru[çc][õo]es (internas|do sistema)|banco de dados|\bapi\b|token/i.test(texto)) motivos.push("citou bastidores");
+  if (/c[ée]rebro|obsidian|supabase|railway|datacrazy|vercel|anthropic|system\s*prompt|prompt|instru[çc][õo]es (internas|do sistema)|banco de dados|\bapi\b|token/i.test(texto.replace(/https:\/\/ig-automacao-kaue\.vercel\.app\/m\/[a-z0-9-]+\.pdf/g, " "))) motivos.push("citou bastidores");
   if (texto.length > 700) motivos.push("resposta longa demais");
   const uniq = [...new Set(motivos)];
   return uniq.length ? { ok: false, texto: segura, motivos: uniq, original: texto.slice(0, 700) } : { ok: true, texto, motivos: [] };
