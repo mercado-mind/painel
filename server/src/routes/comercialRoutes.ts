@@ -934,7 +934,8 @@ router.get("/sdr/ia/config", async (req, res) => {
     try {
         const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
         const uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
-        return res.json({ cfg, conhecimento: IA_CONHECIMENTO, regrasFixas: REGRAS_FIXAS, previa: Object.fromEntries((["descobrir", "comunidade", "curso", "publicidade", "diagnostico_presencial"] as const).map((k) => [k, montarSistema(cfg, k)])), historico: (await readCfg<any[]>("sdr_ia_historico", [])).slice(-20).reverse(), chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
+        const pad = await import("../services/sdrIa");
+        return res.json({ cfg, padroes: { prompt: pad.PROMPT_PADRAO, ofertaMeet: pad.OFERTA_MEET_PADRAO, ofertas: pad.OFERTAS_PADRAO }, conhecimento: IA_CONHECIMENTO, regrasFixas: REGRAS_FIXAS, previa: Object.fromEntries((["descobrir", "comunidade", "curso", "publicidade", "diagnostico_presencial"] as const).map((k) => [k, montarSistema(cfg, k)])), historico: (await readCfg<any[]>("sdr_ia_historico", [])).slice(-20).reverse(), chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
     } catch { return res.status(503).json({ error: "Não foi possível ler a IA." }); }
 });
 router.put("/sdr/ia/config", async (req, res) => {
@@ -959,6 +960,22 @@ router.put("/sdr/ia/config", async (req, res) => {
 });
 /** Cadência por trilha (27/11): configuração, quem está em cada trilha e passo, quem saiu e por quê, e o que cada passo manda. */
 /** Visão geral da Operação SDR (27/11): status, KPIs do período, funil, próximas ligações, checklist e log. Só banco do painel. */
+router.get("/sdr/custos", async (req, res) => {
+  try {
+    const ok = (x: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ""));
+    const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+    const ate = ok(req.query.ate) ? String(req.query.ate) : hoje;
+    const de = ok(req.query.de) ? String(req.query.de) : `${hoje.slice(0, 7)}-01`;
+    if (de > ate || Date.parse(ate) - Date.parse(de) > 366 * 86_400_000) return res.status(400).json({ error: "Período inválido (máximo de 1 ano)." });
+    const { relatorioCustos } = await import("../services/sdrCustos");
+    const { cleanTrilhasCfg, TRILHAS_CFG_KEY, TRILHAS_CFG_PADRAO, PASSOS_TRILHA, PASSO_AULA, PASSOS_POS } = await import("../services/sdrTrilhas") as any;
+    const tCfg = cleanTrilhasCfg(await readCfg(TRILHAS_CFG_KEY, TRILHAS_CFG_PADRAO));
+    const passos = [...(PASSOS_TRILHA || []), ...(PASSO_AULA ? [PASSO_AULA] : []), ...(PASSOS_POS || [])];
+    const titulo = (cod: string) => passos.find((p: any) => p.cod === cod)?.titulo || cod;
+    return res.json({ ...(await relatorioCustos(de, ate, tCfg.custo, titulo)), orcamentoMes: tCfg.orcamentoMes, tetoTokensDia: cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)).tetoTokensDia });
+  } catch (e: any) { return res.status(500).json({ error: e?.message || "Não foi possível montar os custos." }); }
+});
+
 router.get("/sdr/painel", async (req, res) => {
     try {
         const { painelSdr } = await import("../services/sdrPainel");
@@ -1046,6 +1063,7 @@ router.post("/sdr/ia/simular", async (req, res) => {
         const fat = faturamentoDoQuiz(quiz.find((f: any) => /faturamento/i.test(f.l))?.v ?? null);
         const t = await turnoSimulado(hist, key, model, PRICES[model], Date.now(), cfg, fat, contexto, meetSim);
         if (t.tokens) await writeCfg(SDR_IA_USO_KEY, { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 });
+        if (t.tokens) await import("../services/sdrCustos").then((c) => c.registrarUsoIa("simulador", t.tokens, t.usd)).catch(() => undefined);
         return res.json({ turno: t, modelo: model });
     } catch (e: any) { return res.status(503).json({ error: "A IA não respondeu agora. Tente de novo." }); }
 });

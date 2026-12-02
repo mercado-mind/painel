@@ -13,6 +13,8 @@ export type IaCfg = {
   faixas: { comunidadeAte: number; presencialDesde: number };
   ofertas: Record<Caminho, string>;
   prompt: string; regrasExtras: string[]; conhecimento: string[];
+  /** Itens do conhecimento padrão que o time tirou (texto igual ao padrão). */
+  conhecimentoOculto?: string[];
   horario: { ini: string; fim: string; dias: number[] };
   /** Quem faz a ligação/reunião com o lead (aparece nas respostas e no conhecimento). */
   responsavel: string;
@@ -93,6 +95,7 @@ export function cleanIaCfg(raw: any): IaCfg {
     ativa: raw?.ativa === true, tetoTokensDia: Number.isFinite(t) ? Math.round(Math.min(3_000_000, Math.max(5_000, t))) : IA_CFG_PADRAO.tetoTokensDia, escopo: raw?.escopo === "todos" ? "todos" : "teste", telefonesTeste: tel.length ? tel : IA_CFG_PADRAO.telefonesTeste, numeroDono: raw?.numeroDono === "lead" ? "lead" : "consultivo",
     faixas: com < pres ? { comunidadeAte: com, presencialDesde: pres } : IA_CFG_PADRAO.faixas,
     ofertas, prompt: prompt || PROMPT_PADRAO, regrasExtras: lista(raw?.regrasExtras, 15, 300), conhecimento: lista(raw?.conhecimento, 20, 300),
+    conhecimentoOculto: (Array.isArray(raw?.conhecimentoOculto) ? raw.conhecimentoOculto.map(String) : []).filter((x: string) => IA_CONHECIMENTO.includes(x)),
     horario: { ini: hhmm(raw?.horario?.ini, IA_CFG_PADRAO.horario.ini), fim: hhmm(raw?.horario?.fim, IA_CFG_PADRAO.horario.fim), dias: dias.length ? dias : IA_CFG_PADRAO.horario.dias },
     responsavel: String(raw?.responsavel ?? "").replace(/[{}<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 60) || IA_CFG_PADRAO.responsavel,
     presencialAtivo: raw?.presencialAtivo === true,
@@ -152,7 +155,7 @@ const maiuscula = (t: string) => t.replace(/(^|[.!?]\s+|\n)([a-zà-ú])/g, (_m, 
 
 /** Monta o texto exato que vai para a IA, na ordem de prioridade (o que vem antes manda). */
 export function montarSistema(cfg: IaCfg, caminho: Caminho, now = Date.now(), contexto = "", meet = false): string {
-  const conhecimento = [...IA_CONHECIMENTO, ...cfg.conhecimento].map((c) => maiuscula(comNome(c, cfg)));
+  const conhecimento = [...IA_CONHECIMENTO.filter((c) => !(cfg.conhecimentoOculto || []).includes(c)), ...cfg.conhecimento].map((c) => maiuscula(comNome(c, cfg)));
   return [
     "Você é o pré-atendimento do time comercial da Mercado Mind, no WhatsApp, falando com um vendedor do Mercado Livre que deixou contato.",
     "ORDEM DE PRIORIDADE: 1) REGRAS ABSOLUTAS; 2) CAMINHO DO LEAD; 3) INSTRUÇÕES DO DONO; 4) REGRAS DO TIME; 5) CONHECIMENTO. Se duas instruções conflitarem, vale a de número menor.",
