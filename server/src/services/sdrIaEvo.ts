@@ -303,6 +303,8 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   // Lead novo que clicou "enviar mensagem no WhatsApp" na página de obrigado antes de o template chegar: espera o template
   // (a boas-vindas que fala da ligação vem primeiro) por até ~50 s; depois a IA responde já com o template na conversa.
   await esperarTemplate(pk, instance);
+  // Áudio do lead: transcreve antes de ler a conversa (sem chave da OpenAI, segue como "[áudio]").
+  await import("./sdrAudio").then((a) => a.transcreverPendentes(pk, instance)).catch(() => 0);
   const { data: rows } = await supabase.from("sdr_wa_messages").select("id, phone_key, phone, lead_id, from_me, source, body, at, push_name").eq("phone_key", pk).eq("instance", instance).order("at", { ascending: false }).limit(30);
   const msgs = (rows || []) as WaRow[];
   const d = decidir(msgs, now, cfg.escopo === "teste");
