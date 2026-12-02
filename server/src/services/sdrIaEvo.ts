@@ -156,7 +156,7 @@ async function chegouNova(pk: string, instance: string, at: string): Promise<boo
 /** Espera o lead parar de digitar: só começa quando a última mensagem dele tem pelo menos este tempo. */
 export const SILENCIO_MS = 6_000;
 
-async function gravarSaida(row: Omit<WaRow, "push_name"> & { instance: string }) {
+export async function gravarSaida(row: Omit<WaRow, "push_name"> & { instance: string }) {
   await supabase.from("sdr_wa_messages").upsert(row, { onConflict: "id" });
 }
 
@@ -347,7 +347,9 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
     if (dcr.situacao === "humano" && cfg.escopo !== "teste") return { ok: true, summary: "alguém do time respondeu pelo DataCrazy há menos de 3 h" };
     // Só conversa com quem já recebeu mensagem nossa antes (o template do 1º contato ou da cadência). Quem escreve do nada fica com o time.
     const nossaAntes = dcr.nossaAntes || msgs.some((m) => m.from_me && ms(m.at) < ms(ultima.at));
-    if (!nossaAntes && cfg.escopo !== "teste") { await marcarAte(pk, ultima.at); return { ok: true, summary: "lead escreveu sem ter recebido template nosso antes: fica com o time" }; }
+    // Lead que preencheu o formulário nos últimos 7 dias é nosso mesmo sem template (o template pode ter falhado, como a Cida em 01/12).
+    const leadRecente = !!lead && Date.now() - Date.parse(String((lead as any).created_at || 0)) < 7 * 86_400_000;
+    if (!nossaAntes && !leadRecente && cfg.escopo !== "teste") { await marcarAte(pk, ultima.at); return { ok: true, summary: "lead escreveu sem ter recebido template nosso antes: fica com o time" }; }
   }
   if (!(await travar(pk, ultima.at))) return { ok: true, summary: "outro worker já está respondendo" };
   // Relê o estado depois da trava (outro worker pode ter respondido entre a leitura e a trava).

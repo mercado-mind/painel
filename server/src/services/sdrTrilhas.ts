@@ -192,7 +192,7 @@ export const mesBr = (t: number) => new Date(t - BR).toISOString().slice(0, 7);
 /** Quantos envios reais (sem erro) saíram no mês de `now`, somando todas as trilhas. */
 export function enviosReaisNoMes(linhas: { enviados: Envio[] | null }[], now: number): number {
   const m = mesBr(now);
-  return linhas.reduce((n, l) => n + (l.enviados || []).filter((x) => x.modo === "real" && !x.erro && mesBr(Date.parse(x.at)) === m).length, 0);
+  return linhas.reduce((n, l) => n + (l.enviados || []).filter((x) => x.modo === "real" && !x.erro && x.cod !== "B0" && mesBr(Date.parse(x.at)) === m).length, 0);
 }
 
 /* ---------- Resultados por trilha ---------- */
@@ -214,7 +214,7 @@ export function resultadosPorTrilha(linhas: { trilha: Trilha; saiu_em: string | 
       const cat = CATEGORIAS_SAIDA.find(([, re]) => re.test(l.motivo_saida || ""));
       saidas[cat ? cat[0] : "Outro"]++;
     }
-    const envios = ls.reduce((n, l) => n + (l.enviados || []).filter((x) => x.modo === "real" && !x.erro && !x.pulado).length, 0);
+    const envios = ls.reduce((n, l) => n + (l.enviados || []).filter((x) => x.modo === "real" && !x.erro && !x.pulado && x.cod !== "B0").length, 0);
     return {
       trilha: t, entraram: ls.length, naTrilha: ls.filter((l) => !l.saiu_em && !l.pausado_em).length, conversando: ls.filter((l) => !l.saiu_em && l.pausado_em).length,
       saidas, respondeu: ls.filter((l) => l.pausado_em || l.retomado_em).length, enviosReais: envios, custo: Math.round(envios * custo * 100) / 100,
