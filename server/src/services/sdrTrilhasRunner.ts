@@ -359,11 +359,14 @@ async function rodarLead(r: TrilhaRow, cfg: TrilhasCfg, now: number, grupo: Grup
   };
   const pular = (cod: string, motivo: string) => enviados.push({ cod, at: iso, modo: cfg.modo, pulado: true, erro: motivo });
   const podeEnviar = !(cfg.modo === "real" && opts.semEnvioReal);
-  if (podeEnviar && conviteAulaAgora(e, now)) {
+  // A aula do calendário tem que ser amanhã (quarta → quinta) ou hoje (aviso de quinta); "sem aula" = nada sai.
+  const diaSp = (t: number) => new Date(t - 3 * 3600_000).toISOString().slice(0, 10);
+  const aulaAmanha = !!cfg.aulaData && cfg.aulaData === diaSp(now + 86_400_000), aulaHoje = !!cfg.aulaData && cfg.aulaData === diaSp(now);
+  if (podeEnviar && aulaAmanha && conviteAulaAgora(e, now)) {
     const x = await enviarPasso(r, PASSO_AULA, cfg, null, now);
     if (x.erro?.startsWith("falta ")) pular("A1", x.erro); else registrar(x);
     feito = x.erro ? `convite da aula não saiu (${x.erro})` : "convite da aula";
-  } else if (podeEnviar && cfg.modo === "real" && conviteAulaHoje(e, now) && cfg.aulaTema) {
+  } else if (podeEnviar && cfg.modo === "real" && aulaHoje && conviteAulaHoje(e, now) && cfg.aulaTema) {
     const pk = String(r.phone_key || "").replace(/\D/g, ""), inst = sdrInstance();
     const tel = pk.length === 10 ? `55${pk.slice(0, 2)}9${pk.slice(2)}` : "";
     const nome = String(r.nome || "").trim().split(/\s+/)[0] || "tudo bem";

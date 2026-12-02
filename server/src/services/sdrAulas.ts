@@ -48,15 +48,17 @@ export function proximasQuintas(salvas: Aula[], now = Date.now(), n = 8, horaPad
 /** A aula desta semana (a próxima a partir de hoje, até 7 dias), se cadastrada com tema. */
 export function aulaDaSemana(salvas: Aula[], now = Date.now()): Aula | null {
   const hoje = hojeSp(now), lim = somaDias(hoje, 7);
-  return salvas.find((a) => a.data >= hoje && a.data <= lim && a.tema && !a.semAula) || null;
+  // A próxima aula marcada (a de hoje conta). Se ela está como "sem aula", não pula para a da semana seguinte.
+  const a = salvas.find((x) => x.data >= hoje && x.data <= lim);
+  return a && a.tema && !a.semAula ? a : null;
 }
 /** Trilhas com o tema e o horário da aula da semana (quando cadastrada). */
-export async function comAulaDaSemana<T extends { aulaHora: string; aulaTema: string }>(cfg: T, now = Date.now()): Promise<T> {
+export async function comAulaDaSemana<T extends { aulaHora: string; aulaTema: string; aulaData?: string }>(cfg: T, now = Date.now()): Promise<T> {
   const salvas = await lerAulas().catch(() => null);
   if (!salvas) return cfg; // não conseguiu ler: mantém o que está nas trilhas
   const a = aulaDaSemana(salvas, now);
   // O calendário manda: semana sem aula (recesso) ou sem tema = sem tema (o C3 e o convite A1 não saem com tema velho).
-  return a ? { ...cfg, aulaTema: a.tema, aulaHora: a.hora || cfg.aulaHora } : { ...cfg, aulaTema: "" };
+  return a ? { ...cfg, aulaTema: a.tema, aulaHora: a.hora || cfg.aulaHora, aulaData: a.data } : { ...cfg, aulaTema: "", aulaData: "" };
 }
 const DIA_SEMANA = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 /** Linha para a IA: qual é a próxima aula ao vivo. */

@@ -56,7 +56,7 @@ export const PASSOS_POS: (Passo & { motivo: RegExp; diasDepois: number })[] = [
 
 export const NOME_TRILHA: Record<Trilha, string> = { publicidade: "Publicidade", comunidade: "Comunidade", curso: "Curso" };
 
-export type TrilhasCfg = {
+export type TrilhasCfg = { aulaData?: string;
   ativa: boolean; modo: "simulacao" | "real";
   /** Dias da semana em que sai passo de D1 em diante (0 = domingo). D0 sai na hora, qualquer dia. */
   dias: number[]; janela: string; fimEnvio: string;
