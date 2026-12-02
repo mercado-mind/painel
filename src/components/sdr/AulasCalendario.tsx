@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ImagePlus, Loader2, X } from "lucide-react";
+import { CalendarCheck, CalendarX, ImagePlus, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiPost, apiPut, apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -57,6 +57,31 @@ function Linha({ a, ro, daSemana }: { a: Aula; ro: boolean; daSemana: boolean })
   </div>;
 }
 
+/** Botão "Vai ter aula?" da próxima aula (02/12). Marcar "não vai ter" trava o convite, o aviso de quinta e a IA de citar a aula. */
+export function AulaDaSemanaToggle({ ro, compacto }: { ro: boolean; compacto?: boolean }) {
+  const qc = useQueryClient();
+  const q = useQuery<{ aulas: Aula[] }>({ queryKey: ["sdr-aulas"], queryFn: () => apiRequest("/api/comercial/sdr/aulas", { noCache: true }) as Promise<any>, retry: false, refetchOnWindowFocus: false });
+  const [busy, setBusy] = useState(false);
+  const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  const a = (q.data?.aulas || []).find((x) => x.data >= hoje);
+  if (!a) return null;
+  const vai = !a.semAula && !!a.tema;
+  const marcar = async (semAula: boolean) => {
+    if (semAula && !window.confirm(`Marcar que NÃO vai ter aula em ${rot(a.data)}?\n\nO convite e o aviso dessa aula não saem e a IA para de citar. Quem já recebeu o convite não é avisado automaticamente.`)) return;
+    setBusy(true);
+    try { await apiPut("/api/comercial/sdr/aulas", { ...a, semAula }); toast.success(semAula ? `Sem aula em ${rot(a.data)}.` : `Aula de ${rot(a.data)} confirmada.`); await qc.invalidateQueries({ queryKey: ["sdr-aulas"] }); }
+    catch (e: any) { toast.error(e?.message || "Não foi possível salvar."); } finally { setBusy(false); }
+  };
+  return <div className={cn("flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3", vai ? "border-emerald-200 bg-emerald-50" : "border-slate-300 bg-slate-50")}>
+    {vai ? <CalendarCheck className="h-5 w-5 text-emerald-700" /> : <CalendarX className="h-5 w-5 text-slate-500" />}
+    <div className="min-w-0 flex-1">
+      <div className="text-sm font-bold text-slate-900">{vai ? `Vai ter aula ${rot(a.data)}${a.hora ? `, ${a.hora}` : ""}` : a.semAula ? `Sem aula ${rot(a.data)}` : `Aula de ${rot(a.data)} sem tema`}</div>
+      {!compacto && <div className="truncate text-xs text-slate-600">{vai ? a.tema : a.semAula ? "Convite, aviso de quinta e menção da IA desligados para essa data." : "Sem tema, o convite não sai. Preencha no calendário."}</div>}
+    </div>
+    {!ro && (vai || a.semAula) && <Button size="sm" variant={vai ? "outline" : "default"} disabled={busy} onClick={() => marcar(vai)}>{busy && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}{vai ? "Não vai ter aula" : "Vai ter aula"}</Button>}
+  </div>;
+}
+
 /** Calendário das aulas ao vivo (02/12): tema, horário, descrição e banner de cada quinta. */
 export function AulasCalendario({ ro }: { ro: boolean }) {
   const q = useQuery<{ aulas: Aula[]; daSemana: Aula | null }>({ queryKey: ["sdr-aulas"], queryFn: () => apiRequest("/api/comercial/sdr/aulas", { noCache: true }) as Promise<any>, retry: false, refetchOnWindowFocus: false });
@@ -67,7 +92,7 @@ export function AulasCalendario({ ro }: { ro: boolean }) {
     {q.isLoading ? <div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Carregando…</div>
       : !d ? <p className="text-sm text-amber-800">Não foi possível carregar as aulas.</p>
       : <>
-        {!d.daSemana && <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">A aula desta semana ainda não tem tema: o C3 e o convite da aula (A1) não saem até você preencher.</p>}
+        <AulaDaSemanaToggle ro={ro} />
         <div className="space-y-2">{d.aulas.map((a) => <Linha key={a.data} a={a} ro={ro} daSemana={d.daSemana?.data === a.data} />)}</div>
       </>}
   </section>;

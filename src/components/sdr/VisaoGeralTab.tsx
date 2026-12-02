@@ -8,6 +8,7 @@ import { apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useFicha } from "./LeadFicha";
 import { CustosDetalhe } from "./CustosDetalhe";
+import { AulaDaSemanaToggle } from "./AulasCalendario";
 
 type Trilha = "publicidade" | "comunidade" | "curso";
 type Evento = { at: string; tipo: "quiz" | "alerta" | "ia" | "lead" | "ligacao" | "trilha" | "saida" | "voce" | "erro"; nome: string; texto: string; leadId?: string | null };
@@ -81,6 +82,7 @@ export function VisaoGeralTab({ irPara }: { irPara: (aba: string) => void }) {
       : q.isError && !d ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{(q.error as Error)?.message || "Não foi possível montar a visão geral."}</div>
       : d && <>
         <Status d={d} irPara={irPara} />
+        <AulaDaSemanaToggle ro={!d.isAdmin} compacto />
         <Kpis d={d} abrirCustos={() => { setVerCustos(true); setTimeout(() => document.getElementById("custos-detalhe")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }} />
         {verCustos && <div id="custos-detalhe"><CustosDetalhe fechar={() => setVerCustos(false)} /></div>}
         <div className="grid gap-4 xl:grid-cols-5">
