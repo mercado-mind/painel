@@ -58,7 +58,7 @@ export async function contextoDoLead(lead: { id: string; commercial?: any }): Pr
     : t.max > 5
       ? "- TACOS pelo que ele preencheu: pode estar acima de 5% (nossos clientes rodam abaixo de 5%). Não cite faixa nem percentual calculado: diga que pode estar acima de 5% e pergunte quanto ele vende de fato pelos anúncios por mês para cravar."
       : "- TACOS pelo que ele preencheu: abaixo de 5%, dentro do que nossos clientes rodam. O ângulo é escalar as vendas com o mesmo nível de investimento. Não cite percentual calculado.");
-  return linhas.join("\n");
+  return linhas.join("\n") + await import("./sdrAulas").then((a) => a.textoAulaParaIa()).catch(() => "");
 }
 
 /** Faixa em reais a partir do texto do quiz ("R$ 50.000 - R$ 100.000", "R$ 2 mil a 5 mil", "Acima de R$ 100 mil"). */
@@ -483,7 +483,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   }
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);
-  if (t.tokens) await import("./sdrCustos").then((c) => c.registrarUsoIa("resposta", t.tokens, t.usd, now)).catch(() => undefined);
+  if (t.tokens) await import("./sdrCustos").then(async (c) => { await c.registrarUsoIa("resposta", t.tokens, t.usd, now); await c.avisarTetoTokens(uso.tokens, cfg.tetoTokensDia, now); }).catch(() => undefined);
   // Acumulado do mês (visão geral do painel): tokens, US$ e respostas.
   try {
     const { SDR_IA_USO_MES_KEY } = await import("./sdrPainel");
@@ -521,9 +521,10 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
     const { avisarLigacaoMarcada } = await import("./sdrAlerta");
     await avisarLigacaoMarcada({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, t.ligacao.at, now, ehMeet ? (google?.ok ? "meet-agenda" : comLink ? "meet-link" : "meet") : "ligacao", { link: linkMeet, email: emailLead }).catch(() => undefined);
   }
-  if (out.ok && lead && t.intencao === "quer_pesquisa") {
+  if (out.ok && lead && (t.intencao === "quer_produto" || t.intencao === "quer_pesquisa")) {
     const { avisarPedidoDoLead } = await import("./sdrAlerta");
-    await avisarPedidoDoLead({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, "pesquisa", corpo, now).catch(() => undefined);
+    const prod = (cfg.produtos || []).find((p) => p.id === t.produto) || (cfg.produtos || []).find((p) => p.entrega === "time");
+    await avisarPedidoDoLead({ id: lead.id, name: lead.name, revenue: formRevenue(lead) || lead.revenue || null, phone: (lead as any).phone ?? ultima.phone ?? null }, "produto", corpo, now, prod?.nome || "um produto").catch(() => undefined);
   }
   // Não tenta de novo a mesma mensagem (gastaria token a cada rodada); a próxima mensagem do lead abre outra tentativa.
   const atual = await readCfg<Estado>(ESTADO_KEY, {});
@@ -606,32 +607,48 @@ export async function varrerPendentes(now = Date.now()): Promise<{ ok: boolean; 
 
 /* ---------- Retomada: o lead parou de responder no meio da conversa ---------- */
 const RETOMADA_KEY = "sdr_ia_retomadas";
-/** Esperas depois da ÚLTIMA mensagem nossa: 1ª retomada 2 h, 2ª ~1 dia, 3ª ~2 dias. Depois disso a trilha volta (3 dias úteis sem resposta). */
-export const ESPERAS_RETOMADA = [2 * 3600_000, 20 * 3600_000, 44 * 3600_000];
+/** Esperas padrão depois da ÚLTIMA mensagem nossa (02/12, mais perto): 40 min, 3 h, ~1 dia, ~2 dias. Ajustáveis na aba IA. */
+export const ESPERAS_RETOMADA = [40 * 60_000, 3 * 3600_000, 20 * 3600_000, 44 * 3600_000];
+/** Depois de mensagem de alguém do time, a IA só retoma passadas pelo menos 3 h (ela respeita a conversa do time). */
+const ESPERA_MIN_APOS_TIME = 3 * 3600_000;
 export const INSTRUCAO_RETOMADA = [
-  "1ª RETOMADA (ele sumiu há umas 2 h): UMA mensagem curta retomando exatamente de onde parou, como quem volta no assunto (ex.: refaz a última pergunta de outro jeito, ou reforça os 2 horários). Sem \"vi que você não respondeu\", sem cobrança.",
-  "2ª RETOMADA (ele sumiu desde ontem): UMA mensagem curta que agregue algo novo ligado à dor dele (um dado do diagnóstico do formulário, ou o que ele ganha na reunião) e termine com uma pergunta simples de sim/não ou com 2 horários.",
-  "3ª e ÚLTIMA RETOMADA: UMA mensagem leve, sem pressão, deixando a porta aberta (ex.: \"vou deixar reservado um horário pra você essa semana, se fizer sentido é só me falar\") e oferecendo 2 horários. Não diga que é a última.",
+  "1ª RETOMADA (ele parou de responder há pouco): UMA mensagem curta retomando exatamente de onde parou, como quem volta no assunto (refaz a última pergunta de outro jeito, ou reforça os 2 horários). Se a última coisa foi um link de compra, pergunte se conseguiu acessar ou se ficou alguma dúvida. Sem \"vi que você não respondeu\", sem cobrança.",
+  "2ª RETOMADA (ele sumiu há algumas horas): UMA mensagem curta e útil, ligada à dor dele (um dado do diagnóstico do formulário ou o que ele ganha com o próximo passo), terminando com uma pergunta simples de sim/não ou com 2 horários.",
+  "3ª RETOMADA (desde ontem): UMA mensagem que agregue algo novo (a aula ao vivo da semana, um ponto do diagnóstico) e facilite o sim: 2 horários ou o link de novo, se for compra.",
+  "ÚLTIMA RETOMADA: UMA mensagem leve, sem pressão, deixando a porta aberta (ex.: \"vou deixar reservado um horário pra você essa semana, se fizer sentido é só me falar\"). Não diga que é a última.",
 ];
-/** Hora em Brasília está boa para chamar alguém (9h às 19h, segunda a sábado)? */
-export function horaBoaDeRetomar(now: number): boolean {
-  const p = new Date(now - 3 * 3600_000), h = p.getUTCHours(), d = p.getUTCDay();
-  return d >= 1 && d <= 6 && h >= 9 && h < 19;
+/** Instrução da retomada n (de total): a última sempre é a "porta aberta". */
+export function instrucaoRetomada(n: number, total: number): string {
+  if (n >= total - 1) return INSTRUCAO_RETOMADA[3];
+  return INSTRUCAO_RETOMADA[Math.min(n, 2)];
 }
-/** Quem está esperando retomada: a última mensagem é da IA, o lead já tinha respondido antes, e passou o tempo da próxima retomada. */
-export function candidatosRetomada(msgs: { phone_key: string; from_me: boolean; source: string; at: string }[], estado: Record<string, { base: string; n: number }>, now: number): { pk: string; n: number; base: string }[] {
+const APOS_TIME = "A ÚLTIMA MENSAGEM FOI DE ALGUÉM DO TIME (não sua) e o lead ficou de voltar. Continue o acompanhamento no mesmo tom, retomando o que o time combinou (ex.: ele ia ver a agenda: pergunte se conseguiu ver e já ofereça 2 horários). Não repita o que o time já disse.";
+/** Hora em Brasília está boa para chamar alguém (segunda a sábado, dentro da janela)? */
+export function horaBoaDeRetomar(now: number, ini = "09:00", fim = "20:00"): boolean {
+  const p = new Date(now - 3 * 3600_000), min = p.getUTCHours() * 60 + p.getUTCMinutes(), d = p.getUTCDay();
+  const m = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+  return d >= 1 && d <= 6 && min >= m(ini) && min < m(fim);
+}
+/**
+ * Quem está esperando retomada: o lead já tinha respondido antes, a última mensagem é nossa (da IA; ou do time, se `aposTime`)
+ * e passou o tempo da próxima retomada.
+ */
+export function candidatosRetomada(msgs: { phone_key: string; from_me: boolean; source: string; at: string; body?: string | null }[], estado: Record<string, { base: string; n: number }>, now: number, esperas: number[] = ESPERAS_RETOMADA, aposTime = false): { pk: string; n: number; base: string; doTime: boolean }[] {
   const por = new Map<string, typeof msgs>();
   for (const m of msgs) (por.get(m.phone_key) || por.set(m.phone_key, []).get(m.phone_key)!).push(m);
-  const out: { pk: string; n: number; base: string }[] = [];
+  const out: { pk: string; n: number; base: string; doTime: boolean }[] = [];
   for (const [pk, l] of por) {
-    const ord = [...l].sort((a, b) => ms(a.at) - ms(b.at)), ult = ord.at(-1)!;
-    if (!ult.from_me || ult.source !== "ia") continue;
+    const ord = [...l].sort((a, b) => ms(a.at) - ms(b.at)).filter((m) => !(m.from_me && ehAvisoDoSistema(m.body)));
+    const ult = ord.at(-1);
+    if (!ult || !ult.from_me) continue;
+    const doTime = ult.source !== "ia";
+    if (doTime && (!aposTime || ult.body === "[template]" || ult.body == null)) continue;
     const ultLead = [...ord].reverse().find((m) => !m.from_me);
     if (!ultLead) continue;
     const st = estado[pk], n = st && st.base === ultLead.at ? st.n : 0;
-    if (n >= ESPERAS_RETOMADA.length) continue;
-    if (now - ms(ult.at) < ESPERAS_RETOMADA[n]) continue;
-    out.push({ pk, n, base: ultLead.at });
+    if (n >= esperas.length) continue;
+    if (now - ms(ult.at) < Math.max(esperas[n], doTime ? ESPERA_MIN_APOS_TIME : 0)) continue;
+    out.push({ pk, n, base: ultLead.at, doTime });
   }
   return out;
 }
@@ -639,19 +656,21 @@ export function candidatosRetomada(msgs: { phone_key: string; from_me: boolean; 
 /** Rotina (a cada 15 min, junto da varredura): manda até 3 retomadas, geradas pela IA no contexto da conversa. */
 export async function retomarSilenciosos(now = Date.now(), maxPorRodada = 5): Promise<string> {
   const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
-  if (!cfg.ativa || !dentroDoHorario(cfg, now) || !horaBoaDeRetomar(now)) return "retomada: fora do horário";
+  const rc = cfg.retomadas || { esperasMin: [40, 180, 1200, 2640], ini: "09:00", fim: "20:00", aposTime: true };
+  if (!cfg.ativa || !dentroDoHorario(cfg, now) || !horaBoaDeRetomar(now, rc.ini, rc.fim)) return "retomada: fora do horário";
   const instance = sdrInstance(), apiKey = sdrApiKey();
   if (!instance || !evoCfg() || !apiKey) return "retomada: sem Evolution ou chave";
   if (!(await instanciaConectada(instance))) return "retomada: número desconectado";
-  const { data: rows } = await supabase.from("sdr_wa_messages").select("phone_key, from_me, source, at").eq("instance", instance).gte("at", new Date(now - 4 * 86_400_000).toISOString()).order("at", { ascending: true }).limit(5000);
+  const { data: rows } = await supabase.from("sdr_wa_messages").select("phone_key, from_me, source, at, body").eq("instance", instance).gte("at", new Date(now - 4 * 86_400_000).toISOString()).order("at", { ascending: true }).limit(5000);
   const estado = await readCfg<Record<string, { base: string; n: number; at?: string }>>(RETOMADA_KEY, {});
   const testes = new Set(cfg.telefonesTeste.map((t) => phoneKey(t)).filter(Boolean) as string[]);
   const { alertaNumero } = await import("./sdrEvolution");
   const dono = cfg.numeroDono !== "lead" ? String(alertaNumero() || "").replace(/\D/g, "").slice(-8) : "";
-  const cands = candidatosRetomada((rows || []) as any[], estado, now).filter((c) => (cfg.escopo !== "teste" || testes.has(c.pk)) && (!dono || c.pk.slice(-8) !== dono)).slice(0, maxPorRodada);
+  const esperas = rc.esperasMin.map((m) => m * 60_000);
+  const cands = candidatosRetomada((rows || []) as any[], estado, now, esperas, rc.aposTime).filter((c) => (cfg.escopo !== "teste" || testes.has(c.pk)) && (!dono || c.pk.slice(-8) !== dono)).slice(0, maxPorRodada);
   const feitos: string[] = [];
   for (const c of cands) {
-    const r = await retomarUm(c.pk, c.n, cfg, instance, apiKey, now).catch((e) => `erro ${String(e?.message || e).slice(0, 60)}`);
+    const r = await retomarUm(c.pk, c.n, cfg, instance, apiKey, now, esperas.length, c.doTime).catch((e) => `erro ${String(e?.message || e).slice(0, 60)}`);
     // Grava a tentativa mesmo se pulou (não fica tentando a cada 15 min); a próxima mensagem do lead zera a contagem.
     estado[c.pk] = { base: c.base, n: c.n + 1, at: new Date(now).toISOString() };
     feitos.push(`${c.pk.slice(-4)}: ${r}`);
@@ -660,7 +679,7 @@ export async function retomarSilenciosos(now = Date.now(), maxPorRodada = 5): Pr
   return cands.length ? `retomadas: ${feitos.join(" · ")}` : "retomada: ninguém esperando";
 }
 
-async function retomarUm(pk: string, n: number, cfg: IaCfg, instance: string, apiKey: string, now: number): Promise<string> {
+async function retomarUm(pk: string, n: number, cfg: IaCfg, instance: string, apiKey: string, now: number, total = ESPERAS_RETOMADA.length, doTime = false): Promise<string> {
   const cadastros = await cadastrosDoTelefone(pk);
   const lead: any = cadastros?.[0] || null;
   if (!lead) return "sem lead";
@@ -685,12 +704,12 @@ async function retomarUm(pk: string, n: number, cfg: IaCfg, instance: string, ap
   const ultNossa = ord.filter((m) => m.from_me).at(-1);
   const horas = ultNossa ? Math.round((now - ms(ultNossa.at)) / 3600_000) : 0;
   const contexto = (await contextoDoLead(lead)) + await livresParaIa(meet, now, emailDoLead(msgs.filter((m) => !m.from_me).map((m) => m.body)))
-    + `\n- ${INSTRUCAO_RETOMADA[n]} Faz ${horas} h que ele não responde. Mensagem curta, no máximo 2 balões, no mesmo tom da conversa.`;
+    + `\n- ${doTime ? `${APOS_TIME} ` : ""}${instrucaoRetomada(n, total)} Faz ${horas} h que ele não responde. Mensagem curta, no máximo 2 balões, no mesmo tom da conversa.`;
   const hist = [...historico(msgs), { de: "lead" as const, texto: "(o lead não respondeu a sua última mensagem; faça a retomada conforme as instruções)" }];
   const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(formRevenue(lead) || lead.revenue), contexto, meet);
   uso = { dia, tokens: uso.tokens + t.tokens, usd: Math.round((uso.usd + t.usd) * 1e6) / 1e6 };
   await writeCfg(SDR_IA_USO_KEY, uso);
-  if (t.tokens) await import("./sdrCustos").then((c) => c.registrarUsoIa("retomada", t.tokens, t.usd, now)).catch(() => undefined);
+  if (t.tokens) await import("./sdrCustos").then(async (c) => { await c.registrarUsoIa("retomada", t.tokens, t.usd, now); await c.avisarTetoTokens(uso.tokens, cfg.tetoTokensDia, now); }).catch(() => undefined);
   if (t.bloqueada || !t.resposta.trim()) return `barrada (${t.motivos.join(", ").slice(0, 60)})`;
   const tel = ord.find((m) => m.phone)?.phone || pk;
   const partes = partesDaResposta(t.resposta).slice(0, 2);
