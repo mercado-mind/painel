@@ -252,6 +252,13 @@ export function pediuCancelar(t: string): boolean {
   return /\b(cancel[ae]r?|desmarc[ae]r?|n[ãa]o vou (conseguir|poder)|n[ãa]o (consigo|posso) mais|n[ãa]o vai dar|surgiu (um |uns )?(imprevisto|compromisso)|tive um imprevisto)/i.test(t);
 }
 
+/** Faturamento que o lead disse em qualquer ponto da conversa (até 300 mensagens): vale mais que o do formulário e não se perde quando a conversa cresce. */
+async function faturamentoDaConversa(pk: string, instance: string): Promise<number | null> {
+  const { data } = await supabase.from("sdr_wa_messages").select("body, at").eq("phone_key", pk).eq("instance", instance).eq("from_me", false).order("at", { ascending: true }).limit(300);
+  const { faturamentoDoTexto } = await import("./sdrIa");
+  return ((data || []) as any[]).map((m) => faturamentoDoTexto(String(m.body || ""))).filter((n): n is number => n != null).pop() ?? null;
+}
+
 /** O lead pediu para ser por telefone? Aí a IA marca ligação, não Meet. */
 export function pediuTelefone(textos: string[]): boolean {
   return textos.some((t) => /\b(me\s+liga|pode\s+(me\s+)?ligar|liga\s+pra\s+mim|prefiro\s+(por\s+)?(liga[çc][ãa]o|telefone)|por\s+telefone|s[óo]\s+(por\s+)?liga[çc][ãa]o|n[ãa]o\s+(consigo|posso|gosto)\s+(de\s+)?(v[íi]deo|meet|videochamada))/i.test(t));
@@ -395,7 +402,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   }
   const t: TurnoIa = textoFixo
     ? { resposta: textoFixo, bloqueada: false, motivos: [convite ? "e-mail do convite (resposta por regra)" : `botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
-    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva, meet);
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva, meet);
   const ehMeet = meet && t.caminho === "publicidade";
   // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
   let google: Marcado | null = null;
