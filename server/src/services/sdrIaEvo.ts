@@ -259,6 +259,28 @@ async function faturamentoDaConversa(pk: string, instance: string): Promise<numb
   return ((data || []) as any[]).map((m) => faturamentoDoTexto(String(m.body || ""))).filter((n): n is number => n != null).pop() ?? null;
 }
 
+/* ---------- Lead que escreve de outro número (02/12: Cida preencheu 13 99603-7251 e escreveu do 13 99798-3986) ---------- */
+const ALIAS_KEY = "sdr_tel_alias";
+/** Cadastros do telefone; se o número não está no CRM, usa o lead ligado a ele (escreveu de outro número). */
+export async function cadastrosDoTelefone(pk: string): Promise<any[]> {
+  const { data } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at, phone").eq("phone_key", pk).order("created_at", { ascending: false }).limit(10);
+  if (data?.length) return data as any[];
+  const alias = (await readCfg<Record<string, string>>(ALIAS_KEY, {}))[pk];
+  if (!alias) return [];
+  const { data: l } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at, phone").eq("id", alias).limit(1);
+  return (l || []) as any[];
+}
+const semAcento = (t: string) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+/** Mensagem de quem veio do site/formulário. */
+export const veioDoSite = (t: string) => /vim atrav[eé]s do site|gest[aã]o de publicidade|preenchi (o )?formul|vi o an[uú]ncio|quiz/i.test(String(t || ""));
+/** Lead recente (6 h) com o mesmo primeiro nome do WhatsApp e sem conversa ainda: é ele escrevendo de outro número. */
+export function casarPorNome(push: string | null, leads: { id: string; name: string | null }[]): string | null {
+  const p = semAcento(push || "").split(/\s+/).filter((x) => x.length >= 3);
+  if (!p.length) return null;
+  const achados = leads.filter((l) => { const n = semAcento(l.name || "").split(/\s+/).filter((x) => x.length >= 3); return n.length && (n[0] === p[0] || n.some((x) => p.includes(x))); });
+  return achados.length === 1 ? achados[0].id : null;
+}
+
 /** O lead pediu para ser por telefone? Aí a IA marca ligação, não Meet. */
 export function pediuTelefone(textos: string[]): boolean {
   return textos.some((t) => /\b(me\s+liga|pode\s+(me\s+)?ligar|liga\s+pra\s+mim|prefiro\s+(por\s+)?(liga[çc][ãa]o|telefone)|por\s+telefone|s[óo]\s+(por\s+)?liga[çc][ãa]o|n[ãa]o\s+(consigo|posso|gosto)\s+(de\s+)?(v[íi]deo|meet|videochamada))/i.test(t));
@@ -317,7 +339,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (st.ate && ms(st.ate) >= ms(ultima.at)) return { ok: true, summary: "já respondida" };
 
   // Todos os cadastros do telefone: "Não contatar" em qualquer um bloqueia; a conversa usa o mais recente.
-  const { data: cadastros } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at").eq("phone_key", pk).order("created_at", { ascending: false }).limit(10);
+  const cadastros = await cadastrosDoTelefone(pk);
   const lead: any = cadastros?.[0] || null;
   if ((cadastros || []).some((c: any) => bloqueadoPorTag(c.tags, cfg))) { await marcarAte(pk, ultima.at); return { ok: true, summary: "tag que bloqueia" }; }
   if (!lead && cfg.escopo !== "teste") return { ok: true, summary: "telefone sem lead no CRM" };
@@ -511,7 +533,26 @@ export async function runEvoDesconhecido(msg: EvoMsg, now = Date.now()): Promise
     }
     if (rows.length) await supabase.from("crm_leads").upsert(rows, { onConflict: "id" });
     leadId = await acha();
-    if (!leadId) return { ok: true, summary: "telefone não é lead: mensagem descartada" };
+    if (!leadId) {
+      // Escreveu de um número diferente do formulário: liga ao lead recente de mesmo nome; sem certeza, avisa o Kaue.
+      if (!veioDoSite(msg.body) && !(msg.push_name)) return { ok: true, summary: "telefone não é lead: mensagem descartada" };
+      const { data: recentes } = await supabase.from("crm_leads").select("id, name, phone").gte("created_at", new Date(now - 6 * 3600_000).toISOString()).order("created_at", { ascending: false }).limit(50);
+      const casado = casarPorNome(msg.push_name, (recentes || []) as any[]);
+      if (casado) {
+        const al = await readCfg<Record<string, string>>(ALIAS_KEY, {});
+        await writeCfg(ALIAS_KEY, { ...al, [msg.phone_key]: casado });
+        leadId = casado;
+        const l: any = (recentes || []).find((x: any) => x.id === casado);
+        const { alertaNumero, alertaInstance } = await import("./sdrEvolution");
+        const n = alertaNumero(), ai = alertaInstance();
+        if (n && ai) await enviarTexto(ai, n, `📩 *${l?.name || msg.push_name}* escreveu de um número diferente do formulário (form: ${l?.phone || "?"} · WhatsApp: +${msg.phone}). Liguei os dois e a IA está respondendo por este número.`).catch(() => undefined);
+      } else if (veioDoSite(msg.body)) {
+        const { alertaNumero, alertaInstance } = await import("./sdrEvolution");
+        const n = alertaNumero(), ai = alertaInstance();
+        if (n && ai) await enviarTexto(ai, n, `📩 *${msg.push_name || "Contato"}* (+${msg.phone}) escreveu pelo site e não está no CRM com este número:\n"${msg.body.slice(0, 200)}"\nProvavelmente preencheu o formulário com outro telefone. Responda pelo celular do atendimento.`).catch(() => undefined);
+        return { ok: true, summary: "veio do site, não achei o lead: alerta ao Kaue" };
+      } else return { ok: true, summary: "telefone não é lead: mensagem descartada" };
+    }
   }
   await supabase.from("sdr_wa_messages").upsert({ id: msg.id, instance: msg.instance, phone_key: msg.phone_key, phone: msg.phone, lead_id: leadId, from_me: false, source: "whatsapp", body: msg.body, at: msg.at, push_name: msg.push_name }, { onConflict: "id", ignoreDuplicates: true });
   await (await fila()).add("sdr-evo", { phoneKey: msg.phone_key, msgId: msg.id }, { jobId: `evo-${msg.id}`, delay: SILENCIO_MS, attempts: 1, removeOnComplete: 200, removeOnFail: 200 });
@@ -593,7 +634,7 @@ export async function retomarSilenciosos(now = Date.now(), maxPorRodada = 5): Pr
 }
 
 async function retomarUm(pk: string, n: number, cfg: IaCfg, instance: string, apiKey: string, now: number): Promise<string> {
-  const { data: cadastros } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at").eq("phone_key", pk).order("created_at", { ascending: false }).limit(10);
+  const cadastros = await cadastrosDoTelefone(pk);
   const lead: any = cadastros?.[0] || null;
   if (!lead) return "sem lead";
   if ((cadastros || []).some((x: any) => bloqueadoPorTag(x.tags, cfg))) return "tag que bloqueia";
