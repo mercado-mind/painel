@@ -6,7 +6,7 @@ import { supabase } from "../config/supabase";
 import { readCfg, writeCfg } from "./comercialData";
 
 export const AULAS_KEY = "sdr_aulas";
-export type Aula = { data: string; hora: string; tema: string; descricao: string; imagem: string };
+export type Aula = { data: string; hora: string; tema: string; descricao: string; imagem: string; semAula?: boolean };
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 const hojeSp = (now: number) => new Date(now - 3 * 3600_000).toISOString().slice(0, 10);
 const somaDias = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -16,7 +16,7 @@ export function limparAula(raw: any): Aula | null {
   if (!DATA.test(data)) return null;
   const t = (v: any, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
   const img = t(raw?.imagem, 400);
-  return { data, hora: t(raw?.hora, 20), tema: t(raw?.tema, 160), descricao: String(raw?.descricao ?? "").trim().slice(0, 800), imagem: /^https:\/\/\S+$/i.test(img) ? img : "" };
+  return { data, hora: t(raw?.hora, 20), tema: t(raw?.tema, 160), descricao: String(raw?.descricao ?? "").trim().slice(0, 800), imagem: /^https:\/\/\S+$/i.test(img) ? img : "", semAula: raw?.semAula === true };
 }
 export async function lerAulas(): Promise<Aula[]> {
   const raw = await readCfg<any[]>(AULAS_KEY, []);
@@ -24,7 +24,7 @@ export async function lerAulas(): Promise<Aula[]> {
 }
 export async function salvarAula(a: Aula, now = Date.now()): Promise<Aula[]> {
   const todas = (await lerAulas()).filter((x) => x.data !== a.data && x.data >= somaDias(hojeSp(now), -60));
-  const vazia = !a.tema && !a.descricao && !a.imagem && !a.hora;
+  const vazia = !a.tema && !a.descricao && !a.imagem && !a.hora && !a.semAula;
   const novas = vazia ? todas : [...todas, a].sort((x, y) => x.data.localeCompare(y.data));
   await writeCfg(AULAS_KEY, novas.slice(-60));
   return novas;
@@ -40,7 +40,7 @@ export function proximasQuintas(salvas: Aula[], now = Date.now(), n = 8, horaPad
   const extras = salvas.filter((a) => a.data >= hoje && new Date(`${a.data}T12:00:00Z`).getUTCDay() !== 4);
   for (let i = 0; i < n; i++, d = somaDias(d, 7)) {
     const s = salvas.find((a) => a.data === d);
-    out.push(s ? { ...s, hora: s.hora || horaPadrao, cadastrada: true } : { data: d, hora: horaPadrao, tema: i === 0 ? temaPadrao : "", descricao: "", imagem: "", cadastrada: false });
+    out.push(s ? { ...s, hora: s.hora || horaPadrao, cadastrada: true } : { data: d, hora: horaPadrao, tema: i === 0 ? temaPadrao : "", descricao: "", imagem: "", semAula: false, cadastrada: false });
   }
   return [...out, ...extras.map((a) => ({ ...a, cadastrada: true }))].sort((a, b) => a.data.localeCompare(b.data));
 }
@@ -48,12 +48,15 @@ export function proximasQuintas(salvas: Aula[], now = Date.now(), n = 8, horaPad
 /** A aula desta semana (a próxima a partir de hoje, até 7 dias), se cadastrada com tema. */
 export function aulaDaSemana(salvas: Aula[], now = Date.now()): Aula | null {
   const hoje = hojeSp(now), lim = somaDias(hoje, 7);
-  return salvas.find((a) => a.data >= hoje && a.data <= lim && a.tema) || null;
+  return salvas.find((a) => a.data >= hoje && a.data <= lim && a.tema && !a.semAula) || null;
 }
 /** Trilhas com o tema e o horário da aula da semana (quando cadastrada). */
 export async function comAulaDaSemana<T extends { aulaHora: string; aulaTema: string }>(cfg: T, now = Date.now()): Promise<T> {
-  const a = aulaDaSemana(await lerAulas().catch(() => []), now);
-  return a ? { ...cfg, aulaTema: a.tema || cfg.aulaTema, aulaHora: a.hora || cfg.aulaHora } : cfg;
+  const salvas = await lerAulas().catch(() => null);
+  if (!salvas) return cfg; // não conseguiu ler: mantém o que está nas trilhas
+  const a = aulaDaSemana(salvas, now);
+  // O calendário manda: semana sem aula (recesso) ou sem tema = sem tema (o C3 e o convite A1 não saem com tema velho).
+  return a ? { ...cfg, aulaTema: a.tema, aulaHora: a.hora || cfg.aulaHora } : { ...cfg, aulaTema: "" };
 }
 const DIA_SEMANA = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 /** Linha para a IA: qual é a próxima aula ao vivo. */

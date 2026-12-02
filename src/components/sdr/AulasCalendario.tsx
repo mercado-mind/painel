@@ -7,7 +7,7 @@ import { apiPost, apiPut, apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Ajuda } from "./Ajuda";
 
-type Aula = { data: string; hora: string; tema: string; descricao: string; imagem: string; cadastrada: boolean };
+type Aula = { data: string; hora: string; tema: string; descricao: string; imagem: string; semAula?: boolean; cadastrada: boolean };
 const inp = "w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm disabled:bg-slate-50";
 const DIA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const rot = (d: string) => `${DIA[new Date(`${d}T12:00:00Z`).getUTCDay()]}, ${d.slice(8, 10)}/${d.slice(5, 7)}`;
@@ -18,7 +18,7 @@ function Linha({ a, ro, daSemana }: { a: Aula; ro: boolean; daSemana: boolean })
   useEffect(() => setF(a), [JSON.stringify(a)]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false);
   const arq = useRef<HTMLInputElement>(null);
-  const dirty = f.tema !== a.tema || f.hora !== a.hora || f.descricao !== a.descricao || f.imagem !== a.imagem;
+  const dirty = f.tema !== a.tema || f.hora !== a.hora || f.descricao !== a.descricao || f.imagem !== a.imagem || !!f.semAula !== !!a.semAula;
   const salvar = async (x = f) => {
     setBusy(true);
     try { await apiPut("/api/comercial/sdr/aulas", x); toast.success(`Aula de ${rot(x.data)} salva.`); await qc.invalidateQueries({ queryKey: ["sdr-aulas"] }); }
@@ -34,12 +34,13 @@ function Linha({ a, ro, daSemana }: { a: Aula; ro: boolean; daSemana: boolean })
       setF(novo); await salvar(novo);
     } catch (e: any) { toast.error(e?.message || "Não foi possível subir a imagem."); } finally { setBusy(false); }
   };
-  return <div className={cn("grid gap-3 rounded-lg border p-3 lg:grid-cols-[120px_1fr_150px]", daSemana ? "border-blue-200 bg-blue-50/40" : "border-slate-200 bg-white")}>
+  return <div className={cn("grid gap-3 rounded-lg border p-3 lg:grid-cols-[120px_1fr_150px]", f.semAula ? "border-dashed border-slate-200 bg-slate-50 opacity-70" : daSemana ? "border-blue-200 bg-blue-50/40" : "border-slate-200 bg-white")}>
     <div>
       <div className="text-sm font-bold text-slate-900">{rot(a.data)}</div>
       {daSemana && <div className="mt-0.5 text-[11px] font-bold text-blue-700">aula desta semana</div>}
-      {!a.cadastrada && !daSemana && <div className="mt-0.5 text-[11px] text-slate-400">sem tema ainda</div>}
-      <input className={cn(inp, "mt-2")} disabled={ro} value={f.hora} onChange={(e) => setF({ ...f, hora: e.target.value })} placeholder="14h" aria-label="Horário" />
+      {a.semAula ? <div className="mt-0.5 text-[11px] font-bold text-slate-500">sem aula</div> : !a.tema && !daSemana && <div className="mt-0.5 text-[11px] text-amber-700">sem tema ainda</div>}
+      <input className={cn(inp, "mt-2")} disabled={ro || f.semAula} value={f.hora} onChange={(e) => setF({ ...f, hora: e.target.value })} placeholder="14h" aria-label="Horário" />
+      <label className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-600"><input type="checkbox" disabled={ro} checked={!!f.semAula} onChange={(e) => setF({ ...f, semAula: e.target.checked })} />Sem aula</label>
     </div>
     <div className="space-y-2">
       <input className={inp} disabled={ro} value={f.tema} onChange={(e) => setF({ ...f, tema: e.target.value })} placeholder="Tema da aula" />

@@ -952,7 +952,11 @@ router.put("/sdr/ia/config", async (req, res) => {
         const gravar: any = { ...cfg };
         if (gravar.prompt === PROMPT_PADRAO) delete gravar.prompt;
         if (gravar.ofertaMeet === OFERTA_MEET_PADRAO) delete gravar.ofertaMeet;
-        if (JSON.stringify(gravar.ofertas) === JSON.stringify(OFERTAS_PADRAO)) delete gravar.ofertas;
+        // Só grava as ofertas que mudaram (as outras continuam acompanhando o padrão do código).
+        const ofs = Object.fromEntries(Object.entries(gravar.ofertas || {}).filter(([k, v]) => v !== (OFERTAS_PADRAO as any)[k]));
+        if (Object.keys(ofs).length) gravar.ofertas = ofs; else delete gravar.ofertas;
+        const { PRODUTOS_PADRAO } = await import("../services/sdrIa");
+        if (JSON.stringify(gravar.produtos) === JSON.stringify(PRODUTOS_PADRAO)) delete gravar.produtos;
         await writeCfg(SDR_IA_CFG_KEY, gravar);
         if (mudou.length) { const h = await readCfg<any[]>("sdr_ia_historico", []); await writeCfg("sdr_ia_historico", [...h, { at: new Date().toISOString(), by: String((req as any).user?.email || "admin"), campos: mudou }].slice(-100)); }
         return res.json({ cfg });
@@ -968,7 +972,7 @@ router.get("/sdr/aulas", async (_req, res) => {
     const { cleanTrilhasCfg, TRILHAS_CFG_KEY } = await import("../services/sdrTrilhas");
     const t = cleanTrilhasCfg(await readCfg(TRILHAS_CFG_KEY, {}));
     const salvas = await a.lerAulas();
-    return res.json({ aulas: a.proximasQuintas(salvas, Date.now(), 8, t.aulaHora, t.aulaTema), daSemana: a.aulaDaSemana(salvas) });
+    return res.json({ aulas: a.proximasQuintas(salvas, Date.now(), 12, t.aulaHora, t.aulaTema), daSemana: a.aulaDaSemana(salvas) });
   } catch (e: any) { return res.status(500).json({ error: e?.message || "Não foi possível ler as aulas." }); }
 });
 router.put("/sdr/aulas", async (req, res) => {

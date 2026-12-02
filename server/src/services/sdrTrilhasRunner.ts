@@ -224,7 +224,8 @@ export function diasUteisEntre(a: number, b: number): number {
   for (let t = a + 86_400_000; t <= b; t += 86_400_000) { const w = new Date(t - 3 * 3600_000).getUTCDay(); if (w >= 1 && w <= 5) n++; }
   return n;
 }
-export const DIAS_UTEIS_PARA_VOLTAR = 3;
+/** 02/12: a cadência volta no dia útil seguinte à última conversa (no mesmo dia quem retoma é a IA: 40 min e 3 h). */
+export const DIAS_UTEIS_PARA_VOLTAR = 1;
 /**
  * O lead respondeu: a trilha pausa (a IA conversa). Se ele some por 3 dias úteis depois da última mensagem dele,
  * a trilha volta de onde parou. Volta: "pausou" | "pausado" | "retomou" | null (seguir normal).
@@ -236,10 +237,10 @@ async function conversaDoLead(r: TrilhaRow, now: number): Promise<"pausou" | "pa
   const { numerosDoLead } = await import("./sdrIaEvo");
   const nums = await numerosDoLead(r.lead_id, r.phone_key);
   const { data: msgs } = await supabase.from("sdr_wa_messages").select("at, from_me, body").in("phone_key", nums).gt("at", base).order("at", { ascending: true }).limit(200);
-  let lastIn: number | null = null, ultimaNossa = 0;
+  let lastIn: number | null = null, ultimaNossa = 0, ultimaConversa = 0;
   for (const m of (msgs || []) as any[]) {
     const t = Date.parse(m.at);
-    if (m.from_me) { if (m.body === "[template]") ultimaNossa = t; continue; }
+    if (m.from_me) { if (m.body === "[template]") ultimaNossa = t; else ultimaConversa = t; continue; }
     if (ultimaNossa && t - ultimaNossa < 20_000) continue;
     lastIn = t;
   }
@@ -249,7 +250,9 @@ async function conversaDoLead(r: TrilhaRow, now: number): Promise<"pausou" | "pa
     await supabase.from("sdr_trilhas").update({ pausado_em: iso, updated_at: iso }).eq("lead_id", r.lead_id);
     return "pausou";
   }
-  if (lastIn && diasUteisEntre(lastIn, now) < DIAS_UTEIS_PARA_VOLTAR) return "pausado";
+  // Conta da última mensagem da conversa (do lead, da IA ou do time): a cadência não volta logo depois de uma retomada da IA.
+  const ultimaAtividade = Math.max(lastIn || 0, ultimaConversa);
+  if (ultimaAtividade && diasUteisEntre(ultimaAtividade, now) < DIAS_UTEIS_PARA_VOLTAR) return "pausado";
   await supabase.from("sdr_trilhas").update({ pausado_em: null, retomado_em: iso, updated_at: iso }).eq("lead_id", r.lead_id);
   r.pausado_em = null; r.retomado_em = iso;
   return "retomou";
