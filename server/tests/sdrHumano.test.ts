@@ -116,3 +116,12 @@ test("casarPorNome liga quem escreve de outro número ao lead recente", async ()
   assert.equal(casarPorNome("Jo", leads), null);
   assert.equal(veioDoSite("Olá, vim atraves do site pois tenho interesse na gestão de publicidade de vocês"), true);
 });
+
+test("aceiteVago: 'Pode ser' depois de dois horários fica com o primeiro", async () => {
+  const { aceiteVago } = await import("../src/services/sdrIaEvo");
+  const conv = [{ nossa: true, texto: "que tal uma conversa com o Kaue por Google Meet?" }, { nossa: true, texto: "tenho hoje às 10h ou hoje às 11h, qual fica melhor pra você?" }, { nossa: false, texto: "Pode ser" }];
+  assert.equal(aceiteVago(conv), "hoje às 10h");
+  assert.equal(aceiteVago([...conv.slice(0, 2), { nossa: false, texto: "Deixa eu ver aqui" }]), null);
+  assert.equal(aceiteVago([{ nossa: true, texto: "faz sentido pra você?" }, { nossa: false, texto: "sim" }]), null);
+  assert.equal(aceiteVago([{ nossa: true, texto: "pode ser amanhã às 14h ou amanhã às 15h?" }, { nossa: false, texto: "ok!" }]), "amanhã às 14h");
+});
