@@ -503,6 +503,9 @@ export async function rodarTrilhas(now = Date.now()): Promise<{ ok: boolean; sum
   catch (e: any) { console.log("[SDR-ALERTA] varredura: erro", String(e?.message || e).slice(0, 80)); }
   const lembrete = await lembreteAula(now).catch((e) => `lembrete da aula: erro ${String(e?.message || e).slice(0, 60)}`);
   if (lembrete === "lembrete da aula enviado") console.log("[SDR-AULA]", lembrete);
+  // 02/12: fechamento do dia no WhatsApp do dono (só leitura; não mexe no atendimento).
+  const fech = await import("./sdrRelatorioDono").then((m) => m.fechamentoDoDia(now)).catch((e) => `fechamento: erro ${String(e?.message || e).slice(0, 60)}`);
+  if (!/fora da hora|desligado/.test(fech)) console.log("[SDR-FECHAMENTO]", fech);
   const cfg = await trilhasCfg();
   if (!cfg.ativa) return { ok: true, summary: "trilhas desligadas" };
   const { data, error } = await supabase.from("sdr_trilhas").select("*").is("saiu_em", null).order("entrou_em", { ascending: true }).limit(2000);

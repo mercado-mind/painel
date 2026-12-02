@@ -47,6 +47,15 @@ export async function responderOperador(body: string, now = Date.now()): Promise
     await enviarTexto(inst, numero, txt).catch(() => undefined);
     return { ok: true, summary: `operador: ${semAula ? "sem aula" : "vai ter aula"} ${dd}` };
   }
+  // 02/12: relatório e fechamento do dia ("relatório", "resumo da semana", "desliga fechamento"): números direto do banco, sem IA.
+  const rel = await import("./sdrRelatorioDono").then((m) => m.comandoRelatorio(body, now)).catch((e) => `Não consegui montar o relatório agora (${String(e?.message || e).slice(0, 60)}).`);
+  if (rel) {
+    const o = await enviarTexto(inst, numero, rel);
+    return { ok: o.ok, summary: o.ok ? "operador: relatório enviado" : `operador: relatório não enviado (${o.error})` };
+  }
+  // Pergunta solta sobre números (quanto, gasto, leads, vendas...): a IA recebe os números de hoje, 7 dias e do mês.
+  const querNumeros = /\b(quant[oa]s?|gast\w*|tr[aá]fego|leads?|vend\w*|reuni\w*|cust\w*|cpl|convers\w*|liga[cç]\w*|semana|m[eê]s|ontem)\b/i.test(cmd);
+  const numeros = querNumeros ? await import("./sdrRelatorioDono").then((m) => m.numerosParaIa(now)).catch(() => "") : "";
   const al = await alertasRecentes(now);
   const ids = al.map((a) => a.lead_id);
   const [leads, notas, trilhas] = await Promise.all([
@@ -61,12 +70,12 @@ export async function responderOperador(body: string, now = Date.now()): Promise
     const t: any = ((trilhas.data || []) as any[]).find((x) => x.lead_id === a.lead_id);
     return `${i === 0 ? "ALERTA MAIS RECENTE" : "alerta anterior"} · código ${a.codigo || "----"} · ${a.lead_name || "sem nome"} · telefone final ${finais8(l?.phone_key).slice(-4) || "?"} · alerta enviado ${a.sent_at}\n  faturamento: ${a.revenue || l?.revenue || "NÃO INFORMADO (não terminou o formulário)"}\n  formulário: ${quiz || "sem respostas (começou e não terminou)"}\n  trilha: ${t ? `${t.trilha}${t.saiu_em ? ` (saiu: ${t.motivo_saida || "?"})` : t.pausado_em ? " (pausada, conversando com a IA)" : " (ativa)"}` : "nenhuma"}\n  anotações: ${ns || "nenhuma"}`;
   }).join("\n") || "nenhum alerta de lead nos últimos 2 dias";
-  const system = `Você é o sistema de atendimento da Mercado Mind falando com o KAUE, o dono, pelo WhatsApp dele. Ele NÃO é lead: nunca qualifique, nunca ofereça horário, análise ou reunião para ele. Ele está respondendo aos alertas de lead que você mandou.
+  const system = `Você é o sistema de atendimento da Mercado Mind falando com o KAUE, o dono, pelo WhatsApp dele. Ele NÃO é lead: nunca qualifique, nunca ofereça horário, análise ou reunião para ele. Ele está respondendo aos alertas de lead que você mandou, ou perguntando números do comercial.
 Responda curto (1 a 3 linhas), direto, em português, sem enrolar. Use só os dados abaixo; se não souber, diga que não tem esse dado.
 Se ele contar o resultado de uma ligação, registre: "falei" (conseguiu falar; guarde o resumo do que ele contou) ou "naoatendeu" (ligou e não atendeu / não conseguiu falar / "não falei com ele"). Se não disser de qual lead, é o do ALERTA MAIS RECENTE.
 Agora: ${new Date(now - 3 * 3600_000).toISOString().slice(0, 16).replace("T", " ")} (Brasília).
 LEADS DOS ALERTAS:
-${ficha}
+${ficha}${numeros ? `\nNÚMEROS DO COMERCIAL (use para perguntas de números; se pedir outro período, diga que ele pode mandar "relatório de ontem", "da semana", "do mês" ou "últimos 15 dias"):\n${numeros}` : ""}
 Responda SOMENTE com JSON: {"resposta": "texto para o Kaue", "acao": "falei" | "naoatendeu" | "nenhuma", "codigo": "código de 4 dígitos do lead da ação ou null", "resumo": "resumo do que ele contou ou vazio"}`;
   const wanted = process.env.SDR_IA_MODEL?.trim() || "claude-sonnet-5-5", model = wanted in PRICES ? wanted : "claude-sonnet-5-5";
   const { default: Anthropic } = await import("@anthropic-ai/sdk");
