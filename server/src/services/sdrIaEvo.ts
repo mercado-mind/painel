@@ -516,7 +516,7 @@ export async function runEvoDesconhecido(msg: EvoMsg, now = Date.now()): Promise
   // Com a IA desligada, não gasta leitura do DataCrazy com contato desconhecido.
   const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
   if (!cfg.ativa) return { ok: true, summary: "IA desligada" };
-  const acha = async () => (await supabase.from("crm_leads").select("id").eq("phone_key", msg.phone_key).order("created_at", { ascending: false }).limit(1).maybeSingle()).data?.id as string | undefined;
+  const acha = async () => ((await cadastrosDoTelefone(msg.phone_key))[0]?.id as string | undefined);
   let leadId = await acha();
   if (!leadId) {
     const key = process.env.DATACRAZY_API_KEY?.trim();
