@@ -935,7 +935,8 @@ router.get("/sdr/ia/config", async (req, res) => {
         const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO)), dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
         const uso = await readCfg<{ dia: string; tokens: number; usd: number }>(SDR_IA_USO_KEY, { dia, tokens: 0, usd: 0 });
         const pad = await import("../services/sdrIa");
-        return res.json({ cfg, padroes: { prompt: pad.PROMPT_PADRAO, ofertaMeet: pad.OFERTA_MEET_PADRAO, ofertas: pad.OFERTAS_PADRAO }, conhecimento: IA_CONHECIMENTO, regrasFixas: REGRAS_FIXAS, previa: Object.fromEntries((["descobrir", "comunidade", "curso", "publicidade", "diagnostico_presencial"] as const).map((k) => [k, montarSistema(cfg, k)])), historico: (await readCfg<any[]>("sdr_ia_historico", [])).slice(-20).reverse(), chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
+        const usoDias = await readCfg<Record<string, any>>("sdr_ia_uso_dias", {});
+        return res.json({ usoDias: Object.entries(usoDias).sort().slice(-14).map(([d, v]) => ({ dia: d, tokens: v.tokens || 0, usd: v.usd || 0 })), cfg, padroes: { produtos: pad.PRODUTOS_PADRAO, prompt: pad.PROMPT_PADRAO, ofertaMeet: pad.OFERTA_MEET_PADRAO, ofertas: pad.OFERTAS_PADRAO }, conhecimento: IA_CONHECIMENTO, regrasFixas: REGRAS_FIXAS, previa: Object.fromEntries((["descobrir", "comunidade", "curso", "publicidade", "diagnostico_presencial"] as const).map((k) => [k, montarSistema(cfg, k)])), historico: (await readCfg<any[]>("sdr_ia_historico", [])).slice(-20).reverse(), chave: !!sdrApiKey(), log: (await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])).slice(-30).reverse(), diag: await readCfg<any>(SDR_IA_DIAG_KEY, null), uso: uso.dia === dia ? uso : { dia, tokens: 0, usd: 0 }, admin: isActiveAdmin((req as any).user) });
     } catch { return res.status(503).json({ error: "Não foi possível ler a IA." }); }
 });
 router.put("/sdr/ia/config", async (req, res) => {
@@ -960,6 +961,34 @@ router.put("/sdr/ia/config", async (req, res) => {
 });
 /** Cadência por trilha (27/11): configuração, quem está em cada trilha e passo, quem saiu e por quê, e o que cada passo manda. */
 /** Visão geral da Operação SDR (27/11): status, KPIs do período, funil, próximas ligações, checklist e log. Só banco do painel. */
+/** Calendário das aulas ao vivo: próximas quintas com tema, horário, descrição e banner. */
+router.get("/sdr/aulas", async (_req, res) => {
+  try {
+    const a = await import("../services/sdrAulas");
+    const { cleanTrilhasCfg, TRILHAS_CFG_KEY } = await import("../services/sdrTrilhas");
+    const t = cleanTrilhasCfg(await readCfg(TRILHAS_CFG_KEY, {}));
+    const salvas = await a.lerAulas();
+    return res.json({ aulas: a.proximasQuintas(salvas, Date.now(), 8, t.aulaHora, t.aulaTema), daSemana: a.aulaDaSemana(salvas) });
+  } catch (e: any) { return res.status(500).json({ error: e?.message || "Não foi possível ler as aulas." }); }
+});
+router.put("/sdr/aulas", async (req, res) => {
+  if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador muda as aulas." });
+  try {
+    const a = await import("../services/sdrAulas");
+    const aula = a.limparAula(req.body);
+    if (!aula) return res.status(400).json({ error: "Data inválida." });
+    await a.salvarAula(aula);
+    return res.json({ ok: true, aula });
+  } catch (e: any) { return res.status(500).json({ error: e?.message || "Não foi possível salvar a aula." }); }
+});
+router.post("/sdr/aulas/imagem", async (req, res) => {
+  if (!isActiveAdmin((req as any).user)) return res.status(403).json({ error: "Só administrador muda as aulas." });
+  try {
+    const { subirImagemAula } = await import("../services/sdrAulas");
+    return res.json({ url: await subirImagemAula(String(req.body?.base64 || ""), String(req.body?.tipo || ""), String(req.body?.data || "")) });
+  } catch (e: any) { return res.status(400).json({ error: e?.message || "Não foi possível subir a imagem." }); }
+});
+
 router.get("/sdr/custos", async (req, res) => {
   try {
     const ok = (x: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ""));

@@ -331,20 +331,20 @@ export async function avisarLigacaoMarcada(lead: { id: string; name: string | nu
 }
 const AVISO_PEDIDO_KEY = "sdr_aviso_pedido_lead";
 /** O lead clicou num botão pedindo ligação ou análise: avisa quem liga na hora (uma vez a cada 6 h por lead e tipo). */
-export async function avisarPedidoDoLead(lead: { id: string; name: string | null; revenue?: string | null; phone?: string | null }, tipo: "ligar" | "analise" | "pesquisa", clicou: string, now = Date.now()): Promise<boolean> {
+export async function avisarPedidoDoLead(lead: { id: string; name: string | null; revenue?: string | null; phone?: string | null }, tipo: "ligar" | "analise" | "pesquisa" | "produto", clicou: string, now = Date.now(), produtoNome = "a pesquisa de mercado"): Promise<boolean> {
   const numero = alertaNumero(), inst = alertaInstance();
   if (!numero || !inst) return false;
   const feitos = await readCfg<Record<string, string>>(AVISO_PEDIDO_KEY, {});
-  const k = `${lead.id}:${tipo}`;
+  const k = `${lead.id}:${tipo}:${tipo === "produto" ? produtoNome : ""}`;
   if (feitos[k] && now - Date.parse(feitos[k]) < 6 * 3600_000) return true;
   const codigo = await codigoDe(lead.id, now);
   const tel = telefoneLegivel(lead.phone);
-  const titulo = tipo === "ligar" ? "pediu para ligar agora" : tipo === "pesquisa" ? "quer comprar a pesquisa de mercado" : "quer a análise gratuita";
+  const titulo = tipo === "ligar" ? "pediu para ligar agora" : tipo === "pesquisa" || tipo === "produto" ? `quer comprar ${tipo === "pesquisa" ? "a pesquisa de mercado" : produtoNome}` : "quer a análise gratuita";
   const texto = [
     `🔥 *${lead.name || "Lead"} ${titulo}* · *#${codigo}*`,
-    tipo === "pesquisa" ? `Disse: "${clicou.slice(0, 80)}"${lead.revenue ? ` · fatura ${lead.revenue}` : ""}` : `Clicou em "${clicou.slice(0, 40)}"${lead.revenue ? ` · fatura ${lead.revenue}` : ""}`,
+    tipo === "pesquisa" || tipo === "produto" ? `Disse: "${clicou.slice(0, 80)}"${lead.revenue ? ` · fatura ${lead.revenue}` : ""}` : `Clicou em "${clicou.slice(0, 40)}"${lead.revenue ? ` · fatura ${lead.revenue}` : ""}`,
     tel ? `Ligar: ${tel}` : "Telefone: ver no DataCrazy",
-    tipo === "ligar" ? "A IA respondeu que você liga nos próximos minutos." : tipo === "pesquisa" ? "A IA disse que você fecha o pacote com ele e manda o pagamento." : "A IA está propondo dois horários para ele.",
+    tipo === "ligar" ? "A IA respondeu que você liga nos próximos minutos." : tipo === "pesquisa" || tipo === "produto" ? "A IA disse que você fecha com ele e manda o pagamento." : "A IA está propondo dois horários para ele.",
     "Depois, responda com o código: *falei* + resumo, ou *não atendeu*.",
   ].join("\n");
   const out = await enviarTexto(inst, numero, texto).catch(() => ({ ok: false } as any));

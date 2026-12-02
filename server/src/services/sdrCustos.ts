@@ -92,3 +92,23 @@ export async function relatorioCustos(de: string, ate: string, custoTemplate: nu
     meses: Object.entries(await readCfg<Record<string, { tokens: number; usd: number; respostas: number }>>("sdr_ia_uso_mes", {})).sort().map(([mes, v]) => ({ mes, ia: Math.round(v.usd * USD_BRL * 100) / 100, respostas: v.respostas })),
   };
 }
+
+/** Avisa no seu WhatsApp quando a IA passa de 80% e de 100% do teto diário de tokens (uma vez por dia cada). */
+export async function avisarTetoTokens(tokensHoje: number, teto: number, now = Date.now()): Promise<void> {
+  try {
+    if (!teto) return;
+    const pct = (tokensHoje / teto) * 100;
+    const marco = pct >= 100 ? 100 : pct >= 80 ? 80 : 0;
+    if (!marco) return;
+    const dia = diaSp(now);
+    const av = await readCfg<{ dia: string; marcos: number[] }>("sdr_ia_teto_aviso", { dia: "", marcos: [] });
+    const marcos = av.dia === dia ? av.marcos : [];
+    if (marcos.includes(marco)) return;
+    await writeCfg("sdr_ia_teto_aviso", { dia, marcos: [...marcos, marco] });
+    const { alertaNumero, alertaInstance, enviarTexto } = await import("./sdrEvolution");
+    const n = alertaNumero(), i = alertaInstance();
+    if (n && i) await enviarTexto(i, n, marco === 100
+      ? `⛔ *IA parada por hoje*: bateu o teto de ${teto.toLocaleString("pt-BR")} tokens. Ninguém recebe resposta até a meia-noite, a menos que você suba o teto em IA e ajustes › Horário e limites.`
+      : `⚠️ *IA em 80% do teto de tokens de hoje* (${tokensHoje.toLocaleString("pt-BR")} de ${teto.toLocaleString("pt-BR")}). Se bater 100%, ela para até a meia-noite. Dá para subir o teto em IA e ajustes › Horário e limites.`);
+  } catch { /* só aviso */ }
+}

@@ -19,7 +19,8 @@ export type TrilhaRow = {
   entrou_em: string; enviados: Envio[]; prazo_at: string | null; proximo_cod: string | null; proximo_em: string | null;
   saiu_em: string | null; motivo_saida: string | null; pausado_em?: string | null; retomado_em?: string | null;
 };
-export const trilhasCfg = async (): Promise<TrilhasCfg> => cleanTrilhasCfg(await readCfg(TRILHAS_CFG_KEY, {}));
+/** Config das trilhas com o tema e o horário da aula da semana (calendário de aulas), quando cadastrada. */
+export const trilhasCfg = async (): Promise<TrilhasCfg> => (await import("./sdrAulas")).comAulaDaSemana(cleanTrilhasCfg(await readCfg(TRILHAS_CFG_KEY, {})));
 const estadoDe = (r: TrilhaRow): EstadoTrilha => ({ trilha: r.trilha, entrouEm: Date.parse(r.entrou_em), enviados: r.enviados || [], prazoAt: r.prazo_at ? Date.parse(r.prazo_at) : null });
 const tel = (pk: string | null) => String(pk || "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
 

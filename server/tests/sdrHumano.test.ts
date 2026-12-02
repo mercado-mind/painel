@@ -80,10 +80,15 @@ test("pediuCancelar e candidatosRetomada", async () => {
     { phone_key: "c", from_me: true, source: "ia", at: iso(6) },
     { phone_key: "c", from_me: false, source: "whatsapp", at: iso(7) }, // respondeu: a IA conversa normal
   ];
-  assert.deepEqual(candidatosRetomada(msgs, {}, t0 + 60 * 60_000), []);
+  assert.deepEqual(candidatosRetomada(msgs, {}, t0 + 30 * 60_000), []);
   assert.deepEqual(candidatosRetomada(msgs, {}, t0 + 6 * 60_000 + ESPERAS_RETOMADA[0]).map((c) => [c.pk, c.n]), [["a", 0]]);
-  const est = { a: { base: iso(5), n: 3 } };
+  const est = { a: { base: iso(5), n: 4 } };
   assert.deepEqual(candidatosRetomada(msgs, est, t0 + 5 * 86_400_000), []);
+  // Time falou por último ("fico no aguardo", caso José): só com aposTime e depois de 3 h.
+  const time = [{ phone_key: "j", from_me: false, source: "whatsapp", at: iso(0), body: "[áudio]" }, { phone_key: "j", from_me: true, source: "whatsapp", at: iso(2), body: "ah perfeito então, fico no aguarde!" }];
+  assert.deepEqual(candidatosRetomada(time, {}, t0 + 60 * 60_000, ESPERAS_RETOMADA, true), []);
+  assert.deepEqual(candidatosRetomada(time, {}, t0 + 2 * 60_000 + 3 * 3600_000, ESPERAS_RETOMADA, true).map((c) => [c.pk, c.doTime]), [["j", true]]);
+  assert.deepEqual(candidatosRetomada(time, {}, t0 + 2 * 60_000 + 3 * 3600_000, ESPERAS_RETOMADA, false), []);
 });
 
 test("resposta automática do fluxo do DataCrazy não conta como humano do time", async () => {
@@ -124,4 +129,17 @@ test("aceiteVago: 'Pode ser' depois de dois horários fica com o primeiro", asyn
   assert.equal(aceiteVago([...conv.slice(0, 2), { nossa: false, texto: "Deixa eu ver aqui" }]), null);
   assert.equal(aceiteVago([{ nossa: true, texto: "faz sentido pra você?" }, { nossa: false, texto: "sim" }]), null);
   assert.equal(aceiteVago([{ nossa: true, texto: "pode ser amanhã às 14h ou amanhã às 15h?" }, { nossa: false, texto: "ok!" }]), "amanhã às 14h");
+});
+
+test("catálogo: preço e link de produto cadastrado passam no filtro; outro valor não", async () => {
+  const { filtrarSaida, PRODUTOS_PADRAO, limparProdutos, catalogoTexto } = await import("../src/services/sdrIa");
+  const novo = limparProdutos([...PRODUTOS_PADRAO, { nome: "Mentoria individual", preco: "R$ 2.500,00", link: "https://pay.hub.la/abc123", entrega: "link", ativo: true }]);
+  assert.equal(novo.at(-1)!.id, "mentoria-individual");
+  assert.equal(filtrarSaida("a mentoria sai por R$ 2.500,00, segue o link https://pay.hub.la/abc123", undefined, [], novo).ok, true);
+  assert.equal(filtrarSaida("a mentoria sai por R$ 3.000,00", undefined, [], novo).ok, false);
+  assert.equal(filtrarSaida("são 10 pesquisas por R$ 700,00", undefined, [], novo).ok, true);
+  assert.match(catalogoTexto(novo, { responsavel: "o Kaue" }), /Pesquisa de mercado \[id: pesquisa\][\s\S]*o Kaue fecha/);
+  // Produto desligado: o preço dele deixa de passar.
+  const sem = novo.map((p) => (p.id === "mentoria-individual" ? { ...p, ativo: false } : p));
+  assert.equal(filtrarSaida("sai por R$ 2.500,00", undefined, [], sem).ok, false);
 });

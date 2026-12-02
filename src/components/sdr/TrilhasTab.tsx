@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiPost, apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Ajuda } from "./Ajuda";
 
 type Trilha = "publicidade" | "comunidade" | "curso";
 type Envio = { cod: string; at: string; modo: "simulacao" | "real"; erro?: string | null; pulado?: boolean };
@@ -21,6 +22,7 @@ const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const inp = "rounded-md border border-slate-300 px-2 py-1.5 text-sm disabled:bg-slate-50";
 
 /** Cadência por trilha (27/11): o que cada trilha manda, quem está em cada passo, quem saiu e por quê, e os controles. */
+export type TrilhasResp = Resp;
 export function TrilhasTab({ isAdmin = false }: { isAdmin?: boolean }) {
   const q = useQuery<Resp>({ queryKey: ["sdr-trilhas"], queryFn: () => apiRequest("/api/comercial/sdr/trilhas", { noCache: true }) as Promise<Resp>, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
   const [ver, setVer] = useState<"ativos" | "sairam">("ativos");
@@ -39,7 +41,7 @@ export function TrilhasTab({ isAdmin = false }: { isAdmin?: boolean }) {
       </div>
       <Lista leads={ver === "ativos" ? ativos : sairam} d={d} isAdmin={isAdmin} saiu={ver === "sairam"} />
     </section>
-    <Controles cfg={d.cfg} isAdmin={isAdmin} />
+    <p className="text-xs text-slate-500">Ligar, desligar, teto do mês, telefones de teste e o calendário das aulas ficam em <b>IA e ajustes › Cadência e aulas</b>.</p>
   </div>;
 }
 
@@ -111,7 +113,7 @@ function Lista({ leads, d, isAdmin, saiu }: { leads: Lead[]; d: Resp; isAdmin: b
   <p className="px-4 py-2 text-[11px] text-slate-500">Cores: amarelo = simulado (não saiu de verdade) · verde = enviado · vermelho = não saiu (passe o mouse para ver o motivo) · cinza riscado = pulado (lead antigo).</p></div>;
 }
 
-function Controles({ cfg, isAdmin }: { cfg: Cfg; isAdmin: boolean }) {
+export function Controles({ cfg, isAdmin }: { cfg: Cfg; isAdmin: boolean }) {
   const qc = useQueryClient();
   const [f, setF] = useState<Cfg>(cfg);
   const [tels, setTels] = useState(cfg.soTelefones.join(", "));
@@ -134,27 +136,27 @@ function Controles({ cfg, isAdmin }: { cfg: Cfg; isAdmin: boolean }) {
       toast.success(`${r.total} lead(s) colocados nas trilhas.`); await qc.invalidateQueries({ queryKey: ["sdr-trilhas"] });
     } catch (e: any) { toast.error(e?.message || "Não foi possível."); } finally { setSalvando(false); }
   };
-  return <section className="rounded-lg border border-slate-200 bg-white p-4">
-    <h3 className="text-sm font-bold text-slate-900">Controles</h3>
-    {!isAdmin && <p className="mt-1 text-xs text-slate-500">Só administrador muda as trilhas.</p>}
-    <div className="mt-3 flex flex-wrap items-center gap-2">
+  const lab = "flex flex-col gap-1 text-xs font-bold text-slate-600";
+  const R = ({ t, a }: { t: string; a: string }) => <span className="flex items-center gap-1">{t}<Ajuda titulo={t}>{a}</Ajuda></span>;
+  return <section className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
+    <div><h3 className="text-sm font-bold text-slate-900">Cadência (trilhas de templates)</h3>
+      <p className="text-xs text-slate-500">Mensagens aprovadas (templates) que saem pelo DataCrazy para quem ainda não está conversando. Quando o lead responde, a cadência pausa e a IA conversa.{!isAdmin && " Só administrador muda."}</p></div>
+    <div className="flex flex-wrap items-center gap-2">
+      <span className={cn("rounded-full px-3 py-1 text-xs font-bold", !cfg.ativa ? "bg-slate-200 text-slate-700" : cfg.modo === "real" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900")}>{!cfg.ativa ? "Desligada" : cfg.modo === "real" ? "Enviando de verdade" : "Simulação"}</span>
       <Button size="sm" disabled={!isAdmin || salvando} variant={cfg.ativa ? "outline" : "default"} onClick={() => salvar({ ativa: !cfg.ativa })}>{cfg.ativa ? "Desligar trilhas" : "Ligar trilhas"}</Button>
       <Button size="sm" disabled={!isAdmin || salvando} variant="outline" onClick={() => salvar({ modo: cfg.modo === "real" ? "simulacao" : "real" })}>{cfg.modo === "real" ? "Voltar para simulação" : "Passar para envio real"}</Button>
-      <span className="text-xs text-slate-500">O envio real só libera depois da aprovação dos templates e dos fluxos no DataCrazy.</span>
+      <Ajuda titulo="Ligar, desligar e simulação">Desligada: nenhum lead novo entra. Simulação: os leads entram e o painel registra o que mandaria, sem enviar. Envio real: os templates saem de verdade e custam por envio.</Ajuda>
     </div>
-    <div className="mt-3 grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-      <label className="text-xs font-bold text-slate-600">Horário da aula de quinta (A1)<input className={cn(inp, "mt-1 w-full")} disabled={!isAdmin} value={f.aulaHora} onChange={(e) => setF({ ...f, aulaHora: e.target.value })} /></label>
-      <label className="text-xs font-bold text-slate-600 lg:col-span-2">Tema da aula desta semana (C3 e A1)<input className={cn(inp, "mt-1 w-full")} disabled={!isAdmin} placeholder="ex.: funil de campanhas por curva ABC" value={f.aulaTema} onChange={(e) => setF({ ...f, aulaTema: e.target.value })} /></label>
-      <label className="text-xs font-bold text-slate-600">Passos saem a partir de<input className={cn(inp, "mt-1 w-full")} disabled={!isAdmin} value={f.janela} onChange={(e) => setF({ ...f, janela: e.target.value })} /></label>
-      <label className="text-xs font-bold text-slate-600">Teto do mês (R$)<input type="number" min={0} className={cn(inp, "mt-1 w-full")} disabled={!isAdmin} value={f.orcamentoMes} onChange={(e) => setF({ ...f, orcamentoMes: Number(e.target.value) })} /></label>
-      <label className="text-xs font-bold text-slate-600 md:col-span-2">Só estes telefones entram (teste). Vazio = todo lead novo<input className={cn(inp, "mt-1 w-full")} disabled={!isAdmin} value={tels} onChange={(e) => setTels(e.target.value)} /></label>
+    <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+      <label className={lab}><R t="Passos saem a partir de" a="Hora em que os passos do D1 em diante começam a sair (segunda a sexta). A boas-vindas (D0) sai na hora em que o lead chega." /><input className={cn(inp, "w-full")} disabled={!isAdmin} value={f.janela} onChange={(e) => setF({ ...f, janela: e.target.value })} placeholder="10:00" /></label>
+      <label className={lab}><R t="Teto do mês (R$)" a="Quanto a cadência pode gastar com templates no mês. Ao bater, nada mais sai até o mês virar. Você recebe aviso no WhatsApp com 80% e 100%." /><input type="number" min={0} className={cn(inp, "w-full")} disabled={!isAdmin} value={f.orcamentoMes} onChange={(e) => setF({ ...f, orcamentoMes: Number(e.target.value) })} /></label>
+      <label className={lab}><R t="Horário padrão da aula" a="Usado no convite da aula (A1) quando a semana não tem aula cadastrada no calendário abaixo." /><input className={cn(inp, "w-full")} disabled={!isAdmin} value={f.aulaHora} onChange={(e) => setF({ ...f, aulaHora: e.target.value })} placeholder="20h" /></label>
+      <label className={lab}><R t="Só estes telefones entram (teste)" a="Com algum telefone aqui, SÓ esses números entram nas trilhas (para testar). Vazio = todo lead novo entra. Separe por vírgula." /><input className={cn(inp, "w-full")} disabled={!isAdmin} value={tels} onChange={(e) => setTels(e.target.value)} placeholder="vazio = todo lead novo" /></label>
     </div>
-    <div className="mt-4 border-t border-slate-100 pt-3">
-      <div className="text-xs font-bold text-slate-600">Leads antigos (chegaram antes das trilhas e ficaram sem cadência)</div>
-      <p className="mt-0.5 text-xs text-slate-500">Entram na trilha do faturamento agora. Publicidade começa na dica (P2), sem as boas-vindas nem o "tentamos te ligar". Fica de fora quem tem Não contatar, Ligação agendada, já está numa trilha ou falou com a gente nas últimas 72 h.</p>
+    <Button size="sm" disabled={!isAdmin || salvando} onClick={() => salvar({})}>Salvar ajustes da cadência</Button>
+    <div className="border-t border-slate-100 pt-3">
+      <div className="flex items-center gap-1 text-xs font-bold text-slate-600">Leads antigos sem cadência<Ajuda titulo="Leads antigos">Coloca nas trilhas os leads dos últimos 21 dias que chegaram antes das trilhas existirem. Publicidade começa na dica (P2), sem boas-vindas. Fica de fora quem tem Não contatar, ligação marcada, já está numa trilha ou falou com a gente nas últimas 72 h. Antes de colocar, mostra quem entra e pede confirmação.</Ajuda></div>
       <Button size="sm" variant="outline" className="mt-2" disabled={!isAdmin || salvando || !cfg.ativa} onClick={antigos}>Colocar leads dos últimos 21 dias</Button>
     </div>
-    {!f.aulaTema && <p className="mt-2 text-xs text-amber-700">Sem o tema da semana, o C3 e o convite da aula não saem (ficam marcados como "não saiu").</p>}
-    <Button size="sm" className="mt-3" disabled={!isAdmin || salvando} onClick={() => salvar({})}>Salvar ajustes</Button>
   </section>;
 }
