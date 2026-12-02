@@ -691,6 +691,7 @@ async function retomarUm(pk: string, n: number, cfg: IaCfg, instance: string, ap
   // Também quem já teve a reunião nos últimos 3 dias (a conversa seguinte é do Kaue, não da IA).
   const { data: ag } = await supabase.from("sdr_agenda").select("id").eq("lead_id", lead.id).eq("status", "agendada").gt("at", new Date(now - 3 * 86_400_000).toISOString()).limit(1);
   if (ag?.length) return "tem horário marcado (ou reunião recente)";
+  await import("./sdrAudio").then((a) => a.transcreverPendentes(pk, instance)).catch(() => 0);
   const { data: rows } = await supabase.from("sdr_wa_messages").select("id, phone_key, phone, lead_id, from_me, source, body, at, push_name").eq("phone_key", pk).eq("instance", instance).order("at", { ascending: false }).limit(30);
   const msgs = (rows || []) as WaRow[];
   const ord = [...msgs].sort((a, b) => ms(a.at) - ms(b.at));
