@@ -58,12 +58,12 @@ test("variáveis do template e prazo por extenso", () => {
   assert.equal(textoPrazo(br("2026-11-30T10:00")), "segunda, 30/11, às 23:59");
 });
 
-test("convite da aula: só quarta 12:30, até 2 por lead, só comunidade", () => {
+test("convite da aula: só quarta 19h, até 2 por lead, só comunidade", () => {
   const e: EstadoTrilha = { trilha: "comunidade", entrouEm: br("2026-11-23T10:00"), enviados: [] };
-  assert.equal(conviteAulaAgora(e, br("2026-11-25T12:35")), true);
-  assert.equal(conviteAulaAgora(e, br("2026-11-25T13:00")), false);
-  assert.equal(conviteAulaAgora({ ...e, trilha: "curso" }, br("2026-11-25T12:35")), false);
-  assert.equal(conviteAulaAgora({ ...e, enviados: [env("A1", "2026-11-18T12:30"), env("A1", "2026-11-11T12:30")] }, br("2026-11-25T12:35")), false);
+  assert.equal(conviteAulaAgora(e, br("2026-11-25T19:05")), true);
+  assert.equal(conviteAulaAgora(e, br("2026-11-25T19:20")), false);
+  assert.equal(conviteAulaAgora({ ...e, trilha: "curso" }, br("2026-11-25T19:05")), false);
+  assert.equal(conviteAulaAgora({ ...e, enviados: [env("A1", "2026-11-18T19:00"), env("A1", "2026-11-11T19:00")] }, br("2026-11-25T19:05")), false);
 });
 
 test("config limpa", () => {

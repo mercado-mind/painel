@@ -60,14 +60,14 @@ function Linha({ a, ro, daSemana }: { a: Aula; ro: boolean; daSemana: boolean })
 /** Botão "Vai ter aula?" da próxima aula (02/12). Marcar "não vai ter" trava o convite, o aviso de quinta e a IA de citar a aula. */
 export function AulaDaSemanaToggle({ ro, compacto }: { ro: boolean; compacto?: boolean }) {
   const qc = useQueryClient();
-  const q = useQuery<{ aulas: Aula[] }>({ queryKey: ["sdr-aulas"], queryFn: () => apiRequest("/api/comercial/sdr/aulas", { noCache: true }) as Promise<any>, retry: false, refetchOnWindowFocus: false });
+  const q = useQuery<{ aulas: Aula[]; prazo?: string | null; convites?: number }>({ queryKey: ["sdr-aulas"], queryFn: () => apiRequest("/api/comercial/sdr/aulas", { noCache: true }) as Promise<any>, retry: false, refetchOnWindowFocus: false });
   const [busy, setBusy] = useState(false);
   const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
   const a = (q.data?.aulas || []).find((x) => x.data >= hoje);
   if (!a) return null;
   const vai = !a.semAula && !!a.tema;
   const marcar = async (semAula: boolean) => {
-    if (semAula && !window.confirm(`Marcar que NÃO vai ter aula em ${rot(a.data)}?\n\nO convite e o aviso dessa aula não saem e a IA para de citar. Quem já recebeu o convite não é avisado automaticamente.`)) return;
+    if (semAula && !window.confirm(`Marcar que NÃO vai ter aula em ${rot(a.data)}?\n\nO convite e o aviso dessa aula não saem e a IA para de citar. Quem já recebeu o convite não é avisado automaticamente. Também dá para responder "sem aula" no seu WhatsApp quando chegar o lembrete de quarta às 15h.`)) return;
     setBusy(true);
     try { await apiPut("/api/comercial/sdr/aulas", { ...a, semAula }); toast.success(semAula ? `Sem aula em ${rot(a.data)}.` : `Aula de ${rot(a.data)} confirmada.`); await qc.invalidateQueries({ queryKey: ["sdr-aulas"] }); }
     catch (e: any) { toast.error(e?.message || "Não foi possível salvar."); } finally { setBusy(false); }
@@ -77,6 +77,9 @@ export function AulaDaSemanaToggle({ ro, compacto }: { ro: boolean; compacto?: b
     <div className="min-w-0 flex-1">
       <div className="text-sm font-bold text-slate-900">{vai ? `Vai ter aula ${rot(a.data)}${a.hora ? `, ${a.hora}` : ""}` : a.semAula ? `Sem aula ${rot(a.data)}` : `Aula de ${rot(a.data)} sem tema`}</div>
       {!compacto && <div className="truncate text-xs text-slate-600">{vai ? a.tema : a.semAula ? "Convite, aviso de quinta e menção da IA desligados para essa data." : "Sem tema, o convite não sai. Preencha no calendário."}</div>}
+      {vai && q.data?.prazo && (Date.now() < Date.parse(q.data.prazo)
+        ? <div className="text-xs font-semibold text-emerald-800">Pode desmarcar até {new Date(q.data.prazo).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })}: é quando o convite sai para os leads.</div>
+        : <div className="text-xs font-semibold text-amber-800">O convite já saiu{q.data.convites ? ` para ${q.data.convites} lead(s)` : ""}. Desmarcar agora ainda segura o aviso de quinta e a IA, mas quem recebeu não é avisado.</div>)}
     </div>
     {!ro && (vai || a.semAula) && <Button size="sm" variant={vai ? "outline" : "default"} disabled={busy} onClick={() => marcar(vai)}>{busy && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}{vai ? "Não vai ter aula" : "Vai ter aula"}</Button>}
   </div>;
@@ -88,7 +91,7 @@ export function AulasCalendario({ ro }: { ro: boolean }) {
   const d = q.data;
   return <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
     <div className="flex items-center gap-1"><h3 className="text-sm font-bold text-slate-900">Calendário das aulas ao vivo</h3>
-      <Ajuda titulo="Para que serve">O tema e o horário da aula da semana entram sozinhos nos templates da cadência (C3 e convite A1) e a IA cita a próxima aula ao oferecer a comunidade. A descrição ajuda a IA a convidar. O banner fica guardado aqui para o post e para o grupo. Quinta sem tema cadastrado: a cadência usa o horário padrão e o convite da aula não sai.</Ajuda></div>
+      <Ajuda titulo="Para que serve">O convite sai na véspera (quarta) às 19h; na quarta às 15h você recebe um lembrete no WhatsApp e pode responder “sem aula”. O tema e o horário da aula da semana entram sozinhos nos templates da cadência (C3 e convite A1) e a IA cita a próxima aula ao oferecer a comunidade. A descrição ajuda a IA a convidar. O banner fica guardado aqui para o post e para o grupo. Quinta sem tema cadastrado: a cadência usa o horário padrão e o convite da aula não sai.</Ajuda></div>
     {q.isLoading ? <div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Carregando…</div>
       : !d ? <p className="text-sm text-amber-800">Não foi possível carregar as aulas.</p>
       : <>
