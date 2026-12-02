@@ -1,0 +1,6 @@
+{
+  "crons": [{ "path": "/api/renovar-token", "schedule": "0 12 * * 1" }],
+  "rewrites": [
+    { "source": "/:material([a-zA-Z0-9-]+)", "destination": "/lp.html" }
+  ]
+}

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0A2C76">
+<meta name="robots" content="noindex">
+<title>Liberar material | Mercado Mind</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--azul:#0A2C76;--azul2:#123c94;--gelo:#E8EEF5;--destaque:#22C55E;--txt:#fff}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--azul)}
+body{font-family:Manrope,-apple-system,Arial,sans-serif;color:var(--txt);min-height:100vh;background:radial-gradient(120% 70% at 50% 0%,#1a4bb0 0%,var(--azul) 55%,#071f55 100%);display:flex;justify-content:center;padding:28px 16px 40px}
+.card{width:100%;max-width:440px}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:26px}
+.top img{width:48px;height:48px;border-radius:50%;border:3px solid var(--destaque);object-fit:cover}
+.n{font-weight:800;font-size:17px;display:flex;align-items:center;gap:5px}.n svg{width:17px;height:17px}
+.h{font-size:13px;opacity:.7}
+.tag{display:inline-block;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);border-radius:99px;padding:6px 12px;font-size:12px;font-weight:700;letter-spacing:.06em;margin-bottom:14px}
+h1{font-size:28px;line-height:1.12;font-weight:800;margin-bottom:10px}h1 b{color:var(--destaque)}
+.sub{font-size:15px;opacity:.85;line-height:1.45;margin-bottom:22px}
+form{background:rgba(255,255,255,.07);border:1.5px solid rgba(255,255,255,.16);border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:14px;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+label{font-size:14px;font-weight:700;display:block;margin-bottom:6px}
+input,select{width:100%;font:inherit;font-size:16px;color:#0b1b3d;background:#fff;border:2px solid transparent;border-radius:12px;padding:13px 14px;outline:none}
+input:focus,select:focus{border-color:var(--destaque)}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.opts button{font:inherit;font-size:15px;font-weight:700;color:#fff;background:rgba(255,255,255,.08);border:2px solid rgba(255,255,255,.25);border-radius:12px;padding:12px;cursor:pointer}
+.opts button[aria-pressed=true]{background:var(--destaque);border-color:var(--destaque);color:#06241a}
+.go{font:inherit;font-size:17px;font-weight:800;color:#06241a;background:var(--destaque);border:0;border-radius:14px;padding:16px;cursor:pointer;margin-top:4px;box-shadow:0 8px 24px rgba(34,197,94,.35)}
+.go:disabled{opacity:.6}
+.err{color:#FFB4B4;font-size:14px;font-weight:600}
+.lgpd{font-size:12px;opacity:.6;line-height:1.4;text-align:center}
+.ok{text-align:center;background:rgba(255,255,255,.07);border:1.5px solid rgba(255,255,255,.16);border-radius:20px;padding:28px 20px}
+.ok .ic{width:56px;height:56px;border-radius:50%;background:var(--destaque);color:#06241a;font-size:30px;font-weight:900;display:flex;align-items:center;justify-content:center;margin:0 auto 14px}
+.ok h2{font-size:24px;margin-bottom:8px}.ok p{opacity:.85;margin-bottom:18px;line-height:1.45}
+.ok a{display:block;text-decoration:none;text-align:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="top">
+    <img src="/kaue.jpg" alt="Kaue Fontana">
+    <div><div class="n">Kaue Fontana<svg viewBox="0 0 40 40"><path fill="#0095F6" d="M19.998 3.094 14.638 0l-2.972 5.15H5.432v6.354L0 14.64 3.094 20 0 25.359l5.432 3.137v5.905h5.975L14.638 40l5.36-3.094L25.358 40l3.232-5.6h6.162v-6.01L40 25.359 36.905 20 40 14.641l-5.248-3.03v-6.46h-6.419L25.358 0l-5.36 3.094Z"/><path fill="#fff" d="m17.204 27.5-6.704-6.73 2.428-2.42 4.276 4.3 9.85-9.95 2.446 2.42-12.296 12.38Z"/></svg></div>
+    <div class="h">@kaue.fontana · Mercado Mind</div></div>
+  </div>
+
+  <section id="passo1">
+    <span class="tag">MATERIAL GRATUITO</span>
+    <h1 id="titulo">Preencha os dados para <b>liberar seu material</b></h1>
+    <p class="sub" id="sub">Leva 10 segundos. Assim que enviar, o material abre na hora.</p>
+    <form id="f" novalidate>
+      <div><label for="nome">Seu nome</label><input id="nome" autocomplete="name" placeholder="Como você se chama?" maxlength="120" required></div>
+      <div><label for="tel">Seu WhatsApp</label><input id="tel" type="tel" inputmode="tel" autocomplete="tel" placeholder="(00) 00000-0000" maxlength="20" required></div>
+      <div><label>Você já vende no Mercado Livre?</label>
+        <div class="opts" role="group"><button type="button" data-v="Sim" aria-pressed="false">Sim</button><button type="button" data-v="Não" aria-pressed="false">Ainda não</button></div></div>
+      <div><label for="fat">Quanto sua empresa fatura por mês?</label>
+        <select id="fat" required>
+          <option value="">Escolha uma faixa</option>
+          <option>Ainda não faturo</option><option>Até R$ 10.000</option><option>R$ 10.000 - R$ 30.000</option><option>R$ 30.000 - R$ 50.000</option>
+          <option>R$ 50.000 - R$ 100.000</option><option>R$ 100.000 - R$ 300.000</option><option>R$ 300.000 - R$ 500.000</option><option>Acima de R$ 500.000</option>
+        </select></div>
+      <p class="err" id="err" hidden></p>
+      <button class="go" id="go" type="submit">Liberar meu material</button>
+      <input id="site" name="site" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;height:0;width:0;opacity:0">
+      <p class="lgpd">Seus dados ficam com a Mercado Mind, no sistema de atendimento que ela usa, e servem para falar com você sobre o seu negócio. Nada de spam.</p>
+    </form>
+  </section>
+
+  <section id="passo2" class="ok" hidden>
+    <div class="ic">✓</div>
+    <h2>Material liberado!</h2>
+    <p>Toque no botão para abrir. Também te mandei no WhatsApp, para você ter sempre à mão.</p>
+    <a class="go" id="abrir" href="#" target="_blank" rel="noopener">Abrir o material</a>
+  </section>
+</main>
+<script>
+const chave = (location.pathname.split('/').filter(Boolean).pop() || '').toLowerCase();
+let mat = null;
+fetch('/materiais.json').then(r => r.json()).then(c => {
+  const k = Object.keys(c).find(x => x.toLowerCase() === chave);
+  if (k) { mat = c[k]; document.querySelector('#titulo').innerHTML = 'Preencha os dados para <b>' + mat.titulo + '</b>'; }
+}).catch(() => {});
+const DIAG = chave === 'diagnostico';
+if (DIAG) {
+  document.querySelector('.tag').textContent = 'DIAGNÓSTICO GRATUITO';
+  document.querySelector('#titulo').textContent = 'Diagnóstico gratuito da sua operação';
+  document.querySelector('#sub').textContent = 'Preencha o formulário rápido para a gente te chamar no WhatsApp e combinar o diagnóstico.';
+  document.querySelector('#go').textContent = 'Quero o diagnóstico';
+}
+let vende = '';
+document.querySelectorAll('.opts button').forEach(b => b.addEventListener('click', () => {
+  vende = b.dataset.v;
+  document.querySelectorAll('.opts button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+}));
+document.querySelector('#f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = document.querySelector('#err'), go = document.querySelector('#go');
+  const nome = document.querySelector('#nome').value.trim();
+  let tel = document.querySelector('#tel').value.replace(/\D/g, '');
+  if (tel.startsWith('55') && tel.length > 11) tel = tel.slice(2);
+  const fat = document.querySelector('#fat').value;
+  if (nome.length < 2 || !vende || !fat) {
+    err.hidden = false; err.textContent = 'Confira: nome, se vende no Mercado Livre e o faturamento.'; return;
+  }
+  // WhatsApp é celular: DDD válido + 9 dígitos começando com 9.
+  if (!/^[1-9][1-9]9\d{8}$/.test(tel) || /^(\d)\1+$/.test(tel.slice(2))) {
+    err.hidden = false; err.textContent = 'Confira o WhatsApp: DDD + número com 9 dígitos, por exemplo (19) 99999-9999.'; return;
+  }
+  err.hidden = true; go.disabled = true; go.textContent = 'Liberando…';
+  try {
+    const r = await fetch('/api/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome, telefone: '+55' + tel, vende, faturamento: fat, material: chave || 'geral', site: document.querySelector('#site').value }) });
+    if (r.status === 400) {
+      const j = await r.json().catch(() => ({}));
+      if (j.motivo === 'sem_whatsapp') {
+        err.hidden = false; err.textContent = 'Esse número não tem WhatsApp. Confere o DDD e o número: o material também vai chegar por lá.';
+        go.disabled = false; go.textContent = DIAG ? 'Quero o diagnóstico' : 'Liberar meu material'; return;
+      }
+    }
+  } catch (_) {}
+  if (DIAG) {
+    document.querySelector('#passo2 h2').textContent = 'Recebido!';
+    document.querySelector('#passo2 p').textContent = 'A gente te chama no WhatsApp para combinar o diagnóstico.';
+    document.querySelector('#abrir').hidden = true;
+    document.querySelector('#passo1').hidden = true;
+    document.querySelector('#passo2').hidden = false;
+    window.scrollTo(0, 0);
+    return;
+  }
+  if (!mat) { err.hidden = false; err.textContent = 'Não achei esse material. Volte no direct e toque no botão de novo.'; go.disabled = false; go.textContent = 'Liberar meu material'; return; }
+  document.querySelector('#abrir').href = mat.pdf;
+  document.querySelector('#passo1').hidden = true;
+  document.querySelector('#passo2').hidden = false;
+  window.scrollTo(0, 0);
+});
+</script>
+</body>
+</html>

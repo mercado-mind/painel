@@ -1,0 +1,194 @@
+{
+  "FULL": {
+    "nome": "o checklist de envio para o Full",
+    "titulo": "liberar o checklist do Full",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-full.pdf",
+    "botao": "Quero o checklist"
+  },
+  "ADS": {
+    "nome": "o checklist semanal de Ads",
+    "titulo": "liberar o checklist de Ads",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-ads.pdf",
+    "botao": "Quero o checklist"
+  },
+  "FLEX": {
+    "nome": "o checklist do Flex",
+    "titulo": "liberar o checklist do Flex",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/flex.pdf",
+    "botao": "Quero o checklist"
+  },
+  "VILAO": {
+    "nome": "o diagnóstico do anúncio vilão",
+    "titulo": "liberar o diagnóstico do anúncio vilão",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/vilao.pdf",
+    "botao": "Quero o diagnóstico"
+  },
+  "IMAGENS": {
+    "nome": "o roteiro das 6 imagens",
+    "titulo": "liberar o roteiro das 6 imagens",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/imagens.pdf",
+    "botao": "Quero o roteiro"
+  },
+  "TACOS": {
+    "nome": "o guia do TACOS",
+    "titulo": "liberar o guia do TACOS",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/tacos.pdf",
+    "botao": "Quero o guia"
+  },
+  "ABC": {
+    "nome": "o passo a passo da curva ABC",
+    "titulo": "liberar o passo a passo da curva ABC",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/abc.pdf",
+    "botao": "Quero a curva ABC"
+  },
+  "CURVA": {
+    "nome": "o passo a passo da curva ABC",
+    "titulo": "liberar o passo a passo da curva ABC",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/abc.pdf",
+    "botao": "Quero a curva ABC"
+  },
+  "OBJECAO": {
+    "nome": "o material das 6 imagens",
+    "titulo": "liberar o material das 6 imagens",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/imagens.pdf",
+    "botao": "Quero o material"
+  },
+  "BENEFICIOS": {
+    "nome": "o material das 6 imagens",
+    "titulo": "liberar o material das 6 imagens",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/imagens.pdf",
+    "botao": "Quero o material"
+  },
+  "CORINGA": {
+    "nome": "o material das 6 imagens",
+    "titulo": "liberar o material das 6 imagens",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/imagens.pdf",
+    "botao": "Quero o material"
+  },
+  "AMBIENTADA": {
+    "nome": "o material das 6 imagens",
+    "titulo": "liberar o material das 6 imagens",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/imagens.pdf",
+    "botao": "Quero o material"
+  },
+  "DIFERENCIAL": {
+    "nome": "o material das 6 imagens",
+    "titulo": "liberar o material das 6 imagens",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/imagens.pdf",
+    "botao": "Quero o material"
+  },
+  "NUMERO": {
+    "nome": "o checklist de envio para o Full",
+    "titulo": "liberar o checklist do Full",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-full.pdf",
+    "botao": "Quero o checklist"
+  },
+  "QUINZE": {
+    "nome": "o checklist de envio para o Full",
+    "titulo": "liberar o checklist do Full",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-full.pdf",
+    "botao": "Quero o checklist"
+  },
+  "SUGESTAO": {
+    "nome": "o checklist de envio para o Full",
+    "titulo": "liberar o checklist do Full",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-full.pdf",
+    "botao": "Quero o checklist"
+  },
+  "ZEROU": {
+    "nome": "o checklist de envio para o Full",
+    "titulo": "liberar o checklist do Full",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-full.pdf",
+    "botao": "Quero o checklist"
+  },
+  "ANTECIPA": {
+    "nome": "o checklist de envio para o Full",
+    "titulo": "liberar o checklist do Full",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-full.pdf",
+    "botao": "Quero o checklist"
+  },
+  "GORDURINHA": {
+    "nome": "o checklist de envio para o Full",
+    "titulo": "liberar o checklist do Full",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-full.pdf",
+    "botao": "Quero o checklist"
+  },
+  "ESCADA": {
+    "nome": "o checklist semanal de Ads",
+    "titulo": "liberar o checklist de Ads",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-ads.pdf",
+    "botao": "Quero o checklist"
+  },
+  "FOLEGO": {
+    "nome": "o checklist semanal de Ads",
+    "titulo": "liberar o checklist de Ads",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-ads.pdf",
+    "botao": "Quero o checklist"
+  },
+  "ATIPICA": {
+    "nome": "o passo a passo da curva ABC",
+    "titulo": "liberar o passo a passo da curva ABC",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/abc.pdf",
+    "botao": "Quero a curva ABC"
+  },
+  "GELADO": {
+    "nome": "o passo a passo da curva ABC",
+    "titulo": "liberar o passo a passo da curva ABC",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/abc.pdf",
+    "botao": "Quero a curva ABC"
+  },
+  "JOAOZINHO": {
+    "nome": "o checklist semanal de Ads",
+    "titulo": "liberar o checklist de Ads",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-ads.pdf",
+    "botao": "Quero o checklist"
+  },
+  "GANGORRA": {
+    "nome": "o passo a passo da curva ABC",
+    "titulo": "liberar o passo a passo da curva ABC",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/abc.pdf",
+    "botao": "Quero a curva ABC"
+  },
+  "MANIVELA": {
+    "nome": "o passo a passo da curva ABC",
+    "titulo": "liberar o passo a passo da curva ABC",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/abc.pdf",
+    "botao": "Quero a curva ABC"
+  },
+  "VENDAVAL": {
+    "nome": "o guia do TACOS",
+    "titulo": "liberar o guia do TACOS",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/tacos.pdf",
+    "botao": "Quero o guia"
+  },
+  "SUOR": {
+    "nome": "o diagnóstico do anúncio vilão",
+    "titulo": "liberar o diagnóstico do anúncio vilão",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/vilao.pdf",
+    "botao": "Quero o diagnóstico"
+  },
+  "PINGADA": {
+    "nome": "o passo a passo da curva ABC",
+    "titulo": "liberar o passo a passo da curva ABC",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/abc.pdf",
+    "botao": "Quero a curva ABC"
+  },
+  "BAGUNCA": {
+    "nome": "o roteiro das 6 imagens",
+    "titulo": "liberar o roteiro das 6 imagens",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/imagens.pdf",
+    "botao": "Quero o roteiro"
+  },
+  "FOLGA": {
+    "nome": "o checklist de envio para o Full",
+    "titulo": "liberar o checklist do Full",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-full.pdf",
+    "botao": "Quero o checklist"
+  },
+  "ENVIO": {
+    "nome": "o checklist de envio para o Full",
+    "titulo": "liberar o checklist do Full",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-full.pdf",
+    "botao": "Quero o checklist"
+  }
+}
