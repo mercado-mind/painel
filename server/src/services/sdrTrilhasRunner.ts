@@ -232,7 +232,9 @@ async function conversaDoLead(r: TrilhaRow, now: number): Promise<"pausou" | "pa
   if (!r.phone_key) return null;
   const base = r.pausado_em ? r.entrou_em : (r.retomado_em || r.entrou_em);
   // Resposta automática do WhatsApp Business do lead (chega segundos depois do nosso template) não conta como conversa.
-  const { data: msgs } = await supabase.from("sdr_wa_messages").select("at, from_me, body").eq("phone_key", r.phone_key).gt("at", base).order("at", { ascending: true }).limit(200);
+  const { numerosDoLead } = await import("./sdrIaEvo");
+  const nums = await numerosDoLead(r.lead_id, r.phone_key);
+  const { data: msgs } = await supabase.from("sdr_wa_messages").select("at, from_me, body").in("phone_key", nums).gt("at", base).order("at", { ascending: true }).limit(200);
   let lastIn: number | null = null, ultimaNossa = 0;
   for (const m of (msgs || []) as any[]) {
     const t = Date.parse(m.at);
@@ -286,8 +288,10 @@ export async function planoB(r: TrilhaRow, cods: string[], now: number): Promise
   const cod = cods.find((c) => D0_PLANO_B.has(c));
   if (!cod) return "";
   if ((r.enviados || []).some((x: any) => x.cod === "B0")) return "plano B já feito";
-  const { data: l } = await supabase.from("crm_leads").select("phone, phone_key, name").eq("id", r.lead_id).maybeSingle();
-  const tel = String((l as any)?.phone || "").replace(/\D/g, "");
+  // crm_leads não tem o telefone completo (só phone_key = DDD + 8 dígitos): monta o celular com o 9.
+  const { data: l } = await supabase.from("crm_leads").select("phone_key, name").eq("id", r.lead_id).maybeSingle();
+  const pkL = String((l as any)?.phone_key || r.phone_key || "").replace(/\D/g, "");
+  const tel = pkL.length === 10 ? `55${pkL.slice(0, 2)}9${pkL.slice(2)}` : "";
   const inst = sdrInstance();
   const nome = String(r.nome || (l as any)?.name || "").trim().split(/\s+/)[0] || "tudo bem";
   let enviado = false;

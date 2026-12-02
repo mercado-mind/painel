@@ -270,6 +270,11 @@ export async function cadastrosDoTelefone(pk: string): Promise<any[]> {
   const { data: l } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at, phone_masked").eq("id", alias).limit(1);
   return (l || []) as any[];
 }
+/** Todos os números de um lead: o do formulário e os que ele usou para escrever. */
+export async function numerosDoLead(leadId: string, pk: string | null): Promise<string[]> {
+  const al = await readCfg<Record<string, string>>(ALIAS_KEY, {});
+  return [...new Set([pk, ...Object.keys(al).filter((k) => al[k] === leadId)].filter(Boolean) as string[])];
+}
 const semAcento = (t: string) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 /** Mensagem de quem veio do site/formulário. */
 export const veioDoSite = (t: string) => /vim atrav[eé]s do site|gest[aã]o de publicidade|preenchi (o )?formul|vi o an[uú]ncio|quiz/i.test(String(t || ""));
