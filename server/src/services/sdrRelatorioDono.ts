@@ -39,7 +39,7 @@ export function periodoDoTexto(txt: string, now = Date.now()): Periodo {
 export type Relatorio = {
   periodo: Periodo;
   leads: { total: number; anuncio: number; instagram: number; outros: number; qualificados: number };
-  trafego: { gasto: number | null; dadosAte: string | null; porLeadAnuncio: number | null };
+  trafego: { gasto: number | null; dadosAte: string | null; porLeadAnuncio: number | null; parcialAte?: string | null };
   ia: { conversas: number; responderam: number; respostas: number };
   ligacoes: { falei: number; naoAtendeu: number };
   reunioes: { marcadas: number; porReuniao: number | null };
@@ -56,10 +56,11 @@ export async function relatorioDono(p: Periodo, now = Date.now()): Promise<Relat
   const testes = new Set([...(iaCfg.telefonesTeste || []), alertaNumero() || ""].map(fim8).filter((x) => x.length === 8));
   const ehTeste = (nome: string | null | undefined, tel: string | null | undefined) => ehTesteNome(nome) || testes.has(fim8(tel));
 
-  const [leadsR, metaR, ultMetaR, msgsR, notasR, agR, bizR, trR, hublaR, proxR] = await Promise.all([
+  const [leadsR, metaR, ultMetaR, syncR, msgsR, notasR, agR, bizR, trR, hublaR, proxR] = await Promise.all([
     supabase.from("crm_leads").select("id, name, phone_key, source, campaign, ad, revenue").gte("created_at", iIso).lte("created_at", fIso).limit(5000),
     supabase.from("marketing_meta_daily").select("spend").eq("level", "campaign").gte("day", p.de).lte("day", p.ate).limit(5000),
     supabase.from("marketing_meta_daily").select("day").eq("level", "campaign").order("day", { ascending: false }).limit(1),
+    supabase.from("marketing_sync_runs").select("finished_at").like("resource_key", "fill:meta:%").eq("status", "complete").order("finished_at", { ascending: false }).limit(1),
     supabase.from("sdr_wa_messages").select("phone_key, from_me, source").gte("at", iIso).lte("at", fIso).limit(10000),
     supabase.from("sdr_lead_notas").select("body").like("author", "Kaue%").gte("created_at", iIso).lte("created_at", fIso).limit(1000),
     supabase.from("sdr_agenda").select("lead_id, lead_name, status").gte("created_at", iIso).lte("created_at", fIso).neq("status", "cancelada").limit(2000),
@@ -95,7 +96,11 @@ export async function relatorioDono(p: Periodo, now = Date.now()): Promise<Relat
   return {
     periodo: p,
     leads: { total: leads.length, anuncio: nAnuncio, instagram: nInsta, outros: leads.length - nAnuncio - nInsta, qualificados },
-    trafego: { gasto, dadosAte: ((ultMetaR.data || []) as any[])[0]?.day ?? null, porLeadAnuncio: gasto != null && nAnuncio ? Math.round((gasto / nAnuncio) * 100) / 100 : null },
+    trafego: {
+      gasto, dadosAte: ((ultMetaR.data || []) as any[])[0]?.day ?? null, porLeadAnuncio: gasto != null && nAnuncio ? Math.round((gasto / nAnuncio) * 100) / 100 : null,
+      // O gasto de hoje vem da última leitura da Meta: se foi de manhã, o número de hoje está incompleto.
+      parcialAte: (() => { const f = Date.parse(((syncR.data || []) as any[])[0]?.finished_at || ""); return p.ate === diaBr(now) && f && diaBr(f) === p.ate && now - f > 3600_000 ? new Date(f - BR).toISOString().slice(11, 16) : null; })(),
+    },
     ia: { conversas: new Set(ia.map((m) => m.phone_key)).size, responderam: new Set(msgs.filter((m) => !m.from_me).map((m) => m.phone_key)).size, respostas: ia.length },
     ligacoes: { falei: notas.filter((n) => /^Liga[cç][aã]o \(Kaue\): (?!n[aã]o atendeu)/i.test(n.body)).length, naoAtendeu: notas.filter((n) => /^Liga[cç][aã]o \(Kaue\): n[aã]o atendeu/i.test(n.body)).length },
     reunioes: { marcadas: reunioes, porReuniao: reunioes && gasto != null ? Math.round(((gasto + custoSdr) / reunioes) * 100) / 100 : null },
@@ -115,7 +120,7 @@ export async function relatorioDono(p: Periodo, now = Date.now()): Promise<Relat
 export function textoRelatorio(r: Relatorio, cabeca = "📊 *Relatório"): string {
   const L = r.leads;
   const origem = [L.anuncio && `${L.anuncio} anúncio`, L.instagram && `${L.instagram} Instagram`, L.outros && `${L.outros} outros`].filter(Boolean).join(" · ");
-  const trafego = r.trafego.gasto == null ? "sem dado de gasto" : `${brl(r.trafego.gasto)} gastos${r.trafego.porLeadAnuncio != null ? ` · ${brl(r.trafego.porLeadAnuncio)} por lead de anúncio` : ""}${r.trafego.dadosAte && r.trafego.dadosAte < r.periodo.ate ? ` (gasto até ${ddmm(r.trafego.dadosAte)})` : ""}`;
+  const trafego = r.trafego.gasto == null ? "sem dado de gasto" : `${brl(r.trafego.gasto)} gastos${r.trafego.porLeadAnuncio != null ? ` · ${brl(r.trafego.porLeadAnuncio)} por lead de anúncio` : ""}${r.trafego.dadosAte && r.trafego.dadosAte < r.periodo.ate ? ` (gasto até ${ddmm(r.trafego.dadosAte)})` : r.trafego.parcialAte ? ` (gasto de hoje só até ${r.trafego.parcialAte}; o dia completo entra amanhã)` : ""}`;
   const vendas = [r.vendas.gestao ? `${r.vendas.gestao} gestão (${brl(r.vendas.gestaoValor)})` : "", r.vendas.hubla ? `${r.vendas.hubla} curso/comunidade` : ""].filter(Boolean).join(" · ") || "nenhuma registrada";
   const prox = r.agora.proximas.length ? r.agora.proximas.map((p) => `${p.quando} ${p.nome}`).join(", ") : "nenhuma marcada";
   return [
