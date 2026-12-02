@@ -178,10 +178,14 @@ export function valoresDoPasso(p: Passo, d: { nome: string; faturamento: string 
 }
 
 /** É quarta, 12:30–12:45, e o lead pode receber o convite da aula? */
+/** 02/12: o convite da aula (template "amanhã tem aula") sai na quarta às 19h. É também o prazo para desmarcar a aula. */
+export const CONVITE_AULA_HORA = "19:00";
+/** Lembrete no WhatsApp do dono na quarta: "vai ter aula amanhã? responda sem aula até 19h". */
+export const LEMBRETE_AULA_HORA = "15:00";
 export function conviteAulaAgora(e: EstadoTrilha, now: number): boolean {
   if (e.trilha !== "comunidade") return false;
   const d = brDia(now), m = (now - inicioDia(d)) / 60_000;
-  if (dow(d) !== 3 || m < toMin("12:30") || m >= toMin("12:45")) return false;
+  if (dow(d) !== 3 || m < toMin(CONVITE_AULA_HORA) || m >= toMin(CONVITE_AULA_HORA) + 15) return false;
   // 02/12: quem entrou até 2 h antes já recebe (antes era 24 h e quem chegava na terça/quarta perdia a aula da semana).
   if (now - e.entrouEm < 2 * 3600_000) return false;
   const convites = e.enviados.filter((x) => (x.cod === "A1" || x.cod === "A1h") && !x.erro);
