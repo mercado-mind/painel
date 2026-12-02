@@ -55,3 +55,16 @@ test("ofertas: marca o anúncio do link, ordena por preço e acha a categoria ma
     assert.equal(s.mainCategoryId, "C1");
     assert.deepEqual(s.list[0].categoryPath, ["Brinquedos", "Piscinas"]);
 });
+
+import { summarizeListing } from "../src/services/referenceItemRules";
+
+test("anúncio da busca: preço, categoria publicada, vendedor e envio", () => {
+    const l = summarizeListing({ id: "mlb7630349296", title: "Kit 4 Caixa Mdf", price: 39.9, category_id: "MLB1", listing_type_id: "gold_special",
+        seller: { id: 5, nickname: "LOJA" }, shipping: { logistic_type: "fulfillment", free_shipping: false }, thumbnail: "http://img/x.jpg", catalog_product_id: null }, ["Casa", "Caixas"]);
+    assert.equal(l.id, "MLB7630349296");
+    assert.equal(l.listingType, "Clássico");
+    assert.equal(l.logistic, "Full");
+    assert.equal(l.thumbnail, "https://img/x.jpg");
+    assert.deepEqual(l.categoryPath, ["Casa", "Caixas"]);
+    assert.equal(l.seller.nickname, "LOJA");
+});
