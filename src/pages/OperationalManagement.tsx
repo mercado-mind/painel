@@ -793,7 +793,7 @@ export default function OperationalManagement() {
   return (
     <div className="flex min-h-screen w-full flex-col bg-slate-50">
       <header className="sticky top-0 z-10 flex h-16 items-center border-b bg-white px-6">
-        <h1 className="text-lg font-bold text-slate-900">{OPERATIONAL_MANAGEMENT_TITLE} · {isSettings ? "Configurações" : isApprovals ? "Aprovar Tarefas" : isBaseHealth ? "Saúde da base" : isLookup ? "Consultar anúncio" : "Dashboard"}</h1>
+        <h1 className="text-lg font-bold text-slate-900">{OPERATIONAL_MANAGEMENT_TITLE} · {isSettings ? "Configurações" : isApprovals ? "Aprovar Tarefas" : isBaseHealth ? "Saúde da base" : isLookup ? "Consultar catálogo" : "Dashboard"}</h1>
       </header>
       <div className="mx-auto w-full max-w-[1500px] space-y-6 p-4 sm:p-6 lg:p-8">
         {isSettings && (
