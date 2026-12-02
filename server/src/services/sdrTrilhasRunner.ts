@@ -175,15 +175,15 @@ async function dispararNoDataCrazy(r: TrilhaRow, p: Passo, valores: string[], no
 export const NAO_CONTATAR = "tag Não contatar (conferida no DataCrazy)";
 export const VARS_KEY = "sdr_trilhas_vars";
 export type VarsLead = { cod: string; v: string[]; at: string };
+// 02/12: uma chave por lead. Antes era um objeto único para todos: dois leads ao mesmo tempo (ler, mudar, gravar)
+// podiam apagar as variáveis um do outro, e o template saía com campo vazio (a Meta recusa).
+const varsKey = (leadId: string) => `${VARS_KEY}:${leadId}`;
 async function guardarVars(leadId: string, cod: string, valores: string[], now: number) {
-  const tudo = await readCfg<Record<string, VarsLead>>(VARS_KEY, {});
-  for (const [k, x] of Object.entries(tudo)) if (now - Date.parse(x.at) > 7 * 86_400_000) delete tudo[k];
-  tudo[leadId] = { cod, v: valores.map((x) => String(x ?? "").slice(0, 200)), at: new Date(now).toISOString() };
-  await writeCfg(VARS_KEY, tudo);
+  await writeCfg(varsKey(leadId), { cod, v: valores.map((x) => String(x ?? "").slice(0, 200)), at: new Date(now).toISOString() } as VarsLead);
 }
 /** Valores do último passo pedido para o lead (o fluxo do DataCrazy lê var1..var3). */
 export async function varsDoLead(leadId: string): Promise<{ cod: string | null; var1: string; var2: string; var3: string }> {
-  const x = (await readCfg<Record<string, VarsLead>>(VARS_KEY, {}))[leadId];
+  const x = (await readCfg<VarsLead | null>(varsKey(leadId), null)) || (await readCfg<Record<string, VarsLead>>(VARS_KEY, {}))[leadId];
   const v = (i: number) => (x?.v?.[i] && x.v[i].trim()) || "-";
   return { cod: x?.cod ?? null, var1: v(0), var2: v(1), var3: v(2) };
 }
