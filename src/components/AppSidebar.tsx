@@ -59,6 +59,7 @@ const allItems = [
     children: [
       { title: "Dashboard", url: "/gestao-operacional/dashboard", value: "operational_management_dashboard" },
       { title: "Saúde da base", url: "/gestao-operacional/saude-base", value: "operational_management_base_health" },
+      { title: "Consultar anúncio", url: "/gestao-operacional/consultar-anuncio", value: "operational_management_reference_item" },
       { title: "Aprovar Tarefas", url: "/gestao-operacional/aprovar-tarefas", value: "operational_management_approvals" },
       { title: "Configurações", url: "/gestao-operacional/configuracoes", value: "operational_management_settings" },
     ],
