@@ -1,11 +1,12 @@
 import { MLApiClient } from "./mlApiClient";
 import { MLTokenService } from "./mlTokenService";
-import { parseReferenceLink, summarizeItem } from "./referenceItemRules";
+import { parseCatalogQuery, summarizeCategoryAttributes, summarizeProduct } from "./referenceItemRules";
 
 /**
- * Consulta de anúncio de terceiro (concorrente) por link, com o token da conta da Mercado Mind.
- * O token fica no servidor. A resposta diz o que cada chamada ao Mercado Livre devolveu (status),
- * para sabermos o que é público e o que não é.
+ * Consulta de catálogo do Mercado Livre por link, nome ou EAN, com o token da conta da Mercado Mind.
+ * 1) Base de produtos (/products/search): ficha técnica padrão, fotos oficiais e domínio.
+ * 2) Categoria sugerida (/domain_discovery) e os campos de ficha técnica que ela pede (/categories/{id}/attributes).
+ * O anúncio de outro vendedor não é lido (o Mercado Livre devolve 403). O token fica no servidor.
  */
 const DEFAULT_OWNER = "0acfd5f4-c31c-4b8e-a453-4512195df153"; // Demo Mercado Mind
 export const referenceOwnerId = () => process.env.REFERENCE_ITEM_OWNER_ID || DEFAULT_OWNER;
@@ -29,37 +30,48 @@ async function call(calls: Call[], endpoint: string, token: string) {
     }
 }
 
-export async function lookupReferenceItem(userId: string, link: string) {
-    const target = parseReferenceLink(link);
-    if (!target) throw new ReferenceItemError(400, "Não encontrei o código do anúncio nesse link (MLB…).");
-    const { accessToken } = await MLTokenService.getValidAccessToken(userId, referenceOwnerId());
+export async function lookupCatalog(userId: string, input: string) {
+    const query = parseCatalogQuery(input);
+    if (!query) throw new ReferenceItemError(400, "Cole um link do Mercado Livre, o nome do produto ou o EAN.");
+    const { accessToken: token } = await MLTokenService.getValidAccessToken(userId, referenceOwnerId());
     const calls: Call[] = [];
 
-    let itemId = target.kind === "item" ? target.id : null;
+    // 1) Base de produtos do Mercado Livre
+    let candidates: any[] = [];
     let product: any = null;
-    if (target.kind === "product") {
-        product = await call(calls, `/products/${target.id}`, accessToken);
-        itemId = product?.buy_box_winner?.item_id || null;
+    if (query.kind === "product") {
+        product = await call(calls, `/products/${query.id}`, token);
+    } else {
+        const param = query.kind === "gtin" ? `product_identifier=${query.value}` : `q=${encodeURIComponent(query.value)}`;
+        const search = await call(calls, `/products/search?site_id=MLB&${param}&limit=10`, token);
+        candidates = Array.isArray(search?.results) ? search.results : [];
+        const best = candidates.find((c) => c.status === "active") || candidates[0];
+        if (best?.id) product = (await call(calls, `/products/${best.id}`, token)) || best;
     }
 
-    const item = itemId ? await call(calls, `/items/${itemId}?include_attributes=all`, accessToken) : null;
-    const [desc, seller, category] = item ? await Promise.all([
-        call(calls, `/items/${itemId}/description`, accessToken),
-        item.seller_id ? call(calls, `/users/${item.seller_id}`, accessToken) : Promise.resolve(null),
-        item.category_id ? call(calls, `/categories/${item.category_id}`, accessToken) : Promise.resolve(null),
-    ]) : [null, null, null];
+    // 2) Categoria sugerida e campos de ficha técnica que ela pede
+    const title = product?.name || (query.kind === "text" ? query.value : null);
+    let category: any = null;
+    if (title) {
+        const found = await call(calls, `/sites/MLB/domain_discovery/search?q=${encodeURIComponent(title)}&limit=3`, token);
+        const top = Array.isArray(found) ? found[0] : null;
+        if (top?.category_id) {
+            const attrs = await call(calls, `/categories/${top.category_id}/attributes`, token);
+            const fields = summarizeCategoryAttributes(Array.isArray(attrs) ? attrs : []);
+            category = {
+                id: top.category_id, name: top.category_name ?? null, domainId: top.domain_id ?? null, domainName: top.domain_name ?? null,
+                requiredFields: fields.filter((f) => f.required), otherFields: fields.filter((f) => !f.required).length,
+            };
+        }
+    }
 
     return {
-        link,
-        target,
+        input,
+        query,
         tokenAccount: "Mercado Mind (conta própria)",
         calls,
-        item: item ? summarizeItem(
-            item,
-            desc?.plain_text ?? null,
-            seller,
-            Array.isArray(category?.path_from_root) ? category.path_from_root.map((c: any) => c.name) : null,
-        ) : null,
-        product: product ? { id: product.id, name: product.name ?? null, status: product.status ?? null, buyBoxWinner: product.buy_box_winner ?? null } : null,
+        product: product ? summarizeProduct(product) : null,
+        candidates: candidates.map((c) => ({ id: c.id, name: c.name, status: c.status, domainId: c.domain_id })),
+        category,
     };
 }
