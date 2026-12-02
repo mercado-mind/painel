@@ -41,6 +41,9 @@ export function parseCatalogQuery(input: string): CatalogQuery | null {
     return { kind: "text", value: raw, from: "text" };
 }
 
+const LISTING_NAMES: Record<string, string> = { gold_pro: "Premium", gold_special: "Clássico" };
+const LOGISTIC_NAMES: Record<string, string> = { fulfillment: "Full", cross_docking: "Coleta", drop_off: "Agência", xd_drop_off: "Agência", self_service: "Flex" };
+
 /** Resumo de um produto do catálogo do Mercado Livre (/products/{id} ou item do /products/search). */
 export function summarizeProduct(p: any) {
     return {
@@ -55,7 +58,16 @@ export function summarizeProduct(p: any) {
         pictures: (p?.pictures || []).map((x: any) => x.url || x.secure_url).filter(Boolean),
         mainFeatures: (p?.main_features || []).map((f: any) => f.text).filter(Boolean),
         description: p?.short_description?.content ?? null,
-        buyBoxWinner: p?.buy_box_winner ? { itemId: p.buy_box_winner.item_id, price: p.buy_box_winner.price ?? null } : null,
+        buyBoxWinner: p?.buy_box_winner ? {
+            itemId: p.buy_box_winner.item_id, price: p.buy_box_winner.price ?? null, originalPrice: p.buy_box_winner.original_price ?? null,
+            categoryId: p.buy_box_winner.category_id ?? null, sellerId: p.buy_box_winner.seller_id ?? null,
+            listingType: LISTING_NAMES[p.buy_box_winner.listing_type_id] || p.buy_box_winner.listing_type_id || null,
+            logistic: LOGISTIC_NAMES[p.buy_box_winner?.shipping?.logistic_type] || p.buy_box_winner?.shipping?.logistic_type || null,
+            freeShipping: p.buy_box_winner?.shipping?.free_shipping ?? null,
+        } : null,
+        priceRange: p?.buy_box_winner_price_range ? { min: p.buy_box_winner_price_range.min?.price ?? null, max: p.buy_box_winner_price_range.max?.price ?? null } : null,
+        childrenIds: p?.children_ids || [],
+        parentId: p?.parent_id ?? null,
     };
 }
 
