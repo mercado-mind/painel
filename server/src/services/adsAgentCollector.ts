@@ -1,5 +1,5 @@
 /**
- * Coletor do Agente de Publicidade (worker do Railway, 10h40 de São Paulo).
+ * Coletor do Agente de Publicidade (cron próprio no Railway, 10h40 de São Paulo, como o item-sales-daily).
  *
  * Só coleta: lê campanhas e anúncios do Mercado Ads de cada conta, nas janelas 30d, 15d, 7d e D-1
  * (todas fechadas em ontem), e SOBRESCREVE a linha da conta/janela em ads_agent_inbox. Não acumula.
@@ -16,7 +16,7 @@
 import { supabase } from "../config/supabase";
 import { MLTokenService } from "./mlTokenService";
 import { MLMetricsService } from "./mlMetricsService";
-import { isCommercePlan } from "../utils/commercePlans";
+import { eligibleAccounts } from "../commerceDaily";
 import { addDays, collectAdsSnapshot, saoPauloToday, SnapshotDeps, SnapshotResult } from "./agentAdsSnapshot";
 
 export type Janela = "30d" | "15d" | "7d" | "d1";
@@ -147,28 +147,10 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
     return summary;
 }
 
-/** Mesmo critério de contas do job diário (commerceDailyDispatcher.eligibleAccounts): cliente ativo, robô ativo, plano Gestão/Publicidade. */
-async function eligibleAccounts(): Promise<CollectorAccount[]> {
-    const [{ data: tokens, error: tokenError }, { data: roles, error: roleError }] = await Promise.all([
-        supabase.from("ml_tokens").select("owner_id,client_name,plano,updated_at")
-            .eq("is_robot_active", true).not("ml_user_id", "is", null).order("updated_at", { ascending: false }),
-        supabase.from("user_roles").select("linked_owner_id").eq("role", "cliente").eq("is_active", true),
-    ]);
-    if (tokenError) throw tokenError;
-    if (roleError) throw roleError;
-    const active = new Set((roles || []).map(r => String(r.linked_owner_id)));
-    const accounts = new Map<string, CollectorAccount>();
-    for (const t of tokens || []) {
-        const ownerId = String(t.owner_id);
-        if (active.has(ownerId) && isCommercePlan(t.plano) && !accounts.has(ownerId)) accounts.set(ownerId, { owner_id: ownerId, client_name: t.client_name });
-    }
-    return [...accounts.values()];
-}
-
 export function productionDeps(): CollectorDeps {
     const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
     return {
-        accounts: eligibleAccounts,
+        accounts: async () => (await eligibleAccounts()).map(a => ({ owner_id: String(a.owner_id), client_name: a.client_name })),
         token: ownerId => MLTokenService.getValidAccessToken(ownerId, ownerId),
         snapshot: (accessToken, ownerId, dateFrom, dateTo) => {
             const deps: SnapshotDeps = {

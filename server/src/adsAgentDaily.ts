@@ -1,0 +1,34 @@
+import './config/env';
+import { redis } from './config/redis';
+import { collectorEnabled, productionDeps, runAdsAgentCollection } from './services/adsAgentCollector';
+import { runWithObservabilityContext } from './utils/observability';
+
+// Coletor do Agente de Publicidade. Roda num cron próprio do Railway (10h40 de São Paulo = 13:40 UTC),
+// na fila de menor prioridade do gateway do ML (P4). O ritmo vem de ML_GLOBAL_MIN_INTERVAL_MS no
+// serviço do cron (1000 ms = 1 chamada por segundo). Só lê o Mercado Livre e só escreve em ads_agent_inbox.
+// ADS_AGENT_OWNER_ID: roda só uma conta (teste). ADS_AGENT_COLLECTOR_ENABLED=true é obrigatório.
+
+export async function runAdsAgentDaily(): Promise<number> {
+    if (!collectorEnabled()) {
+        console.log('[ADS-AGENT] Desligado (ADS_AGENT_COLLECTOR_ENABLED != true). Nada feito.');
+        return 0;
+    }
+    const ownerId = process.env.ADS_AGENT_OWNER_ID || undefined;
+    const summary = await runAdsAgentCollection(productionDeps(), { ownerId });
+    console.log('[ADS-AGENT] RESUMO', JSON.stringify(summary));
+    return summary.interrompida || summary.erros > 0 ? 1 : 0;
+}
+
+if (require.main === module) {
+    runWithObservabilityContext({
+        request_id: `ads-agent-daily:${Date.now()}`,
+        route: 'cron:ads-agent-daily',
+        method: 'JOB',
+        execution_class: 'BACKGROUND_HEAVY',
+        priority: 'P4',
+    }, runAdsAgentDaily).then(exitCode => { redis.disconnect(); process.exit(exitCode); }).catch(error => {
+        console.error('[ADS-AGENT] Falha fatal:', error?.message || error);
+        redis.disconnect();
+        process.exit(1);
+    });
+}

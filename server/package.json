@@ -37,6 +37,8 @@
         "commerce:worker:prod": "node dist/commerceDailyWorker.js",
         "item-sales:daily": "tsx src/itemSalesDaily.ts",
         "item-sales:daily:prod": "node dist/itemSalesDaily.js",
+        "ads:agent:daily": "tsx src/adsAgentDaily.ts",
+        "ads:agent:daily:prod": "node dist/adsAgentDaily.js",
         "commerce:scheduler": "tsx src/commerceDailyScheduler.ts",
         "commerce:scheduler:prod": "node dist/commerceDailyScheduler.js",
         "automation:daily": "tsx src/dailyAutomation.ts",
