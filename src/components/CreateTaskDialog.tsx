@@ -26,7 +26,12 @@ interface CreateTaskDialogProps {
   ownerId?: string;
 }
 
-type RequiredField = { id: string; name: string; value: string; fromReference: boolean; required: boolean };
+type Option = { id: string; name: string };
+type RequiredField = {
+  id: string; name: string; value: string; valueId: string | null;
+  fromReference: boolean; required: boolean;
+  valueType: string; options: Option[]; allowedUnits: Option[]; allowOther: boolean;
+};
 type Reference = {
   reference: {
     title: string | null; description: string | null; brand: string | null;
@@ -105,6 +110,12 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
     try {
       const { apiPost, apiPostMultipart } = await import("@/lib/api");
 
+      // Ficha confirmada (só o que o cliente vê): id do atributo + nome + valor + value_id.
+      const ficha = required
+        .filter((f) => !isInternalField(f))
+        .map((f) => ({ id: f.id, name: f.name, value: f.value, valueId: f.valueId }));
+      const categoriaPath = ref?.category?.path?.join(" › ") || "";
+
       // 1) Grava o rascunho confirmado (alimenta a automação). Não pode travar a criação da tarefa.
       const draft = await apiPost("/api/ad-draft", {
         owner_id: ownerId,
@@ -115,7 +126,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
         category_path: ref?.category?.path ?? null,
         reference: ref?.reference ?? null,
         scavio_raw: ref?.raw ?? null,
-        confirmed_specs: required.map((f) => ({ id: f.id, name: f.name, value: f.value })),
+        confirmed_specs: ficha,
         dimensions: { altura: formData.altura, largura: formData.largura, comprimento: formData.comprimento, peso: formData.peso },
         cost: formData.precoCusto || null,
         stock: formData.qntdEstoque || null,
@@ -124,7 +135,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
         description: formData.description || null,
       }).catch(() => null);
 
-      // 2) Cria a tarefa no ClickUp, exatamente como hoje.
+      // 2) Cria a tarefa no ClickUp. A ficha vai estruturada na descrição (o próximo agente de IA lê daqui).
       const formDataToSend = new FormData();
       formDataToSend.append("listId", listId);
       if (ownerId) formDataToSend.append("owner_id", ownerId);
@@ -139,6 +150,9 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
       formDataToSend.append("peso", formData.peso);
       formDataToSend.append("largura", formData.largura);
       formDataToSend.append("comprimento", formData.comprimento);
+      formDataToSend.append("fichaTecnica", JSON.stringify(ficha));
+      if (ref?.category?.id) formDataToSend.append("categoriaId", ref.category.id);
+      if (categoriaPath) formDataToSend.append("categoriaPath", categoriaPath);
       if (draft && (draft as { id?: string }).id) formDataToSend.append("adDraftId", (draft as { id: string }).id);
       files.forEach((file) => formDataToSend.append("files", file));
       await apiPostMultipart("/api/clickup/create-task", formDataToSend);
@@ -154,8 +168,18 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
     }
   };
 
-  const setReqValue = (id: string, value: string) =>
-    setRequired((prev) => prev.map((f) => (f.id === id ? { ...f, value } : f)));
+  // Texto livre / número: guarda o valor digitado (sem value_id).
+  const setReqText = (id: string, value: string) =>
+    setRequired((prev) => prev.map((f) => (f.id === id ? { ...f, value, valueId: null } : f)));
+
+  // Escolha de uma opção da lista do ML: guarda nome + value_id. "__outro__" libera texto livre.
+  const setReqOption = (id: string, optionId: string) =>
+    setRequired((prev) => prev.map((f) => {
+      if (f.id !== id) return f;
+      if (optionId === "__outro__") return { ...f, value: "", valueId: null };
+      const opt = f.options.find((o) => (o.id || o.name) === optionId);
+      return opt ? { ...f, value: opt.name, valueId: opt.id || null } : f;
+    }));
 
   return (
     <Dialog open={open} onOpenChange={(o) => { onOpenChange(o); if (!o) reset(); }}>
@@ -254,6 +278,65 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
           const ultimaPagina = paginaAtual >= totalPaginas - 1;
           const semItens = confirmFields.length === 0;
 
+          const splitNumUnit = (val: string, units: Option[]): [string, string] => {
+            const m = String(val || "").trim().match(/^([0-9]+(?:[.,][0-9]+)?)\s*(.*)$/);
+            const num = m ? m[1] : "";
+            const unit = (m && m[2]) ? m[2] : (units[0]?.name || "");
+            return [num, unit];
+          };
+          const joinNumUnit = (num: string, unit: string) => `${num || ""}${num && unit ? " " : ""}${unit || ""}`.trim();
+
+          const renderField = (f: RequiredField) => {
+            const label = <Label htmlFor={`req-${f.id}`}>{f.name}{f.required ? " *" : ""}</Label>;
+            const hasOptions = f.options.length > 0;
+
+            // Número + unidade (ex.: 10 cm): campo numérico + dropdown de unidade.
+            if (f.valueType === "number_unit" && f.allowedUnits.length > 0) {
+              const [numPart, unitPart] = splitNumUnit(f.value, f.allowedUnits);
+              return (
+                <div key={f.id} className="space-y-1">
+                  {label}
+                  <div className="flex gap-2">
+                    <Input id={`req-${f.id}`} inputMode="decimal" value={numPart} onChange={(e) => setReqText(f.id, joinNumUnit(e.target.value, unitPart))} placeholder="0" />
+                    <Select value={unitPart} onValueChange={(u) => setReqText(f.id, joinNumUnit(numPart, u))}>
+                      <SelectTrigger className="w-32"><SelectValue placeholder="Unidade" /></SelectTrigger>
+                      <SelectContent>{f.allowedUnits.map((u) => <SelectItem key={u.id || u.name} value={u.name}>{u.name}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              );
+            }
+
+            // Lista de opções do ML: dropdown. Se permitir valor livre, inclui "Outro…".
+            if (hasOptions) {
+              const matched = f.options.find((o) => o.name === f.value);
+              const selectValue = matched ? (matched.id || matched.name) : (f.value && f.allowOther ? "__outro__" : "");
+              return (
+                <div key={f.id} className="space-y-1">
+                  {label}
+                  <Select value={selectValue} onValueChange={(v) => setReqOption(f.id, v)}>
+                    <SelectTrigger id={`req-${f.id}`}><SelectValue placeholder={`Selecione ${f.name.toLowerCase()}`} /></SelectTrigger>
+                    <SelectContent className="max-h-72">
+                      {f.options.map((o) => <SelectItem key={o.id || o.name} value={o.id || o.name}>{o.name}</SelectItem>)}
+                      {f.allowOther && <SelectItem value="__outro__">Outro…</SelectItem>}
+                    </SelectContent>
+                  </Select>
+                  {selectValue === "__outro__" && (
+                    <Input className="mt-1" value={f.value} onChange={(e) => setReqText(f.id, e.target.value)} placeholder={`Informe ${f.name.toLowerCase()}`} />
+                  )}
+                </div>
+              );
+            }
+
+            // Texto livre / número simples.
+            return (
+              <div key={f.id} className="space-y-1">
+                {label}
+                <Input id={`req-${f.id}`} value={f.value} onChange={(e) => setReqText(f.id, e.target.value)} placeholder={`Informe ${f.name.toLowerCase()}`} />
+              </div>
+            );
+          };
+
           return (
             <div className="space-y-4">
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
@@ -273,12 +356,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
                   </p>
                 </div>
 
-                {itensDaPagina.map((f) => (
-                  <div key={f.id} className="space-y-1">
-                    <Label htmlFor={`req-${f.id}`}>{f.name}{f.required ? " *" : ""}</Label>
-                    <Input id={`req-${f.id}`} value={f.value} onChange={(e) => setReqValue(f.id, e.target.value)} placeholder={`Informe ${f.name.toLowerCase()}`} />
-                  </div>
-                ))}
+                {itensDaPagina.map((f) => renderField(f))}
               </div>
 
               <div className="flex justify-between gap-2 pt-4">

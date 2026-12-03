@@ -461,7 +461,10 @@ export class ClickUpController {
                 peso,
                 largura,
                 comprimento,
-                owner_id
+                owner_id,
+                fichaTecnica,
+                categoriaId,
+                categoriaPath
             } = body;
 
             if (!listId || !name) {
@@ -530,6 +533,35 @@ export class ClickUpController {
                 });
             }
 
+            // Bloco da ficha técnica para a automação (o próximo agente de IA lê daqui).
+            // Vai legível (id do atributo + nome + valor + value_id) e também em JSON para parsing.
+            let fichaBlock = "";
+            try {
+                const ficha = fichaTecnica ? JSON.parse(String(fichaTecnica)) : null;
+                const itens: any[] = Array.isArray(ficha) ? ficha : (Array.isArray(ficha?.attributes) ? ficha.attributes : []);
+                if (itens.length > 0 || categoriaId) {
+                    const linhas = itens.map((f: any) =>
+                        `- ${f?.name ?? ""} [id=${f?.id ?? ""}]: ${f?.value ?? ""}${f?.valueId ? ` [value_id=${f.valueId}]` : ""}`
+                    );
+                    const jsonPayload = JSON.stringify({
+                        category_id: categoriaId ?? null,
+                        category_path: categoriaPath ?? null,
+                        attributes: itens.map((f: any) => ({ id: f?.id ?? null, name: f?.name ?? null, value_name: f?.value ?? null, value_id: f?.valueId ?? null })),
+                    });
+                    fichaBlock = [
+                        "🧩 Ficha técnica (para automação)",
+                        categoriaId ? `Categoria: ${categoriaPath || ""} (${categoriaId})` : "",
+                        ...linhas,
+                        "",
+                        "<!-- FICHA_JSON",
+                        jsonPayload,
+                        "FICHA_JSON -->",
+                    ].filter(Boolean).join("\n");
+                }
+            } catch (e) {
+                console.warn("[ClickUpController] fichaTecnica inválida, ignorando bloco:", (e as Error).message);
+            }
+
             const taskPayload: any = {
                 name: `${clientPrefix}${name}`,
                 description: [
@@ -541,6 +573,7 @@ export class ClickUpController {
                         `Comprimento: ${packageMeasurements.comprimento} cm`,
                         `Peso: ${packageMeasurements.peso} kg`,
                     ] : []),
+                    ...(fichaBlock ? ["", fichaBlock] : []),
                 ].filter(Boolean).join("\n"),
                 assignees: ClickUpAssignmentSettingsService.asNumbers(assignments, "ad_parent"),
                 due_date: due5Days

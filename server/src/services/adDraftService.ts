@@ -1,37 +1,59 @@
 import { supabase } from "../config/supabase";
-import { MLApiClient } from "./mlApiClient";
-import { MLTokenService } from "./mlTokenService";
+import { MLListingService } from "./mlListingService";
 import { scavioProduct } from "./scavioService";
-import { prefillRequiredFields, isPainelGeneratedField, normName } from "./scavioRules";
+import { isPainelGeneratedField, normName } from "./scavioRules";
+import type { NormalizedSpec } from "./scavioRules";
 
 /**
  * Montagem do rascunho de anúncio automático.
- *  - referenceLookup: puxa o anúncio de referência pelo Scavio e junta os campos OBRIGATÓRIOS
- *    da categoria (API oficial do ML), já pré-preenchidos com as specs do Scavio.
+ *  - referenceLookup: puxa o anúncio de referência pelo Scavio e junta os atributos preenchíveis
+ *    da categoria (mesma fonte da criação de anúncio: MLListingService.getCategoryAttributes),
+ *    já pré-preenchidos (valor + value_id) com a ficha do Scavio.
  *  - saveDraft: grava o rascunho confirmado pelo cliente (alimenta a automação).
  */
 
-async function mlToken(userId: string, ownerId?: string): Promise<string> {
-    const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
-    return accessToken;
-}
+// Campo que o cliente confere. Espelha o modelo usado na criação de anúncio:
+// quando tem `options`, vira dropdown; senão, texto / número+unidade / sim-não.
+export type ConfirmField = {
+    id: string;
+    name: string;
+    valueType: string;                 // list | string | number | number_unit | boolean
+    options: { id: string; name: string }[];
+    allowedUnits: { id: string; name: string }[];
+    required: boolean;
+    allowOther: boolean;               // aceita valor fora da lista
+    value: string;                     // value_name escolhido/pré-preenchido
+    valueId: string | null;            // value_id quando veio de uma opção da lista
+    fromReference: boolean;
+};
 
-async function categoryAttributes(token: string, categoryId: string) {
-    const [attrsRes, catRes] = await Promise.all([
-        MLApiClient.get(`/categories/${categoryId}/attributes`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null),
-        MLApiClient.get(`/categories/${categoryId}`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null),
-    ]);
-    const attrs: any[] = Array.isArray(attrsRes?.data) ? attrsRes!.data : [];
-    // Atributos preenchíveis da categoria (não escondidos, não somente-leitura) e que o painel NÃO gera sozinho.
-    const fields = attrs
-        .filter((a) => !a?.tags?.hidden && !a?.tags?.read_only && !isPainelGeneratedField({ id: a?.id, name: a?.name }))
-        .map((a) => ({
-            id: a.id,
-            name: a.name,
-            required: Boolean(a?.tags?.required || a?.tags?.catalog_required || a?.tags?.conditional_required),
-        }));
-    const path = Array.isArray(catRes?.data?.path_from_root) ? catRes!.data.path_from_root.map((c: any) => c.name) : [];
-    return { fields, path };
+/** Monta os campos de conferência a partir dos atributos ricos do ML + a ficha da referência. */
+function buildFields(mlAttrs: any[], specs: NormalizedSpec[]): ConfirmField[] {
+    const byName = new Map(specs.map((s) => [normName(s.name), s.value]));
+    const byId = new Map(specs.filter((s) => s.id).map((s) => [s.id as string, s.value]));
+
+    return mlAttrs
+        .filter((a) => !a?.tags?.hidden && !isPainelGeneratedField({ id: a?.id, name: a?.name }))
+        .map((a): ConfirmField => {
+            const options = Array.isArray(a?.values)
+                ? a.values.map((v: any) => ({ id: String(v?.id ?? ""), name: String(v?.name ?? "") })).filter((o: any) => o.name)
+                : [];
+            const allowedUnits = Array.isArray(a?.allowed_units)
+                ? a.allowed_units.map((u: any) => ({ id: String(u?.id ?? ""), name: String(u?.name ?? u?.id ?? "") })).filter((u: any) => u.name)
+                : [];
+            const valueType: string = a?.value_type || (options.length ? "list" : "string");
+            const required = Boolean(a?.tags?.required || a?.tags?.catalog_required || a?.tags?.conditional_required);
+            const allowOther = Boolean(a?.tags?.others_allowed) || valueType === "string" || valueType === "number" || valueType === "number_unit";
+
+            const refValue = byId.get(a.id) ?? byName.get(normName(a.name)) ?? "";
+            let value = refValue;
+            let valueId: string | null = null;
+            if (options.length && refValue) {
+                const hit = options.find((o: { id: string; name: string }) => normName(o.name) === normName(refValue));
+                if (hit) { value = hit.name; valueId = hit.id || null; }
+            }
+            return { id: a.id, name: a.name, valueType, options, allowedUnits, required, allowOther, value, valueId, fromReference: Boolean(refValue) };
+        });
 }
 
 export async function referenceLookup(userId: string, ownerId: string | undefined, link: string) {
@@ -42,27 +64,29 @@ export async function referenceLookup(userId: string, ownerId: string | undefine
 
     // Ficha a partir da própria referência (fallback quando a categoria não estiver acessível):
     // toda a ficha técnica do anúncio, menos o que o painel gera sozinho (EAN/GTIN, SKU, Modelo, Linha).
-    const fichaDaReferencia = normalized.specs
+    const fichaDaReferencia: ConfirmField[] = normalized.specs
         .filter((s) => !isPainelGeneratedField(s))
-        .map((s) => ({ id: s.id || `ref:${normName(s.name)}`, name: s.name, value: s.value, fromReference: true, required: false }));
+        .map((s) => ({
+            id: s.id || `ref:${normName(s.name)}`, name: s.name, valueType: "string", options: [], allowedUnits: [],
+            required: false, allowOther: true, value: s.value, valueId: null, fromReference: true,
+        }));
 
-    // 2) Categoria publicada + atributos preenchíveis (API oficial do ML), pré-preenchidos com a referência.
-    let category: { id: string | null; path: string[]; requiredFields: any[]; otherFieldsCount: number } = {
+    // 2) Atributos preenchíveis da categoria (mesma fonte da criação), pré-preenchidos com a referência.
+    let category: { id: string | null; path: string[]; requiredFields: ConfirmField[]; otherFieldsCount: number } = {
         id: normalized.categoryId, path: normalized.categoryPath, requiredFields: fichaDaReferencia, otherFieldsCount: 0,
     };
     if (normalized.categoryId) {
         try {
-            const token = await mlToken(userId, ownerId);
-            const attrs = await categoryAttributes(token, normalized.categoryId);
-            const preenchidos = prefillRequiredFields(attrs.fields, normalized.specs);
-            // Mostra para o cliente o que importa: obrigatórios + o que a referência preencheu.
-            const paraConferir = preenchidos.filter((f) => f.required || f.fromReference);
-            // Garante que specs da referência sem atributo correspondente na categoria também apareçam.
-            const idsConhecidos = new Set(preenchidos.map((f) => normName(f.name)));
-            const extrasDaReferencia = fichaDaReferencia.filter((f) => !idsConhecidos.has(normName(f.name)));
+            const mlAttrs = await MLListingService.getCategoryAttributes(userId, ownerId as string, normalized.categoryId);
+            const campos = buildFields(Array.isArray(mlAttrs) ? mlAttrs : [], normalized.specs);
+            // Mostra o que importa: obrigatórios + o que a referência preencheu.
+            const paraConferir = campos.filter((f) => f.required || f.fromReference);
+            // Specs da referência sem atributo correspondente na categoria também aparecem (como texto).
+            const nomesConhecidos = new Set(campos.map((f) => normName(f.name)));
+            const extrasDaReferencia = fichaDaReferencia.filter((f) => !nomesConhecidos.has(normName(f.name)));
             category = {
                 id: normalized.categoryId,
-                path: attrs.path.length ? attrs.path : normalized.categoryPath,
+                path: normalized.categoryPath,
                 requiredFields: [...paraConferir, ...extrasDaReferencia],
                 otherFieldsCount: 0,
             };
@@ -83,7 +107,7 @@ export type SaveDraftInput = {
     categoryPath?: string[];
     reference?: any;
     scavioRaw?: any;
-    confirmedSpecs?: { id?: string | null; name: string; value: string }[];
+    confirmedSpecs?: { id?: string | null; name: string; value: string; valueId?: string | null }[];
     dimensions?: { altura?: string; largura?: string; comprimento?: string; peso?: string };
     cost?: number | null;
     stock?: number | null;
