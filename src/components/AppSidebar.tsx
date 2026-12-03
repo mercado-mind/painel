@@ -120,23 +120,8 @@ const allItems = [
       { title: "Operação SDR · IA", url: "/comercial/operacao-sdr", value: "comercial_sdr" },
     ],
   },
-  // Publicidade (somente admin): base do Agente de Mercado Ads, por frente, e a coleta diária.
-  {
-    title: "Publicidade",
-    url: "/publicidade/visao-geral",
-    icon: Radar,
-    value: "publicidade",
-    roles: ["admin"],
-    children: [
-      { title: "Visão geral", url: "/publicidade/visao-geral", value: "publicidade_overview" },
-      { title: "Coleta", url: "/publicidade/coleta", value: "publicidade_coleta" },
-      { title: "Reestruturação", url: "/publicidade/reestruturacao", value: "publicidade_reestruturacao" },
-      { title: "Otimização semanal", url: "/publicidade/otimizacao-semanal", value: "publicidade_otimizacao" },
-      { title: "Acompanhamento diário", url: "/publicidade/acompanhamento-diario", value: "publicidade_diario" },
-      { title: "Relatório semanal", url: "/publicidade/relatorio-semanal", value: "publicidade_relatorio" },
-      { title: "Base e fontes", url: "/publicidade/base", value: "publicidade_base" },
-    ],
-  },
+  // Publicidade (somente admin): um item só; as abas ficam dentro da página.
+  { title: "Publicidade", url: "/publicidade/agente", icon: Radar, value: "publicidade", roles: ["admin"] },
   // Configurações da Central: por último, abaixo do Comercial (Financeiro e Meta separados).
   {
     title: "Configurações",
