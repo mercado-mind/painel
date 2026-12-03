@@ -137,8 +137,9 @@ const App = () => (
                 <Route path="/comercial/operacao-sdr" element={<ProtectedRoute section="comercial"><ComercialSdr /></ProtectedRoute>} />
                 <Route path="/comercial/:view" element={<ProtectedRoute section="comercial"><Comercial /></ProtectedRoute>} />
                 <Route path="/comercial" element={<Navigate to="/comercial/visao-geral" replace />} />
-                <Route path="/publicidade/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Publicidade /></ProtectedRoute>} />
-                <Route path="/publicidade" element={<Navigate to="/publicidade/visao-geral" replace />} />
+                <Route path="/publicidade/agente" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Publicidade /></ProtectedRoute>} />
+                <Route path="/publicidade/*" element={<Navigate to="/publicidade/agente" replace />} />
+                <Route path="/publicidade" element={<Navigate to="/publicidade/agente" replace />} />
                 <Route path="/meta/visao-geral" element={<ProtectedRoute goals><Goals /></ProtectedRoute>} />
                 <Route path="/meta" element={<Navigate to="/meta/visao-geral" replace />} />
                 <Route path="/configuracoes/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><SettingsCentral /></ProtectedRoute>} />
