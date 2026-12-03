@@ -187,7 +187,7 @@ function VisaoGeral({ base, onSaved }: { base: Base; onSaved: (r: Record<string,
     </div>
 
     <div className="space-y-3">
-      <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Comparativo Luan × agente</h2>
+      <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Comparativo gestor × agente</h2>
       {base.comparativo.map((b) => <BlocoCard key={b.id} bloco={b} base={base} onSaved={onSaved} />)}
     </div>
   </div>;

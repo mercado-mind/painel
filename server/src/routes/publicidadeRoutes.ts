@@ -11,6 +11,7 @@ import { JANELAS_VALIDAS, PUB_REVISOES_KEY, aplicarRevisao, resumoDaColeta, type
  * Só lê o banco do painel. A única gravação é a revisão dos itens (crm_config, chave pub_revisoes).
  * Nenhuma chamada ao Mercado Livre sai daqui.
  */
+const falha = (onde: string, error: unknown) => console.error(`[PUBLICIDADE] ${onde}:`, String((error as any)?.message || error).slice(0, 200));
 const router = Router();
 router.use(authenticateUser);
 router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, next));
@@ -20,7 +21,7 @@ router.get("/base", async (_req, res) => {
     try {
         const revisoes = await readCfg<Revisoes>(PUB_REVISOES_KEY, {});
         return res.json({ versao: BASE_VERSAO, frentes: FRENTES, baseComum: BASE_COMUM, comparativo: COMPARATIVO, ciclo: CICLO, fontes: FONTES, revisoes });
-    } catch { return res.status(503).json({ error: "Não foi possível ler a base de Publicidade." }); }
+    } catch (e) { falha("base", e); return res.status(503).json({ error: "Não foi possível ler a base de Publicidade." }); }
 });
 
 /** Marca um item da base como conferido, a corrigir ou em dúvida, com nota. status vazio limpa a marcação. */
@@ -32,14 +33,14 @@ router.put("/revisao", async (req, res) => {
         if ("error" in out) return res.status(400).json({ error: out.error });
         await writeCfg(PUB_REVISOES_KEY, out.revisoes);
         return res.json({ revisoes: out.revisoes });
-    } catch { return res.status(503).json({ error: "Não foi possível salvar a revisão." }); }
+    } catch (e) { falha("revisao", e); return res.status(503).json({ error: "Não foi possível salvar a revisão." }); }
 });
 
 /** Estado da coleta diária: uma linha por conta e janela (sem os anúncios). */
 router.get("/coleta", async (_req, res) => {
     try {
         const { data, error } = await supabase.from("ads_agent_inbox")
-            .select("owner_id,janela,date_from,date_to,status,error,warnings,duration_ms,collected_at,ml_user_id,totals:payload->totals,coverage:payload->coverage");
+            .select("owner_id,janela,date_from,date_to,status,error,warnings,duration_ms,collected_at,totals:payload->totals,coverage:payload->coverage");
         if (error) throw error;
         const owners = [...new Set((data || []).map(r => String(r.owner_id)))];
         const nomes = new Map<string, string>();
@@ -49,7 +50,7 @@ router.get("/coleta", async (_req, res) => {
             for (const t of tokens || []) if (t.client_name) nomes.set(String(t.owner_id), String(t.client_name));
         }
         return res.json(resumoDaColeta((data || []) as any[], nomes, new Date()));
-    } catch { return res.status(503).json({ error: "Não foi possível ler a coleta." }); }
+    } catch (e) { falha("coleta", e); return res.status(503).json({ error: "Não foi possível ler a coleta." }); }
 });
 
 /** Campanhas e anúncios coletados de uma conta numa janela. */
@@ -66,7 +67,7 @@ router.get("/coleta/:ownerId", async (req, res) => {
         if (!data) return res.status(404).json({ error: "Sem coleta para esta conta e janela." });
         const p: any = data.payload || {};
         return res.json({ ...data, payload: undefined, campaigns: p.campaigns || [], ads: p.ads || [], totals: p.totals || null, coverage: p.coverage || null });
-    } catch { return res.status(503).json({ error: "Não foi possível ler a coleta desta conta." }); }
+    } catch (e) { falha("coleta/conta", e); return res.status(503).json({ error: "Não foi possível ler a coleta desta conta." }); }
 });
 
 export default router;
