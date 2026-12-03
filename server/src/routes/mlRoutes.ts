@@ -8,7 +8,7 @@ import { MLRobotController } from "../controllers/mlRobotController";
 import { MLPromotionController } from "../controllers/mlPromotionController";
 import { MLSizeGridController } from "../controllers/mlSizeGridController";
 import { MLCampaignController } from "../controllers/mlCampaignController";
-import { agentKeyAuth, getAgentAds } from "../controllers/agentAdsController";
+import { agentKeyAuth, agentGlobalLimiter, agentOwnerLimiter, getAgentAds } from "../controllers/agentAdsController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { syncLimiter, listingsSyncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
 import multer from "multer";
@@ -55,7 +55,7 @@ router.get("/robot/scan/:ownerId", (req, res) => {
 // Leitura de anúncios para o Agente de Publicidade (SOMENTE LEITURA)
 // Chave própria (AGENT_READ_KEY, header x-agent-key). Sem a variável, responde 503.
 // ============================================
-router.get("/agent/ads", refreshLimiter, agentKeyAuth, getAgentAds);
+router.get("/agent/ads", refreshLimiter, agentKeyAuth, agentGlobalLimiter, agentOwnerLimiter, getAgentAds);
 
 // ============================================
 // Todas as rotas abaixo requerem autenticação

@@ -135,7 +135,24 @@ export function sumTotals(items: Array<{ metrics: AgentAdMetrics }>): Totals {
     return { ...t, cost: r2(t.cost), revenue: r2(t.revenue) };
 }
 
+export const MAX_CAMPAIGNS = 25;
+export const DEFAULT_DEADLINE_MS = 25_000;
+
+export class SnapshotTimeoutError extends Error {
+    constructor(message: string) { super(message); this.name = "SnapshotTimeoutError"; }
+}
+
+/** Corrida contra o relógio: o axios do painel não tem timeout, então uma chamada pendurada travaria a rota. */
+export function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
+    if (ms <= 0) return Promise.reject(new SnapshotTimeoutError("Tempo esgotado."));
+    let timer: NodeJS.Timeout;
+    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new SnapshotTimeoutError("Tempo esgotado.")), ms); });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export interface SnapshotDeps {
+    /** Prazo total da leitura, em ms (padrão 25 s). */
+    deadlineMs?: number;
     getCampaigns: () => Promise<MLCampaign[]>;
     /** Sem campaignId: só anúncios ativos. Com campaignId: ativos e pausados da campanha. */
     getAds: (campaignId?: string) => Promise<MLAd[]>;
@@ -162,8 +179,12 @@ const mlbOf = (id: string): string | null => (/^MLB\d+$/i.test(id) ? id.toUpperC
 export async function collectAdsSnapshot(deps: SnapshotDeps): Promise<SnapshotResult> {
     const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
     const warnings: string[] = [];
+    const startedAt = Date.now();
+    const deadline = deps.deadlineMs ?? DEFAULT_DEADLINE_MS;
+    const remaining = () => deadline - (Date.now() - startedAt);
+    let truncated = false;
 
-    const rawCampaigns = await deps.getCampaigns();
+    const rawCampaigns = await withDeadline(deps.getCampaigns(), remaining());
     const campaigns: AgentCampaign[] = rawCampaigns.map(c => ({
         id: String(c.id),
         name: String(c.name || ""),
@@ -193,14 +214,30 @@ export async function collectAdsSnapshot(deps: SnapshotDeps): Promise<SnapshotRe
         byAdGroup.set(row.ad_group_id, row);
     };
 
-    (await deps.getAds()).forEach(put);
+    (await withDeadline(deps.getAds(), remaining())).forEach(put);
 
     const perCampaignCount = new Map<string, number>();
-    for (const campaign of campaigns.slice(0, 25)) {
+    if (campaigns.length > MAX_CAMPAIGNS) {
+        truncated = true;
+        warnings.push(`A conta tem ${campaigns.length} campanhas; só as ${MAX_CAMPAIGNS} primeiras foram lidas por campanha.`);
+    }
+    for (const campaign of campaigns.slice(0, MAX_CAMPAIGNS)) {
+        if (remaining() < 1_000) {
+            truncated = true;
+            warnings.push("Leitura interrompida por tempo: nem todas as campanhas foram lidas por campanha. Repita a chamada.");
+            break;
+        }
         await sleep(400);
-        const ads = await deps.getAds(campaign.id);
-        perCampaignCount.set(campaign.id, ads.length);
-        ads.forEach(put);
+        try {
+            const ads = await withDeadline(deps.getAds(campaign.id), remaining());
+            perCampaignCount.set(campaign.id, ads.length);
+            ads.forEach(put);
+        } catch (error) {
+            if (!(error instanceof SnapshotTimeoutError)) throw error;
+            truncated = true;
+            warnings.push("Leitura interrompida por tempo: nem todas as campanhas foram lidas por campanha. Repita a chamada.");
+            break;
+        }
     }
 
     const ads = [...byAdGroup.values()].sort((a, b) => b.metrics.cost - a.metrics.cost);
@@ -211,7 +248,7 @@ export async function collectAdsSnapshot(deps: SnapshotDeps): Promise<SnapshotRe
         throw new SnapshotIncompleteError("O Mercado Livre devolveu campanhas com gasto, mas nenhum anúncio (provável limite de chamadas ou erro). Tente de novo mais tarde.");
     }
     for (const c of campaigns) {
-        if (c.metrics.cost > 0 && (perCampaignCount.get(c.id) ?? 0) === 0) {
+        if (perCampaignCount.has(c.id) && c.metrics.cost > 0 && perCampaignCount.get(c.id) === 0) {
             warnings.push(`Campanha "${c.name}" (${c.id}) tem gasto de R$ ${c.metrics.cost} mas nenhum anúncio voltou na leitura por campanha.`);
         }
     }
@@ -229,6 +266,6 @@ export async function collectAdsSnapshot(deps: SnapshotDeps): Promise<SnapshotRe
         ads,
         totals: { ads: adsTotals, campaigns: campaignsTotals },
         warnings,
-        complete: !warnings.some(w => w.startsWith("Campanha ")),
+        complete: !truncated && !warnings.some(w => w.startsWith("Campanha ")),
     };
 }

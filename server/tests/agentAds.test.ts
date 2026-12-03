@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
     SnapshotIncompleteError,
+    SnapshotTimeoutError,
     checkAgentKey,
     collectAdsSnapshot,
     isUuid,
@@ -86,4 +87,33 @@ test("campanha com gasto e sem anúncio na leitura por campanha marca incompleto
     });
     assert.equal(out.complete, false);
     assert.ok(out.warnings.some(w => w.includes('Campanha "B"')));
+});
+
+test("prazo estourado no meio da rodada devolve parcial sinalizado, não trava", async () => {
+    const out = await collectAdsSnapshot({
+        deadlineMs: 1_500,
+        getCampaigns: async () => [camp("1", "A", m(10, 50, 500, 2)), camp("2", "B", m(10, 50, 500, 2))],
+        getAds: async (id?: string) => (id === "2" ? new Promise(() => {}) : [ad("MLB1", "1", m(10, 50, 500, 2))]),
+        sleep: noSleep,
+    });
+    assert.equal(out.complete, false);
+    assert.ok(out.warnings.some(w => w.includes("interrompida por tempo")));
+});
+
+test("primeira leitura que pendura vira timeout", async () => {
+    await assert.rejects(
+        collectAdsSnapshot({ deadlineMs: 100, getCampaigns: () => new Promise(() => {}), getAds: async () => [], sleep: noSleep }),
+        SnapshotTimeoutError,
+    );
+});
+
+test("mais de 25 campanhas avisa e marca incompleto", async () => {
+    const many = Array.from({ length: 27 }, (_, i) => camp(String(i), `C${i}`, m(1, 1, 10, 1)));
+    const out = await collectAdsSnapshot({
+        getCampaigns: async () => many,
+        getAds: async (id?: string) => [ad(`MLB${id ?? "x"}`, id ?? "0", m(1, 1, 10, 1))],
+        sleep: noSleep,
+    });
+    assert.equal(out.complete, false);
+    assert.ok(out.warnings.some(w => w.includes("27 campanhas")));
 });
