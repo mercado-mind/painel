@@ -10,6 +10,7 @@ import { ACCESS_ONLY_ROLE, canSeeGoals, firstSectionHome, hasSection, isAdminAll
 const AppSidebar = lazy(() => import("./AppSidebar").then(module => ({ default: module.AppSidebar })));
 const GlobalAnnouncements = lazy(() => import("./GlobalAnnouncements").then(module => ({ default: module.GlobalAnnouncements })));
 const MobileNav = lazy(() => import("./MobileNav").then(module => ({ default: module.MobileNav })));
+const MobileTopBar = lazy(() => import("./MobileTopBar").then(module => ({ default: module.MobileTopBar })));
 
 export function Layout({ children }: { children: React.ReactNode }) {
     const { role, roleData, loading, tier, refreshAuth } = useAuth();
@@ -148,29 +149,33 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <SidebarProvider>
             <div className={cn(
                 "flex min-h-screen w-full bg-slate-50",
-                (isCliente(role) || role === 'aluno_white_label') && "pb-24 md:pb-0"
+                role === 'aluno_white_label' && "pb-24 md:pb-0"
             )}>
                 <Suspense fallback={null}>
-                    <div className={cn((isCliente(role) || role === 'aluno_white_label') && "hidden md:block")}>
+                    {/* Cliente: AppSidebar aparece no mobile como gaveta (Sheet). White-label aluno continua com a barra inferior. */}
+                    <div className={cn(role === 'aluno_white_label' && "hidden md:block")}>
                         <AppSidebar />
                     </div>
                 </Suspense>
-                
+
                 <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
                     <main className="flex-1 overflow-y-auto overflow-x-hidden">
+                        <Suspense fallback={null}>
+                            {isCliente(role) && <MobileTopBar />}
+                        </Suspense>
                         <Suspense fallback={null}>
                             <div className="px-6 pt-6">
                                 <GlobalAnnouncements />
                             </div>
                         </Suspense>
-                        <div className={cn((isCliente(role) || role === 'aluno_white_label') && "pb-24 md:pb-0")}>
+                        <div className={cn(role === 'aluno_white_label' && "pb-24 md:pb-0")}>
                             {children}
                         </div>
                     </main>
                 </div>
 
                 <Suspense fallback={null}>
-                    {(isCliente(role) || role === 'aluno_white_label') && <MobileNav />}
+                    {role === 'aluno_white_label' && <MobileNav />}
                 </Suspense>
             </div>
 
