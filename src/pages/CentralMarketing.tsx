@@ -1797,8 +1797,12 @@ const tempo = (seg: number) => (seg < 90 ? "cerca de 1 min" : `cerca de ${Math.r
 const NAVEGAR = "Pode navegar livremente por outras abas ou fechar este painel: a geração continua no Mac e aparece aqui quando terminar.";
 // Como fica a arte: espelha o central_arte.montar do Mac (07/11): o formato decide; o horário só quando o formato não diz. A IA não escolhe layout.
 const FORMATOS_FRASE = ["frase", "página grifada", "opinião tweet"];
+// Aula e Ideia desenhada (Kaue, 03/12): carrossel em desenho à mão, sem foto; os quadros vêm do roteiro (central_arte.FORMATOS_DESENHO no Mac).
+const DESENHO: Record<string, string> = { "aula desenhada": "Carrossel de 7 a 9 slides em desenho à mão, um quadro por slide, sem foto.", "ideia desenhada": "Carrossel de 3 a 4 slides em desenho à mão, um diagrama por slide, quase sem texto e sem foto." };
 function comoFicaArte(dia: string, hora: number, slides: number, formato = "") {
-  const fmt = formato.trim().toLowerCase(), umSlide = slides ? slides <= 1 : FORMATOS_FRASE.includes(fmt);
+  const fmt = formato.trim().toLowerCase();
+  if (DESENHO[fmt]) return DESENHO[fmt];
+  const umSlide = slides ? slides <= 1 : FORMATOS_FRASE.includes(fmt);
   const frase = umSlide && (hora === 12 || FORMATOS_FRASE.includes(fmt)), ensina = fmt.startsWith("carrossel") || (hora === 10 && !frase);
   if (frase) return [2, 4, 6].includes(new Date(dia + "T12:00:00Z").getUTCDay()) ? "Frase impressa em página de livro empresarial (o modelo muda a cada dia de livro)." : "Frase escrita à mão em página de caderno.";
   if (ensina || slides !== 1) return "O diretor visual escolhe a capa e as imagens de cada slide (telas reais do Ads e do Mercado Livre, quadros de vídeo ou foto da equipe) olhando os posts dos dias em volta, para não repetir. Você vê a composição no roteiro, antes de aprovar.";
@@ -2128,6 +2132,7 @@ function RoteiroPainel({ r, pendente, onFechar, onAprovar, onRefazer, onDescarta
         <span className="mt-1 block text-[11px] text-slate-500">Na hora da arte ele confere de novo: capa diferente no dia, no máximo 3 posts com rosto por dia e tela sem repetir perto. Texto que não couber vai para o tweet.</span></>
         : r.visual?.estilo === "carrossel_azul" ? <>{r.visual.resumo} Carrossel azul Mercado Mind, com foto da equipe na capa e no último slide.</>
         : slides.length === 1 && FORMATOS_FRASE.includes(r.formato.trim().toLowerCase()) ? <>{comoFicaArte(r.dia, r.hora, 1, r.formato)}</>
+        : DESENHO[r.formato.trim().toLowerCase()] ? <>{DESENHO[r.formato.trim().toLowerCase()]} {slides.length} slide{slides.length === 1 ? "" : "s"} neste roteiro.</>
         : <>Este roteiro veio sem a escolha do diretor visual: sai no modelo padrão do formato ({r.formato.toLowerCase().startsWith("carrossel") ? "carrossel azul com foto da equipe na capa e no fim" : "fotos reais com o texto embaixo"}). {slides.length} slide{slides.length === 1 ? "" : "s"}.</>}</div>
     {r.confirmar && <p className="rounded-md bg-amber-50 p-2 text-sm text-amber-900"><b>Ponto para você conferir:</b> {r.confirmar} <span className="block text-xs text-amber-800">A IA não achou isso na metodologia do CÉREBRO (SOPs). Confira o texto ou ajuste o slide antes de aprovar.</span></p>}
     <div className="flex flex-col gap-2">{slides.map((x, i) => <label key={i} className="flex flex-col gap-1 text-xs font-semibold text-slate-600">{i === 0 ? "Capa" : i === slides.length - 1 && slides.length > 2 ? `Slide ${i + 1} · chamada` : `Slide ${i + 1}`}

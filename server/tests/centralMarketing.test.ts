@@ -278,6 +278,18 @@ test("cardDetalhe abre card uuid com vídeo", async () => {
   const d = await cardDetalhe(id, (async () => ({ id, name: "@kaue.fontana — 02/11 — Reel — Lousa", status: { status: "revisão" }, tags: [], list: { id: "901318391679" }, attachments: [{ title: "r.mp4", extension: "mp4", url: "https://x/r.mp4?token=1" }] })) as any);
   assert.equal(d.formato, "reel"); assert.deepEqual(d.videos, ["https://x/r.mp4?token=1"]);
 });
+test("formato: Aula desenhada é carrossel pelo nome e pela mídia", () => {
+  assert.equal(formatoDe("Aula desenhada"), "carrossel");
+  assert.equal(formatoDe("@kaue.fontana — 04/12 — Aula desenhada — ROAS objetivo"), "carrossel");
+  assert.equal(toCard({ id: "abc123", name: "@k — 04/12 — Aula desenhada — ROAS objetivo", status: { status: "revisão" }, midia_tipos: Array(8).fill("imagem") }).formato, "carrossel");
+  assert.equal(toCard({ id: "abc124", name: "@k — 04/12 — Aula desenhada — ROAS objetivo", status: { status: "revisão" }, midia_tipos: [] }).formato, "carrossel");
+});
+test("formato: Ideia desenhada é carrossel pelo nome e pela mídia", () => {
+  assert.equal(formatoDe("Ideia desenhada"), "carrossel");
+  assert.equal(formatoDe("@kaue.fontana — 04/12 — Ideia desenhada — Decisão"), "carrossel");
+  assert.equal(toCard({ id: "abc125", name: "@k — 04/12 — Ideia desenhada — Decisão", status: { status: "revisão" }, midia_tipos: Array(3).fill("imagem") }).formato, "carrossel");
+  assert.equal(toCard({ id: "abc126", name: "@k — 04/12 — Ideia desenhada — Decisão", status: { status: "revisão" }, midia_tipos: [] }).formato, "carrossel");
+});
 test("formato vem da mídia real, não de palavra no nome", () => {
   const t = (name: string, midia_tipos: string[]) => toCard({ id: "abc123", name, status: { status: "aprovado" }, midia_tipos });
   assert.equal(t("@k — 05/11 — Cinema em cenas — Antecipar", Array(5).fill("imagem")).formato, "carrossel");
