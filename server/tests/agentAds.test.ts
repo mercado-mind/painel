@@ -49,16 +49,28 @@ test("soma dos anúncios que não fecha com a campanha gera aviso", async () => 
     assert.ok(out.warnings.some(w => w.startsWith("Soma dos anúncios difere")));
 });
 
-test("campanha com gasto e sem anúncio na leitura por campanha marca incompleto", async () => {
+test("campanha com gasto e sem anúncio listado gera aviso e cobertura abaixo de 100, sem marcar falha de coleta", async () => {
     const out = await collectAdsSnapshot({
+        perCampaign: false,
         getCampaigns: async () => [camp("1", "A", m(30, 100, 1000, 5)), camp("2", "B", m(30, 100, 1000, 5))],
-        getAds: async (id?: string) => (id === "2" ? [] : [ad("MLB1", "1", m(30, 100, 1000, 5)), ad("MLB9", "2", m(30, 100, 1000, 5))]),
+        getAds: async () => [ad("MLB1", "1", m(30, 100, 1000, 5))],
         sleep: noSleep,
     });
-    assert.equal(out.complete, false);
+    assert.equal(out.complete, true);
+    assert.equal(out.coverage.cost_pct, 50);
     assert.ok(out.warnings.some(w => w.includes('Campanha "B"')));
 });
 
+test("perCampaign false faz uma leitura só de anúncios", async () => {
+    const asked: Array<string | undefined> = [];
+    await collectAdsSnapshot({
+        perCampaign: false,
+        getCampaigns: async () => [camp("1", "A", m(10, 50, 500, 2))],
+        getAds: async (id?: string) => { asked.push(id); return [ad("MLB1", "1", m(10, 50, 500, 2), "HOLD")]; },
+        sleep: noSleep,
+    });
+    assert.deepEqual(asked, [undefined]);
+});
 test("prazo estourado no meio da rodada devolve parcial sinalizado, não trava", async () => {
     const out = await collectAdsSnapshot({
         deadlineMs: 1_500,

@@ -28,6 +28,8 @@ export const COLLECTOR_LIMITS = {
     accountDelayMs: 5_000,
     windowDeadlineMs: 120_000,
     breakerConsecutiveFailures: 3,
+    /** Esperas antes de tentar de novo quando o ML responde 5xx (instabilidade dele, não limite). */
+    serverErrorRetryMs: [15_000, 45_000],
 };
 
 export function collectorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -81,6 +83,8 @@ export interface CollectorSummary {
     erros: number;
     interrompida: boolean;
     motivo?: string;
+    /** Resultado de cada conta na rodada (pior status entre as janelas). */
+    porConta: { owner_id: string; cliente?: string; status: "completo" | "parcial" | "erro" | "nao_coletado" }[];
 }
 
 /** Mensagem segura para guardar (sem token, sem corpo de resposta do ML). */
@@ -92,7 +96,13 @@ function safeError(error: any): string {
     if (/desconectada/i.test(msg)) return "Integração do Mercado Livre desconectada.";
     if (/Nenhuma conta/i.test(msg)) return "Nenhuma conta do Mercado Livre vinculada.";
     if (/Tempo esgotado/i.test(msg)) return "Tempo esgotado ao ler o Mercado Livre.";
-    return msg.replace(/APP_USR-[\w-]+|TG-[\w-]+|Bearer\s+\S+/g, "[oculto]").slice(0, 300);
+    const etapa = error?.step ? ` (etapa: ${String(error.step)})` : "";
+    return (msg.replace(/APP_USR-[\w-]+|TG-[\w-]+|Bearer\s+\S+/g, "[oculto]").slice(0, 300)) + etapa;
+}
+
+export function isServerError(error: any): boolean {
+    const status = Number(error?.response?.status ?? error?.status);
+    return status >= 500 && status <= 599;
 }
 
 /** Erros que encerram a conta (tentar as outras janelas só gastaria chamadas): limite, fila, prazo, 401/403. */
@@ -112,7 +122,7 @@ async function safeSave(deps: CollectorDeps, row: InboxRow): Promise<boolean> {
 export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId?: string } = {}): Promise<CollectorSummary> {
     const accounts = (await deps.accounts()).filter(a => !opts.ownerId || a.owner_id === opts.ownerId);
     const windows = windowsFor(deps.now());
-    const summary: CollectorSummary = { accounts: accounts.length, completas: 0, parciais: 0, erros: 0, interrompida: false };
+    const summary: CollectorSummary = { accounts: accounts.length, completas: 0, parciais: 0, erros: 0, interrompida: false, porConta: [] };
     let consecutiveFailures = 0;
 
     for (let i = 0; i < accounts.length; i++) {
@@ -120,6 +130,7 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
         if (i > 0) await deps.sleep(COLLECTOR_LIMITS.accountDelayMs);
 
         let accountFailed = false;
+        const antes = { c: summary.completas, p: summary.parciais, e: summary.erros };
         let token: { accessToken: string; mlUserId?: string | null } | null = null;
         try {
             token = await deps.token(account.owner_id);
@@ -137,7 +148,17 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
                 try {
                     // Token renovado a cada janela (a conta pode levar minutos e o token vence com margem de 5 min).
                     if (index > 0) token = await deps.token(account.owner_id);
-                    const result = await deps.snapshot(token.accessToken, account.owner_id, w.date_from, w.date_to);
+                    let result: SnapshotResult | null = null;
+                    for (let attempt = 0; result === null; attempt++) {
+                        try {
+                            result = await deps.snapshot(token.accessToken, account.owner_id, w.date_from, w.date_to);
+                        } catch (error: any) {
+                            const wait = COLLECTOR_LIMITS.serverErrorRetryMs[attempt];
+                            if (!isServerError(error) || wait === undefined) throw error;
+                            deps.log(`[ADS-AGENT] ML respondeu ${error?.response?.status} em ${account.owner_id}/${w.janela}; nova tentativa em ${wait / 1000}s.`);
+                            await deps.sleep(wait);
+                        }
+                    }
                     const status = result.complete ? "completo" : "parcial";
                     await deps.save({ owner_id: account.owner_id, janela: w.janela, date_from: w.date_from, date_to: w.date_to, status, payload: result, warnings: result.warnings, error: null, ml_user_id: token.mlUserId ?? null, duration_ms: Date.now() - started, collected_at: deps.now().toISOString() });
                     if (status === "completo") summary.completas++; else summary.parciais++;
@@ -158,6 +179,8 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
             }
         }
 
+        summary.porConta.push({ owner_id: account.owner_id, cliente: account.client_name || undefined,
+            status: summary.erros > antes.e ? "erro" : summary.parciais > antes.p ? "parcial" : "completo" });
         consecutiveFailures = accountFailed ? consecutiveFailures + 1 : 0;
         if (consecutiveFailures >= COLLECTOR_LIMITS.breakerConsecutiveFailures) {
             summary.interrompida = true;
@@ -165,6 +188,7 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
             deps.log(`[ADS-AGENT] Disjuntor: ${summary.motivo}`);
             // Contas que ficaram de fora recebem "não coletado" em todas as janelas.
             for (const skipped of accounts.slice(i + 1)) {
+                summary.porConta.push({ owner_id: skipped.owner_id, cliente: skipped.client_name || undefined, status: "nao_coletado" });
                 for (const w of windows) {
                     summary.erros++;
                     await safeSave(deps, { owner_id: skipped.owner_id, janela: w.janela, date_from: w.date_from, date_to: w.date_to, status: "erro", payload: null, warnings: [], error: "Não coletado: rodada interrompida pelo disjuntor.", ml_user_id: null, duration_ms: 0, collected_at: deps.now().toISOString() });
@@ -179,5 +203,5 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
 /** Conta sem Product Ads (anunciante não existe): resultado vazio, mas explícito. */
 export function emptyNoAds(): SnapshotResult {
     const zero = { cost: 0, revenue: 0, units: 0, clicks: 0, impressions: 0 };
-    return { campaigns: [], ads: [], totals: { ads: zero, campaigns: zero }, warnings: ["Conta sem Product Ads (anunciante não encontrado no Mercado Livre)."], complete: true };
+    return { campaigns: [], ads: [], totals: { ads: zero, campaigns: zero }, coverage: { cost_pct: 100, revenue_pct: 100 }, warnings: ["Conta sem Product Ads (anunciante não encontrado no Mercado Livre)."], complete: true };
 }

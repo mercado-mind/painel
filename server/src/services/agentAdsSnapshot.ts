@@ -111,6 +111,8 @@ export function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
 export interface SnapshotDeps {
     /** Prazo total da leitura, em ms (padrão 25 s). */
     deadlineMs?: number;
+    /** false = a leitura geral já traz todos os status (ativos, pausados, em espera): não lê campanha por campanha. Padrão true. */
+    perCampaign?: boolean;
     /** Pausa entre leituras por campanha, em ms (padrão 400). */
     campaignDelayMs?: number;
     getCampaigns: () => Promise<MLCampaign[]>;
@@ -123,6 +125,7 @@ export interface SnapshotResult {
     campaigns: AgentCampaign[];
     ads: AgentAd[];
     totals: { ads: Totals; campaigns: Totals };
+    coverage: { cost_pct: number; revenue_pct: number };
     warnings: string[];
     complete: boolean;
 }
@@ -179,11 +182,11 @@ export async function collectAdsSnapshot(deps: SnapshotDeps): Promise<SnapshotRe
     const perCampaignCount = new Map<string, number>();
     // Leitura por campanha só onde houve gasto na janela (traz anúncios pausados que gastaram).
     const withSpend = campaigns.filter(c => c.metrics.cost > 0);
-    if (withSpend.length > MAX_CAMPAIGNS) {
+    if (deps.perCampaign !== false && withSpend.length > MAX_CAMPAIGNS) {
         truncated = true;
         warnings.push(`A conta tem ${withSpend.length} campanhas com gasto; só as ${MAX_CAMPAIGNS} primeiras foram lidas por campanha.`);
     }
-    for (const campaign of withSpend.slice(0, MAX_CAMPAIGNS)) {
+    for (const campaign of (deps.perCampaign === false ? [] : withSpend.slice(0, MAX_CAMPAIGNS))) {
         if (remaining() < 1_000) {
             truncated = true;
             warnings.push("Leitura interrompida por tempo: nem todas as campanhas foram lidas por campanha. Repita a chamada.");
@@ -209,9 +212,11 @@ export async function collectAdsSnapshot(deps: SnapshotDeps): Promise<SnapshotRe
     if (campaignsTotals.cost > 0 && ads.length === 0) {
         throw new SnapshotIncompleteError("O Mercado Livre devolveu campanhas com gasto, mas nenhum anúncio (provável limite de chamadas ou erro). Tente de novo mais tarde.");
     }
+    const adsByCampaign = new Map<string, number>();
+    for (const a of ads) adsByCampaign.set(a.campaign_id, (adsByCampaign.get(a.campaign_id) || 0) + 1);
     for (const c of campaigns) {
-        if (perCampaignCount.has(c.id) && c.metrics.cost > 0 && perCampaignCount.get(c.id) === 0) {
-            warnings.push(`Campanha "${c.name}" (${c.id}) tem gasto de R$ ${c.metrics.cost} mas nenhum anúncio voltou na leitura por campanha.`);
+        if (c.metrics.cost > 0 && !adsByCampaign.get(c.id)) {
+            warnings.push(`Campanha "${c.name}" (${c.id}) gastou R$ ${c.metrics.cost} na janela, mas nenhum anúncio dela voltou (anúncios movidos de campanha ou removidos).`);
         }
     }
 
@@ -219,15 +224,20 @@ export async function collectAdsSnapshot(deps: SnapshotDeps): Promise<SnapshotRe
     const costGap = pct(adsTotals.cost, campaignsTotals.cost);
     const revenueGap = pct(adsTotals.revenue, campaignsTotals.revenue);
     if (Math.abs(costGap) > 2 || Math.abs(revenueGap) > 2) {
-        warnings.push(`Soma dos anúncios difere do total das campanhas: investimento ${costGap}% e receita ${revenueGap}%. Confira contra o Mercado Ads antes de decidir por campanha.`);
+        warnings.push(`Soma dos anúncios difere do total das campanhas: investimento ${costGap}% e receita ${revenueGap}%. O total por campanha é o que fecha com a conta; a diferença costuma ser de anúncios removidos ou movidos de campanha.`);
     }
-    warnings.push("Anúncios desativados no Mercado Ads que ainda gastaram no período podem não aparecer aqui.");
 
     return {
         campaigns,
         ads,
         totals: { ads: adsTotals, campaigns: campaignsTotals },
+        // Quanto do total das campanhas está explicado pelos anúncios listados (100 = fecha).
+        coverage: {
+            cost_pct: campaignsTotals.cost > 0 ? r2((adsTotals.cost / campaignsTotals.cost) * 100) : 100,
+            revenue_pct: campaignsTotals.revenue > 0 ? r2((adsTotals.revenue / campaignsTotals.revenue) * 100) : 100,
+        },
         warnings,
-        complete: !truncated && !warnings.some(w => w.startsWith("Campanha ")),
+        // "completo" = a leitura terminou. Diferença entre anúncios e campanhas é dado (coverage + avisos), não falha de coleta.
+        complete: !truncated,
     };
 }
