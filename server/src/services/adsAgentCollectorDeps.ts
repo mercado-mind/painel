@@ -7,7 +7,19 @@ import { MLTokenService } from "./mlTokenService";
 import { MLMetricsService } from "./mlMetricsService";
 import { eligibleAccounts } from "../commerceDaily";
 import { collectAdsSnapshot, SnapshotDeps } from "./agentAdsSnapshot";
-import { COLLECTOR_LIMITS, CollectorDeps, emptyNoAds } from "./adsAgentCollector";
+import { COLLECTOR_LIMITS, CollectorDeps, CollectorSummary, emptyNoAds } from "./adsAgentCollector";
+
+const RODADAS_KEY = "ads_agent_rodadas";
+
+/** Guarda o resumo da rodada em crm_config (últimas 60), para a aba Publicidade mostrar se rodou e quais contas. */
+export async function registrarRodada(inicio: Date, fim: Date, s: CollectorSummary): Promise<void> {
+    const { data, error } = await supabase.from("crm_config").select("value").eq("key", RODADAS_KEY).maybeSingle();
+    if (error) throw error;
+    const atual = Array.isArray(data?.value) ? data!.value : [];
+    const rodada = { inicio: inicio.toISOString(), fim: fim.toISOString(), contas: s.accounts, completas: s.completas, parciais: s.parciais, erros: s.erros, interrompida: s.interrompida, motivo: s.motivo, porConta: s.porConta };
+    const { error: e2 } = await supabase.from("crm_config").upsert({ key: RODADAS_KEY, value: [rodada, ...atual].slice(0, 60), updated_at: fim.toISOString() }, { onConflict: "key" });
+    if (e2) throw e2;
+}
 
 export function productionDeps(): CollectorDeps {
     const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));

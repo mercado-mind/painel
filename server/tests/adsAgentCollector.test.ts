@@ -178,3 +178,15 @@ test("5xx que persiste vira erro com a etapa, sem parar a conta", async () => {
     assert.equal(n, 12); // 4 janelas x 3 tentativas
     assert.ok(saved.every(r => r.status === "erro" && String(r.error).endsWith("(etapa: campanhas)")));
 });
+
+test("resumo traz o resultado de cada conta (inclusive as puladas pelo disjuntor)", async () => {
+    const { d } = deps({
+        accountsList: ["a", "b", "c", "d"],
+        token: async (o) => { if (o === "a") return { accessToken: "t" }; throw new Error("Nenhuma conta do Mercado Livre vinculada encontrada."); },
+    });
+    const s = await runAdsAgentCollection(d);
+    assert.deepEqual(s.porConta.map(x => x.status), ["completo", "erro", "erro", "erro"]);
+    const { d: d2 } = deps({ accountsList: ["x", "y", "z", "w"], token: async () => { throw new Error("Integração Mercado Livre desconectada por excesso de falhas."); } });
+    const s2 = await runAdsAgentCollection(d2);
+    assert.deepEqual(s2.porConta.map(x => x.status), ["erro", "erro", "erro", "nao_coletado"]);
+});
