@@ -288,9 +288,13 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
 
           const renderField = (f: RequiredField) => {
             const label = <Label htmlFor={`req-${f.id}`}>{f.name}{f.required ? " *" : ""}</Label>;
-            const hasOptions = f.options.length > 0;
+            // Regra do Mercado Livre (value_type):
+            //  - list / boolean  => SÓ valores pré-definidos (dropdown fechado, sem digitar).
+            //  - string / number => texto livre (com sugestões do ML, se houver).
+            //  - number_unit     => número livre + unidade da lista.
+            const isClosed = (f.valueType === "list" || f.valueType === "boolean") && f.options.length > 0;
 
-            // Número + unidade (ex.: 10 cm): campo numérico + dropdown de unidade.
+            // Número + unidade (ex.: 10 cm): campo numérico + dropdown de unidade (unidade é fechada).
             if (f.valueType === "number_unit" && f.allowedUnits.length > 0) {
               const [numPart, unitPart] = splitNumUnit(f.value, f.allowedUnits);
               return (
@@ -307,10 +311,10 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
               );
             }
 
-            // Lista de opções do ML: dropdown. Se permitir valor livre, inclui "Outro…".
-            if (hasOptions) {
+            // Lista fechada (list/boolean): dropdown SEM opção de digitar — o ML não aceita valor fora da lista.
+            if (isClosed) {
               const matched = f.options.find((o) => o.name === f.value);
-              const selectValue = matched ? (matched.id || matched.name) : (f.value && f.allowOther ? "__outro__" : "");
+              const selectValue = matched ? (matched.id || matched.name) : "";
               return (
                 <div key={f.id} className="space-y-1">
                   {label}
@@ -318,21 +322,30 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
                     <SelectTrigger id={`req-${f.id}`}><SelectValue placeholder={`Selecione ${f.name.toLowerCase()}`} /></SelectTrigger>
                     <SelectContent className="max-h-72">
                       {f.options.map((o) => <SelectItem key={o.id || o.name} value={o.id || o.name}>{o.name}</SelectItem>)}
-                      {f.allowOther && <SelectItem value="__outro__">Outro…</SelectItem>}
                     </SelectContent>
                   </Select>
-                  {selectValue === "__outro__" && (
-                    <Input className="mt-1" value={f.value} onChange={(e) => setReqText(f.id, e.target.value)} placeholder={`Informe ${f.name.toLowerCase()}`} />
-                  )}
                 </div>
               );
             }
 
-            // Texto livre / número simples.
+            // Texto livre / número (string/number): pode digitar, com as sugestões do ML (datalist).
+            const isNumeric = f.valueType === "number";
             return (
               <div key={f.id} className="space-y-1">
                 {label}
-                <Input id={`req-${f.id}`} value={f.value} onChange={(e) => setReqText(f.id, e.target.value)} placeholder={`Informe ${f.name.toLowerCase()}`} />
+                <Input
+                  id={`req-${f.id}`}
+                  inputMode={isNumeric ? "decimal" : undefined}
+                  list={f.options.length ? `dl-${f.id}` : undefined}
+                  value={f.value}
+                  onChange={(e) => setReqText(f.id, e.target.value)}
+                  placeholder={`Informe ${f.name.toLowerCase()}`}
+                />
+                {f.options.length > 0 && (
+                  <datalist id={`dl-${f.id}`}>
+                    {f.options.map((o) => <option key={o.id || o.name} value={o.name} />)}
+                  </datalist>
+                )}
               </div>
             );
           };

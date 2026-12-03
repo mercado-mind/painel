@@ -45,14 +45,16 @@ function buildFields(mlAttrs: any[], specs: NormalizedSpec[]): ConfirmField[] {
             const required = Boolean(a?.tags?.required || a?.tags?.catalog_required || a?.tags?.conditional_required);
             const allowOther = Boolean(a?.tags?.others_allowed) || valueType === "string" || valueType === "number" || valueType === "number_unit";
 
+            const isClosed = (valueType === "list" || valueType === "boolean") && options.length > 0;
             const refValue = byId.get(a.id) ?? byName.get(normName(a.name)) ?? "";
             let value = refValue;
             let valueId: string | null = null;
             if (options.length && refValue) {
                 const hit = options.find((o: { id: string; name: string }) => normName(o.name) === normName(refValue));
                 if (hit) { value = hit.name; valueId = hit.id || null; }
+                else if (isClosed) { value = ""; }   // lista fechada: não guarda valor que o ML não aceita; cliente escolhe.
             }
-            return { id: a.id, name: a.name, valueType, options, allowedUnits, required, allowOther, value, valueId, fromReference: Boolean(refValue) };
+            return { id: a.id, name: a.name, valueType, options, allowedUnits, required, allowOther, value, valueId, fromReference: Boolean(value) };
         });
 }
 
