@@ -22,3 +22,10 @@ comment on table public.ads_agent_inbox is
 alter table public.ads_agent_inbox enable row level security;
 -- Sem políticas: anon e authenticated não leem nem escrevem; só o service role (que ignora RLS).
 revoke all on public.ads_agent_inbox from anon, authenticated;
+
+-- Leitura do Agente de Publicidade pelo usuário só-leitura das rotinas (em vez do service role).
+do $$ begin
+    if exists (select 1 from pg_roles where rolname = 'rotinas_leitura') then
+        grant select on public.ads_agent_inbox to rotinas_leitura;
+    end if;
+end $$;
