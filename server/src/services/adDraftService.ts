@@ -2,7 +2,7 @@ import { supabase } from "../config/supabase";
 import { MLApiClient } from "./mlApiClient";
 import { MLTokenService } from "./mlTokenService";
 import { scavioProduct } from "./scavioService";
-import { prefillRequiredFields } from "./scavioRules";
+import { prefillRequiredFields, isPainelGeneratedField, normName } from "./scavioRules";
 
 /**
  * Montagem do rascunho de anúncio automático.
@@ -22,12 +22,16 @@ async function categoryAttributes(token: string, categoryId: string) {
         MLApiClient.get(`/categories/${categoryId}`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null),
     ]);
     const attrs: any[] = Array.isArray(attrsRes?.data) ? attrsRes!.data : [];
-    const visible = attrs.filter((a) => !a?.tags?.hidden && !a?.tags?.read_only);
-    const required = visible
-        .filter((a) => a?.tags?.required || a?.tags?.catalog_required || a?.tags?.conditional_required)
-        .map((a) => ({ id: a.id, name: a.name }));
+    // Atributos preenchíveis da categoria (não escondidos, não somente-leitura) e que o painel NÃO gera sozinho.
+    const fields = attrs
+        .filter((a) => !a?.tags?.hidden && !a?.tags?.read_only && !isPainelGeneratedField({ id: a?.id, name: a?.name }))
+        .map((a) => ({
+            id: a.id,
+            name: a.name,
+            required: Boolean(a?.tags?.required || a?.tags?.catalog_required || a?.tags?.conditional_required),
+        }));
     const path = Array.isArray(catRes?.data?.path_from_root) ? catRes!.data.path_from_root.map((c: any) => c.name) : [];
-    return { required, otherFieldsCount: visible.length - required.length, path };
+    return { fields, path };
 }
 
 export async function referenceLookup(userId: string, ownerId: string | undefined, link: string) {
@@ -36,22 +40,34 @@ export async function referenceLookup(userId: string, ownerId: string | undefine
     // 1) Scavio: dados do anúncio de referência (aceita o link direto, inclusive /up/).
     const { normalized, raw } = await scavioProduct({ url: link.trim() });
 
-    // 2) Categoria publicada + campos obrigatórios (API oficial do ML).
+    // Ficha a partir da própria referência (fallback quando a categoria não estiver acessível):
+    // toda a ficha técnica do anúncio, menos o que o painel gera sozinho (EAN/GTIN, SKU, Modelo, Linha).
+    const fichaDaReferencia = normalized.specs
+        .filter((s) => !isPainelGeneratedField(s))
+        .map((s) => ({ id: s.id || `ref:${normName(s.name)}`, name: s.name, value: s.value, fromReference: true, required: false }));
+
+    // 2) Categoria publicada + atributos preenchíveis (API oficial do ML), pré-preenchidos com a referência.
     let category: { id: string | null; path: string[]; requiredFields: any[]; otherFieldsCount: number } = {
-        id: normalized.categoryId, path: normalized.categoryPath, requiredFields: [], otherFieldsCount: 0,
+        id: normalized.categoryId, path: normalized.categoryPath, requiredFields: fichaDaReferencia, otherFieldsCount: 0,
     };
     if (normalized.categoryId) {
         try {
             const token = await mlToken(userId, ownerId);
             const attrs = await categoryAttributes(token, normalized.categoryId);
+            const preenchidos = prefillRequiredFields(attrs.fields, normalized.specs);
+            // Mostra para o cliente o que importa: obrigatórios + o que a referência preencheu.
+            const paraConferir = preenchidos.filter((f) => f.required || f.fromReference);
+            // Garante que specs da referência sem atributo correspondente na categoria também apareçam.
+            const idsConhecidos = new Set(preenchidos.map((f) => normName(f.name)));
+            const extrasDaReferencia = fichaDaReferencia.filter((f) => !idsConhecidos.has(normName(f.name)));
             category = {
                 id: normalized.categoryId,
                 path: attrs.path.length ? attrs.path : normalized.categoryPath,
-                requiredFields: prefillRequiredFields(attrs.required, normalized.specs),
-                otherFieldsCount: attrs.otherFieldsCount,
+                requiredFields: [...paraConferir, ...extrasDaReferencia],
+                otherFieldsCount: 0,
             };
         } catch {
-            // Sem token/categoria acessível: segue só com o que o Scavio trouxe.
+            // Sem token/categoria acessível: segue com a ficha da própria referência.
         }
     }
 

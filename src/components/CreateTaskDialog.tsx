@@ -26,7 +26,7 @@ interface CreateTaskDialogProps {
   ownerId?: string;
 }
 
-type RequiredField = { id: string; name: string; value: string; fromReference: boolean };
+type RequiredField = { id: string; name: string; value: string; fromReference: boolean; required: boolean };
 type Reference = {
   reference: {
     title: string | null; description: string | null; brand: string | null;
@@ -97,7 +97,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
 
   // Passo 2: grava o rascunho confirmado e cria a tarefa (como hoje).
   const concluir = async () => {
-    const faltando = required.filter((f) => !isInternalField(f) && !f.value.trim());
+    const faltando = required.filter((f) => f.required && !isInternalField(f) && !f.value.trim());
     if (faltando.length) {
       return toast.error(`Preencha os campos obrigatórios: ${faltando.map((f) => f.name).join(", ")}`);
     }
@@ -275,7 +275,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
 
                 {itensDaPagina.map((f) => (
                   <div key={f.id} className="space-y-1">
-                    <Label htmlFor={`req-${f.id}`}>{f.name} *</Label>
+                    <Label htmlFor={`req-${f.id}`}>{f.name}{f.required ? " *" : ""}</Label>
                     <Input id={`req-${f.id}`} value={f.value} onChange={(e) => setReqValue(f.id, e.target.value)} placeholder={`Informe ${f.name.toLowerCase()}`} />
                   </div>
                 ))}

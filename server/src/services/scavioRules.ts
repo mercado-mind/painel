@@ -116,18 +116,29 @@ export function normalizeScavioProduct(data: any): NormalizedReference {
 /** Normaliza um texto para casar nomes de campos (sem acento, minúsculo). */
 export const normName = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
 
+// Campos que o próprio painel gera/edita na criação do anúncio (createItemFromZero):
+// GTIN/EAN e SELLER_SKU são gerados; MODEL/LINE recebem a cauda longa. Não entram na conferência do cliente.
+export const PAINEL_GENERATED_ATTR_IDS = new Set(["GTIN", "EAN", "SELLER_SKU", "SIZE_GRID_ROW_ID", "MODEL", "LINE"]);
+const GENERATED_NAME_RX = /^(ean|gtin|codigo de barras|codigo universal de produto|codigo universal|sku|modelo|linha)$/;
+export function isPainelGeneratedField(f: { id?: string | null; name: string }): boolean {
+    if (f.id && PAINEL_GENERATED_ATTR_IDS.has(String(f.id).toUpperCase())) return true;
+    return GENERATED_NAME_RX.test(normName(f.name || ""));
+}
+
 /**
  * Para cada campo obrigatório da categoria (vindo da API oficial do ML), tenta achar o valor
  * correspondente nas specs do Scavio, casando pelo nome. O que não casar fica em branco para o cliente.
  */
+export type ConfirmField = { id: string; name: string; value: string; fromReference: boolean; required: boolean };
+
 export function prefillRequiredFields(
-    requiredFields: { id: string; name: string }[],
+    fields: { id: string; name: string; required?: boolean }[],
     specs: NormalizedSpec[],
-): { id: string; name: string; value: string; fromReference: boolean }[] {
+): ConfirmField[] {
     const byName = new Map(specs.map((s) => [normName(s.name), s.value]));
     const byId = new Map(specs.filter((s) => s.id).map((s) => [s.id as string, s.value]));
-    return requiredFields.map((f) => {
+    return fields.map((f) => {
         const hit = byId.get(f.id) ?? byName.get(normName(f.name));
-        return { id: f.id, name: f.name, value: hit ?? "", fromReference: Boolean(hit) };
+        return { id: f.id, name: f.name, value: hit ?? "", fromReference: Boolean(hit), required: Boolean(f.required) };
     });
 }

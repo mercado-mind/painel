@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeScavioProduct, prefillRequiredFields } from "../src/services/scavioRules";
+import { normalizeScavioProduct, prefillRequiredFields, isPainelGeneratedField } from "../src/services/scavioRules";
+
+test("campos gerados pelo painel (EAN/GTIN/SKU/Modelo/Linha) são detectados por id e por nome", () => {
+    assert.equal(isPainelGeneratedField({ id: "GTIN", name: "Código universal de produto" }), true);
+    assert.equal(isPainelGeneratedField({ id: "EAN", name: "EAN" }), true);
+    assert.equal(isPainelGeneratedField({ id: "SELLER_SKU", name: "SKU" }), true);
+    assert.equal(isPainelGeneratedField({ id: "MODEL", name: "Modelo" }), true);
+    assert.equal(isPainelGeneratedField({ id: "LINE", name: "Linha" }), true);
+    assert.equal(isPainelGeneratedField({ id: null, name: "Modelo" }), true);        // só por nome
+    assert.equal(isPainelGeneratedField({ id: null, name: "Código de barras" }), true);
+    assert.equal(isPainelGeneratedField({ id: "BRAND", name: "Marca" }), false);      // marca NÃO é gerada
+    assert.equal(isPainelGeneratedField({ id: "COLOR", name: "Cor" }), false);
+});
 
 test("normaliza specs/pictures/categories em vários formatos", () => {
     const n = normalizeScavioProduct({ data: {
