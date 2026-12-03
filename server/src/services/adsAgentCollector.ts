@@ -13,11 +13,7 @@
  *
  * Nunca escreve no Mercado Livre.
  */
-import { supabase } from "../config/supabase";
-import { MLTokenService } from "./mlTokenService";
-import { MLMetricsService } from "./mlMetricsService";
-import { eligibleAccounts } from "../commerceDaily";
-import { addDays, collectAdsSnapshot, saoPauloToday, SnapshotDeps, SnapshotResult } from "./agentAdsSnapshot";
+import { addDays, saoPauloToday, SnapshotResult } from "./agentAdsSnapshot";
 
 export type Janela = "30d" | "15d" | "7d" | "d1";
 export const JANELAS: Array<{ janela: Janela; days: number }> = [
@@ -184,31 +180,4 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
 export function emptyNoAds(): SnapshotResult {
     const zero = { cost: 0, revenue: 0, units: 0, clicks: 0, impressions: 0 };
     return { campaigns: [], ads: [], totals: { ads: zero, campaigns: zero }, warnings: ["Conta sem Product Ads (anunciante não encontrado no Mercado Livre)."], complete: true };
-}
-
-export function productionDeps(): CollectorDeps {
-    const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
-    return {
-        accounts: async () => (await eligibleAccounts()).map(a => ({ owner_id: String(a.owner_id), client_name: a.client_name })),
-        token: ownerId => MLTokenService.getValidAccessToken(ownerId, ownerId),
-        snapshot: async (accessToken, ownerId, dateFrom, dateTo) => {
-            // Caminho estrito: 429/5xx lançam (o caminho antigo devolve [] e gravaria "completo" vazio).
-            const advertiser = await MLMetricsService.getAdvertiserStrict(accessToken);
-            if (!advertiser) return emptyNoAds();
-            const deps: SnapshotDeps = {
-                deadlineMs: COLLECTOR_LIMITS.windowDeadlineMs,
-                campaignDelayMs: COLLECTOR_LIMITS.campaignDelayMs,
-                getCampaigns: () => MLMetricsService.getCampaignsStrict(accessToken, advertiser, dateFrom, dateTo),
-                getAds: campaignId => MLMetricsService.getAdsMetricsStrict(accessToken, ownerId, advertiser, dateFrom, dateTo, campaignId),
-            };
-            return collectAdsSnapshot(deps);
-        },
-        save: async row => {
-            const { error } = await supabase.from("ads_agent_inbox").upsert(row, { onConflict: "owner_id,janela" });
-            if (error) throw new Error(`Falha ao gravar ads_agent_inbox: ${error.message}`);
-        },
-        sleep,
-        now: () => new Date(),
-        log: message => console.log(message),
-    };
 }

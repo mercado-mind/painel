@@ -1,6 +1,7 @@
 import './config/env';
 import { redis } from './config/redis';
-import { collectorEnabled, productionDeps, runAdsAgentCollection } from './services/adsAgentCollector';
+import { collectorEnabled, runAdsAgentCollection } from './services/adsAgentCollector';
+import { productionDeps } from './services/adsAgentCollectorDeps';
 import { runWithObservabilityContext } from './utils/observability';
 
 // Coletor do Agente de Publicidade. Roda num cron próprio do Railway (10h40 de São Paulo = 13:40 UTC),
