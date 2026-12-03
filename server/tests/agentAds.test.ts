@@ -3,39 +3,8 @@ import test from "node:test";
 import {
     SnapshotIncompleteError,
     SnapshotTimeoutError,
-    checkAgentKey,
     collectAdsSnapshot,
-    isUuid,
-    validateWindow,
 } from "../src/services/agentAdsSnapshot";
-
-const KEY = "k".repeat(40);
-const NOW = new Date("2026-12-03T15:00:00Z"); // 12h em São Paulo
-
-test("chave do agente: sem configurar, curta, errada ou ausente não passa", () => {
-    assert.equal(checkAgentKey(KEY, undefined), "not_configured");
-    assert.equal(checkAgentKey("curta", "curta"), "not_configured");
-    assert.equal(checkAgentKey(undefined, KEY), "invalid");
-    assert.equal(checkAgentKey("x".repeat(40), KEY), "invalid");
-    assert.equal(checkAgentKey(KEY, KEY), "ok");
-});
-
-test("owner_id precisa ser UUID exato", () => {
-    assert.equal(isUuid("f6c49f47-8654-4ca2-adda-5bb46606689a"), true);
-    assert.equal(isUuid("Giovanna"), false);
-    assert.equal(isUuid("todos"), false);
-    assert.equal(isUuid(undefined), false);
-});
-
-test("janela: fechada até ontem (SP); hoje só com allow_partial; máximo 90 dias", () => {
-    assert.deepEqual(validateWindow("2026-11-03", "2026-12-02", { now: NOW }), { ok: true, closed: true, days: 30 });
-    assert.equal(validateWindow("2026-11-04", "2026-12-03", { now: NOW }).ok, false);
-    assert.deepEqual(validateWindow("2026-11-04", "2026-12-03", { now: NOW, allowPartial: true }), { ok: true, closed: false, days: 30 });
-    assert.equal(validateWindow("2026-01-01", "2026-12-02", { now: NOW }).ok, false);
-    assert.equal(validateWindow("2026-12-05", "2026-12-02", { now: NOW }).ok, false);
-    assert.equal(validateWindow("2026-02-30", "2026-03-01", { now: NOW }).ok, false);
-    assert.equal(validateWindow("ontem", "hoje", { now: NOW }).ok, false);
-});
 
 const m = (clicks: number, cost: number, total_amount: number, units: number, prints = 1000) =>
     ({ clicks, cost, total_amount, units_quantity: units, prints, cpc: 0, ctr: 0, direct_amount: 0, indirect_amount: 0, roas: 0, cvr: 0 });
@@ -43,6 +12,7 @@ const camp = (id: string, name: string, metrics: any) => ({ id, name, status: "a
 const ad = (id: string, campaign_id: string, metrics: any, status = "ACTIVE") =>
     ({ id, ad_group_id: id, item_id: id, ad_group_external_id: id, campaign_id, title: `t-${id}`, status, thumbnail: "", permalink: "", metrics }) as any;
 const noSleep = async () => {};
+
 
 test("lista vazia com campanha gastando vira erro (não 'ok' vazio)", async () => {
     await assert.rejects(

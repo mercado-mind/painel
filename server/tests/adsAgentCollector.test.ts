@@ -92,3 +92,31 @@ test("ownerId roda só uma conta", async () => {
     await runAdsAgentCollection(d, { ownerId: "b" });
     assert.ok(saved.every(r => r.owner_id === "b"));
 });
+
+test("token buscado de novo a cada janela", async () => {
+    let n = 0;
+    const { d } = deps({ accountsList: ["a"], token: async () => { n++; return { accessToken: "t" }; } });
+    await runAdsAgentCollection(d);
+    assert.equal(n, 4);
+});
+
+test("fila do gateway esgotada para a conta na hora", async () => {
+    let calls = 0;
+    const { d, saved } = deps({
+        accountsList: ["a"],
+        snapshot: async () => { calls++; const e: any = new Error("espera"); e.code = "ML_GATEWAY_WAIT_TIMEOUT"; throw e; },
+    });
+    await runAdsAgentCollection(d);
+    assert.equal(calls, 1);
+    assert.equal(saved[0].error, "Fila do Mercado Livre no painel ocupada ou indisponível.");
+});
+
+test("tempo esgotado numa janela encerra a conta", async () => {
+    let calls = 0;
+    const { d } = deps({
+        accountsList: ["a"],
+        snapshot: async () => { calls++; const e: any = new Error("Tempo esgotado."); e.name = "SnapshotTimeoutError"; throw e; },
+    });
+    await runAdsAgentCollection(d);
+    assert.equal(calls, 1);
+});

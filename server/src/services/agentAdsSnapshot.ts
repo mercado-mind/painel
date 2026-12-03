@@ -7,29 +7,9 @@
  * - por padrão só aceita janela FECHADA (termina em ontem, fuso de São Paulo), porque o dia de hoje
  *   ainda está andando e o Mercado Ads só atualiza às 10h.
  */
-import crypto from "crypto";
 import type { MLAd, MLCampaign } from "./mlMetricsService";
 
-export const AGENT_KEY_MIN_LENGTH = 32;
 export const MAX_WINDOW_DAYS = 90;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-export type KeyCheck = "ok" | "not_configured" | "invalid";
-
-/** Compara a chave enviada com a configurada, em tempo constante. Sem chave configurada, nada passa. */
-export function checkAgentKey(provided: unknown, configured: string | undefined): KeyCheck {
-    const key = (configured || "").trim();
-    if (key.length < AGENT_KEY_MIN_LENGTH) return "not_configured";
-    if (typeof provided !== "string" || !provided) return "invalid";
-    const a = crypto.createHash("sha256").update(provided).digest();
-    const b = crypto.createHash("sha256").update(key).digest();
-    return crypto.timingSafeEqual(a, b) ? "ok" : "invalid";
-}
-
-export function isUuid(value: unknown): value is string {
-    return typeof value === "string" && UUID.test(value);
-}
 
 /** Data de hoje em São Paulo (YYYY-MM-DD). */
 export function saoPauloToday(now: Date = new Date()): string {
@@ -40,28 +20,6 @@ export function addDays(date: string, days: number): string {
     const d = new Date(`${date}T00:00:00Z`);
     d.setUTCDate(d.getUTCDate() + days);
     return d.toISOString().slice(0, 10);
-}
-
-export type WindowCheck = { ok: true; closed: boolean; days: number } | { ok: false; error: string };
-
-export function validateWindow(dateFrom: unknown, dateTo: unknown, opts: { allowPartial?: boolean; now?: Date } = {}): WindowCheck {
-    if (typeof dateFrom !== "string" || typeof dateTo !== "string" || !DATE.test(dateFrom) || !DATE.test(dateTo)) {
-        return { ok: false, error: "date_from e date_to são obrigatórios no formato YYYY-MM-DD." };
-    }
-    const start = new Date(`${dateFrom}T00:00:00Z`);
-    const end = new Date(`${dateTo}T00:00:00Z`);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start.toISOString().slice(0, 10) !== dateFrom || end.toISOString().slice(0, 10) !== dateTo) {
-        return { ok: false, error: "Data inválida." };
-    }
-    if (start > end) return { ok: false, error: "date_from não pode ser depois de date_to." };
-    const days = Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1;
-    if (days > MAX_WINDOW_DAYS) return { ok: false, error: `A janela máxima é de ${MAX_WINDOW_DAYS} dias.` };
-    const yesterday = addDays(saoPauloToday(opts.now), -1);
-    const closed = dateTo <= yesterday;
-    if (!closed && !opts.allowPartial) {
-        return { ok: false, error: `A janela precisa terminar em ${yesterday} (dia fechado) ou antes. Use allow_partial=true para incluir hoje.` };
-    }
-    return { ok: true, closed, days };
 }
 
 export interface AgentAdMetrics {

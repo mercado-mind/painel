@@ -28,7 +28,7 @@ export const JANELAS: Array<{ janela: Janela; days: number }> = [
 ];
 
 export const COLLECTOR_LIMITS = {
-    campaignDelayMs: 1_000,
+    campaignDelayMs: 2_000,
     accountDelayMs: 5_000,
     windowDeadlineMs: 120_000,
     breakerConsecutiveFailures: 3,
@@ -44,9 +44,12 @@ export function windowsFor(now: Date = new Date()) {
     return JANELAS.map(w => ({ janela: w.janela, date_from: addDays(dateTo, -(w.days - 1)), date_to: dateTo }));
 }
 
+/** Sinais para parar a conta na hora: 429 do ML, fila do gateway esgotada/indisponível, prazo estourado. */
 export function isRateLimit(error: any): boolean {
     const status = Number(error?.response?.status ?? error?.status);
-    return status === 429 || /\b429\b|too many requests|rate.?limit/i.test(String(error?.message || ""));
+    const code = String(error?.code || "");
+    return status === 429 || code.startsWith("ML_GATEWAY_") || error?.name === "SnapshotTimeoutError"
+        || /\b429\b|too many requests|rate.?limit|Tempo esgotado/i.test(String(error?.message || ""));
 }
 
 export interface InboxRow {
@@ -86,6 +89,8 @@ export interface CollectorSummary {
 
 /** Mensagem segura para guardar (sem token, sem corpo de resposta do ML). */
 function safeError(error: any): string {
+    if (/Tempo esgotado/i.test(String(error?.message || ""))) return "Tempo esgotado ao ler o Mercado Livre.";
+    if (String(error?.code || "").startsWith("ML_GATEWAY_")) return "Fila do Mercado Livre no painel ocupada ou indisponível.";
     if (isRateLimit(error)) return "429: limite do Mercado Livre atingido.";
     const msg = String(error?.message || "erro desconhecido");
     if (/desconectada/i.test(msg)) return "Integração do Mercado Livre desconectada.";
@@ -117,9 +122,11 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
         }
 
         if (token) {
-            for (const w of windows) {
+            for (const [index, w] of windows.entries()) {
                 const started = Date.now();
                 try {
+                    // Token renovado a cada janela (a conta pode levar minutos e o token vence com margem de 5 min).
+                    if (index > 0) token = await deps.token(account.owner_id);
                     const result = await deps.snapshot(token.accessToken, account.owner_id, w.date_from, w.date_to);
                     const status = result.complete ? "completo" : "parcial";
                     await deps.save({ owner_id: account.owner_id, janela: w.janela, date_from: w.date_from, date_to: w.date_to, status, payload: result, warnings: result.warnings, error: null, ml_user_id: token.mlUserId ?? null, duration_ms: Date.now() - started, collected_at: deps.now().toISOString() });
@@ -129,7 +136,7 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
                     summary.erros++;
                     await deps.save({ owner_id: account.owner_id, janela: w.janela, date_from: w.date_from, date_to: w.date_to, status: "erro", payload: null, warnings: [], error: safeError(error), ml_user_id: token.mlUserId ?? null, duration_ms: Date.now() - started, collected_at: deps.now().toISOString() });
                     if (isRateLimit(error)) {
-                        deps.log(`[ADS-AGENT] 429 na conta ${account.owner_id}: conta interrompida.`);
+                        deps.log(`[ADS-AGENT] Limite/tempo na conta ${account.owner_id}: conta interrompida.`);
                         break;
                     }
                 }
@@ -159,15 +166,14 @@ export function productionDeps(): CollectorDeps {
         accounts: async () => (await eligibleAccounts()).map(a => ({ owner_id: String(a.owner_id), client_name: a.client_name })),
         token: ownerId => MLTokenService.getValidAccessToken(ownerId, ownerId),
         snapshot: async (accessToken, ownerId, dateFrom, dateTo) => {
-            // O caminho antigo devolve [] quando o ML falha (inclusive 429): checagem estrita antes,
-            // para não gravar "completo" com zero campanhas por causa de um erro escondido.
+            // Caminho estrito: 429/5xx lançam (o caminho antigo devolve [] e gravaria "completo" vazio).
             const advertiser = await MLMetricsService.getAdvertiserStrict(accessToken);
             if (!advertiser) return emptyNoAds();
             const deps: SnapshotDeps = {
                 deadlineMs: COLLECTOR_LIMITS.windowDeadlineMs,
                 campaignDelayMs: COLLECTOR_LIMITS.campaignDelayMs,
-                getCampaigns: () => MLMetricsService.getCampaigns(accessToken, dateFrom, dateTo),
-                getAds: campaignId => MLMetricsService.getAdsMetricsExtended(accessToken, ownerId, dateFrom, dateTo, campaignId),
+                getCampaigns: () => MLMetricsService.getCampaignsStrict(accessToken, advertiser, dateFrom, dateTo),
+                getAds: campaignId => MLMetricsService.getAdsMetricsStrict(accessToken, ownerId, advertiser, dateFrom, dateTo, campaignId),
             };
             return collectAdsSnapshot(deps);
         },
