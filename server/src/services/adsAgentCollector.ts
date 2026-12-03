@@ -99,6 +99,14 @@ function safeError(error: any): string {
     return msg.replace(/APP_USR-[\w-]+|TG-[\w-]+|Bearer\s+\S+/g, "[oculto]").slice(0, 300);
 }
 
+/** Gravação que não derruba a rodada: falha ao gravar uma linha vira log e a conta conta como erro. */
+async function safeSave(deps: CollectorDeps, row: InboxRow): Promise<boolean> {
+    try { await deps.save(row); return true; } catch (error: any) {
+        deps.log(`[ADS-AGENT] Falha ao gravar ${row.owner_id}/${row.janela}: ${String(error?.message || error).slice(0, 200)}`);
+        return false;
+    }
+}
+
 export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId?: string } = {}): Promise<CollectorSummary> {
     const accounts = (await deps.accounts()).filter(a => !opts.ownerId || a.owner_id === opts.ownerId);
     const windows = windowsFor(deps.now());
@@ -116,7 +124,7 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
         } catch (error: any) {
             accountFailed = true;
             for (const w of windows) {
-                await deps.save({ owner_id: account.owner_id, janela: w.janela, date_from: w.date_from, date_to: w.date_to, status: "erro", payload: null, warnings: [], error: safeError(error), ml_user_id: null, duration_ms: 0, collected_at: deps.now().toISOString() });
+                await safeSave(deps, { owner_id: account.owner_id, janela: w.janela, date_from: w.date_from, date_to: w.date_to, status: "erro", payload: null, warnings: [], error: safeError(error), ml_user_id: null, duration_ms: 0, collected_at: deps.now().toISOString() });
             }
             summary.erros += windows.length;
         }
@@ -134,7 +142,7 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
                 } catch (error: any) {
                     accountFailed = true;
                     summary.erros++;
-                    await deps.save({ owner_id: account.owner_id, janela: w.janela, date_from: w.date_from, date_to: w.date_to, status: "erro", payload: null, warnings: [], error: safeError(error), ml_user_id: token.mlUserId ?? null, duration_ms: Date.now() - started, collected_at: deps.now().toISOString() });
+                    await safeSave(deps, { owner_id: account.owner_id, janela: w.janela, date_from: w.date_from, date_to: w.date_to, status: "erro", payload: null, warnings: [], error: safeError(error), ml_user_id: token.mlUserId ?? null, duration_ms: Date.now() - started, collected_at: deps.now().toISOString() });
                     if (isRateLimit(error)) {
                         deps.log(`[ADS-AGENT] Limite/tempo na conta ${account.owner_id}: conta interrompida.`);
                         break;
