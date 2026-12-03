@@ -46,6 +46,8 @@ import {
 import { PROMOTION_TRANSFER_QUEUE } from "./queues/promotionTransferQueue";
 import { PromotionTransferJobService } from "./services/promotionTransferJobService";
 import { CLICKUP_WEBHOOK_QUEUE } from "./queues/clickupWebhookQueue";
+import { ADS_AGENT_QUEUE, syncAdsAgentSchedule } from "./queues/adsAgentQueue";
+import { collectorEnabled, productionDeps, runAdsAgentCollection } from "./services/adsAgentCollector";
 import { ClickUpWebhookJob, ClickUpWebhookJobService } from "./services/clickupWebhookJobService";
 import { scheduleCommentWebhookSetupOnBoot } from "./services/clickupWebhookCommentSetupRuntime";
 
@@ -371,6 +373,23 @@ async function runWorker() {
             registerComercialSchedule().then(() => console.log("[WORKER] Agenda do Comercial registrada (1 vez por dia, 06:30)."))
                 .catch((error: any) => console.error("[WORKER] Falha ao registrar a agenda do Comercial:", error.message));
         }
+    }
+
+    // Agente de Publicidade: só COLETA (ML Ads por conta, 30d/15d/7d/D-1) e sobrescreve ads_agent_inbox às 10h40.
+    // Desligado por padrão: ADS_AGENT_COLLECTOR_ENABLED=true liga; sem a variável a agenda é removida.
+    if (workerType === "background" || workerType === "all") {
+        const adsAgentOn = collectorEnabled();
+        if (adsAgentOn) {
+            manageWorker(new Worker(ADS_AGENT_QUEUE, async (job: any) => {
+                if (!collectorEnabled()) return;
+                const summary = await runAdsAgentCollection(productionDeps(), { ownerId: job?.data?.ownerId });
+                console.log("[ADS-AGENT]", JSON.stringify(summary));
+                if (summary.interrompida) await logSystemEvent("warn", "[ADS-AGENT] Rodada interrompida pelo disjuntor", { ...summary });
+            }, { connection: redisConnection, concurrency: 1 }));
+        }
+        syncAdsAgentSchedule(adsAgentOn)
+            .then(() => console.log(`[WORKER] Coletor do Agente de Publicidade ${adsAgentOn ? "agendado (10h40)" : "desligado"}.`))
+            .catch((error: any) => console.error("[WORKER] Falha ao sincronizar a agenda do Agente de Publicidade:", error.message));
     }
 
     if (workerType === "pricing" || workerType === "all") {

@@ -153,6 +153,8 @@ export function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
 export interface SnapshotDeps {
     /** Prazo total da leitura, em ms (padrão 25 s). */
     deadlineMs?: number;
+    /** Pausa entre leituras por campanha, em ms (padrão 400). */
+    campaignDelayMs?: number;
     getCampaigns: () => Promise<MLCampaign[]>;
     /** Sem campaignId: só anúncios ativos. Com campaignId: ativos e pausados da campanha. */
     getAds: (campaignId?: string) => Promise<MLAd[]>;
@@ -227,7 +229,7 @@ export async function collectAdsSnapshot(deps: SnapshotDeps): Promise<SnapshotRe
             warnings.push("Leitura interrompida por tempo: nem todas as campanhas foram lidas por campanha. Repita a chamada.");
             break;
         }
-        await sleep(400);
+        await sleep(deps.campaignDelayMs ?? 400);
         try {
             const ads = await withDeadline(deps.getAds(campaign.id), remaining());
             perCampaignCount.set(campaign.id, ads.length);
