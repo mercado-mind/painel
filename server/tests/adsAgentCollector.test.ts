@@ -54,10 +54,10 @@ test("429 interrompe a conta na hora e guarda erro sem detalhe sensível", async
     });
     const s = await runAdsAgentCollection(d);
     assert.equal(calls, 1);
-    assert.equal(saved.length, 1);
+    assert.equal(saved.length, 4);
     assert.equal(saved[0].status, "erro");
     assert.equal(saved[0].error, "429: limite do Mercado Livre atingido.");
-    assert.equal(s.erros, 1);
+    assert.equal(s.erros, 4);
 });
 
 test("disjuntor: 3 contas seguidas com erro param a rodada", async () => {
@@ -119,4 +119,39 @@ test("tempo esgotado numa janela encerra a conta", async () => {
     });
     await runAdsAgentCollection(d);
     assert.equal(calls, 1);
+});
+
+test("conta interrompida na 2ª janela marca as janelas que faltaram como não coletadas", async () => {
+    let n = 0;
+    const { d, saved } = deps({
+        accountsList: ["a"],
+        snapshot: async () => { n++; if (n === 2) { const e: any = new Error("x"); e.response = { status: 429 }; throw e; } return ok(); },
+    });
+    await runAdsAgentCollection(d);
+    assert.deepEqual(saved.map(r => [r.janela, r.status]), [["30d", "completo"], ["15d", "erro"], ["7d", "erro"], ["d1", "erro"]]);
+    assert.ok(saved.slice(2).every(r => r.error === "Não coletado nesta rodada (conta interrompida)."));
+});
+
+test("401 encerra a conta (não tenta as outras janelas)", async () => {
+    let n = 0;
+    const { d } = deps({ accountsList: ["a"], snapshot: async () => { n++; const e: any = new Error("x"); e.response = { status: 401 }; throw e; } });
+    await runAdsAgentCollection(d);
+    assert.equal(n, 1);
+});
+
+test("disjuntor marca as contas que ficaram de fora", async () => {
+    const { d, saved } = deps({
+        accountsList: ["a", "b", "c", "d"],
+        token: async () => { throw new Error("Integração Mercado Livre desconectada por excesso de falhas."); },
+    });
+    await runAdsAgentCollection(d);
+    const skipped = saved.filter(r => r.owner_id === "d");
+    assert.equal(skipped.length, 4);
+    assert.ok(skipped.every(r => r.error === "Não coletado: rodada interrompida pelo disjuntor."));
+});
+
+test("falha ao gravar não derruba a rodada", async () => {
+    const { d } = deps({ accountsList: ["a", "b"], save: async () => { throw new Error("db fora"); } });
+    const s = await runAdsAgentCollection(d);
+    assert.equal(s.accounts, 2);
 });

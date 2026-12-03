@@ -99,6 +99,12 @@ function safeError(error: any): string {
     return msg.replace(/APP_USR-[\w-]+|TG-[\w-]+|Bearer\s+\S+/g, "[oculto]").slice(0, 300);
 }
 
+/** Erros que encerram a conta (tentar as outras janelas só gastaria chamadas): limite, fila, prazo, 401/403. */
+export function stopsAccount(error: any): boolean {
+    const status = Number(error?.response?.status ?? error?.status);
+    return isRateLimit(error) || status === 401 || status === 403;
+}
+
 /** Gravação que não derruba a rodada: falha ao gravar uma linha vira log e a conta conta como erro. */
 async function safeSave(deps: CollectorDeps, row: InboxRow): Promise<boolean> {
     try { await deps.save(row); return true; } catch (error: any) {
@@ -143,8 +149,13 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
                     accountFailed = true;
                     summary.erros++;
                     await safeSave(deps, { owner_id: account.owner_id, janela: w.janela, date_from: w.date_from, date_to: w.date_to, status: "erro", payload: null, warnings: [], error: safeError(error), ml_user_id: token.mlUserId ?? null, duration_ms: Date.now() - started, collected_at: deps.now().toISOString() });
-                    if (isRateLimit(error)) {
-                        deps.log(`[ADS-AGENT] Limite/tempo na conta ${account.owner_id}: conta interrompida.`);
+                    if (stopsAccount(error)) {
+                        deps.log(`[ADS-AGENT] Conta ${account.owner_id} interrompida (${safeError(error)}).`);
+                        // Marca as janelas que faltaram: a caixa nunca fica com linha de ontem parecendo atual.
+                        for (const rest of windows.slice(index + 1)) {
+                            summary.erros++;
+                            await safeSave(deps, { owner_id: account.owner_id, janela: rest.janela, date_from: rest.date_from, date_to: rest.date_to, status: "erro", payload: null, warnings: [], error: "Não coletado nesta rodada (conta interrompida).", ml_user_id: token.mlUserId ?? null, duration_ms: 0, collected_at: deps.now().toISOString() });
+                        }
                         break;
                     }
                 }
@@ -156,6 +167,13 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
             summary.interrompida = true;
             summary.motivo = `${consecutiveFailures} contas seguidas com erro; rodada interrompida.`;
             deps.log(`[ADS-AGENT] Disjuntor: ${summary.motivo}`);
+            // Contas que ficaram de fora recebem "não coletado" em todas as janelas.
+            for (const skipped of accounts.slice(i + 1)) {
+                for (const w of windows) {
+                    summary.erros++;
+                    await safeSave(deps, { owner_id: skipped.owner_id, janela: w.janela, date_from: w.date_from, date_to: w.date_to, status: "erro", payload: null, warnings: [], error: "Não coletado: rodada interrompida pelo disjuntor.", ml_user_id: null, duration_ms: 0, collected_at: deps.now().toISOString() });
+                }
+            }
             break;
         }
     }

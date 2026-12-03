@@ -16,7 +16,12 @@ export async function runAdsAgentDaily(): Promise<number> {
     const ownerId = process.env.ADS_AGENT_OWNER_ID || undefined;
     const summary = await runAdsAgentCollection(productionDeps(), { ownerId });
     console.log('[ADS-AGENT] RESUMO', JSON.stringify(summary));
-    return summary.interrompida || summary.erros > 0 ? 1 : 0;
+    if (ownerId && summary.accounts === 0) {
+        console.error(`[ADS-AGENT] ADS_AGENT_OWNER_ID=${ownerId} não está entre as contas elegíveis. Nada coletado.`);
+        return 1;
+    }
+    // Erro de uma conta isolada fica na caixa (status "erro"); o cron só falha se a rodada foi interrompida.
+    return summary.interrompida ? 1 : 0;
 }
 
 if (require.main === module) {
