@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { escolherHorarios, rankHorarios, aprovarPostsPlano, aprovarRoteiros, descartarRoteiro, pautasRecentes, refazerRoteiro, gerarPostAgora, corrigirPlano, editarPostPlano, horasFeed, lerConfig, periodoPlano, planejar, produzirPlano, removerPostPlano, SISTEMA_LIST_ID, toPlano, ultimoPlano } from "../src/services/centralMarketingService";
+import { FORMATOS_PLANO, escolherHorarios, rankHorarios, aprovarPostsPlano, aprovarRoteiros, descartarRoteiro, pautasRecentes, refazerRoteiro, gerarPostAgora, corrigirPlano, editarPostPlano, horasFeed, lerConfig, periodoPlano, planejar, produzirPlano, removerPostPlano, SISTEMA_LIST_ID, toPlano, ultimoPlano } from "../src/services/centralMarketingService";
 
 const AGORA = Date.parse("2026-11-06T15:00:00Z"); // sexta, 12h em São Paulo
 const tags = (...n: string[]) => n.map((name) => ({ name }));
@@ -84,6 +84,15 @@ test("planejar: edição direta cria, move e trava; remover tira do plano", asyn
   await removerPostPlano("evpl0001", "2026-11-07-18", b.f, AGORA);
   p = toPlano(b.tarefas.evpl0001, AGORA);
   assert.deepEqual(p.posts.map((x) => x.id), ["2026-11-08-10"]);
+});
+
+for (const fmt of ["Aula desenhada", "Ideia desenhada"]) test(`planejar: ${fmt} está na lista de formatos, logo depois de Carrossel curto, e vale na edição direta`, async () => {
+  assert.ok(FORMATOS_PLANO.includes(fmt));
+  assert.deepEqual(FORMATOS_PLANO.slice(1, 4), ["Carrossel curto", "Aula desenhada", "Ideia desenhada"]);
+  const b = banco({ evpl0001: plano(["planejar-pronto"], [P1]) });
+  await editarPostPlano("evpl0001", { dia: "2026-11-08", hora: 10, formato: fmt, tema: "ROAS objetivo" }, b.f, AGORA);
+  assert.deepEqual(toPlano(b.tarefas.evpl0001, AGORA).posts.filter((x) => x.id === "2026-11-08-10").map((x) => [x.formato, x.editado]), [[fmt, true]]);
+  await assert.rejects(editarPostPlano("evpl0001", { dia: "2026-11-08", hora: 12, formato: fmt.toLowerCase(), tema: "x x x" }, b.f, AGORA), /formato/); // grafia exata, igual à do Mac
 });
 
 test("planejar: arrastar uma ideia sobre a outra troca as duas de lugar, com as marcas de cada uma", async () => {

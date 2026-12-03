@@ -41,7 +41,7 @@ export function formatoDe(name: string): Formato {
   const n = name.toLowerCase();
   if (/\bstor(y|ies)\b/.test(n)) return "story";
   if (/\breels?\b|^\s*v[ií]deo\b/.test(n)) return "reel";
-  if (/carrossel|cards?\b|\[not[ií]cia\]|cinema em cenas/.test(n)) return "carrossel";
+  if (/carrossel|cards?\b|\[not[ií]cia\]|cinema em cenas|(aula|ideia) desenhada/.test(n)) return "carrossel";
   return "estatico";
 }
 // A mídia real manda: vídeo = Reel, imagem = feed. O nome só decide story e card ainda sem mídia.
@@ -2264,7 +2264,8 @@ export type Plano = { id: string; de: string; ate: string; estado: "pedido" | "a
   progresso: { feitos: number; total: number; lote: number; lotes: number; inicio: number } | null };
 const NOME_PLANO = /^\[Planejar\] (\d{4}-\d{2}-\d{2}) a (\d{4}-\d{2}-\d{2})$/;
 const PLANO_PARADO_MS = 15 * 60_000;
-export const FORMATOS_PLANO = ["Carrossel", "Carrossel curto", "Frase", "Frase com foto", "Opinião tweet", "Texto do Insta", "Página grifada", "Cinema em cenas", "História"];
+// Aula desenhada e Ideia desenhada (Kaue, 03/12): mesma grafia de FORMATOS no central_planejar.py do Mac; os dois são carrossel em desenho à mão.
+export const FORMATOS_PLANO = ["Carrossel", "Carrossel curto", "Aula desenhada", "Ideia desenhada", "Frase", "Frase com foto", "Opinião tweet", "Texto do Insta", "Página grifada", "Cinema em cenas", "História"];
 const lerJ = (t: any) => { try { return JSON.parse(String(t?.description || "{}")); } catch { return {}; } };
 const postDe = (x: any, aprovados: string[], editados: string[]): PostPlano => {
   const id = String(x.id || `${x.dia}-${x.hora}`);
