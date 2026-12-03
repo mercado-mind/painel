@@ -3,7 +3,7 @@ import test from "node:test";
 import { CollectorDeps, InboxRow, collectorEnabled, runAdsAgentCollection, windowsFor } from "../src/services/adsAgentCollector";
 
 const NOW = new Date("2026-12-03T14:00:00Z"); // 11h em São Paulo
-const ok = (complete = true) => ({ campaigns: [], ads: [], totals: { ads: {} as any, campaigns: {} as any }, warnings: complete ? [] : ["parcial"], complete });
+const ok = (complete = true) => ({ campaigns: [], ads: [], totals: { ads: {} as any, campaigns: {} as any }, coverage: { cost_pct: 100, revenue_pct: 100 }, warnings: complete ? [] : ["parcial"], complete });
 
 function deps(over: Partial<CollectorDeps> & { accountsList?: string[] } = {}) {
     const saved: InboxRow[] = [];
@@ -154,4 +154,27 @@ test("falha ao gravar não derruba a rodada", async () => {
     const { d } = deps({ accountsList: ["a", "b"], save: async () => { throw new Error("db fora"); } });
     const s = await runAdsAgentCollection(d);
     assert.equal(s.accounts, 2);
+});
+
+test("5xx do ML: tenta de novo com espera (15 s, 45 s) e depois grava erro com a etapa", async () => {
+    let n = 0;
+    const { d, saved, sleeps } = deps({
+        accountsList: ["a"],
+        snapshot: async () => { n++; if (n <= 2) { const e: any = new Error("Request failed with status code 503"); e.response = { status: 503 }; e.step = "anuncios"; throw e; } return ok(); },
+    });
+    const s = await runAdsAgentCollection(d);
+    assert.equal(s.completas, 4);
+    assert.deepEqual(sleeps, [15_000, 45_000]);
+    assert.equal(saved.length, 4);
+});
+
+test("5xx que persiste vira erro com a etapa, sem parar a conta", async () => {
+    let n = 0;
+    const { d, saved } = deps({
+        accountsList: ["a"],
+        snapshot: async () => { n++; const e: any = new Error("Request failed with status code 503"); e.response = { status: 503 }; e.step = "campanhas"; throw e; },
+    });
+    await runAdsAgentCollection(d);
+    assert.equal(n, 12); // 4 janelas x 3 tentativas
+    assert.ok(saved.every(r => r.status === "erro" && String(r.error).endsWith("(etapa: campanhas)")));
 });

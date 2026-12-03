@@ -28,6 +28,8 @@ export const COLLECTOR_LIMITS = {
     accountDelayMs: 5_000,
     windowDeadlineMs: 120_000,
     breakerConsecutiveFailures: 3,
+    /** Esperas antes de tentar de novo quando o ML responde 5xx (instabilidade dele, não limite). */
+    serverErrorRetryMs: [15_000, 45_000],
 };
 
 export function collectorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -92,7 +94,13 @@ function safeError(error: any): string {
     if (/desconectada/i.test(msg)) return "Integração do Mercado Livre desconectada.";
     if (/Nenhuma conta/i.test(msg)) return "Nenhuma conta do Mercado Livre vinculada.";
     if (/Tempo esgotado/i.test(msg)) return "Tempo esgotado ao ler o Mercado Livre.";
-    return msg.replace(/APP_USR-[\w-]+|TG-[\w-]+|Bearer\s+\S+/g, "[oculto]").slice(0, 300);
+    const etapa = error?.step ? ` (etapa: ${String(error.step)})` : "";
+    return (msg.replace(/APP_USR-[\w-]+|TG-[\w-]+|Bearer\s+\S+/g, "[oculto]").slice(0, 300)) + etapa;
+}
+
+export function isServerError(error: any): boolean {
+    const status = Number(error?.response?.status ?? error?.status);
+    return status >= 500 && status <= 599;
 }
 
 /** Erros que encerram a conta (tentar as outras janelas só gastaria chamadas): limite, fila, prazo, 401/403. */
@@ -137,7 +145,17 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
                 try {
                     // Token renovado a cada janela (a conta pode levar minutos e o token vence com margem de 5 min).
                     if (index > 0) token = await deps.token(account.owner_id);
-                    const result = await deps.snapshot(token.accessToken, account.owner_id, w.date_from, w.date_to);
+                    let result: SnapshotResult | null = null;
+                    for (let attempt = 0; result === null; attempt++) {
+                        try {
+                            result = await deps.snapshot(token.accessToken, account.owner_id, w.date_from, w.date_to);
+                        } catch (error: any) {
+                            const wait = COLLECTOR_LIMITS.serverErrorRetryMs[attempt];
+                            if (!isServerError(error) || wait === undefined) throw error;
+                            deps.log(`[ADS-AGENT] ML respondeu ${error?.response?.status} em ${account.owner_id}/${w.janela}; nova tentativa em ${wait / 1000}s.`);
+                            await deps.sleep(wait);
+                        }
+                    }
                     const status = result.complete ? "completo" : "parcial";
                     await deps.save({ owner_id: account.owner_id, janela: w.janela, date_from: w.date_from, date_to: w.date_to, status, payload: result, warnings: result.warnings, error: null, ml_user_id: token.mlUserId ?? null, duration_ms: Date.now() - started, collected_at: deps.now().toISOString() });
                     if (status === "completo") summary.completas++; else summary.parciais++;
@@ -179,5 +197,5 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
 /** Conta sem Product Ads (anunciante não existe): resultado vazio, mas explícito. */
 export function emptyNoAds(): SnapshotResult {
     const zero = { cost: 0, revenue: 0, units: 0, clicks: 0, impressions: 0 };
-    return { campaigns: [], ads: [], totals: { ads: zero, campaigns: zero }, warnings: ["Conta sem Product Ads (anunciante não encontrado no Mercado Livre)."], complete: true };
+    return { campaigns: [], ads: [], totals: { ads: zero, campaigns: zero }, coverage: { cost_pct: 100, revenue_pct: 100 }, warnings: ["Conta sem Product Ads (anunciante não encontrado no Mercado Livre)."], complete: true };
 }

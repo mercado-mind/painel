@@ -472,11 +472,11 @@ export class MLMetricsService {
     }
 
     /** Anúncios com anunciante já conhecido, sem engolir erro (coletor do agente). */
-    static async getAdsMetricsStrict(accessToken: string, ownerId: string, advertiser: { advertiser_id: string, site_id: string }, dateFrom: string, dateTo: string, campaignId?: string): Promise<MLAd[]> {
-        return this.getAdsMetrics(accessToken, ownerId, advertiser.site_id.toLowerCase(), advertiser.advertiser_id, dateFrom, dateTo, campaignId, true);
+    static async getAdsMetricsStrict(accessToken: string, ownerId: string, advertiser: { advertiser_id: string, site_id: string }, dateFrom: string, dateTo: string, campaignId?: string, allStatuses = false): Promise<MLAd[]> {
+        return this.getAdsMetrics(accessToken, ownerId, advertiser.site_id.toLowerCase(), advertiser.advertiser_id, dateFrom, dateTo, campaignId, true, allStatuses);
     }
 
-    static async getAdsMetrics(accessToken: string, ownerId: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string, campaignId?: string, strict = false): Promise<MLAd[]> {
+    static async getAdsMetrics(accessToken: string, ownerId: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string, campaignId?: string, strict = false, allStatuses = false): Promise<MLAd[]> {
         const metrics = "CLICKS,PRINTS,COST,TOTAL_AMOUNT,UNITS_QUANTITY,ACOS,TACOS,ROAS";
         const normalizedSiteId = siteId.toUpperCase();
         const url = `${this.BASE_URL}/advertising/${normalizedSiteId}/advertisers/${advertiserId}/product_ads/ad_groups/search`;
@@ -502,7 +502,8 @@ export class MLMetricsService {
                         date_to: dateTo,
                         metrics,
                         metrics_summary: true,
-                        'filters[statuses]': targetCampaignId ? 'active,paused' : 'active',
+                        // allStatuses (coletor do agente): sem filtro, vêm ativos, pausados e em espera (hold) numa leitura só.
+                        ...(allStatuses ? {} : { 'filters[statuses]': targetCampaignId ? 'active,paused' : 'active' }),
                         sort: 'desc',
                         sort_by: 'clicks'
                     }
@@ -517,7 +518,7 @@ export class MLMetricsService {
 
             const filteredAds = allAds.filter((ad: any) =>
                 (!targetCampaignId || ad.campaign_id?.toString() === targetCampaignId) &&
-                (targetCampaignId
+                (allStatuses ? true : targetCampaignId
                     ? ['ACTIVE', 'PAUSED'].includes(String(ad.status || '').toUpperCase())
                     : String(ad.status || '').toUpperCase() === 'ACTIVE')
             );

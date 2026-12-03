@@ -16,13 +16,18 @@ export function productionDeps(): CollectorDeps {
         token: ownerId => MLTokenService.getValidAccessToken(ownerId, ownerId),
         snapshot: async (accessToken, ownerId, dateFrom, dateTo) => {
             // Caminho estrito: 429/5xx lançam (o caminho antigo devolve [] e gravaria "completo" vazio).
-            const advertiser = await MLMetricsService.getAdvertiserStrict(accessToken);
+            // Cada etapa marca o erro com o nome dela, para a caixa dizer onde o ML falhou.
+            const step = async <T>(name: string, work: () => Promise<T>): Promise<T> => {
+                try { return await work(); } catch (error: any) { if (error && typeof error === "object" && !error.step) error.step = name; throw error; }
+            };
+            const advertiser = await step("anunciante", () => MLMetricsService.getAdvertiserStrict(accessToken));
             if (!advertiser) return emptyNoAds();
             const deps: SnapshotDeps = {
                 deadlineMs: COLLECTOR_LIMITS.windowDeadlineMs,
-                campaignDelayMs: COLLECTOR_LIMITS.campaignDelayMs,
-                getCampaigns: () => MLMetricsService.getCampaignsStrict(accessToken, advertiser, dateFrom, dateTo),
-                getAds: campaignId => MLMetricsService.getAdsMetricsStrict(accessToken, ownerId, advertiser, dateFrom, dateTo, campaignId),
+                // Uma leitura só, com todos os status (ativos, pausados, em espera): menos chamadas e nada fica de fora.
+                perCampaign: false,
+                getCampaigns: () => step("campanhas", () => MLMetricsService.getCampaignsStrict(accessToken, advertiser, dateFrom, dateTo)),
+                getAds: () => step("anuncios", () => MLMetricsService.getAdsMetricsStrict(accessToken, ownerId, advertiser, dateFrom, dateTo, undefined, true)),
             };
             return collectAdsSnapshot(deps);
         },
