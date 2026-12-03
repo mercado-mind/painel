@@ -117,3 +117,13 @@ test("mais de 25 campanhas avisa e marca incompleto", async () => {
     assert.equal(out.complete, false);
     assert.ok(out.warnings.some(w => w.includes("27 campanhas")));
 });
+
+test("campanha sem gasto na janela não gera leitura por campanha", async () => {
+    const asked: Array<string | undefined> = [];
+    await collectAdsSnapshot({
+        getCampaigns: async () => [camp("1", "A", m(10, 50, 500, 2)), camp("2", "Parada", m(0, 0, 0, 0))],
+        getAds: async (id?: string) => { asked.push(id); return [ad("MLB1", "1", m(10, 50, 500, 2))]; },
+        sleep: noSleep,
+    });
+    assert.deepEqual(asked, [undefined, "1"]);
+});

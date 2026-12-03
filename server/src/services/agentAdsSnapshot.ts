@@ -219,11 +219,13 @@ export async function collectAdsSnapshot(deps: SnapshotDeps): Promise<SnapshotRe
     (await withDeadline(deps.getAds(), remaining())).forEach(put);
 
     const perCampaignCount = new Map<string, number>();
-    if (campaigns.length > MAX_CAMPAIGNS) {
+    // Leitura por campanha só onde houve gasto na janela (traz anúncios pausados que gastaram).
+    const withSpend = campaigns.filter(c => c.metrics.cost > 0);
+    if (withSpend.length > MAX_CAMPAIGNS) {
         truncated = true;
-        warnings.push(`A conta tem ${campaigns.length} campanhas; só as ${MAX_CAMPAIGNS} primeiras foram lidas por campanha.`);
+        warnings.push(`A conta tem ${withSpend.length} campanhas com gasto; só as ${MAX_CAMPAIGNS} primeiras foram lidas por campanha.`);
     }
-    for (const campaign of campaigns.slice(0, MAX_CAMPAIGNS)) {
+    for (const campaign of withSpend.slice(0, MAX_CAMPAIGNS)) {
         if (remaining() < 1_000) {
             truncated = true;
             warnings.push("Leitura interrompida por tempo: nem todas as campanhas foram lidas por campanha. Repita a chamada.");

@@ -147,12 +147,22 @@ export async function runAdsAgentCollection(deps: CollectorDeps, opts: { ownerId
     return summary;
 }
 
+/** Conta sem Product Ads (anunciante não existe): resultado vazio, mas explícito. */
+export function emptyNoAds(): SnapshotResult {
+    const zero = { cost: 0, revenue: 0, units: 0, clicks: 0, impressions: 0 };
+    return { campaigns: [], ads: [], totals: { ads: zero, campaigns: zero }, warnings: ["Conta sem Product Ads (anunciante não encontrado no Mercado Livre)."], complete: true };
+}
+
 export function productionDeps(): CollectorDeps {
     const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
     return {
         accounts: async () => (await eligibleAccounts()).map(a => ({ owner_id: String(a.owner_id), client_name: a.client_name })),
         token: ownerId => MLTokenService.getValidAccessToken(ownerId, ownerId),
-        snapshot: (accessToken, ownerId, dateFrom, dateTo) => {
+        snapshot: async (accessToken, ownerId, dateFrom, dateTo) => {
+            // O caminho antigo devolve [] quando o ML falha (inclusive 429): checagem estrita antes,
+            // para não gravar "completo" com zero campanhas por causa de um erro escondido.
+            const advertiser = await MLMetricsService.getAdvertiserStrict(accessToken);
+            if (!advertiser) return emptyNoAds();
             const deps: SnapshotDeps = {
                 deadlineMs: COLLECTOR_LIMITS.windowDeadlineMs,
                 campaignDelayMs: COLLECTOR_LIMITS.campaignDelayMs,

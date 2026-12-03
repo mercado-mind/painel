@@ -382,6 +382,11 @@ export class MLMetricsService {
         return this.getAdsMetrics(accessToken, ownerId, siteIdLower, advertiser.advertiser_id, dateFrom, dateTo, campaignId);
     }
 
+    /** Anunciante de Product Ads sem engolir erro: 404 = conta sem Product Ads (null); 429/5xx lançam. */
+    static async getAdvertiserStrict(accessToken: string): Promise<{ advertiser_id: string, site_id: string } | null> {
+        return this.getAdvertiserInfoStrict(accessToken);
+    }
+
     static async getCampaigns(accessToken: string, dateFrom: string, dateTo: string): Promise<MLCampaign[]> {
         const advertiser = await this.getAdvertiserInfo(accessToken);
         if (!advertiser) return [];
