@@ -5,11 +5,18 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Upload, X, Loader2, CheckCircle2 } from "lucide-react";
+import { Upload, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 const MAX_UPLOAD_BYTES = 4.5 * 1024 * 1024;
 const IMAGE_LIMIT_MESSAGE = "Limite de imagem atingido. Adicione fotos com até 5 MB.";
+
+const FICHA_PAGE_SIZE = 5;
+// Normaliza (sem acento, minúsculo) para comparar nomes de campo.
+const normFieldName = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
+// "Modelo" e "Linha" são editados internamente pela equipe — não entram na conferência do cliente.
+const isInternalField = (f: { id: string; name: string }) =>
+  ["MODEL", "LINE"].includes((f.id || "").toUpperCase()) || ["modelo", "linha"].includes(normFieldName(f.name));
 
 interface CreateTaskDialogProps {
   listId: string;
@@ -43,9 +50,10 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
   const [formData, setFormData] = useState({ ...EMPTY });
   const [ref, setRef] = useState<Reference | null>(null);
   const [required, setRequired] = useState<RequiredField[]>([]);
+  const [ficha, setFicha] = useState(0); // página atual da conferência (5 itens por vez)
 
   const reset = () => {
-    setStep(1); setFormData({ ...EMPTY }); setFiles([]); setRef(null); setRequired([]);
+    setStep(1); setFormData({ ...EMPTY }); setFiles([]); setRef(null); setRequired([]); setFicha(0);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -78,6 +86,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
       });
       setRef(data);
       setRequired(data.category?.requiredFields ?? []);
+      setFicha(0);
       setStep(2);
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : "Não foi possível puxar o link de referência");
@@ -88,7 +97,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
 
   // Passo 2: grava o rascunho confirmado e cria a tarefa (como hoje).
   const concluir = async () => {
-    const faltando = required.filter((f) => !f.value.trim());
+    const faltando = required.filter((f) => !isInternalField(f) && !f.value.trim());
     if (faltando.length) {
       return toast.error(`Preencha os campos obrigatórios: ${faltando.map((f) => f.name).join(", ")}`);
     }
@@ -236,66 +245,62 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
           </form>
         )}
 
-        {step === 2 && ref && (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
-              <p className="text-sm font-semibold text-slate-900">{ref.reference.title || formData.name}</p>
-              <p className="mt-1 text-xs text-slate-500">
-                Categoria: {ref.category.path?.join(" › ") || ref.category.id || "não identificada"}
-                {ref.reference.price != null ? ` · referência R$ ${ref.reference.price.toLocaleString("pt-BR")}` : ""}
-              </p>
-            </div>
+        {step === 2 && ref && (() => {
+          // Campos para o cliente conferir: exclui Modelo/Linha (editados internamente), em páginas de 5.
+          const confirmFields = required.filter((f) => !isInternalField(f));
+          const totalPaginas = Math.max(1, Math.ceil(confirmFields.length / FICHA_PAGE_SIZE));
+          const paginaAtual = Math.min(ficha, totalPaginas - 1);
+          const itensDaPagina = confirmFields.slice(paginaAtual * FICHA_PAGE_SIZE, paginaAtual * FICHA_PAGE_SIZE + FICHA_PAGE_SIZE);
+          const ultimaPagina = paginaAtual >= totalPaginas - 1;
+          const semItens = confirmFields.length === 0;
 
-            <div className="space-y-3">
-              <div>
-                <p className="text-sm font-semibold text-slate-900">Ficha técnica obrigatória</p>
-                <p className="text-xs text-slate-500">Confira os campos que a categoria exige. Os marcados vieram do anúncio de referência.</p>
+          return (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+                <p className="text-sm font-semibold text-slate-900">{ref.reference.title || formData.name}</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Categoria: {ref.category.path?.join(" › ") || ref.category.id || "não identificada"}
+                </p>
               </div>
-              {required.length === 0 && <p className="text-sm text-slate-500">Esta categoria não retornou campos obrigatórios.</p>}
-              {required.map((f) => (
-                <div key={f.id} className="space-y-1">
-                  <Label htmlFor={`req-${f.id}`} className="flex items-center gap-1.5">
-                    {f.name} *
-                    {f.fromReference && <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600"><CheckCircle2 className="h-3 w-3" /> da referência</span>}
-                  </Label>
-                  <Input id={`req-${f.id}`} value={f.value} onChange={(e) => setReqValue(f.id, e.target.value)} placeholder={`Informe ${f.name.toLowerCase()}`} />
-                </div>
-              ))}
-            </div>
 
-            {ref.reference.specs.length > 0 && (
-              <details className="rounded-lg border border-slate-200 p-3">
-                <summary className="cursor-pointer text-sm font-medium text-slate-700">Ficha completa do anúncio de referência ({ref.reference.specs.length})</summary>
-                <div className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2">
-                  {ref.reference.specs.map((s, i) => (
-                    <div key={`${s.name}-${i}`} className="flex justify-between gap-2 border-b border-slate-100 py-1 text-xs">
-                      <span className="text-slate-500">{s.name}</span>
-                      <span className="text-right font-medium text-slate-800">{s.value}</span>
-                    </div>
-                  ))}
+              <div className="space-y-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">
+                    Confira a ficha técnica{!semItens ? ` (${paginaAtual + 1} de ${totalPaginas})` : ""}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {semItens ? "Esta categoria não retornou itens para conferir." : "Tem algo para editar aqui? Ajuste se precisar e clique em Avançar."}
+                  </p>
                 </div>
-              </details>
-            )}
 
-            {ref.reference.pictures.length > 0 && (
-              <div>
-                <p className="mb-2 text-xs text-slate-500">Fotos do anúncio de referência ({ref.reference.pictures.length})</p>
-                <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-                  {ref.reference.pictures.slice(0, 12).map((u) => (
-                    <img key={u} src={u} alt="" className="aspect-square w-full rounded border border-slate-100 object-contain" />
-                  ))}
-                </div>
+                {itensDaPagina.map((f) => (
+                  <div key={f.id} className="space-y-1">
+                    <Label htmlFor={`req-${f.id}`}>{f.name} *</Label>
+                    <Input id={`req-${f.id}`} value={f.value} onChange={(e) => setReqValue(f.id, e.target.value)} placeholder={`Informe ${f.name.toLowerCase()}`} />
+                  </div>
+                ))}
               </div>
-            )}
 
-            <div className="flex justify-between gap-2 pt-4">
-              <Button type="button" variant="outline" onClick={() => setStep(1)} disabled={loading}>Voltar</Button>
-              <Button type="button" onClick={concluir} disabled={loading}>
-                {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Concluindo…</> : "Concluir"}
-              </Button>
+              <div className="flex justify-between gap-2 pt-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={loading}
+                  onClick={() => (paginaAtual === 0 ? setStep(1) : setFicha(paginaAtual - 1))}
+                >
+                  Voltar
+                </Button>
+                {ultimaPagina ? (
+                  <Button type="button" onClick={concluir} disabled={loading}>
+                    {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Concluindo…</> : "Concluir"}
+                  </Button>
+                ) : (
+                  <Button type="button" onClick={() => setFicha(paginaAtual + 1)} disabled={loading}>Avançar</Button>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </DialogContent>
     </Dialog>
   );
