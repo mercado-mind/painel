@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Upload, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { AttributeCombobox } from "@/components/AttributeCombobox";
 
 const MAX_UPLOAD_BYTES = 4.5 * 1024 * 1024;
 const IMAGE_LIMIT_MESSAGE = "Limite de imagem atingido. Adicione fotos com até 5 MB.";
@@ -172,18 +173,13 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
   const setReqText = (id: string, value: string) =>
     setRequired((prev) => prev.map((f) => (f.id === id ? { ...f, value, valueId: null } : f)));
 
-  // Escolha de uma opção da lista do ML: guarda nome + value_id. "__outro__" libera texto livre.
-  const setReqOption = (id: string, optionId: string) =>
-    setRequired((prev) => prev.map((f) => {
-      if (f.id !== id) return f;
-      if (optionId === "__outro__") return { ...f, value: "", valueId: null };
-      const opt = f.options.find((o) => (o.id || o.name) === optionId);
-      return opt ? { ...f, value: opt.name, valueId: opt.id || null } : f;
-    }));
+  // Escolha/edição de um valor (nome + value_id quando veio de uma opção da lista).
+  const setReqChoose = (id: string, name: string, valueId: string | null) =>
+    setRequired((prev) => prev.map((f) => (f.id === id ? { ...f, value: name, valueId } : f)));
 
   return (
     <Dialog open={open} onOpenChange={(o) => { onOpenChange(o); if (!o) reset(); }}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="w-[95vw] max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{step === 1 ? "Criar Nova Tarefa de Anúncio" : "Conferir dados do anúncio"}</DialogTitle>
         </DialogHeader>
@@ -200,7 +196,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
               <Textarea id="description" value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} placeholder="Digite a descrição da tarefa" rows={4} />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="tempoGarantia">Tempo de Garantia (dias)</Label>
                 <Input id="tempoGarantia" type="number" value={formData.tempoGarantia} onChange={(e) => setFormData({ ...formData, tempoGarantia: e.target.value })} placeholder="0" />
@@ -236,7 +232,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
               <p className="text-xs text-muted-foreground">Ao avançar, puxamos a ficha e a categoria desse anúncio para você conferir.</p>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2"><Label htmlFor="precoCusto">Preço de Custo (R$)</Label><Input id="precoCusto" type="number" step="0.01" value={formData.precoCusto} onChange={(e) => setFormData({ ...formData, precoCusto: e.target.value })} placeholder="0.00" /></div>
               <div className="space-y-2"><Label htmlFor="qntdEstoque">Qntd em Estoque</Label><Input id="qntdEstoque" type="number" value={formData.qntdEstoque} onChange={(e) => setFormData({ ...formData, qntdEstoque: e.target.value })} placeholder="0" /></div>
             </div>
@@ -294,58 +290,51 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
             //  - number_unit     => número livre + unidade da lista.
             const isClosed = (f.valueType === "list" || f.valueType === "boolean") && f.options.length > 0;
 
-            // Número + unidade (ex.: 10 cm): campo numérico + dropdown de unidade (unidade é fechada).
+            // Número + unidade (ex.: 10 cm): número livre + unidade (lista fechada), ambos abrindo embaixo.
             if (f.valueType === "number_unit" && f.allowedUnits.length > 0) {
               const [numPart, unitPart] = splitNumUnit(f.value, f.allowedUnits);
               return (
                 <div key={f.id} className="space-y-1">
                   {label}
                   <div className="flex gap-2">
-                    <Input id={`req-${f.id}`} inputMode="decimal" value={numPart} onChange={(e) => setReqText(f.id, joinNumUnit(e.target.value, unitPart))} placeholder="0" />
-                    <Select value={unitPart} onValueChange={(u) => setReqText(f.id, joinNumUnit(numPart, u))}>
-                      <SelectTrigger className="w-32"><SelectValue placeholder="Unidade" /></SelectTrigger>
-                      <SelectContent>{f.allowedUnits.map((u) => <SelectItem key={u.id || u.name} value={u.name}>{u.name}</SelectItem>)}</SelectContent>
-                    </Select>
+                    <Input id={`req-${f.id}`} inputMode="decimal" value={numPart} onChange={(e) => setReqText(f.id, joinNumUnit(e.target.value, unitPart))} placeholder="0" className="flex-1" />
+                    <div className="w-32 shrink-0">
+                      <AttributeCombobox value={unitPart} options={f.allowedUnits} allowCustom={false} placeholder="Unidade" onChange={(u) => setReqText(f.id, joinNumUnit(numPart, u))} />
+                    </div>
                   </div>
                 </div>
               );
             }
 
-            // Lista fechada (list/boolean): dropdown SEM opção de digitar — o ML não aceita valor fora da lista.
-            if (isClosed) {
-              const matched = f.options.find((o) => o.name === f.value);
-              const selectValue = matched ? (matched.id || matched.name) : "";
+            // Texto/número livre SEM sugestões: campo simples de digitar.
+            if (!isClosed && f.options.length === 0) {
               return (
                 <div key={f.id} className="space-y-1">
                   {label}
-                  <Select value={selectValue} onValueChange={(v) => setReqOption(f.id, v)}>
-                    <SelectTrigger id={`req-${f.id}`}><SelectValue placeholder={`Selecione ${f.name.toLowerCase()}`} /></SelectTrigger>
-                    <SelectContent className="max-h-72">
-                      {f.options.map((o) => <SelectItem key={o.id || o.name} value={o.id || o.name}>{o.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  <Input
+                    id={`req-${f.id}`}
+                    inputMode={f.valueType === "number" ? "decimal" : undefined}
+                    value={f.value}
+                    onChange={(e) => setReqText(f.id, e.target.value)}
+                    placeholder={`Informe ${f.name.toLowerCase()}`}
+                  />
                 </div>
               );
             }
 
-            // Texto livre / número (string/number): pode digitar, com as sugestões do ML (datalist).
-            const isNumeric = f.valueType === "number";
+            // list/boolean = lista fechada (não digita). string/number = pode digitar (com sugestões).
+            // Ambos usam o mesmo combobox que abre EMBAIXO do campo (igual ao create-zero).
             return (
               <div key={f.id} className="space-y-1">
                 {label}
-                <Input
+                <AttributeCombobox
                   id={`req-${f.id}`}
-                  inputMode={isNumeric ? "decimal" : undefined}
-                  list={f.options.length ? `dl-${f.id}` : undefined}
                   value={f.value}
-                  onChange={(e) => setReqText(f.id, e.target.value)}
-                  placeholder={`Informe ${f.name.toLowerCase()}`}
+                  options={f.options}
+                  allowCustom={!isClosed}
+                  placeholder={isClosed ? `Selecione ${f.name.toLowerCase()}` : `Informe ${f.name.toLowerCase()}`}
+                  onChange={(name, valueId) => setReqChoose(f.id, name, valueId)}
                 />
-                {f.options.length > 0 && (
-                  <datalist id={`dl-${f.id}`}>
-                    {f.options.map((o) => <option key={o.id || o.name} value={o.name} />)}
-                  </datalist>
-                )}
               </div>
             );
           };
