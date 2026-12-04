@@ -1,0 +1,111 @@
+/**
+ * [TESTE] Agente de criação de cópia de anúncio (título, cauda longa, descrição).
+ * Isolado para a página de homologação "Testando Agente". Fácil de apagar depois.
+ *
+ * Arquitetura: Gerador (Claude, saída estruturada) + Validador determinístico (código).
+ * A IA só escreve TEXTO. Dados (ficha, grade, variações) continuam sendo do código.
+ */
+import Anthropic from "@anthropic-ai/sdk";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import * as z from "zod/v4";
+import { PRICES, usageCost, emptyUsage, type Usage } from "./sdrRobot";
+
+/** Modelo (troca por env sem deploy). Sonnet segue melhor os limites de caractere. */
+const MODEL = () => { const m = process.env.AD_COPY_MODEL?.trim() || ""; return m in PRICES ? m : "claude-sonnet-5-5"; };
+
+/** Reaproveita a chave geral do servidor (mesma usada pela Operação SDR). */
+const apiKey = () => process.env.ANTHROPIC_API_KEY?.trim() || process.env.ANTHROPIC_API_KEY_SDR?.trim() || "";
+export const hasApiKey = () => !!apiKey();
+let client: Anthropic | null = null;
+const getClient = () => (client ??= new Anthropic({ apiKey: apiKey(), timeout: 60_000, maxRetries: 1 }));
+
+/** Saída estruturada: a IA é obrigada a devolver exatamente estes campos. */
+export const CopySchema = z.object({
+  titulos: z.array(z.string()).length(3).describe("3 títulos otimizados para o Mercado Livre, no MÁXIMO 60 caracteres cada, com palavras-chave e diferenciais. Sem símbolos (!! && -), sem emoji, sem HTML."),
+  caldas_longas: z.array(z.string()).length(3).describe("3 caudas longas de 100 a 120 caracteres cada. APENAS palavras-chave separadas por espaço (cor, tamanho, uso, variações). Sem frases completas, sem conectivos, sem pontuação."),
+  descricao: z.string().describe("Descrição completa e persuasiva, estruturada: introdução, características técnicas, dicas de uso, conteúdo da embalagem (se houver), garantia (se houver), 4 a 5 perguntas frequentes (P:/R:) e chamada para ação. Sem HTML e sem emoji. As 10 palavras-chave devem aparecer naturalmente no texto."),
+  palavras_chave: z.array(z.string()).length(10).describe("As 10 palavras-chave de SEO mais buscadas para este produto no Mercado Livre."),
+});
+export type Copy = z.infer<typeof CopySchema>;
+
+/**
+ * Instrução do agente = o prompt da skill "Criação de Anúncio" (verbatim) + um
+ * cabeçalho curto de MODO AUTOMÁTICO para a automação (sem conversa com humano).
+ * Fica em cache entre as chamadas (conteúdo fixo).
+ */
+const SYSTEM = `MODO AUTOMÁTICO (sem humano no meio): NÃO faça nenhuma pergunta e NÃO cumprimente. Use SOMENTE os dados do produto fornecidos entre <produto></produto>. Não invente material, medida, atributo ou fato que não esteja ali. Responda exclusivamente preenchendo a estrutura pedida (titulos, caldas_longas, descricao, palavras_chave). Sem HTML e sem emoji. Respeite rigorosamente os limites de caractere.
+
+--- INSTRUÇÕES DA SKILL "CRIAÇÃO DE ANÚNCIO" ---
+Sua tarefa é auxiliar vendedores do Mercado Livre na criação de anúncios otimizados para venda.
+
+Geração do Conteúdo do Anúncio
+- 3 títulos otimizados (máximo de 60 caracteres, com palavras-chave, diferenciais e gatilhos de venda). Varie o estilo entre as três sugestões (produto em si, público/ocasião, benefício específico). Evite símbolos como "-" ou "!" no título.
+- 3 caudas longas (100 a 120 caracteres, com palavras-chave adicionais relevantes, sem frases completas, apenas palavras separadas por espaço). Seja específico sobre variações: cores, tamanhos, estilos, usos.
+- Descrição completa e atrativa, estruturada:
+  - Introdução destacando o benefício principal
+  - Características técnicas detalhadas (material, dimensões, funcionalidades)
+  - Dicas de uso e cuidados
+  - Conteúdo da embalagem (se informado)
+  - Garantia (se informada)
+  - Perguntas frequentes (4 a 5 perguntas com respostas curtas, no formato P: / R:)
+  - Chamada para ação incentivando a compra
+
+Use sempre um tom acolhedor, profissional e orientado para conversões, respeitando os limites de caracteres estabelecidos.
+Obrigatoriamente escolha 10 palavras-chave do produto baseado no que é mais procurado para melhorar o SEO, e insira essas palavras-chave na descrição do anúncio.
+Não adicione HTML e não use emojis.`;
+
+export type Validacao = { campo: string; ok: boolean; detalhe: string };
+
+/** O código confere as regras duras (a IA sugere, o código valida). */
+export function validar(c: Copy): { ok: boolean; itens: Validacao[] } {
+  const itens: Validacao[] = [];
+  const simboloProibido = /[!&]{2,}|[\u{1F000}-\u{1FFFF}\u2600-\u27BF]/u;
+
+  c.titulos.forEach((t, i) => {
+    const len = [...t].length;
+    itens.push({ campo: `Título ${i + 1}`, ok: len <= 60 && !simboloProibido.test(t), detalhe: `${len} caracteres` });
+  });
+  c.caldas_longas.forEach((t, i) => {
+    const len = [...t].length;
+    itens.push({ campo: `Cauda longa ${i + 1}`, ok: len >= 100 && len <= 120, detalhe: `${len} caracteres (ideal 100–120)` });
+  });
+  const kw = c.palavras_chave || [];
+  itens.push({ campo: "Palavras-chave", ok: kw.length === 10, detalhe: `${kw.length} de 10` });
+  const descLower = (c.descricao || "").toLowerCase();
+  const faltando = kw.filter((k) => !descLower.includes(String(k).toLowerCase().trim())).length;
+  itens.push({ campo: "Palavras-chave na descrição", ok: faltando === 0, detalhe: faltando === 0 ? "todas presentes" : `${faltando} fora da descrição` });
+
+  return { ok: itens.every((i) => i.ok), itens };
+}
+
+export async function gerarCopy(input: { titulo?: string; ficha?: string; descricao?: string }): Promise<{ copy: Copy | null; validacao: ReturnType<typeof validar> | null; usage: Usage; model: string; error?: string }> {
+  const model = MODEL();
+  if (!hasApiKey()) return { copy: null, validacao: null, usage: emptyUsage(), model, error: "ANTHROPIC_API_KEY não configurada no ambiente." };
+
+  const produto = [
+    input.titulo?.trim() && `Título/nome informado: ${input.titulo.trim()}`,
+    input.ficha?.trim() && `Ficha técnica:\n${input.ficha.trim()}`,
+    input.descricao?.trim() && `Descrição/observações informadas:\n${input.descricao.trim()}`,
+  ].filter(Boolean).join("\n\n");
+
+  if (!produto) return { copy: null, validacao: null, usage: emptyUsage(), model, error: "Preencha ao menos um campo (título, ficha ou descrição)." };
+
+  try {
+    const response = await getClient().messages.parse({
+      model, max_tokens: 3000,
+      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
+      output_config: { format: zodOutputFormat(CopySchema) },
+      messages: [{ role: "user", content: `<produto>\n${produto}\n</produto>` }],
+    });
+    const usage = usageCost(model, response.usage);
+    if (response.stop_reason === "refusal") return { copy: null, validacao: null, usage, model, error: "A IA recusou esta solicitação." };
+    if (!response.parsed_output) return { copy: null, validacao: null, usage, model, error: "A IA não devolveu uma saída válida." };
+    const copy = response.parsed_output;
+    return { copy, validacao: validar(copy), usage, model };
+  } catch (error) {
+    const msg = error instanceof Anthropic.AuthenticationError ? "Chave da API do Claude inválida."
+      : error instanceof Anthropic.RateLimitError ? "Limite da API do Claude atingido; tente novamente em instantes."
+      : error instanceof Anthropic.APIError ? `Erro da API do Claude (${error.status}).` : "Falha ao chamar a API do Claude.";
+    return { copy: null, validacao: null, usage: emptyUsage(), model, error: msg };
+  }
+}

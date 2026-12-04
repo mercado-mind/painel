@@ -45,6 +45,7 @@ import clientOnboardingRoutes from "./routes/clientOnboardingRoutes";
 import whatsappRoutes from "./routes/whatsappRoutes";
 import clientGoalsRoutes from "./routes/clientGoalsRoutes";
 import whatsappBotRoutes from "./routes/whatsappBotRoutes";
+import testAgenteRoutes from "./routes/testAgenteRoutes"; // [TESTE] página homologação Testando Agente
 import { globalLimiter } from "./middlewares/rateLimiter";
 // Notificações do Mercado Livre pausadas até a próxima etapa.
 // import { createMLNotificationRouter } from "./routes/mlNotificationRoutes";
@@ -150,6 +151,7 @@ mainRouter.use("/client-onboarding", clientOnboardingRoutes);
 mainRouter.use("/whatsapp", whatsappRoutes);
 mainRouter.use("/client-goals", clientGoalsRoutes);
 mainRouter.use("/whatsapp-bot", whatsappBotRoutes);
+mainRouter.use("/test-agente", testAgenteRoutes); // [TESTE] Testando Agente (homologação) — apagar depois
 
 
 mainRouter.get("/", (req, res) => {

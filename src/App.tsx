@@ -20,6 +20,7 @@ const PageLoader = () => (
 
 // Páginas Críticas (Carregamento Imediato para SEO/LCP)
 import LandingPage from "./pages/LandingPage";
+import TestandoAgente from "./pages/TestandoAgente"; // [TESTE] homologação
 
 // Páginas Secundárias (Lazy Loading para performance)
 const Index = lazy(() => import("./pages/Index"));
@@ -117,6 +118,7 @@ const App = () => (
                 <Route path="/admin-dashboard" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
                 <Route path="/admin-announcements" element={<ProtectedRoute allowedRoles={["admin"]}><AdminAnnouncements /></ProtectedRoute>} />
                 <Route path="/admin-logs" element={<ProtectedRoute allowedRoles={["admin"]}><AdminLogs /></ProtectedRoute>} />
+                <Route path="/testando-agente" element={<ProtectedRoute allowedRoles={["admin"]}><TestandoAgente /></ProtectedRoute>} />{/* [TESTE] homologação — apagar depois */}
                 <Route path="/gestao-operacional/dashboard" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
                 <Route path="/marketing/central/:view" element={<ProtectedRoute section="marketing"><CentralMarketing /></ProtectedRoute>} />
                 {/* Reorganização de 24/11: abas que saíram redirecionam para o novo lugar. */}

@@ -49,6 +49,7 @@ type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_wh
 const allItems = [
   // Admin Exclusive Items
   { title: "Dashboard", url: "/admin-dashboard", icon: LayoutDashboard, value: "admin_dashboard", roles: ["admin"] },
+  { title: "Testando Agente", url: "/testando-agente", icon: Gauge, value: "testando_agente", roles: ["admin"] }, // [TESTE] homologação — apagar depois
   { title: "Gestão de Usuários", url: "/admin", icon: Users, value: "admin_users", roles: ["admin"] },
   { title: "Comunicados", url: "/admin-announcements", icon: Megaphone, value: "admin_announcements", roles: ["admin"] },
   {
