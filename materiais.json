@@ -190,5 +190,47 @@
     "titulo": "liberar o checklist do Full",
     "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-full.pdf",
     "botao": "Quero o checklist"
+  },
+  "TRILHA": {
+    "nome": "o plano de dezembro em etapas",
+    "titulo": "liberar o plano de dezembro",
+    "pdf": "https://dhgvskszxuhtbjldbkel.supabase.co/storage/v1/object/public/central-direct/51b38c9376c5-plano-de-dezembro.pdf",
+    "botao": "Quero o plano"
+  },
+  "TETO": {
+    "nome": "as 2 contas antes de subir o orçamento",
+    "titulo": "liberar as 2 contas do orçamento",
+    "pdf": "https://dhgvskszxuhtbjldbkel.supabase.co/storage/v1/object/public/central-direct/677f30a21104-duas-contas-orcamento.pdf",
+    "botao": "Quero as 2 contas"
+  },
+  "REMESSA": {
+    "nome": "o checklist de envio para o Full",
+    "titulo": "liberar o checklist do Full",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-full.pdf",
+    "botao": "Quero o checklist"
+  },
+  "FILTRO": {
+    "nome": "o passo a passo da curva ABC",
+    "titulo": "liberar o passo a passo da curva ABC",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/abc.pdf",
+    "botao": "Quero a curva ABC"
+  },
+  "REGUA": {
+    "nome": "o checklist semanal de Ads",
+    "titulo": "liberar o checklist de Ads",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/checklist-ads.pdf",
+    "botao": "Quero o checklist"
+  },
+  "DEGRAU": {
+    "nome": "o passo a passo da curva ABC",
+    "titulo": "liberar o passo a passo da curva ABC",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/abc.pdf",
+    "botao": "Quero a curva ABC"
+  },
+  "CENTAVOS": {
+    "nome": "o diagnóstico do anúncio vilão",
+    "titulo": "liberar o diagnóstico do anúncio vilão",
+    "pdf": "https://ig-automacao-kaue.vercel.app/m/vilao.pdf",
+    "botao": "Quero o diagnóstico"
   }
 }
