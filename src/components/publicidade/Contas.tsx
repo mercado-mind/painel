@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowUpDown, Search } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Delta, Erro, JANELAS, Kpi, Loading, Pill, STATUS_JANELA, Secao, TOM, Vazio, acos, brl, conv, cpc, dia, int, num, quando, roas, type Coleta, type JanelaKey, type Metricas, type Regua, type Totais } from "./shared";
+import { MudancasDaConta, type Mudanca } from "./Mudancas";
 
 /* Contas: a análise de uma conta nas janelas 30 / 15 / 7 dias / ontem, e a comparação 30d × 7d por anúncio. */
 
@@ -11,7 +12,7 @@ type JanelaDet = { status: string; error: string | null; warnings: string[]; dat
 type Linha = { j: Partial<Record<JanelaKey, Metricas>> };
 type Campanha = Linha & { id: string; name: string; status: string; strategy: string | null; roas_target: number | null; budget: number | null };
 type Anuncio = Linha & { item_id: string; mlb_id: string | null; title: string; status: string; campaign_id: string; campaign_name: string };
-type Detalhe = { owner_id: string; cliente: string; janelas: Partial<Record<JanelaKey, JanelaDet>>; campanhas: Campanha[]; anuncios: Anuncio[] };
+type Detalhe = { owner_id: string; cliente: string; janelas: Partial<Record<JanelaKey, JanelaDet>>; campanhas: Campanha[]; anuncios: Anuncio[]; mudancas?: Mudanca[] };
 
 const STATUS_AD: Record<string, [string, string]> = { active: ["Ativo", TOM.ok], paused: ["Pausado", TOM.mute], hold: ["Em espera", TOM.warn], idle: ["Inativo", TOM.mute], delete: ["Removido", TOM.bad], deleted: ["Removido", TOM.bad] };
 const stAd = (s: string) => STATUS_AD[String(s || "").toLowerCase()] || [s || "—", TOM.mute];
@@ -92,6 +93,7 @@ function ContaDetalhe({ ownerId, regua }: { ownerId: string; regua?: Regua }) {
         <TabelaAnuncios anuncios={d.anuncios} janela={janela} regua={regua} />
       </>}
     </> : <Comparar d={d} />}
+    <MudancasDaConta mudancas={d.mudancas} />
   </div>;
 }
 
