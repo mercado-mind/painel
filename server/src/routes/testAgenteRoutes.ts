@@ -6,6 +6,7 @@ import express from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { gerarCopy, hasApiKey } from "../services/adCopyAgent";
 import { supabase } from "../config/supabase";
+import { randomUUID } from "crypto";
 
 const router = express.Router();
 router.use(authenticateUser);
@@ -25,7 +26,10 @@ router.post("/gerar", async (req: AuthenticatedRequest, res) => {
   }
 });
 
-/** Grava uma linha em ad_copy_runs (DEV). Erros de log são engolidos de propósito. */
+/**
+ * Grava a execução no padrão do ecossistema: tabela agent_runs (telemetria = span).
+ * trace_id agrupa o fluxo; agent_slug liga ao registro em `agents`. Fire-and-forget.
+ */
 async function registrarRun(
   req: AuthenticatedRequest,
   input: { titulo?: string; ficha?: string; descricao?: string },
@@ -33,16 +37,20 @@ async function registrarRun(
 ) {
   try {
     const failures = (r.validacao?.itens || []).filter((i) => !i.ok).map((i) => i.campo);
-    const { error } = await supabase.from("ad_copy_runs").insert({
-      user_id: req.user?.id ?? null,
-      model: r.model,
-      input,
-      output: r.copy,
-      validation: r.validacao,
-      passed: r.validacao?.ok ?? false,
-      failures,
+    const { error } = await supabase.from("agent_runs").insert({
+      trace_id: randomUUID(),
+      agent_slug: "anuncio-copy",
+      operacao: "invoke",
+      status: r.error ? "erro" : "ok",
+      entrada: input,
+      saida: r.copy,
+      validacao: r.validacao,
+      passou: r.validacao?.ok ?? false,
+      erros: failures,
       usage: r.usage,
-      error: r.error ?? null,
+      modelo: r.model,
+      user_id: req.user?.id ?? null,
+      terminado_em: new Date().toISOString(),
     });
     if (error) console.error("[test-agente] registrarRun:", error.message);
   } catch (e: any) {
