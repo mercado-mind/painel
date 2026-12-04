@@ -104,6 +104,8 @@ async function comentarioComCodigo(v, k) {
 async function comentarioGeral(v) {
   const media = (v.media && v.media.id) || "sem-post";
   if (excluido(v.from.username)) return travas.contar("geral_excluido");
+  // 04/12: resposta a outro comentário não aceita resposta privada (a Meta devolve "invalid for a private reply").
+  if (v.parent_id) { console.log("comentario_geral_resposta", v.id); return travas.contar("geral_resposta_ignorada"); }
   try {
     if (await travas.disjuntorAberto()) return travas.contar("geral_disjuntor");
     if (await travas.suprimido(v.from.id)) return travas.contar("geral_parou");
@@ -120,8 +122,11 @@ async function comentarioGeral(v) {
   if (!ativo()) { console.log("sombra_geral", v.id); return travas.contar("geral_sombra"); }
   const enviado = await enviar({ comment_id: v.id }, abertura());
   if (enviado) await ig(`/${v.id}/replies`, { message: await travas.escolherFrase(TEXTOS.publico_geral, "geral") });
+  // Falhou: libera a pessoa (senão ela fica 24 h travada e um próximo comentário válido também não recebe nada).
+  else await travas.liberarPessoa(v.from.id).catch(() => {});
   await travas.contar(enviado ? "geral_enviado" : "geral_falhou");
-  console.log("comentario_geral", v.id, enviado ? "ok" : "falhou");
+  // Para diagnosticar as falhas: produto da mídia (anúncio, reels, feed) e se é resposta.
+  console.log("comentario_geral", v.id, enviado ? "ok" : "falhou", (v.media && v.media.media_product_type) || "-", v.parent_id ? "resposta" : "raiz");
 }
 
 async function tratarComentario(v, meuId) {
