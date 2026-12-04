@@ -1,6 +1,7 @@
-﻿import React, { Component, ReactNode } from "react";
+import React, { Component, ReactNode } from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "./ui/button";
+import { isChunkLoadError, reloadOnceForNewVersion } from "@/lib/chunkReload";
 
 interface Props {
   children?: ReactNode;
@@ -23,6 +24,8 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     console.error("Uncaught error:", error, errorInfo);
+    // Versão nova publicada com a aba aberta: recarrega a mesma tela uma vez, sem mostrar erro.
+    if (isChunkLoadError(error)) reloadOnceForNewVersion();
   }
 
   private handleReset = () => {
@@ -40,8 +43,8 @@ export class ErrorBoundary extends Component<Props, State> {
       console.warn("Could not clear cache", e);
     }
 
-    // Força recarregamento limpo pra Home
-    window.location.href = "/";
+    // Recarrega a mesma tela (antes voltava para o início e a pessoa perdia onde estava)
+    window.location.reload();
   };
 
   public render() {
