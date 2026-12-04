@@ -6,10 +6,10 @@ import { Delta, Kpi, Pill, STATUS_JANELA, Secao, TOM, Vazio, brl, num, quando, r
 
 /* Visão geral: se a rotina rodou, quando, quais contas analisou e o estado de cada uma. */
 
-const ETAPAS: { t: string; d: string; ok: boolean; icon: React.ElementType }[] = [
+const ETAPAS: { t: string; d: string; ok: boolean; homolog?: boolean; icon: React.ElementType }[] = [
   { t: "Coleta", d: "Todo dia às 10h40, conta por conta, janelas 30/15/7 dias e ontem.", ok: true, icon: Database },
   { t: "Foto diária", d: "Depois da coleta guarda como cada conta está e lista o que mudou desde ontem.", ok: true, icon: Camera },
-  { t: "Classificação", d: "Régua aplicada por código: separa rotina de exceção.", ok: false, icon: Scale },
+  { t: "Classificação", d: "Régua aplicada por código: só mede, não decide. Separa rotina de exceção (aba Contas › Sinais).", ok: false, homolog: true, icon: Scale },
   { t: "Decisão do agente", d: "Proposta no formato padrão, só para o que precisa de julgamento.", ok: false, icon: Bot },
   { t: "Comparação", d: "Agente × gestor (mensagem no ClickUp + foto diária), nos dois sentidos; resultado 7 dias depois.", ok: false, icon: GitCompare },
   { t: "Aprendizado", d: "Acerto ou erro vira padrão, só com a sua aprovação.", ok: false, icon: GraduationCap },
@@ -37,7 +37,7 @@ export function VisaoGeral({ coleta, abrirConta }: { coleta: Coleta; abrirConta:
       <ol className="grid gap-2 md:grid-cols-3 xl:grid-cols-6">{ETAPAS.map((e, i) => <li key={e.t} className={cn("relative rounded-lg border p-3", e.ok ? "border-emerald-200 bg-emerald-50/50" : "border-slate-200 bg-slate-50/60")}>
         <div className="flex items-center gap-2"><e.icon className={cn("h-4 w-4", e.ok ? "text-emerald-700" : "text-slate-400")} /><span className="text-xs font-bold text-slate-900">{i + 1}. {e.t}</span></div>
         <p className="mt-1 text-xs leading-snug text-slate-600">{e.d}</p>
-        <p className={cn("mt-2 flex items-center gap-1 text-[11px] font-semibold", e.ok ? "text-emerald-700" : "text-slate-400")}>{e.ok ? <><CheckCircle2 className="h-3.5 w-3.5" />rodando</> : <><CircleDashed className="h-3.5 w-3.5" />a construir</>}</p>
+        <p className={cn("mt-2 flex items-center gap-1 text-[11px] font-semibold", e.ok ? "text-emerald-700" : "text-slate-400")}>{e.ok ? <><CheckCircle2 className="h-3.5 w-3.5" />rodando</> : <><CircleDashed className="h-3.5 w-3.5" />{e.homolog ? "em homologação" : "a construir"}</>}</p>
       </li>)}</ol>
     </Secao>
 

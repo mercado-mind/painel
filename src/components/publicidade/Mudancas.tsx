@@ -30,13 +30,13 @@ function Filtros({ valor, set, contagem }: { valor: string; set: (v: string) => 
 
 function Linha({ m, comConta }: { m: Mudanca; comConta: boolean }) {
   const [rotulo, tom, ajuda] = ORIGEM[m.origem] || ORIGEM.gestor;
-  return <li className="grid gap-2 px-4 py-2.5 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1.6fr)_auto] md:items-center">
+  return <li className="grid gap-2 px-4 py-2.5 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1.6fr)_7.5rem] md:items-center">
     <div className="min-w-0">{comConta ? <p className="truncate font-semibold text-slate-900">{m.cliente}</p> : <p className="text-xs font-semibold text-slate-500">{dia(m.dia)}</p>}
       <p className="text-xs text-slate-500">{m.rotulo}</p></div>
     <div className="min-w-0"><p className="truncate text-slate-800" title={m.nome}>{m.nome}</p>
       {m.entidade === "anuncio" && <p className="truncate text-xs text-slate-500">{m.entidade_id}</p>}</div>
     <div className="flex min-w-0 items-center gap-2 text-xs"><span className="truncate text-slate-500" title={m.antes}>{m.antes}</span><ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" /><span className="truncate font-semibold text-slate-900" title={m.depois}>{m.depois}</span></div>
-    <div><Pill className={tom} title={ajuda}>{rotulo}</Pill></div>
+    <div className="md:text-right"><Pill className={tom} title={ajuda}>{rotulo}</Pill></div>
   </li>;
 }
 
