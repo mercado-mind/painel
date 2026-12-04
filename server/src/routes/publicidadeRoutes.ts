@@ -9,6 +9,7 @@ import {
 } from "../services/publicidade/config";
 import { JANELAS_VALIDAS, comparativo, resumoDaColeta, rodadasValidas } from "../services/publicidade/coleta";
 import { ROTULO_TIPO } from "../services/publicidade/foto";
+import { classificar, normalizarTitulo, type Listing } from "../services/publicidade/sinais";
 
 /**
  * Publicidade (somente admin): configuração do Agente de Publicidade, coleta diária do Mercado Ads e rodadas.
@@ -85,14 +86,30 @@ router.get("/coleta/:ownerId", async (req, res) => {
             .eq("owner_id", ownerId).in("janela", JANELAS_VALIDAS);
         if (error) throw error;
         if (!data?.length) return res.status(404).json({ error: "Ainda não há coleta para esta conta." });
-        const [nomes, mud] = await Promise.all([
+        const hoje = new Date(), d = (n: number) => { const x = new Date(hoje); x.setDate(x.getDate() - n); return x.toISOString().slice(0, 10); };
+        const [nomes, mud, salva, lst, com] = await Promise.all([
             nomesDasContas([ownerId]),
             supabase.from("ads_agent_mudancas").select("dia,dia_anterior,origem,tipo,entidade,entidade_id,nome,campanha,antes,depois")
                 .eq("owner_id", ownerId).order("dia", { ascending: false }).limit(300),
+            readCfg<CfgSalva>(CFG_KEY, {}),
+            supabase.from("ml_listings").select("item_id,title,price,available_quantity").eq("owner_id", ownerId).limit(20000),
+            supabase.from("ml_client_commerce_daily").select("metric_date,total_revenue").eq("owner_id", ownerId).gte("metric_date", d(30)).lte("metric_date", d(1)),
         ]);
         if (mud.error) throw mud.error;
         const mudancas = (mud.data || []).map(m => ({ ...m, rotulo: ROTULO_TIPO[m.tipo] || m.tipo }));
-        return res.json({ owner_id: ownerId, cliente: nomes.get(ownerId) || "Conta sem nome", ...comparativo(data as any[]), mudancas });
+        const comp = comparativo(data as any[]);
+        // Preço e estoque: por MLB quando casa; senão pelo título (a coleta ainda traz o id do grupo de anúncios, não o MLB).
+        const porId = new Map<string, Listing>(), porTitulo = new Map<string, Listing>();
+        for (const l of lst.data || []) {
+            const v = { price: l.price != null ? Number(l.price) : null, estoque: l.available_quantity != null ? Number(l.available_quantity) : null };
+            porId.set(String(l.item_id).toUpperCase(), v);
+            const t = normalizarTitulo(String(l.title || "")); if (t && !porTitulo.has(t)) porTitulo.set(t, v);
+        }
+        const soma = (desde: string) => (com.data || []).filter(r => String(r.metric_date) >= desde).reduce((s, r) => s + Number(r.total_revenue || 0), 0);
+        const classificacao = classificar(comp.anuncios as any[], comp.campanhas as any[], efetiva(salva).regua,
+            ad => porId.get(String(ad.mlb_id || ad.item_id).toUpperCase()) || porTitulo.get(normalizarTitulo(ad.title)) || null,
+            { fat30: com.data?.length ? soma(d(30)) : null, fat7: com.data?.length ? soma(d(7)) : null });
+        return res.json({ owner_id: ownerId, cliente: nomes.get(ownerId) || "Conta sem nome", ...comp, mudancas, classificacao });
     } catch (e) { falha("coleta/conta", e); return res.status(503).json({ error: "Não foi possível ler a coleta desta conta." }); }
 });
 

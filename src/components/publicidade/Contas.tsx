@@ -5,6 +5,7 @@ import { apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Delta, Erro, JANELAS, Kpi, Loading, Pill, STATUS_JANELA, Secao, TOM, Vazio, acos, brl, conv, cpc, dia, int, num, quando, roas, type Coleta, type JanelaKey, type Metricas, type Regua, type Totais } from "./shared";
 import { MudancasDaConta, type Mudanca } from "./Mudancas";
+import { SinaisDaConta, type Classificacao } from "./Sinais";
 
 /* Contas: a análise de uma conta nas janelas 30 / 15 / 7 dias / ontem, e a comparação 30d × 7d por anúncio. */
 
@@ -12,7 +13,7 @@ type JanelaDet = { status: string; error: string | null; warnings: string[]; dat
 type Linha = { j: Partial<Record<JanelaKey, Metricas>> };
 type Campanha = Linha & { id: string; name: string; status: string; strategy: string | null; roas_target: number | null; budget: number | null };
 type Anuncio = Linha & { item_id: string; mlb_id: string | null; title: string; status: string; campaign_id: string; campaign_name: string };
-type Detalhe = { owner_id: string; cliente: string; janelas: Partial<Record<JanelaKey, JanelaDet>>; campanhas: Campanha[]; anuncios: Anuncio[]; mudancas?: Mudanca[] };
+type Detalhe = { owner_id: string; cliente: string; janelas: Partial<Record<JanelaKey, JanelaDet>>; campanhas: Campanha[]; anuncios: Anuncio[]; mudancas?: Mudanca[]; classificacao?: Classificacao };
 
 const STATUS_AD: Record<string, [string, string]> = { active: ["Ativo", TOM.ok], paused: ["Pausado", TOM.mute], hold: ["Em espera", TOM.warn], idle: ["Inativo", TOM.mute], delete: ["Removido", TOM.bad], deleted: ["Removido", TOM.bad] };
 const stAd = (s: string) => STATUS_AD[String(s || "").toLowerCase()] || [s || "—", TOM.mute];
@@ -48,7 +49,7 @@ export function Contas({ coleta, conta, setConta, regua }: { coleta: Coleta; con
 
 function ContaDetalhe({ ownerId, regua }: { ownerId: string; regua?: Regua }) {
   const [escolhida, setJanela] = useState<JanelaKey | null>(null);
-  const [modo, setModo] = useState<"janela" | "comparar">("janela");
+  const [modo, setModo] = useState<"janela" | "comparar" | "sinais">("janela");
   const q = useQuery<Detalhe>({ queryKey: ["publicidade", "conta", ownerId], queryFn: () => apiRequest(`/api/agente-mm/coleta/${ownerId}`, { noCache: true }) as Promise<Detalhe>, retry: false, refetchOnWindowFocus: false });
   if (q.isLoading) return <Loading texto="Abrindo a conta…" />;
   if (q.error || !q.data) return <Erro error={q.error} />;
@@ -63,7 +64,7 @@ function ContaDetalhe({ ownerId, regua }: { ownerId: string; regua?: Regua }) {
         <p className="text-xs text-slate-500">Coletado {quando(j?.collected_at || d.janelas["30d"]?.collected_at)} · dados do Mercado Ads, janelas fechadas em ontem</p></div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" role="tablist" aria-label="Modo">
-          {([["janela", "Por janela"], ["comparar", "30d × 7d × ontem"]] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={modo === k} onClick={() => setModo(k)} className={cn("rounded-md px-3 py-1.5 text-sm font-semibold", modo === k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50")}>{l}</button>)}
+          {([["janela", "Por janela"], ["comparar", "30d × 7d × ontem"], ["sinais", `Sinais${d.classificacao ? ` (${d.classificacao.anuncios.length + d.classificacao.campanhas.length + d.classificacao.conta.length})` : ""}`]] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={modo === k} onClick={() => setModo(k)} className={cn("rounded-md px-3 py-1.5 text-sm font-semibold", modo === k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50")}>{l}</button>)}
         </div>
         {modo === "janela" && <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" role="tablist" aria-label="Janela">
           {JANELAS.map(([k, l]) => { const s = d.janelas[k]?.status; return <button key={k} type="button" role="tab" aria-selected={janela === k} onClick={() => setJanela(k)} className={cn("flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-semibold", janela === k ? "bg-blue-700 text-white" : "text-slate-600 hover:bg-slate-50")}>
@@ -92,7 +93,7 @@ function ContaDetalhe({ ownerId, regua }: { ownerId: string; regua?: Regua }) {
         <TabelaCampanhas campanhas={d.campanhas} janela={janela} regua={regua} />
         <TabelaAnuncios anuncios={d.anuncios} janela={janela} regua={regua} />
       </>}
-    </> : <Comparar d={d} />}
+    </> : modo === "sinais" ? <SinaisDaConta c={d.classificacao} /> : <Comparar d={d} />}
     <MudancasDaConta mudancas={d.mudancas} />
   </div>;
 }
