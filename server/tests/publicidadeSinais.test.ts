@@ -55,6 +55,10 @@ test("piorando, pronto para subir, fora de campanha e sem estoque", () => {
     assert.ok(ids(r, "S").includes("S6"));
     assert.ok(ids(r, "F").includes("S7"));
     assert.ok(ids(r, "E").includes("S8"));
+    const comEstoque = classificar(ads, camps, REGUA_PADRAO, a => (a.item_id === "E" ? { price: 50, estoque: 29 } : null), { fat30: null, fat7: null });
+    assert.equal(comEstoque.anuncios.find(a => a.chave === "E")!.sinais.find(s => s.id === "S8")!.rotulo, "Sem anúncio ativo");
+    const zerado = classificar(ads, camps, REGUA_PADRAO, a => (a.item_id === "E" ? { price: 50, estoque: 0 } : null), { fat30: null, fat7: null });
+    assert.equal(zerado.anuncios.find(a => a.chave === "E")!.sinais.find(s => s.id === "S8")!.rotulo, "Sem estoque");
 });
 
 test("conta: TACOS acima e campanha limitada pelo orçamento", () => {

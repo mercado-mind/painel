@@ -44,10 +44,10 @@ export function montarEstado(payload: any): Estado {
     return { campanhas, anuncios };
 }
 
-/** Status de anúncio que o próprio Mercado Livre define (estoque, item pausado ou excluído), não o gestor. */
+/** Status que o próprio Mercado Ads define a partir do anúncio (sem anúncio ativo no grupo, em espera, excluído), não o gestor. */
 const STATUS_DO_SISTEMA = new Set(["HOLD", "EMPTY", "DELETED"]);
 const ROTULO_STATUS: Record<string, string> = {
-    ACTIVE: "ativo", PAUSED: "pausado no Ads", HOLD: "item pausado no ML", EMPTY: "sem estoque", DELETED: "excluído", IDLE: "sem campanha",
+    ACTIVE: "ativo", PAUSED: "pausado no Ads", HOLD: "item pausado no ML", EMPTY: "sem anúncio ativo (EMPTY)", DELETED: "excluído", IDLE: "sem campanha",
     active: "ativa", paused: "pausada",
 };
 const rot = (s: string) => ROTULO_STATUS[s] || s || "—";

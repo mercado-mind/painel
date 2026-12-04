@@ -115,7 +115,13 @@ export function classificar(ads: Ad[], camps: Camp[], r: Regua, listing: (ad: Ad
         // S7 bom fora de campanha
         if (!ad.campaign_id && rr30 != null && rr30 > r.roasConta && (m30?.units || 0) >= 2) sinais.push({ id: "S7", rotulo: "Bom e fora de campanha", detalhe: `ROAS ${x(rr30)} e ${m30!.units} vendas em 30d; hoje sem campanha`, tom: "warn" });
         // S8 sem estoque com bom ROAS
-        if (ad.status === "EMPTY" && rr30 != null && rr30 > r.roasConta && (m30?.units || 0) >= 2) sinais.push({ id: "S8", rotulo: "Sem estoque", detalhe: `ROAS ${x(rr30)} em 30d: pedir reposição`, tom: "info" });
+        // EMPTY no Ads = grupo sem anúncio ativo. Pode ser falta de estoque, mas também anúncio pausado ou inativo:
+        // só chama de "sem estoque" quando o painel confirma estoque zero.
+        if (ad.status === "EMPTY" && rr30 != null && rr30 > r.roasConta && (m30?.units || 0) >= 2) {
+            const est = lst?.estoque;
+            if (est === 0) sinais.push({ id: "S8", rotulo: "Sem estoque", detalhe: `ROAS ${x(rr30)} em 30d e estoque zero: pedir reposição`, tom: "info" });
+            else sinais.push({ id: "S8", rotulo: "Sem anúncio ativo", detalhe: `o Ads marca o grupo como vazio (EMPTY), com ROAS ${x(rr30)} em 30d${est != null ? `; o painel mostra estoque ${est}: conferir se o anúncio está pausado ou inativo` : "; estoque não confirmado"}`, tom: "warn" });
+        }
         return { chave: ad.mlb_id || ad.item_id, titulo: ad.title, campanha: ad.campaign_name, etapa, preco: lst?.price ?? null, estoque: lst?.estoque ?? null, inicio, sinais };
     }).filter(a => a.sinais.length);
 
