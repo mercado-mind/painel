@@ -476,6 +476,28 @@ export class MLMetricsService {
         return this.getAdsMetrics(accessToken, ownerId, advertiser.site_id.toLowerCase(), advertiser.advertiser_id, dateFrom, dateTo, campaignId, true, allStatuses);
     }
 
+    /**
+     * Anúncios (MLBs) dentro de um grupo do Mercado Ads, sem engolir erro (coletor do agente).
+     * Grupos de catálogo e de User Product (FAMILY) não trazem o MLB no ad_groups/search.
+     */
+    static async getAdGroupItemsStrict(accessToken: string, siteId: string, adGroupId: string, dateFrom: string, dateTo: string): Promise<{ item_id: string; price: number | null; status: string }[]> {
+        const url = `${this.BASE_URL}/advertising/${siteId.toUpperCase()}/product_ads/ad_groups/${encodeURIComponent(adGroupId)}/ads`;
+        const out: { item_id: string; price: number | null; status: string }[] = [];
+        let offset = 0, total = Number.POSITIVE_INFINITY;
+        while (offset < total && offset < 500) {
+            const response = await this.mlGet(url, {
+                headers: { 'Authorization': `Bearer ${accessToken}`, 'api-version': '2', 'Accept': 'application/json' },
+                params: { date_from: dateFrom, date_to: dateTo, metrics: 'clicks,cost', limit: 100, offset },
+            });
+            const results = response.data?.results || [];
+            for (const r of results) if (r?.item_id) out.push({ item_id: String(r.item_id), price: r.price != null ? Number(r.price) : null, status: String(r.status || '') });
+            total = Number(response.data?.paging?.total ?? results.length);
+            offset += results.length;
+            if (results.length === 0) break;
+        }
+        return out;
+    }
+
     static async getAdsMetrics(accessToken: string, ownerId: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string, campaignId?: string, strict = false, allStatuses = false): Promise<MLAd[]> {
         const metrics = "CLICKS,PRINTS,COST,TOTAL_AMOUNT,UNITS_QUANTITY,ACOS,TACOS,ROAS";
         const normalizedSiteId = siteId.toUpperCase();
