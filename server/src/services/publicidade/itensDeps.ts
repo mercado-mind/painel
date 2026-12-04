@@ -23,9 +23,12 @@ export async function atualizarItens(agora: Date, ownerId?: string): Promise<Res
     if (error) throw new Error(`Falha ao ler a coleta: ${error.message}`);
     const limite = new Date(agora.getTime() - ITENS_LIMITES.validadeDias * 86_400_000).toISOString();
     let paradasSeguidas = 0;
+    // 429 congela o gateway do ML para o painel inteiro (o limite é do app): para a etapa toda, não só a conta.
+    let limiteGlobal = false;
 
     for (const l of (linhas || []).filter(x => spDay(new Date(x.collected_at)) === dia)) {
         const owner = String(l.owner_id);
+        if (limiteGlobal) { console.error("[ADS-AGENT] Itens: limite do Mercado Livre (429), etapa interrompida."); break; }
         if (paradasSeguidas >= 3) { console.error("[ADS-AGENT] Itens: 3 contas paradas seguidas, etapa interrompida."); break; }
         try {
             const [lst, rec] = await Promise.all([
@@ -48,20 +51,23 @@ export async function atualizarItens(agora: Date, ownerId?: string): Promise<Res
                 try {
                     const itens = await MLMetricsService.getAdGroupItemsStrict(token.accessToken, advertiser.site_id, g.ad_group_id, l.date_from, l.date_to);
                     const agoraIso = new Date().toISOString();
-                    const rows = itens.length
-                        ? itens.map(i => ({ owner_id: owner, ad_group_id: g.ad_group_id, item_id: i.item_id, price: i.price, status: i.status, atualizado_em: agoraIso }))
+                    const unicos = [...new Map(itens.map(i => [i.item_id, i])).values()]; // paginação pode repetir item
+                    const rows = unicos.length
+                        ? unicos.map(i => ({ owner_id: owner, ad_group_id: g.ad_group_id, item_id: i.item_id, price: i.price, status: i.status, atualizado_em: agoraIso }))
                         // Grupo sem anúncio na resposta: guarda a marca para não perguntar de novo antes de 7 dias.
                         : [{ owner_id: owner, ad_group_id: g.ad_group_id, item_id: "", price: null, status: "SEM_ITENS", atualizado_em: agoraIso }];
                     const { error: e1 } = await supabase.from("ads_agent_itens").delete().eq("owner_id", owner).eq("ad_group_id", g.ad_group_id);
-                    if (e1) throw e1;
+                    if (e1) throw Object.assign(new Error(e1.message), { banco: true });
                     const { error: e2 } = await supabase.from("ads_agent_itens").insert(rows);
-                    if (e2) throw e2;
+                    if (e2) throw Object.assign(new Error(e2.message), { banco: true });
                     r.grupos++; r.itens += itens.length; if (!itens.length) r.semItens++;
                     falhas5xx = 0;
                 } catch (e: any) {
                     const st = status(e);
                     r.erros++;
-                    if (st === 429 || st === 401 || st === 403 || String(e?.code || "").startsWith("ML_GATEWAY")) { parou = true; break; }
+                    if (st === 429 || String(e?.code || "").startsWith("ML_GATEWAY")) { limiteGlobal = true; parou = true; break; }
+                    // Token inválido ou banco falhando: para a conta (não adianta seguir chamando o ML sem conseguir gravar).
+                    if (st === 401 || st === 403 || e?.banco) { parou = true; break; }
                     if (st >= 500 && ++falhas5xx >= 3) { parou = true; break; }
                 }
                 await sleep(ITENS_LIMITES.esperaMs);
