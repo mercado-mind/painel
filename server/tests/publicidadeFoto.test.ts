@@ -29,7 +29,7 @@ test("anúncio que troca, sai ou entra em campanha é do gestor; estoque é do s
     assert.equal(m.A.tipo, "anuncio_trocou"); assert.equal(m.A.antes, "Vis"); assert.equal(m.A.depois, "Incubadora");
     assert.equal(m.B.tipo, "anuncio_saiu");
     assert.equal(m.C.tipo, "anuncio_entrou");
-    assert.equal(m.D.origem, "sistema"); assert.equal(m.D.depois, "sem estoque");
+    assert.equal(m.D.origem, "sistema"); assert.equal(m.D.depois, "sem anúncio ativo (EMPTY)");
     assert.equal(m.E, undefined);
     assert.equal(m.F.origem, "gestor"); assert.equal(m.F.depois, "pausado no Ads");
 });
