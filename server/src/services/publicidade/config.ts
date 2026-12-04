@@ -11,13 +11,13 @@
 export const CFG_KEY = "pub_agente_cfg";
 export const HIST_KEY = "pub_agente_hist";
 export const RODADAS_KEY = "ads_agent_rodadas";
-export const VERSAO_PADRAO = "2026-12-04.1";
+export const VERSAO_PADRAO = "2026-12-04.2";
 
 /* ───────────── Régua (números) ───────────── */
 export interface Regua {
     roasConta: number; acosMax: number; tacosMax: number; tacosExcelente: number;
     cpcPctPreco: number; cpcTeto: number; cpcTetoAcimaDe: number; conversaoMin: number;
-    cliquesPorVenda: number; cliquesSemVendaNovo: number; quedaPiorandoPct: number;
+    cliquesPorVenda: number; cliquesSemVendaNovo: number; quedaPiorandoPct: number; cpcMargemPct: number;
     visRoasMin: number; visRoasMax: number; cresRoasMin: number; cresRoasMax: number; rentRoasMin: number;
     incubOrcMin: number; incubOrcMax: number; incubRoasMin: number; incubRoasMax: number; incubDias: number;
     catalogoRoasMin: number; anunciosMin: number; anunciosMax: number;
@@ -28,7 +28,7 @@ export interface Regua {
 export const REGUA_PADRAO: Regua = {
     roasConta: 10, acosMax: 10, tacosMax: 5, tacosExcelente: 2,
     cpcPctPreco: 1, cpcTeto: 1, cpcTetoAcimaDe: 100, conversaoMin: 4,
-    cliquesPorVenda: 25, cliquesSemVendaNovo: 50, quedaPiorandoPct: 15,
+    cliquesPorVenda: 25, cliquesSemVendaNovo: 50, quedaPiorandoPct: 15, cpcMargemPct: 20,
     visRoasMin: 3, visRoasMax: 5, cresRoasMin: 5, cresRoasMax: 10, rentRoasMin: 10,
     incubOrcMin: 10, incubOrcMax: 15, incubRoasMin: 15, incubRoasMax: 30, incubDias: 7,
     catalogoRoasMin: 20, anunciosMin: 5, anunciosMax: 20,
@@ -48,6 +48,7 @@ export const REGUA_CAMPOS: { grupo: string; ajuda: string; campos: { k: keyof Re
         { k: "cpcPctPreco", rotulo: "CPC máximo", un: "% do preço", min: 0.1, max: 10, passo: 0.1, ajuda: "CPC acima disso = clique caro." },
         { k: "cpcTeto", rotulo: "Teto do CPC", un: "R$", min: 0.1, max: 20, passo: 0.1, ajuda: "Teto em reais para produto caro (ver o campo seguinte)." },
         { k: "cpcTetoAcimaDe", rotulo: "Teto vale para preço acima de", un: "R$", min: 1, max: 10000, passo: 1, ajuda: "Acima desse preço, o CPC máximo é o teto em reais, não o percentual. Em visibilidade, passar do teto pode ser decisão consciente (DRV-9, ver regras)." },
+        { k: "cpcMargemPct", rotulo: "Margem tolerada no CPC", un: "%", min: 0, max: 100, passo: 1, ajuda: "CPC até esse percentual acima do limite é margem tolerável: só vira sinal se o ACOS também estiver acima. Passou da margem, vira sinal sozinho. É a junção dos fatores (Pedro, 04/12/2026)." },
         { k: "cliquesPorVenda", rotulo: "Cliques por venda (padrão)", un: "cliques", min: 5, max: 200, passo: 1, ajuda: "Conversão de 4% = 1 venda a cada 25 cliques (25:1). É o mínimo de cliques para julgar um anúncio que já roda (Pedro, 04/12/2026)." },
         { k: "cliquesSemVendaNovo", rotulo: "Folga para anúncio no início", un: "cliques", min: 5, max: 400, passo: 1, ajuda: "Anúncio no início ganha o dobro: com 50 cliques já era para ter 2 vendas. Chegou a 50 sem venda = muito acima. Mesmo assim, pausar nunca é a 1ª ação (Pedro, 04/12/2026)." },
         { k: "conversaoMin", rotulo: "Conversão mínima", un: "%", min: 0.5, max: 50, passo: 0.5, ajuda: "Vendas ÷ cliques. 4% = até 25 cliques por venda. Abaixo disso o problema é a oferta: vira tarefa de correção, não troca de campanha." },
@@ -210,6 +211,7 @@ export const FRENTES: FrenteDef[] = [
                 "Campanhas de pior ROAS no 30d e no 7d. Se todas caíram, começar pela rentabilidade.",
                 "Anúncios, 7 dias, só ativos, por ACOS do maior para o menor: os vilões.",
                 "Teste 1, CPC: acima de 1% do preço = acima do ideal (teto de R$ 1 acima de R$ 100). Em visibilidade pode ser consciente: anúncio novo que começou a vender segura mais um pouco e migra para crescimento, onde o CPC cai (DRV-9).",
+                "CPC é lido junto com o ACOS, o ticket e a etapa: dentro da margem tolerada (até 20% acima do limite) é aceitável se o ACOS está saudável; CPC na margem com ACOS acima (ex.: 15% com régua de 10%) deixa de ser alerta e vira ponto de decisão. Anúncio na margem que pode migrar de etapa em breve pode ser mantido: é decisão estratégica (Pedro, 04/12/2026).",
                 "Teste 2, conversão: 25 cliques por venda (folga de 50 no anúncio no início). A matriz abaixo define a ação.",
                 "Prazos: anúncio novo, a 1ª semana não conta; anúncio que já vendia, esperar os ciclos da régua.",
                 "Funil: venda pingada → visibilidade para crescimento; vende todo dia → rentabilidade. 2 ou 3 anúncios com 90% do gasto da campanha = sinal de qualificação.",

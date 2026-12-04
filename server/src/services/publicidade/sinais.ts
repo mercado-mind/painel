@@ -90,9 +90,15 @@ export function classificar(ads: Ad[], camps: Camp[], r: Regua, listing: (ad: Ad
             // S1 CPC × preço
             if (lst?.price) {
                 const limite = lst.price > r.cpcTetoAcimaDe ? r.cpcTeto : lst.price * r.cpcPctPreco / 100;
-                if (cpc > limite) {
+                // Junção dos fatores: até a margem tolerada, CPC acima só vira sinal se o ACOS também estiver acima.
+                const margem = limite * (1 + r.cpcMargemPct / 100);
+                const acosAlto = ac != null && ac > r.acosMax;
+                if (cpc > margem || (cpc > limite && acosAlto)) {
+                    const naMargem = cpc <= margem;
                     const consciente = etapa === "visibilidade" && m7.units > 0;
-                    sinais.push({ id: "S1", rotulo: consciente ? "CPC acima, em visibilidade" : "CPC acima do ideal", detalhe: `CPC ${brl(cpc)} com limite ${brl(limite)} (preço ${brl(lst.price)})${consciente ? "; já vendendo: pode ser estratégia consciente" : ""}`, tom: consciente ? "info" : "warn" });
+                    sinais.push({ id: "S1", rotulo: naMargem ? "CPC na margem com ACOS alto" : consciente ? "CPC acima, em visibilidade" : "CPC acima do ideal",
+                        detalhe: `CPC ${brl(cpc)} com limite ${brl(limite)} (preço ${brl(lst.price)}${naMargem ? `, margem até ${brl(margem)}` : ""})${naMargem ? `; ACOS ${f1(ac!)}%` : consciente ? "; já vendendo: pode ser estratégia consciente" : ""}`,
+                        tom: consciente && !naMargem ? "info" : "warn" });
                 }
             }
             // S2 cliques sem venda

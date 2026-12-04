@@ -67,3 +67,17 @@ test("conta: TACOS acima e campanha limitada pelo orçamento", () => {
     assert.ok(r.conta.some(s => s.rotulo === "TACOS acima"));
     assert.ok(r.campanhas[0].sinais.some(s => s.id === "S9"));
 });
+
+test("CPC na margem (até 20% acima) só vira sinal com ACOS alto", () => {
+    const camps = [camp("1", "Crescimento", 8, 30)];
+    // preço 50 → limite 0,50; margem até 0,60. CPC 0,55 nos dois.
+    const ads = [
+        ad("OK", "1", "Crescimento", { "30d": m(55, 1100, 100, 10), "7d": m(27.5, 550, 50, 5) }),   // ACOS 5%: tolera
+        ad("ALTO", "1", "Crescimento", { "30d": m(55, 300, 100, 3), "7d": m(27.5, 183, 50, 2) }),    // ACOS 15%: sinal
+        ad("FORA", "1", "Crescimento", { "30d": m(70, 1400, 100, 10), "7d": m(35, 700, 50, 5) }),    // CPC 0,70: fora da margem
+    ];
+    const r = classificar(ads, camps, REGUA_PADRAO, () => ({ price: 50, estoque: 10 }), { fat30: null, fat7: null });
+    assert.ok(!ids(r, "OK").includes("S1"));
+    assert.equal(r.anuncios.find(a => a.chave === "ALTO")!.sinais.find(s => s.id === "S1")!.rotulo, "CPC na margem com ACOS alto");
+    assert.equal(r.anuncios.find(a => a.chave === "FORA")!.sinais.find(s => s.id === "S1")!.rotulo, "CPC acima do ideal");
+});
