@@ -129,6 +129,8 @@ mainRouter.use("/comercial-webhook", sdrWebhookRoutes);
 mainRouter.use("/evolution-webhook", evolutionWebhookRoutes);
 mainRouter.use("/comercial", comercialRoutes);
 mainRouter.use("/publicidade", publicidadeRoutes);
+// Mesmo conteúdo com nome neutro: bloqueadores de anúncio barram endereços com "publicidade".
+mainRouter.use("/agente-mm", publicidadeRoutes);
 mainRouter.use("/goals", goalsRoutes);
 mainRouter.use("/kb", kbRoutes);
 mainRouter.use("/robot-settings", robotSettingsRoutes);

@@ -56,7 +56,7 @@ export function Agente({ cfg }: { cfg: AgenteCfg }) {
       const body: any = {};
       if (Object.keys(mud.r).length) body.regua = mud.r;
       if (Object.keys(mud.l).length) body.listas = mud.l;
-      await apiPut("/api/publicidade/agente", body);
+      await apiPut("/api/agente-mm/agente", body);
       await qc.invalidateQueries({ queryKey: ["publicidade", "agente"] });
       toast.success("Configuração salva.");
     } catch (e) { toast.error((e as Error)?.message || "Não foi possível salvar."); }

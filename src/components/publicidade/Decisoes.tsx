@@ -1,31 +1,57 @@
-import { Bot } from "lucide-react";
+import { Bot, Check, User, X } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Pill, Secao, TOM } from "./shared";
 
-/* Decisões: onde cada proposta do agente aparece, lado a lado com o que o gestor fez. Vazia até o agente ligar. */
+/*
+ * Decisões: o que o agente propôs e o que o gestor fez, nos dois sentidos, por conta.
+ * Vazia até o agente ligar. Abaixo, o modelo de como cada conta vai aparecer (exemplo com dados reais de 03/12).
+ */
 
-const COLUNAS: [string, string][] = [
-  ["Conta", "Qual cliente."],
-  ["Anúncio ou campanha", "MLB e título, ou o nome da campanha."],
-  ["Frente", "Reestruturação, otimização semanal, acompanhamento diário ou relatório."],
-  ["Ação proposta", "O que o agente sugere (mover, subir ROAS objetivo, pedir correção, manter…)."],
-  ["Regra usada", "O item da configuração que embasou a decisão (ex.: matriz de causa-raiz, P-R16)."],
-  ["Evidência", "Os números que o agente viu em cada janela: 30 dias, 15 dias, 7 dias e ontem."],
-  ["Confiança", "Seguro, Provável ou Suposição."],
-  ["O que o gestor fez", "Detectado no dia seguinte, pela diferença entre as coletas."],
-  ["Seu veredito", "Agente certo, gestor certo, os dois ou nenhum, com o motivo. É o que vira padrão."],
-  ["Resultado em 7 dias", "As 5 métricas juntas depois da decisão."],
+type Grupo = "igual" | "so_agente" | "so_gestor" | "diverge";
+const GRUPOS: Record<Grupo, [string, string, string]> = {
+  igual: ["Os dois fizeram", TOM.ok, "Agente e gestor tomaram a mesma decisão."],
+  diverge: ["Decisões diferentes", TOM.warn, "Os dois mexeram no mesmo anúncio ou campanha, de jeitos diferentes."],
+  so_agente: ["Só o agente", TOM.info, "O agente faria e o gestor não fez."],
+  so_gestor: ["Só o gestor", "border-violet-200 bg-violet-50 text-violet-700", "O gestor fez e o agente não propôs."],
+};
+
+const EXEMPLO: { grupo: Grupo; alvo: string; agente: string; gestor: string; porque: string }[] = [
+  { grupo: "igual", alvo: "Campanha InterFolha (Promed)", agente: "Pausar", gestor: "Pausou", porque: "ROAS 0,7 em 7 dias (R$ 203 → R$ 138)." },
+  { grupo: "diverge", alvo: "Kit 12 Fuchs ATF 6400 (GSA)", agente: "Revisar o anúncio antes de mexer na campanha", gestor: "Moveu para a Incubadora", porque: "56 cliques e nenhuma venda em 30 dias; acima da folga de 50." },
+  { grupo: "so_agente", alvo: "Óleo Agrícola Deiton 10w30 (GSA)", agente: "Levar para Rentabilidade", gestor: "—", porque: "ROAS 33 em 7 dias e em 30 dias." },
+  { grupo: "so_gestor", alvo: "Curva C – Visibilidade (M&M Decor)", agente: "—", gestor: "Pausou e criou outra visibilidade", porque: "ROAS 7,5 em 30 dias; a nova está em 3,5." },
 ];
 
 export function Decisoes() {
   return <div className="space-y-4">
-    <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center">
+    <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-8 text-center">
       <div className="rounded-full bg-blue-50 p-3 text-blue-700"><Bot className="h-6 w-6" /></div>
       <p className="text-base font-bold text-slate-900">O agente ainda não está decidindo</p>
-      <p className="max-w-2xl text-sm text-slate-600">Hoje só a coleta roda. Quando o agente ligar, cada decisão entra aqui no dia em que foi tomada, com a evidência e, no dia seguinte, o que o gestor fez na conta. Você marca o veredito e isso alimenta os padrões.</p>
-      <div className="mt-1 flex flex-wrap justify-center gap-1.5"><Pill className={TOM.ok}>Coleta: rodando</Pill><Pill className={TOM.mute}>Classificação: a construir</Pill><Pill className={TOM.mute}>Agente: a construir</Pill></div>
+      <p className="max-w-2xl text-sm text-slate-600">Hoje rodam a coleta e a foto diária. Quando o agente ligar, cada conta aparece aqui como no modelo abaixo: o que os dois fizeram igual, o que fizeram diferente, o que só o agente faria e o que só o gestor fez. O que o gestor fez vem da mensagem dele no ClickUp, conferida pela foto diária.</p>
+      <div className="mt-1 flex flex-wrap justify-center gap-1.5"><Pill className={TOM.ok}>Coleta: rodando</Pill><Pill className={TOM.ok}>Foto diária: rodando</Pill><Pill className={TOM.info}>Classificação: em homologação</Pill><Pill className={TOM.mute}>Agente: a construir</Pill></div>
     </div>
-    <Secao titulo="Como cada decisão vai aparecer" sub="Uma linha por decisão, com filtros por conta, frente, confiança e veredito.">
-      <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]">{COLUNAS.map(([t, d]) => <div key={t} className="rounded-lg border border-slate-200 bg-slate-50/60 p-3"><p className="text-xs font-bold text-slate-900">{t}</p><p className="mt-0.5 text-xs text-slate-600">{d}</p></div>)}</div>
+
+    <Secao titulo="Modelo: como cada conta vai aparecer" sub="Exemplo com números reais da coleta de 03/12. As decisões do agente aqui foram simuladas à mão."
+      ajuda="Uma lista por conta, em quatro grupos. Para cada linha: o anúncio ou campanha, o que o agente faria, o que o gestor fez e o número que embasou. Clicando numa linha abrem as janelas 30/15/7 dias e ontem, a regra usada e a confiança. Sete dias depois, entra o resultado.">
+      <div className="mb-3 flex flex-wrap gap-1.5">{(Object.keys(GRUPOS) as Grupo[]).map((g) => <Pill key={g} className={GRUPOS[g][1]} title={GRUPOS[g][2]}>{GRUPOS[g][0]}</Pill>)}</div>
+      <div className="overflow-hidden rounded-lg border border-slate-200">
+        <div className="hidden grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)] gap-3 bg-slate-50 px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500 md:grid">
+          <span>Anúncio ou campanha</span><span className="flex items-center gap-1"><Bot className="h-3.5 w-3.5" />Agente</span><span className="flex items-center gap-1"><User className="h-3.5 w-3.5" />Gestor</span><span>Por quê (dados)</span>
+        </div>
+        <ul className="divide-y divide-slate-100">{EXEMPLO.map((e) => <li key={e.alvo} className="grid gap-1.5 px-4 py-3 text-sm md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)] md:items-center md:gap-3">
+          <div className="min-w-0"><Pill className={GRUPOS[e.grupo][1]}>{GRUPOS[e.grupo][0]}</Pill><p className="mt-1 truncate font-semibold text-slate-900">{e.alvo}</p></div>
+          <p className={cn("text-slate-800", e.agente === "—" && "text-slate-400")}>{e.agente}</p>
+          <p className={cn("text-slate-800", e.gestor === "—" && "text-slate-400")}>{e.gestor}</p>
+          <p className="text-xs text-slate-600">{e.porque}</p>
+        </li>)}</ul>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+        <span>Seu veredito em cada linha:</span>
+        <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5 text-emerald-600" />agente certo</span>
+        <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5 text-violet-600" />gestor certo</span>
+        <span className="inline-flex items-center gap-1"><X className="h-3.5 w-3.5 text-rose-600" />nenhum dos dois</span>
+        <span>· vira padrão só com a sua aprovação</span>
+      </div>
     </Secao>
   </div>;
 }

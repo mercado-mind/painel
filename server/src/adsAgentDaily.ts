@@ -2,6 +2,7 @@ import './config/env';
 import { redis } from './config/redis';
 import { collectorEnabled, runAdsAgentCollection } from './services/adsAgentCollector';
 import { productionDeps, registrarRodada } from './services/adsAgentCollectorDeps';
+import { atualizarFotos } from './services/publicidade/fotoDeps';
 import { runWithObservabilityContext } from './utils/observability';
 
 // Coletor do Agente de Publicidade. Roda num cron próprio do Railway (10h40 de São Paulo = 13:40 UTC),
@@ -20,6 +21,12 @@ export async function runAdsAgentDaily(): Promise<number> {
     console.log('[ADS-AGENT] RESUMO', JSON.stringify({ ...summary, porConta: undefined }));
     // O registro da rodada não derruba a coleta: se falhar, só fica no log.
     await registrarRodada(inicio, new Date(), summary).catch((e: any) => console.error('[ADS-AGENT] Falha ao registrar a rodada:', String(e?.message || e).slice(0, 200)));
+    // Foto diária (estado das campanhas e anúncios) e mudanças desde ontem. Também não derruba a coleta.
+    if (!summary.interrompida) {
+        await atualizarFotos(new Date(), ownerId)
+            .then(r => console.log('[ADS-AGENT] FOTO', JSON.stringify(r)))
+            .catch((e: any) => console.error('[ADS-AGENT] Falha na foto diária:', String(e?.message || e).slice(0, 200)));
+    }
     if (ownerId && summary.accounts === 0) {
         console.error(`[ADS-AGENT] ADS_AGENT_OWNER_ID=${ownerId} não está entre as contas elegíveis. Nada coletado.`);
         return 1;
