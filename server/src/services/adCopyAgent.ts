@@ -13,8 +13,8 @@ import { PRICES, usageCost, emptyUsage, type Usage } from "./sdrRobot";
 /** Modelo (troca por env sem deploy). Sonnet segue melhor os limites de caractere. */
 const MODEL = () => { const m = process.env.AD_COPY_MODEL?.trim() || ""; return m in PRICES ? m : "claude-sonnet-5-5"; };
 
-/** Reaproveita a chave geral do servidor (mesma usada pela Operação SDR). */
-const apiKey = () => process.env.ANTHROPIC_API_KEY?.trim() || process.env.ANTHROPIC_API_KEY_SDR?.trim() || "";
+/** Chave dedicada da IA de criação de anúncio; cai para as gerais se não houver. */
+const apiKey = () => process.env.ANTHROPIC_API_KEY_IA_ANUNCIO?.trim() || process.env.ANTHROPIC_API_KEY?.trim() || process.env.ANTHROPIC_API_KEY_SDR?.trim() || "";
 export const hasApiKey = () => !!apiKey();
 let client: Anthropic | null = null;
 const getClient = () => (client ??= new Anthropic({ apiKey: apiKey(), timeout: 60_000, maxRetries: 1 }));
@@ -80,7 +80,7 @@ export function validar(c: Copy): { ok: boolean; itens: Validacao[] } {
 
 export async function gerarCopy(input: { titulo?: string; ficha?: string; descricao?: string }): Promise<{ copy: Copy | null; validacao: ReturnType<typeof validar> | null; usage: Usage; model: string; error?: string }> {
   const model = MODEL();
-  if (!hasApiKey()) return { copy: null, validacao: null, usage: emptyUsage(), model, error: "ANTHROPIC_API_KEY não configurada no ambiente." };
+  if (!hasApiKey()) return { copy: null, validacao: null, usage: emptyUsage(), model, error: "ANTHROPIC_API_KEY_IA_ANUNCIO não configurada neste ambiente (Preview/homologação)." };
 
   const produto = [
     input.titulo?.trim() && `Título/nome informado: ${input.titulo.trim()}`,
