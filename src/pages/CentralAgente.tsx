@@ -18,8 +18,8 @@ export default function Publicidade() {
   const conta = params.get("conta");
   const ir = (k: string, extra: Record<string, string> = {}) => setParams({ aba: k, ...extra }, { replace: true });
 
-  const coleta = useQuery<Coleta>({ queryKey: ["publicidade", "coleta"], queryFn: () => apiRequest("/api/publicidade/coleta", { noCache: true }) as Promise<Coleta>, retry: false, refetchOnWindowFocus: false, staleTime: 60_000 });
-  const agente = useQuery<AgenteCfg>({ queryKey: ["publicidade", "agente"], queryFn: () => apiRequest("/api/publicidade/agente", { noCache: true }) as Promise<AgenteCfg>, retry: false, refetchOnWindowFocus: false, staleTime: 60_000 });
+  const coleta = useQuery<Coleta>({ queryKey: ["publicidade", "coleta"], queryFn: () => apiRequest("/api/agente-mm/coleta", { noCache: true }) as Promise<Coleta>, retry: false, refetchOnWindowFocus: false, staleTime: 60_000 });
+  const agente = useQuery<AgenteCfg>({ queryKey: ["publicidade", "agente"], queryFn: () => apiRequest("/api/agente-mm/agente", { noCache: true }) as Promise<AgenteCfg>, retry: false, refetchOnWindowFocus: false, staleTime: 60_000 });
   const ultima = coleta.data?.rodadas[0]?.inicio || coleta.data?.resumo.ultimaColeta;
 
   return <div className="mx-auto w-full max-w-[1480px] space-y-5 p-4 md:p-6">

@@ -48,7 +48,7 @@ export function Contas({ coleta, conta, setConta, regua }: { coleta: Coleta; con
 function ContaDetalhe({ ownerId, regua }: { ownerId: string; regua?: Regua }) {
   const [escolhida, setJanela] = useState<JanelaKey | null>(null);
   const [modo, setModo] = useState<"janela" | "comparar">("janela");
-  const q = useQuery<Detalhe>({ queryKey: ["publicidade", "conta", ownerId], queryFn: () => apiRequest(`/api/publicidade/coleta/${ownerId}`, { noCache: true }) as Promise<Detalhe>, retry: false, refetchOnWindowFocus: false });
+  const q = useQuery<Detalhe>({ queryKey: ["publicidade", "conta", ownerId], queryFn: () => apiRequest(`/api/agente-mm/coleta/${ownerId}`, { noCache: true }) as Promise<Detalhe>, retry: false, refetchOnWindowFocus: false });
   if (q.isLoading) return <Loading texto="Abrindo a conta…" />;
   if (q.error || !q.data) return <Erro error={q.error} />;
   const d = q.data;
