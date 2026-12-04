@@ -102,10 +102,14 @@ export async function gerarCopy(input: { titulo?: string; ficha?: string; descri
     if (!response.parsed_output) return { copy: null, validacao: null, usage, model, error: "A IA não devolveu uma saída válida." };
     const copy = response.parsed_output;
     return { copy, validacao: validar(copy), usage, model };
-  } catch (error) {
+  } catch (error: any) {
+    // [TESTE] loga a causa real para diagnóstico (sem vazar chave).
+    console.error("[test-agente] falha ao gerar copy:", error?.name, error?.status, error?.message, error?.error?.message);
+    const detalhe = [error?.name, error?.status, error?.message || error?.error?.message].filter(Boolean).join(" · ").slice(0, 300);
     const msg = error instanceof Anthropic.AuthenticationError ? "Chave da API do Claude inválida."
       : error instanceof Anthropic.RateLimitError ? "Limite da API do Claude atingido; tente novamente em instantes."
-      : error instanceof Anthropic.APIError ? `Erro da API do Claude (${error.status}).` : "Falha ao chamar a API do Claude.";
+      : error instanceof Anthropic.APIError ? `Erro da API do Claude (${error.status}): ${detalhe}`
+      : `Falha ao chamar a API do Claude: ${detalhe}`;
     return { copy: null, validacao: null, usage: emptyUsage(), model, error: msg };
   }
 }
