@@ -80,7 +80,8 @@ export function classificar(ads: Ad[], camps: Camp[], r: Regua, listing: (ad: Ad
         const gasto = (m30?.cost || 0) + (m7?.cost || 0) > 0;
         const lst = listing(ad);
         if (gasto) { anunciosComGasto++; if (lst?.price) comPreco++; }
-        const etapa = ad.campaign_id ? etapaPorCamp.get(ad.campaign_id) || "outra" : null;
+        // Campanha que não veio na lista (removida ou de outro tipo): sem etapa, para não chutar.
+        const etapa = ad.campaign_id ? etapaPorCamp.get(ad.campaign_id) ?? null : null;
         // "No início" (proxy até a pendência ser decidida): não gastou nada antes dos últimos 7 dias.
         const inicio = !!m7 && m7.cost > 0 && (m30?.cost || 0) - m7.cost < 0.01;
         const sinais: Sinal[] = [];
