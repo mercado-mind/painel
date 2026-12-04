@@ -6,7 +6,6 @@
  * A IA só escreve TEXTO. Dados (ficha, grade, variações) continuam sendo do código.
  */
 import Anthropic from "@anthropic-ai/sdk";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod/v4";
 import { PRICES, usageCost, emptyUsage, type Usage } from "./sdrRobot";
 
@@ -52,7 +51,9 @@ Geração do Conteúdo do Anúncio
 
 Use sempre um tom acolhedor, profissional e orientado para conversões, respeitando os limites de caracteres estabelecidos.
 Obrigatoriamente escolha 10 palavras-chave do produto baseado no que é mais procurado para melhorar o SEO, e insira essas palavras-chave na descrição do anúncio.
-Não adicione HTML e não use emojis.`;
+Não adicione HTML e não use emojis.
+
+FORMATO DE SAÍDA: responda SOMENTE com um objeto JSON válido, sem crases e sem nenhum texto antes ou depois, com exatamente estas chaves: "titulos" (array de 3 strings), "caldas_longas" (array de 3 strings), "descricao" (string), "palavras_chave" (array de 10 strings). Dentro das strings, escape as aspas (") e use \\n para quebras de linha — nunca deixe uma quebra de linha literal dentro de uma string.`;
 
 export type Validacao = { campo: string; ok: boolean; detalhe: string };
 
@@ -91,16 +92,39 @@ export async function gerarCopy(input: { titulo?: string; ficha?: string; descri
   if (!produto) return { copy: null, validacao: null, usage: emptyUsage(), model, error: "Preencha ao menos um campo (título, ficha ou descrição)." };
 
   try {
-    const response = await getClient().messages.parse({
-      model, max_tokens: 3000,
+    const response = await getClient().messages.create({
+      model, max_tokens: 6000,
       system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-      output_config: { format: zodOutputFormat(CopySchema) },
       messages: [{ role: "user", content: `<produto>\n${produto}\n</produto>` }],
     });
     const usage = usageCost(model, response.usage);
     if (response.stop_reason === "refusal") return { copy: null, validacao: null, usage, model, error: "A IA recusou esta solicitação." };
-    if (!response.parsed_output) return { copy: null, validacao: null, usage, model, error: "A IA não devolveu uma saída válida." };
-    const copy = response.parsed_output;
+
+    const raw = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
+    const truncada = response.stop_reason === "max_tokens";
+    if (truncada) console.warn("[test-agente] resposta truncada (max_tokens); chars:", raw.length);
+
+    // Limpa crases de bloco de código, se vierem, e tenta achar o objeto JSON.
+    let jsonStr = raw.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+    const ini = jsonStr.indexOf("{"), fim = jsonStr.lastIndexOf("}");
+    if (ini >= 0 && fim > ini) jsonStr = jsonStr.slice(ini, fim + 1);
+
+    let obj: any;
+    try {
+      obj = JSON.parse(jsonStr);
+    } catch {
+      console.error("[test-agente] JSON inválido. stop_reason:", response.stop_reason, "| trecho:", jsonStr.slice(0, 500));
+      return { copy: null, validacao: null, usage, model, error: `A IA não devolveu JSON válido${truncada ? " (resposta truncada; aumentar max_tokens)" : ""}. Início do que veio: ${jsonStr.slice(0, 180)}` };
+    }
+
+    // Parse tolerante: se as contagens não baterem, preserva o que veio para o validador apontar.
+    const parsed = CopySchema.safeParse(obj);
+    const copy: Copy = parsed.success ? parsed.data : {
+      titulos: Array.isArray(obj?.titulos) ? obj.titulos.map(String) : [],
+      caldas_longas: Array.isArray(obj?.caldas_longas) ? obj.caldas_longas.map(String) : [],
+      descricao: typeof obj?.descricao === "string" ? obj.descricao : "",
+      palavras_chave: Array.isArray(obj?.palavras_chave) ? obj.palavras_chave.map(String) : [],
+    };
     return { copy, validacao: validar(copy), usage, model };
   } catch (error: any) {
     // [TESTE] loga a causa real para diagnóstico (sem vazar chave).
