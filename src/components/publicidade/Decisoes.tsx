@@ -28,7 +28,7 @@ export function Decisoes() {
       <div className="rounded-full bg-blue-50 p-3 text-blue-700"><Bot className="h-6 w-6" /></div>
       <p className="text-base font-bold text-slate-900">O agente ainda não está decidindo</p>
       <p className="max-w-2xl text-sm text-slate-600">Hoje rodam a coleta e a foto diária. Quando o agente ligar, cada conta aparece aqui como no modelo abaixo: o que os dois fizeram igual, o que fizeram diferente, o que só o agente faria e o que só o gestor fez. O que o gestor fez vem da mensagem dele no ClickUp, conferida pela foto diária.</p>
-      <div className="mt-1 flex flex-wrap justify-center gap-1.5"><Pill className={TOM.ok}>Coleta: rodando</Pill><Pill className={TOM.ok}>Foto diária: rodando</Pill><Pill className={TOM.mute}>Classificação: a construir</Pill><Pill className={TOM.mute}>Agente: a construir</Pill></div>
+      <div className="mt-1 flex flex-wrap justify-center gap-1.5"><Pill className={TOM.ok}>Coleta: rodando</Pill><Pill className={TOM.ok}>Foto diária: rodando</Pill><Pill className={TOM.info}>Classificação: em homologação</Pill><Pill className={TOM.mute}>Agente: a construir</Pill></div>
     </div>
 
     <Secao titulo="Modelo: como cada conta vai aparecer" sub="Exemplo com números reais da coleta de 03/12. As decisões do agente aqui foram simuladas à mão."
