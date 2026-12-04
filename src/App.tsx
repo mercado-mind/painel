@@ -34,7 +34,7 @@ const Marketing = lazy(() => import("./pages/Marketing"));
 const CentralMarketing = lazy(() => import("./pages/CentralMarketing"));
 const MarketingMetricas = lazy(() => import("./pages/CentralMarketing").then((m) => ({ default: m.MarketingMetricas })));
 const Comercial = lazy(() => import("./pages/Comercial"));
-const Publicidade = lazy(() => import("./pages/Publicidade"));
+const Publicidade = lazy(() => import("./pages/CentralAgente"));
 const ComercialTrafego = lazy(() => import("./pages/ComercialTrafego"));
 const Goals = lazy(() => import("./pages/Goals"));
 const SettingsCentral = lazy(() => import("./pages/SettingsCentral"));

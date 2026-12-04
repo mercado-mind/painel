@@ -1,0 +1,50 @@
+import './config/env';
+import { redis } from './config/redis';
+import { collectorEnabled, runAdsAgentCollection } from './services/adsAgentCollector';
+import { productionDeps, registrarRodada } from './services/adsAgentCollectorDeps';
+import { atualizarFotos } from './services/publicidade/fotoDeps';
+import { runWithObservabilityContext } from './utils/observability';
+
+// Coletor do Agente de Publicidade. Roda num cron próprio do Railway (10h40 de São Paulo = 13:40 UTC),
+// na fila de menor prioridade do gateway do ML (P4). O ritmo vem de ML_GLOBAL_MIN_INTERVAL_MS no
+// serviço do cron (1000 ms = 1 chamada por segundo). Só lê o Mercado Livre e só escreve em ads_agent_inbox.
+// ADS_AGENT_OWNER_ID: roda só uma conta (teste). ADS_AGENT_COLLECTOR_ENABLED=true é obrigatório.
+
+export async function runAdsAgentDaily(): Promise<number> {
+    if (!collectorEnabled()) {
+        console.log('[ADS-AGENT] Desligado (ADS_AGENT_COLLECTOR_ENABLED != true). Nada feito.');
+        return 0;
+    }
+    const ownerId = process.env.ADS_AGENT_OWNER_ID || undefined;
+    const inicio = new Date();
+    const summary = await runAdsAgentCollection(productionDeps(), { ownerId });
+    console.log('[ADS-AGENT] RESUMO', JSON.stringify({ ...summary, porConta: undefined }));
+    // O registro da rodada não derruba a coleta: se falhar, só fica no log.
+    await registrarRodada(inicio, new Date(), summary).catch((e: any) => console.error('[ADS-AGENT] Falha ao registrar a rodada:', String(e?.message || e).slice(0, 200)));
+    // Foto diária (estado das campanhas e anúncios) e mudanças desde ontem. Também não derruba a coleta.
+    if (!summary.interrompida) {
+        await atualizarFotos(new Date(), ownerId)
+            .then(r => console.log('[ADS-AGENT] FOTO', JSON.stringify(r)))
+            .catch((e: any) => console.error('[ADS-AGENT] Falha na foto diária:', String(e?.message || e).slice(0, 200)));
+    }
+    if (ownerId && summary.accounts === 0) {
+        console.error(`[ADS-AGENT] ADS_AGENT_OWNER_ID=${ownerId} não está entre as contas elegíveis. Nada coletado.`);
+        return 1;
+    }
+    // Erro de uma conta isolada fica na caixa (status "erro"); o cron só falha se a rodada foi interrompida.
+    return summary.interrompida ? 1 : 0;
+}
+
+if (require.main === module) {
+    runWithObservabilityContext({
+        request_id: `ads-agent-daily:${Date.now()}`,
+        route: 'cron:ads-agent-daily',
+        method: 'JOB',
+        execution_class: 'BACKGROUND_HEAVY',
+        priority: 'P4',
+    }, runAdsAgentDaily).then(exitCode => { redis.disconnect(); process.exit(exitCode); }).catch(error => {
+        console.error('[ADS-AGENT] Falha fatal:', error?.message || error);
+        redis.disconnect();
+        process.exit(1);
+    });
+}

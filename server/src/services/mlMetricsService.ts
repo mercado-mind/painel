@@ -382,6 +382,11 @@ export class MLMetricsService {
         return this.getAdsMetrics(accessToken, ownerId, siteIdLower, advertiser.advertiser_id, dateFrom, dateTo, campaignId);
     }
 
+    /** Anunciante de Product Ads sem engolir erro: 404 = conta sem Product Ads (null); 429/5xx lançam. */
+    static async getAdvertiserStrict(accessToken: string): Promise<{ advertiser_id: string, site_id: string } | null> {
+        return this.getAdvertiserInfoStrict(accessToken);
+    }
+
     static async getCampaigns(accessToken: string, dateFrom: string, dateTo: string): Promise<MLCampaign[]> {
         const advertiser = await this.getAdvertiserInfo(accessToken);
         if (!advertiser) return [];
@@ -460,7 +465,18 @@ export class MLMetricsService {
         return { period_start: dateFrom, period_end: dateTo, total_revenue: Math.round(totalRevenue * 100) / 100, analyzed_items: rows.length, rows };
     }
 
-    static async getAdsMetrics(accessToken: string, ownerId: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string, campaignId?: string): Promise<MLAd[]> {
+    /** Campanhas com anunciante já conhecido, sem engolir erro (coletor do agente). */
+    static async getCampaignsStrict(accessToken: string, advertiser: { advertiser_id: string, site_id: string }, dateFrom: string, dateTo: string): Promise<MLCampaign[]> {
+        const response = await this.getCampaignsData(accessToken, advertiser.site_id.toLowerCase(), advertiser.advertiser_id, dateFrom, dateTo);
+        return response.results || [];
+    }
+
+    /** Anúncios com anunciante já conhecido, sem engolir erro (coletor do agente). */
+    static async getAdsMetricsStrict(accessToken: string, ownerId: string, advertiser: { advertiser_id: string, site_id: string }, dateFrom: string, dateTo: string, campaignId?: string, allStatuses = false): Promise<MLAd[]> {
+        return this.getAdsMetrics(accessToken, ownerId, advertiser.site_id.toLowerCase(), advertiser.advertiser_id, dateFrom, dateTo, campaignId, true, allStatuses);
+    }
+
+    static async getAdsMetrics(accessToken: string, ownerId: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string, campaignId?: string, strict = false, allStatuses = false): Promise<MLAd[]> {
         const metrics = "CLICKS,PRINTS,COST,TOTAL_AMOUNT,UNITS_QUANTITY,ACOS,TACOS,ROAS";
         const normalizedSiteId = siteId.toUpperCase();
         const url = `${this.BASE_URL}/advertising/${normalizedSiteId}/advertisers/${advertiserId}/product_ads/ad_groups/search`;
@@ -486,7 +502,8 @@ export class MLMetricsService {
                         date_to: dateTo,
                         metrics,
                         metrics_summary: true,
-                        'filters[statuses]': targetCampaignId ? 'active,paused' : 'active',
+                        // allStatuses (coletor do agente): sem filtro, vêm ativos, pausados e em espera (hold) numa leitura só.
+                        ...(allStatuses ? {} : { 'filters[statuses]': targetCampaignId ? 'active,paused' : 'active' }),
                         sort: 'desc',
                         sort_by: 'clicks'
                     }
@@ -501,7 +518,7 @@ export class MLMetricsService {
 
             const filteredAds = allAds.filter((ad: any) =>
                 (!targetCampaignId || ad.campaign_id?.toString() === targetCampaignId) &&
-                (targetCampaignId
+                (allStatuses ? true : targetCampaignId
                     ? ['ACTIVE', 'PAUSED'].includes(String(ad.status || '').toUpperCase())
                     : String(ad.status || '').toUpperCase() === 'ACTIVE')
             );
@@ -542,6 +559,7 @@ export class MLMetricsService {
             });
         } catch (error: any) {
             console.error("Error in getAdsMetrics details:", error.response?.data || error.message);
+            if (strict) throw error;
             return [];
         }
     }
@@ -1376,8 +1394,9 @@ export class MLMetricsService {
                 };
             }
             return null;
-        } catch (error) {
-            console.error("Error fetching advertiser info:", error);
+        } catch (error: any) {
+            // Nunca logar o objeto do axios: ele carrega o header Authorization (token do cliente).
+            console.error("Error fetching advertiser info:", error?.response?.status ?? "", error?.message ?? "");
             return null;
         }
     }
