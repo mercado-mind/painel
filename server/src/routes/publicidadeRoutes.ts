@@ -99,11 +99,13 @@ router.get("/coleta/:ownerId", async (req, res) => {
         const mudancas = (mud.data || []).map(m => ({ ...m, rotulo: ROTULO_TIPO[m.tipo] || m.tipo }));
         const comp = comparativo(data as any[]);
         // Preço e estoque: por MLB quando casa; senão pelo título (a coleta ainda traz o id do grupo de anúncios, não o MLB).
-        const porId = new Map<string, Listing>(), porTitulo = new Map<string, Listing>();
+        const porId = new Map<string, Listing>(), porTitulo = new Map<string, Listing | null>();
         for (const l of lst.data || []) {
             const v = { price: l.price != null ? Number(l.price) : null, estoque: l.available_quantity != null ? Number(l.available_quantity) : null };
             porId.set(String(l.item_id).toUpperCase(), v);
-            const t = normalizarTitulo(String(l.title || "")); if (t && !porTitulo.has(t)) porTitulo.set(t, v);
+            const t = normalizarTitulo(String(l.title || ""));
+            // Título repetido em mais de um anúncio: não dá para saber qual é; fica sem preço em vez de chutar.
+            if (t) porTitulo.set(t, porTitulo.has(t) ? null : v);
         }
         const soma = (desde: string) => (com.data || []).filter(r => String(r.metric_date) >= desde).reduce((s, r) => s + Number(r.total_revenue || 0), 0);
         const classificacao = classificar(comp.anuncios as any[], comp.campanhas as any[], efetiva(salva).regua,
