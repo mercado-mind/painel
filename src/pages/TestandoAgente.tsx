@@ -24,7 +24,7 @@ export default function TestandoAgente() {
   const gerar = async () => {
     setLoading(true); setErro(null); setRes(null);
     try {
-      const r = (await apiPost("/test-agente/gerar", { titulo, ficha, descricao })) as Resp;
+      const r = (await apiPost("/api/test-agente/gerar", { titulo, ficha, descricao })) as Resp;
       if (r?.error) setErro(r.error);
       setRes(r);
     } catch (e: any) {
