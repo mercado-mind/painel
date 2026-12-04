@@ -8,10 +8,11 @@ import {
     aplicarMudanca, efetiva, padraoListas, registrarHist, rotuloCampo, type CfgSalva, type Hist,
 } from "../services/publicidade/config";
 import { JANELAS_VALIDAS, comparativo, resumoDaColeta, rodadasValidas } from "../services/publicidade/coleta";
+import { ROTULO_TIPO } from "../services/publicidade/foto";
 
 /**
  * Publicidade (somente admin): configuração do Agente de Publicidade, coleta diária do Mercado Ads e rodadas.
- * Só lê o banco do painel. Única gravação: a configuração do agente (crm_config, chaves pub_agente_cfg e pub_agente_hist).
+ * Só lê o banco do painel (inclusive a foto diária e as mudanças, gravadas pelo cron). Única gravação: a configuração do agente (crm_config, chaves pub_agente_cfg e pub_agente_hist).
  * Nenhuma chamada ao Mercado Livre nem ao ClickUp sai daqui.
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -84,9 +85,53 @@ router.get("/coleta/:ownerId", async (req, res) => {
             .eq("owner_id", ownerId).in("janela", JANELAS_VALIDAS);
         if (error) throw error;
         if (!data?.length) return res.status(404).json({ error: "Ainda não há coleta para esta conta." });
-        const nomes = await nomesDasContas([ownerId]);
-        return res.json({ owner_id: ownerId, cliente: nomes.get(ownerId) || "Conta sem nome", ...comparativo(data as any[]) });
+        const [nomes, mud] = await Promise.all([
+            nomesDasContas([ownerId]),
+            supabase.from("ads_agent_mudancas").select("dia,dia_anterior,origem,tipo,entidade,entidade_id,nome,campanha,antes,depois")
+                .eq("owner_id", ownerId).order("dia", { ascending: false }).limit(300),
+        ]);
+        if (mud.error) throw mud.error;
+        const mudancas = (mud.data || []).map(m => ({ ...m, rotulo: ROTULO_TIPO[m.tipo] || m.tipo }));
+        return res.json({ owner_id: ownerId, cliente: nomes.get(ownerId) || "Conta sem nome", ...comparativo(data as any[]), mudancas });
     } catch (e) { falha("coleta/conta", e); return res.status(503).json({ error: "Não foi possível ler a coleta desta conta." }); }
+});
+
+/** Mudanças de um dia (padrão: o mais recente) em todas as contas, com resumo e os dias disponíveis. */
+router.get("/mudancas", async (req, res) => {
+    const pedido = String(req.query.dia || "");
+    if (pedido && !/^\d{4}-\d{2}-\d{2}$/.test(pedido)) return res.status(400).json({ error: "Dia inválido." });
+    try {
+        const [estados, dias] = await Promise.all([
+            supabase.from("ads_agent_estado").select("owner_id,dia,dia_anterior,atualizado_em"),
+            supabase.from("ads_agent_mudancas").select("dia").order("dia", { ascending: false }).limit(2000),
+        ]);
+        if (estados.error) throw estados.error;
+        if (dias.error) throw dias.error;
+        const disponiveis = [...new Set((dias.data || []).map(d => String(d.dia)))].slice(0, 30);
+        const fotos = estados.data || [];
+        const ultimaFoto = fotos.reduce<string | null>((m, f) => (!m || String(f.atualizado_em) > m ? String(f.atualizado_em) : m), null);
+        const diaFoto = fotos.reduce<string | null>((m, f) => (!m || String(f.dia) > m ? String(f.dia) : m), null);
+        const dia = pedido || diaFoto;
+        const comparaveis = fotos.filter(f => String(f.dia) === dia && f.dia_anterior).length;
+        let itens: any[] = [];
+        if (dia) {
+            const { data, error } = await supabase.from("ads_agent_mudancas")
+                .select("owner_id,dia,dia_anterior,origem,tipo,entidade,entidade_id,nome,campanha,antes,depois")
+                .eq("dia", dia).order("owner_id").limit(2000);
+            if (error) throw error;
+            itens = data || [];
+        }
+        const nomes = await nomesDasContas([...new Set(itens.map(i => String(i.owner_id)))]);
+        const lista = itens.map(i => ({ ...i, cliente: nomes.get(String(i.owner_id)) || "Conta sem nome", rotulo: ROTULO_TIPO[i.tipo] || i.tipo }))
+            .sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR") || (a.origem === b.origem ? 0 : a.origem === "gestor" ? -1 : 1));
+        return res.json({
+            dia, diaAnterior: itens[0]?.dia_anterior || fotos.find(f => String(f.dia) === dia)?.dia_anterior || null,
+            ultimaFoto, contasComFoto: fotos.length, contasComparadas: comparaveis,
+            contasComMudanca: new Set(lista.map(i => i.owner_id)).size,
+            gestor: lista.filter(i => i.origem === "gestor").length, sistema: lista.filter(i => i.origem === "sistema").length,
+            dias: disponiveis, itens: lista,
+        });
+    } catch (e) { falha("mudancas", e); return res.status(503).json({ error: "Não foi possível ler as mudanças." }); }
 });
 
 export default router;

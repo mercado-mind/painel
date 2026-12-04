@@ -11,12 +11,13 @@
 export const CFG_KEY = "pub_agente_cfg";
 export const HIST_KEY = "pub_agente_hist";
 export const RODADAS_KEY = "ads_agent_rodadas";
-export const VERSAO_PADRAO = "2026-12-03.2";
+export const VERSAO_PADRAO = "2026-12-04.1";
 
 /* ───────────── Régua (números) ───────────── */
 export interface Regua {
     roasConta: number; acosMax: number; tacosMax: number; tacosExcelente: number;
     cpcPctPreco: number; cpcTeto: number; cpcTetoAcimaDe: number; conversaoMin: number;
+    cliquesPorVenda: number; cliquesSemVendaNovo: number; quedaPiorandoPct: number;
     visRoasMin: number; visRoasMax: number; cresRoasMin: number; cresRoasMax: number; rentRoasMin: number;
     incubOrcMin: number; incubOrcMax: number; incubRoasMin: number; incubRoasMax: number; incubDias: number;
     catalogoRoasMin: number; anunciosMin: number; anunciosMax: number;
@@ -27,6 +28,7 @@ export interface Regua {
 export const REGUA_PADRAO: Regua = {
     roasConta: 10, acosMax: 10, tacosMax: 5, tacosExcelente: 2,
     cpcPctPreco: 1, cpcTeto: 1, cpcTetoAcimaDe: 100, conversaoMin: 4,
+    cliquesPorVenda: 25, cliquesSemVendaNovo: 50, quedaPiorandoPct: 15,
     visRoasMin: 3, visRoasMax: 5, cresRoasMin: 5, cresRoasMax: 10, rentRoasMin: 10,
     incubOrcMin: 10, incubOrcMax: 15, incubRoasMin: 15, incubRoasMax: 30, incubDias: 7,
     catalogoRoasMin: 20, anunciosMin: 5, anunciosMax: 20,
@@ -45,7 +47,9 @@ export const REGUA_CAMPOS: { grupo: string; ajuda: string; campos: { k: keyof Re
     { grupo: "Anúncio", ajuda: "Os dois testes da otimização: primeiro CPC, depois conversão. Separa problema de leilão de problema de oferta.", campos: [
         { k: "cpcPctPreco", rotulo: "CPC máximo", un: "% do preço", min: 0.1, max: 10, passo: 0.1, ajuda: "CPC acima disso = clique caro." },
         { k: "cpcTeto", rotulo: "Teto do CPC", un: "R$", min: 0.1, max: 20, passo: 0.1, ajuda: "Teto em reais para produto caro (ver o campo seguinte)." },
-        { k: "cpcTetoAcimaDe", rotulo: "Teto vale para preço acima de", un: "R$", min: 1, max: 10000, passo: 1, ajuda: "Acima desse preço, o CPC máximo é o teto em reais, não o percentual. Exceção estratégica em visibilidade ainda em aberto (DRV-9)." },
+        { k: "cpcTetoAcimaDe", rotulo: "Teto vale para preço acima de", un: "R$", min: 1, max: 10000, passo: 1, ajuda: "Acima desse preço, o CPC máximo é o teto em reais, não o percentual. Em visibilidade, passar do teto pode ser decisão consciente (DRV-9, ver regras)." },
+        { k: "cliquesPorVenda", rotulo: "Cliques por venda (padrão)", un: "cliques", min: 5, max: 200, passo: 1, ajuda: "Conversão de 4% = 1 venda a cada 25 cliques (25:1). É o mínimo de cliques para julgar um anúncio que já roda (Pedro, 04/12/2026)." },
+        { k: "cliquesSemVendaNovo", rotulo: "Folga para anúncio no início", un: "cliques", min: 5, max: 400, passo: 1, ajuda: "Anúncio no início ganha o dobro: com 50 cliques já era para ter 2 vendas. Chegou a 50 sem venda = muito acima. Mesmo assim, pausar nunca é a 1ª ação (Pedro, 04/12/2026)." },
         { k: "conversaoMin", rotulo: "Conversão mínima", un: "%", min: 0.5, max: 50, passo: 0.5, ajuda: "Vendas ÷ cliques. 4% = até 25 cliques por venda. Abaixo disso o problema é a oferta: vira tarefa de correção, não troca de campanha." },
     ] },
     { grupo: "Funil (ROAS objetivo por campanha)", ajuda: "ROAS objetivo é o lance: menor = mais agressivo. Faixas decididas pelo Kaue em 03/12/2026.", campos: [
@@ -53,6 +57,7 @@ export const REGUA_CAMPOS: { grupo: string; ajuda: string; campos: { k: keyof Re
         { k: "visRoasMax", rotulo: "Visibilidade até", un: "x", min: 1, max: 50, passo: 0.5, ajuda: "" },
         { k: "cresRoasMin", rotulo: "Crescimento de", un: "x", min: 1, max: 50, passo: 0.5, ajuda: "Curva B: vendas pingadas, da 3ª à 10ª página." },
         { k: "cresRoasMax", rotulo: "Crescimento até", un: "x", min: 1, max: 50, passo: 0.5, ajuda: "" },
+        { k: "quedaPiorandoPct", rotulo: "Queda do ROAS que conta como piorando", un: "%", min: 1, max: 90, passo: 1, ajuda: "Piorando é tendência: ROAS do 7d abaixo do 30d (ex.: 10 em 30d e 7 em 7d). O número só evita chamar de piora uma oscilação pequena. 15% é proposta do sistema, ajuste à vontade." },
         { k: "rentRoasMin", rotulo: "Rentabilidade a partir de", un: "x", min: 1, max: 100, passo: 0.5, ajuda: "Curva A: vende todo dia, 1ª a 3ª página. Sobe em degraus (10 → 12 → 15)." },
         { k: "catalogoRoasMin", rotulo: "Catálogo a partir de", un: "x", min: 1, max: 100, passo: 0.5, ajuda: "Campanha própria, só enquanto o vendedor ganha o catálogo." },
     ] },
@@ -81,19 +86,21 @@ export interface FrenteDef { key: string; titulo: string; resumo: string; quando
 export const GERAIS: BlocoDef[] = [
     { id: "gerais-papel", titulo: "Papel do agente", ajuda: "O que o agente é e o que nunca faz. Vale para as 4 frentes.", fontes: ["PM"], padrao: [
         "Analista de publicidade da Mercado Mind. Lê os dados do Mercado Ads de cada conta e propõe decisões.",
+        "100% em cima dos dados coletados: não inventa número, causa ou contexto. O que não está nos dados vira \"dados insuficientes\" ou pergunta.",
         "Modo leitura: nunca altera campanha, orçamento, ROAS objetivo ou anúncio, e nunca envia mensagem ao cliente. Só redige e propõe.",
         "Decisão = acúmulo de evidências (30d, 15d, 7d, ontem, tendência, curva, anúncio novo × antigo). Se não fecha, a saída é \"dados insuficientes\" e o que falta.",
         "Se 30d e 7d divergem, decide o 7d (\"o micro monta o macro\"). Se já está dando certo, mantém.",
         "Sempre avalia as 5 métricas juntas (investimento, visitas/cliques, unidades, receita total e ROAS/ACOS) para não cair no falso ganho de ROAS.",
     ] },
-    { id: "gerais-inviolaveis", titulo: "Regras invioláveis", ajuda: "Valem acima de qualquer frente.", fontes: ["SOP-OTM", "SOP-ONB", "DRV-03", "DRV-04"], padrao: [
+    { id: "gerais-inviolaveis", titulo: "Regras invioláveis", ajuda: "Valem acima de qualquer frente.", fontes: ["SOP-OTM", "SOP-ONB", "DRV-03", "DRV-04", "PEDRO-0412"], padrao: [
         "Nada é executado sem autorização registrada do cliente.",
         "Não zerar a conta sem justificativa: o tráfego patrocinado alimenta o orgânico.",
-        "Nunca desligar a campanha de visibilidade (reduzir orçamento, sim). Exceção: cliente com teto de orçamento.",
+        "Visibilidade normalmente não se desliga: reduz orçamento ou sobe o ROAS objetivo. Desligar é decisão estratégica combinada com o cliente (meta de rentabilidade ou teto de gasto), sabendo que o topo do funil fica faltando (DRV-10).",
+        "Instrução externa (cliente no grupo ou gestor que coordena a conta) sobre meta, teto de gasto ou ROAS mínimo vale acima da régua padrão. O agente registra de onde veio.",
         "Anúncio já no topo: manter Ads baixo, nunca desligado.",
         "Desligar \"compartilhar orçamento\", ajuste automático e orçamento diário automático. Não aceitar sugestão de orçamento do Mercado Livre sem cálculo.",
         "Monitorar todo dia, alterar só no ciclo semanal (o algoritmo leva pelo menos 7 dias para entender a mudança), salvo estouro.",
-        "Nunca pausar de imediato. Pausar no Ads não é excluir o anúncio.",
+        "Pausar nunca é a primeira ação. Antes: a conversão desse anúncio é baixa por natureza (ticket, tipo de produto)? O CPC é baixo? O ACOS está saudável? ACOS bom → mantém e abre tarefa de revisão da otimização. Só pausa depois de corrigido, revalidado e ainda ruim. Pausar no Ads não é excluir o anúncio.",
         "Orçamento declarado não é gasto: aumentar só com consumo perto do teto e impressões perdidas por orçamento, em degraus.",
         "Não pular etapa do funil (visibilidade → crescimento → rentabilidade) e não demorar a mover.",
         "Variações (grupo de anúncios) não se movem uma a uma: o grupo segue o item mais qualificado.",
@@ -136,8 +143,10 @@ export const FRENTES: FrenteDef[] = [
                 "Triagem: soma dos orçamentos diários × gasto real; orçamento automático ligado; quantas campanhas e quão fragmentadas.",
                 "Por anúncio: CPC alto? Conversão ruim? Separar os MLBs por tipo de ação.",
                 "Dimensionar a mudança: quantos mover, corrigir conversão, reorganizar e adicionar.",
-                "Recomendar o caminho: 30d ruim + 7d bom → gradativa ou manter; os dois ruins e piorando → completa; bom e estável → gradativa leve; 30d bom + 7d ruim → localizar a queda e checar estoque antes.",
-                "Rascunho da mensagem de autorização. Só avança com a autorização do cliente registrada.",
+                "Recomendar o caminho: 30d ruim + 7d bom → gradativa ou manter; os dois ruins e piorando → completa; bom e estável → gradativa leve; 30d bom + 7d ruim → localizar a queda e checar estoque antes. Piorando = tendência do 7d abaixo do 30d (ex.: ROAS 10 → 7).",
+                "Completa segue o mesmo conceito da gradativa, só que na conta toda: o que já está em campanha e performando bem é preservado.",
+                "Mensagem ANTES (autorização): mostra os dois caminhos e quanto cada um pesa na operação. A escolha é do cliente: quem depende muito do faturamento costuma preservar (gradativa); quem quer cortar gasto alto logo aceita a completa (DRV-1).",
+                "Mensagem DEPOIS: o que foi feito (remanejamento e organização). As duas mensagens existem, são etapas diferentes.",
                 "Depois: registrar o antes e o depois e acompanhar de 7 a 14 dias.",
             ] },
             { id: "ree-padroes", titulo: "Padrões da reestruturação (P-R)", sub: "Extraídos da aula em conta real. Os números do caso não são regra.", ajuda: "Cobrem o caminho gradativo até a curva B. A reestruturação completa não tem exemplo ainda.", fontes: ["DRV-05"], padrao: [
@@ -200,7 +209,8 @@ export const FRENTES: FrenteDef[] = [
                 "Antes de culpar o Ads: receita caiu e o orgânico segue alto? Checar estoque dos itens curva A e B.",
                 "Campanhas de pior ROAS no 30d e no 7d. Se todas caíram, começar pela rentabilidade.",
                 "Anúncios, 7 dias, só ativos, por ACOS do maior para o menor: os vilões.",
-                "Teste 1, CPC. Teste 2, conversão. A matriz abaixo define a ação.",
+                "Teste 1, CPC: acima de 1% do preço = acima do ideal (teto de R$ 1 acima de R$ 100). Em visibilidade pode ser consciente: anúncio novo que começou a vender segura mais um pouco e migra para crescimento, onde o CPC cai (DRV-9).",
+                "Teste 2, conversão: 25 cliques por venda (folga de 50 no anúncio no início). A matriz abaixo define a ação.",
                 "Prazos: anúncio novo, a 1ª semana não conta; anúncio que já vendia, esperar os ciclos da régua.",
                 "Funil: venda pingada → visibilidade para crescimento; vende todo dia → rentabilidade. 2 ou 3 anúncios com 90% do gasto da campanha = sinal de qualificação.",
                 "Orçamento: orçamento diário × 7 contra o gasto de 7 dias; só sobe com consumo perto do teto, em degraus.",
@@ -209,7 +219,7 @@ export const FRENTES: FrenteDef[] = [
                 "Conversão baixa + CPC alto → melhorar o anúncio e corrigir o CPC; se o Ads custa mais que a margem, tirar da campanha e manter o orgânico.",
                 "Conversão baixa + CPC dentro do limite → manter no Ads e abrir tarefa de correção da oferta (não trocar de campanha).",
                 "CPC alto + conversão normal → maioria da campanha: subir o ROAS objetivo 10 a 15% por ciclo; um item: migrar para campanha de ROAS maior; persistindo, incubadora.",
-                "Muitos cliques e nenhuma venda → seguir os prazos; CPC muito acima do ideal ou zero conversão: tirar da campanha.",
+                "Muitos cliques e nenhuma venda → passou de 25 cliques por venda (50 no anúncio no início) sem vender: checar conversão natural, CPC e ACOS; ACOS bom mantém com tarefa de revisão; persistindo depois da correção, tirar da campanha.",
                 "Boa conversão, sem visitas → devolver o anúncio para visibilidade (não baixar o ROAS da campanha inteira).",
             ] },
             { id: "otm-entrega", titulo: "O que entrega", ajuda: "Saídas do agente nesta frente.", fontes: ["PM"], padrao: [
@@ -218,6 +228,7 @@ export const FRENTES: FrenteDef[] = [
                 "Resumo do dia no CÉREBRO e aviso curto no celular.",
             ] },
             { id: "otm-comparar", titulo: "O que comparar com o gestor", ajuda: "Os pontos que vão para a aba Decisões.", fontes: ["COLETA"], padrao: [
+                "O que o gestor fez vem da mensagem dele na tarefa do ClickUp; a foto diária confirma o que mudou de fato e cobre os dias sem mensagem.",
                 "Quais anúncios cada um apontou como problema.",
                 "Diagnóstico: CPC ou conversão.",
                 "Ação: mudou ROAS objetivo? moveu de campanha? pausou? pediu correção? mexeu no orçamento?",
@@ -276,7 +287,7 @@ export const FRENTES: FrenteDef[] = [
                 "Nunca mostrar ROAS sozinho: sempre com investimento, visitas, unidades e receita total.",
             ] },
             { id: "rel-entrega", titulo: "O que entrega", ajuda: "", fontes: ["PM"], padrao: [
-                "Rascunho do relatório por conta. Quem envia é o gestor.",
+                "Rascunho do relatório por conta, em PDF institucional, etapa por etapa e bem visual. Quem envia é o gestor.",
             ] },
             { id: "rel-comparar", titulo: "O que comparar com o gestor", ajuda: "", fontes: ["ROT-LUAN"], padrao: [
                 "Texto do agente × texto que o gestor enviou ao cliente.",
@@ -287,28 +298,23 @@ export const FRENTES: FrenteDef[] = [
 
 /** Decisões em aberto: o que nenhuma fonte responde ou onde as fontes divergem. */
 export const PENDENCIAS_PADRAO: string[] = [
-    "Limiares sem número: \"CPC muito acima do ideal\", \"muitos cliques sem venda\", mínimo de cliques para julgar um anúncio, \"estouro\" de orçamento.",
-    "Gradativa × completa: a regra 30d × 7d está escrita, mas sem número para \"ruim\" e \"piorando\".",
-    "Reestruturação completa: nenhum exemplo nas fontes (a aula cobre só o caminho gradativo, até a curva B).",
-    "DRV-1 · Autorização antes ou depois de executar a reestruturação (Drive diz antes; SOP diz comunicar depois).",
-    "DRV-9 · CPC em itens acima de R$ 100: exceção estratégica em visibilidade vale como regra?",
-    "DRV-10 · Desligar visibilidade só para cliente com teto de orçamento: entra no SOP?",
-    "DRV-13 · Qual versão do processo de Onboarding vale.",
-    "Comparativo com o gestor: de onde vem \"o que ele fez\". Proposta: diferença entre a coleta de um dia e a do seguinte (ROAS objetivo, orçamento, anúncio que trocou de campanha ou foi pausado).",
-    "Relatório semanal: modelo do texto que o gestor envia hoje, canal e se cobre a conta toda ou só a publicidade.",
-    "ROAS de equilíbrio por produto (margem) e tamanho do degrau de orçamento e de ROAS.",
+    "Estouro de orçamento: a partir de quanto acima do orçamento diário conta como estouro (e em quantos dias seguidos).",
+    "Anúncio \"no início\": até quantos dias ou cliques um anúncio ainda é novo (vale a folga de 50 cliques e a 1ª semana não conta).",
+    "Degrau de orçamento: de quanto em quanto subir (o de ROAS já está na matriz: 10 a 15% por ciclo).",
+    "Queda que conta como piorando: 15% é proposta do sistema (exemplo do Pedro: ROAS 10 → 7 = 30%).",
 ];
 
 export const FONTES = [
     { id: "SOP-OTM", titulo: "SOP — Otimização Semanal de Publicidade e Ads", onde: "CÉREBRO › 03 — CONHECIMENTO/Mercado Livre", status: "Vigente; revisado em 20/10, 21/10 e 03/12/2026" },
     { id: "SOP-ONB", titulo: "SOP — Processo de Onboarding de Publicidade", onde: "CÉREBRO › 03 — CONHECIMENTO/Mercado Livre", status: "Vigente; revisado em 20/10/2026" },
-    { id: "DRV-01", titulo: "Fluxograma oficial de Onboarding de Publicidade", onde: "CÉREBRO › LOTE-DRIVE-001/01 (Drive › ONBOARDING)", status: "Pendente de validação" },
+    { id: "DRV-01", titulo: "Fluxograma oficial de Onboarding de Publicidade", onde: "CÉREBRO › LOTE-DRIVE-001/01 (Drive › ONBOARDING)", status: "Versão que vale (DRV-13, Pedro em 04/12/2026)" },
     { id: "DRV-02", titulo: "Processo de Onboarding — guia do gestor (set/2026)", onde: "CÉREBRO › LOTE-DRIVE-001/02", status: "Pendente de validação" },
     { id: "DRV-03", titulo: "Revisão Ads Geral (aula de leitura de conta)", onde: "CÉREBRO › LOTE-DRIVE-001/03", status: "Pendente de validação" },
     { id: "DRV-04", titulo: "Mentoria Junho Ads PT2", onde: "CÉREBRO › LOTE-DRIVE-001/04", status: "Pendente de validação" },
     { id: "DRV-05", titulo: "Aula de Reestruturação — padrões P-R", onde: "CÉREBRO › LOTE-DRIVE-001/05", status: "Pendente de validação" },
     { id: "DRV-06", titulo: "Hipóteses derivadas para o agente", onde: "CÉREBRO › LOTE-DRIVE-001/06", status: "Proposta" },
     { id: "TAC-03", titulo: "Orçamento e rotina de Ads (aulas do Kaue)", onde: "CÉREBRO › LOTE-TACTIQ-001/03", status: "Aprovado para uso" },
+    { id: "PEDRO-0412", titulo: "Respostas do Pedro às pendências", onde: "Conversa de 04/12/2026 (registrada no CÉREBRO, PRJ-TI-014)", status: "Decisão do fundador" },
     { id: "PM", titulo: "Prompt-mãe da Automação da Publicidade v0.2", onde: "Projeto Claude \"Automação Publicidade\"", status: "Rascunho" },
     { id: "ROT-LUAN", titulo: "Rotina da análise semanal da conta (ROT-OPS-ANA-001)", onde: "CÉREBRO › 05 — PROJETOS/Operação", status: "Em produção desde 26/10/2026" },
     { id: "CLICKUP", titulo: "Tarefa \"Análise semanal da conta — DD/MM\"", onde: "ClickUp › pasta do cliente › Demandas Gerais", status: "Em produção" },
