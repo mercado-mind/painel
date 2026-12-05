@@ -75,13 +75,18 @@ export async function fichaDoCliente(ownerId: string, c: {
         entrada: { owner_id: ownerId, cliente: c.cliente, mensagens: mensagens.length, tarefas: tarefas.length, analise_semanal: !!analise, ficha_anterior: ant?.run_id || null, incremental, desde: incremental ? ant!.em : null, base_completa: c.msgs != null || incremental }, modelo, erros: [], iniciado_em: new Date(inicio).toISOString() });
     let usoFalha: Record<string, number> | null = null;
     try {
-        const r = await chamarModelo(montarSistemaEstrategico(), montarPedidoEstrategico(insumos), chave, modelo, 12000);
-        const usd = custoUsd(r.usage, modelo);
+        let r = await chamarModelo(montarSistemaEstrategico(), montarPedidoEstrategico(insumos), chave, modelo, 16000);
+        let usd = custoUsd(r.usage, modelo);
         usoFalha = { ...r.usage, usd };
-        const f = extrairFicha(r.texto);
+        let f = extrairFicha(r.texto);
+        // JSON inválido (aspas sem escape, por exemplo): uma nova tentativa pedindo só JSON válido.
+        if (!f && r.stop !== "max_tokens") {
+            const r2 = await chamarModelo(montarSistemaEstrategico(), `${montarPedidoEstrategico(insumos)}\n\nSua resposta anterior não era um JSON válido. Responda de novo SÓ com o JSON, com aspas internas escapadas (\\") e sem texto fora dele.`, chave, modelo, 16000);
+            usd = Math.round((usd + custoUsd(r2.usage, modelo)) * 1e4) / 1e4; usoFalha = { ...r2.usage, usd }; r = r2; f = extrairFicha(r2.texto);
+        }
         if (!f) throw new Error(r.stop === "max_tokens" ? "ficha cortada pelo limite de tamanho" : `resposta sem JSON da ficha (início: ${r.texto.slice(0, 120).replace(/\s+/g, " ")})`);
         const v = validarFicha(f, mensagens, ant?.ficha || null);
-        await supabase.from("agent_runs").update({ status: "concluido", passou: true, saida: { ficha: v.ficha, removidos: v.removidos }, usage: { ...r.usage, usd }, terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio }).eq("id", id);
+        await supabase.from("agent_runs").update({ status: "concluido", passou: true, saida: { ficha: v.ficha, removidos: v.removidos }, usage: { ...usoFalha, usd }, terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio }).eq("id", id);
         await supabase.from("agent_events").insert({ tipo: "publicidade.ficha.atualizada", setor_origem: "publicidade", agent_slug: ESTRATEGICO_SLUG, payload: { owner_id: ownerId, run_id: id }, status: "pendente" });
         return { ficha: v.ficha, run_id: id, em: new Date(inicio).toISOString(), usd, nova: true };
     } catch (e) {
