@@ -77,3 +77,30 @@ export async function resumoDoDia(dia: string): Promise<string> {
     ].filter(Boolean);
     return linhas.join("\n");
 }
+
+/**
+ * Diagnóstico (só leitura): instâncias da Evolution com nome, perfil, número, status e quantos grupos de clientes
+ * do painel cada uma enxerga. Para escolher o número da Publicidade sem misturar com o SDR.
+ */
+export async function diagnosticoInstancias(): Promise<any[]> {
+    const cfg = evolutionDirectoryCfg();
+    if (!cfg) return [];
+    const h = { apikey: cfg.key };
+    const lista: any[] = await fetch(`${cfg.url}/instance/fetchInstances`, { headers: h, signal: AbortSignal.timeout(15_000) }).then(r => r.json()).catch(() => []);
+    const { data: toks } = await supabase.from("ml_tokens").select("whatsapp_group_jid").not("whatsapp_group_jid", "is", null);
+    const jids = new Set((toks || []).map(t => String(t.whatsapp_group_jid)));
+    const out: any[] = [];
+    for (const i of Array.isArray(lista) ? lista : []) {
+        const nome = String(i?.name ?? i?.instance?.instanceName ?? i?.instanceName ?? "");
+        const estado = String(i?.connectionStatus ?? i?.instance?.status ?? i?.status ?? "");
+        const numero = String(i?.ownerJid ?? i?.instance?.owner ?? i?.owner ?? "").replace(/@.*/, "");
+        let grupos = 0, deClientes = 0;
+        if (nome && /open|connected/i.test(estado)) {
+            const gs: any = await fetch(`${cfg.url}/group/fetchAllGroups/${encodeURIComponent(nome)}?getParticipants=false`, { headers: h, signal: AbortSignal.timeout(30_000) }).then(r => r.json()).catch(() => []);
+            const arr = Array.isArray(gs) ? gs : [];
+            grupos = arr.length; deClientes = arr.filter((g: any) => jids.has(String(g?.id || g?.jid || ""))).length;
+        }
+        out.push({ instancia: nome, perfil: String(i?.profileName ?? i?.instance?.profileName ?? ""), numero: numero ? `…${numero.slice(-4)}` : "", estado, grupos, grupos_de_clientes: deClientes, de_clientes_no_painel: jids.size });
+    }
+    return out;
+}

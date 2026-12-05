@@ -19,7 +19,8 @@ export const PEDIDO_APRENDIZ = "publicidade.aprendiz.solicitado";
 export const PEDIDO_GRUPOS = "publicidade.grupos.solicitado";
 export const PEDIDO_FICHAS = "publicidade.fichas.solicitado";
 export const PEDIDO_AVISO = "publicidade.aviso.solicitado";
-export const PEDIDOS = [PEDIDO_RODAR, PEDIDO_APRENDIZ, PEDIDO_GRUPOS, PEDIDO_FICHAS, PEDIDO_AVISO];
+export const PEDIDO_INSTANCIAS = "publicidade.instancias.solicitado";
+export const PEDIDOS = [PEDIDO_RODAR, PEDIDO_APRENDIZ, PEDIDO_GRUPOS, PEDIDO_FICHAS, PEDIDO_AVISO, PEDIDO_INSTANCIAS];
 const curto = (e: unknown) => String((e as any)?.message || e).slice(0, 300);
 
 /** Execução presa (processo cortado no meio) não pode ficar "rodando" para sempre na tela. */
@@ -43,6 +44,11 @@ export async function atenderUmPedido(): Promise<Record<string, unknown> | null>
         if (ev.tipo === PEDIDO_RODAR) {
             const frente: Frente = p.frente === "reestruturacao" ? "reestruturacao" : "otimizacao_semanal";
             r = await decidirConta(String(p.owner_id), { origem: `manual:${p.por || "painel"}`, frente });
+        } else if (ev.tipo === PEDIDO_INSTANCIAS) {
+            const { diagnosticoInstancias } = await import("./avisoDono");
+            const inst = await diagnosticoInstancias();
+            await supabase.from("agent_events").update({ status: "processado", processado_em: new Date().toISOString(), payload: { ...p, _instancias: inst } }).eq("id", ev.id);
+            return { pedido: ev.tipo, instancias: inst.length };
         } else if (ev.tipo === PEDIDO_AVISO) {
             // Aviso ao dono (só números de PUB_AVISO_NUMEROS): texto pronto no pedido, ou o resumo do dia.
             const { avisarDono, resumoDoDia } = await import("./avisoDono");
