@@ -1,0 +1,344 @@
+/**
+ * Agente de Publicidade (decisor), lógica pura, sem banco nem rede.
+ *
+ * Ciclo de uma conta:
+ *   coleta + classificação (sinais.ts) → montarFatos → estrategia (contexto do cliente)
+ *   → montarSistema/montarPedido (instruções da aba Agente) → modelo → extrairDecisoes
+ *   → validar (conferência por código) → grava (agenteDeps.ts) → compara com o gestor (compararLinhas).
+ *
+ * Fase 1 (simulação): nada é executado. Toda decisão sai com executar=false e o validador barra o contrário.
+ * Testado em server/tests/publicidadeAgente.test.ts.
+ */
+import type { Regua } from "./config";
+import type { ClassificacaoConta, Etapa } from "./sinais";
+import { etapaDaCampanha } from "./sinais";
+
+/* ───────── Fatos ───────── */
+
+type M = { clicks: number; cost: number; units: number; revenue: number };
+export type Metricas = { custo: number; cliques: number; unidades: number; receita: number; roas: number; acos: number; cpc: number; conversao: number; ticket_medio: number };
+export type JanelaK = "30d" | "15d" | "7d" | "d1";
+const JANS: JanelaK[] = ["30d", "15d", "7d", "d1"];
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+export function metricas(m?: M | null): Metricas | undefined {
+    if (!m) return undefined;
+    const cost = Number(m.cost) || 0, rev = Number(m.revenue) || 0, cl = Number(m.clicks) || 0, un = Number(m.units) || 0;
+    return {
+        custo: r2(cost), cliques: cl, unidades: un, receita: r2(rev),
+        roas: cost > 0 ? r2(rev / cost) : 0, acos: rev > 0 ? r2((cost / rev) * 100) : 0,
+        cpc: cl > 0 ? r2(cost / cl) : 0, conversao: cl > 0 ? r2((un / cl) * 100) : 0, ticket_medio: un > 0 ? r2(rev / un) : 0,
+    };
+}
+
+export interface Alvo {
+    tipo: "campanha" | "anuncio";
+    nome: string;
+    etapa: Etapa | null;
+    campanha?: string;
+    status?: string;
+    roas_objetivo?: number | null;
+    orcamento_diario?: number | null;
+    preco?: number | null;
+    estoque?: number | null;
+    sinais: string[];
+    janelas: Partial<Record<JanelaK, Metricas>>;
+    historico_correcoes: { data: string; sem_melhora: boolean }[];
+}
+export interface Metas { faturamento: number | null; investimento: number | null; roas: number | null; tacos: number | null }
+export interface TarefaResumo { id: string; nome: string; status: string; responsavel: string; data: string }
+export interface Fatos {
+    conta: string;
+    owner_id: string;
+    dia: string;
+    fase: "simulacao" | "execucao";
+    regua: Regua;
+    totais: Partial<Record<JanelaK, Metricas>>;
+    metas: Metas | null;
+    instrucoes_externas: { id: string; texto: string; fonte: string }[];
+    tarefas_recentes: TarefaResumo[];
+    alvos: Record<string, Alvo>;
+}
+
+export interface EntradaFatos {
+    conta: string; ownerId: string; dia: string; regua: Regua;
+    comp: { campanhas: any[]; anuncios: any[] };
+    classificacao: ClassificacaoConta;
+    metas: Metas | null;
+    tarefas: TarefaResumo[];
+    maxAnuncios?: number;
+}
+
+/**
+ * Monta o pacote de fatos que o agente recebe: todas as campanhas ativas ou com gasto,
+ * e os anúncios com sinal (os de maior gasto primeiro, até maxAnuncios). Anúncio sem sinal é rotina.
+ */
+export function montarFatos(e: EntradaFatos): Fatos {
+    const alvos: Record<string, Alvo> = {};
+    const totais: Partial<Record<JanelaK, M>> = {};
+    for (const c of e.comp.campanhas) {
+        for (const j of JANS) {
+            const m = c.j?.[j]; if (!m) continue;
+            const t = totais[j] || { clicks: 0, cost: 0, units: 0, revenue: 0 };
+            totais[j] = { clicks: t.clicks + (m.clicks || 0), cost: t.cost + (m.cost || 0), units: t.units + (m.units || 0), revenue: t.revenue + (m.revenue || 0) };
+        }
+        const gasto = (c.j?.["30d"]?.cost || 0) + (c.j?.["7d"]?.cost || 0);
+        if (c.status !== "active" && gasto <= 0) continue;
+        const sinaisCamp = e.classificacao.campanhas.find(x => x.id === c.id)?.sinais || [];
+        alvos[`CAMP-${c.id}`] = {
+            tipo: "campanha", nome: c.name, etapa: etapaDaCampanha(c.name || "", c.roas_target ?? null, e.regua), status: c.status,
+            roas_objetivo: c.roas_target ?? null, orcamento_diario: c.budget ?? null,
+            sinais: sinaisCamp.map(s => `${s.id} ${s.rotulo}: ${s.detalhe}`),
+            janelas: Object.fromEntries(JANS.filter(j => c.j?.[j]).map(j => [j, metricas(c.j[j])!])),
+            historico_correcoes: [],
+        };
+    }
+    const comSinal = new Map(e.classificacao.anuncios.map(a => [a.chave, a]));
+    const anuncios = e.comp.anuncios
+        .filter(a => comSinal.has(a.mlb_id || a.item_id))
+        .sort((a, b) => ((b.j?.["30d"]?.cost || 0) + (b.j?.["7d"]?.cost || 0)) - ((a.j?.["30d"]?.cost || 0) + (a.j?.["7d"]?.cost || 0)))
+        .slice(0, e.maxAnuncios ?? 60);
+    for (const a of anuncios) {
+        const k = a.mlb_id || a.item_id, cls = comSinal.get(k)!;
+        alvos[k] = {
+            tipo: "anuncio", nome: a.title, etapa: cls.etapa, campanha: a.campaign_name || "", status: a.status,
+            preco: cls.preco, estoque: cls.estoque,
+            sinais: cls.sinais.map(s => `${s.id} ${s.rotulo}: ${s.detalhe}`),
+            janelas: Object.fromEntries(JANS.filter(j => a.j?.[j]).map(j => [j, metricas(a.j[j])!])),
+            historico_correcoes: [],
+        };
+    }
+    return {
+        conta: e.conta, owner_id: e.ownerId, dia: e.dia, fase: "simulacao", regua: e.regua,
+        totais: Object.fromEntries(JANS.filter(j => totais[j]).map(j => [j, metricas(totais[j])!])),
+        metas: e.metas, instrucoes_externas: [], tarefas_recentes: e.tarefas.slice(0, 25), alvos,
+    };
+}
+
+/* ───────── Estratégico (v0, por código) ───────── */
+
+export type Postura = "crescer" | "dentro_do_plano" | "contencao" | "recuperar" | "sem_meta";
+export interface Estrategia { postura: Postura; gasto30: number; metaInvestimento: number | null; pctMeta: number | null; roas30: number | null; roas7: number | null; restricoes: string[]; prioridades: string[] }
+
+/**
+ * Leitura estratégica da conta a partir das metas do mês e da tendência.
+ * - gasto 30d acima de 110% da meta de investimento → contenção (nenhuma decisão aumenta verba);
+ * - ROAS 7d abaixo do 30d além do corte de "piorando" → recuperar;
+ * - gasto abaixo de 70% da meta com ROAS 7d na meta → crescer (aumentos em degraus).
+ */
+export function estrategia(f: Fatos): Estrategia {
+    const g30 = f.totais["30d"]?.custo || 0, r30 = f.totais["30d"]?.roas || null, r7 = f.totais["7d"]?.roas || null;
+    const meta = f.metas?.investimento || null, pct = meta ? r2((g30 / meta) * 100) : null;
+    const queda = 1 - f.regua.quedaPiorandoPct / 100;
+    const metaRoas = f.metas?.roas || f.regua.roasConta;
+    let postura: Postura = meta ? "dentro_do_plano" : "sem_meta";
+    if (pct != null && pct > 110) postura = "contencao";
+    else if (r7 != null && r30 != null && r7 < r30 * queda) postura = "recuperar";
+    else if (pct != null && pct < 70 && r7 != null && r7 >= metaRoas) postura = "crescer";
+    const restricoes: string[] = [], prioridades: string[] = [];
+    if (postura === "contencao") restricoes.push(`Gasto de 30 dias em ${pct}% da meta mensal de investimento: nenhuma decisão pode aumentar verba.`);
+    if (postura === "recuperar") restricoes.push("Conta piorando: não aumentar verba antes de entender a queda; checar estoque, preço e anúncios parados.");
+    if (postura === "crescer") prioridades.push(`Há espaço de verba (${pct}% da meta): aumentar em degraus só onde o ROAS passa de ${metaRoas}.`);
+    if (postura === "sem_meta") restricoes.push("Conta sem meta do mês no painel: seguir a régua padrão e não aumentar verba.");
+    return { postura, gasto30: g30, metaInvestimento: meta, pctMeta: pct, roas30: r30, roas7: r7, restricoes, prioridades };
+}
+
+/* ───────── Instruções (vêm da aba Agente) ───────── */
+
+export const ACOES = [
+    "manter", "mover_campanha", "subir_roas_objetivo", "descer_roas_objetivo", "ajustar_orcamento", "pausar",
+    "desligar_visibilidade", "abrir_tarefa_conversao", "abrir_tarefa_revisao", "aviso_reposicao", "observacao", "dados_insuficientes",
+] as const;
+export type Acao = typeof ACOES[number];
+export const ROTULO_ACAO: Record<Acao, string> = {
+    manter: "Manter", mover_campanha: "Mover de campanha", subir_roas_objetivo: "Subir ROAS objetivo", descer_roas_objetivo: "Descer ROAS objetivo",
+    ajustar_orcamento: "Ajustar orçamento", pausar: "Pausar", desligar_visibilidade: "Desligar visibilidade",
+    abrir_tarefa_conversao: "Tarefa de conversão", abrir_tarefa_revisao: "Tarefa de revisão", aviso_reposicao: "Avisar reposição",
+    observacao: "Observação", dados_insuficientes: "Dados insuficientes",
+};
+
+const lista = (titulo: string, itens: string[] | undefined) => (itens?.length ? `## ${titulo}\n${itens.map(i => `- ${i}`).join("\n")}\n` : "");
+
+export function montarSistema(listas: Record<string, string[]>, regua: Regua): string {
+    return [
+        "Você é o decisor de Publicidade (Mercado Livre Ads) da Mercado Mind. Fase 1: SIMULAÇÃO. Você decide e registra; nada é executado e nada vai ao cliente. Suas decisões são comparadas com as do gestor e com o resultado 7 dias depois.",
+        lista("Papel", listas["gerais-papel"]),
+        lista("Regras invioláveis", listas["gerais-inviolaveis"]),
+        lista("Como decidir (otimização semanal)", listas["otm-decide"]),
+        lista("Matriz de causa-raiz", listas["otm-matriz"]),
+        `## Régua vigente\n${JSON.stringify(regua)}\nFaixas de ROAS objetivo: visibilidade ${regua.visRoasMin} a ${regua.visRoasMax}; crescimento ${regua.cresRoasMin} a ${regua.cresRoasMax}; rentabilidade ${regua.rentRoasMin} ou mais; incubadora ${regua.incubRoasMin} a ${regua.incubRoasMax}; catálogo ${regua.catalogoRoasMin} ou mais.\n`,
+        `## Como trabalhar
+- Decida só sobre alvos que têm sinal ou que o contexto estratégico manda olhar. Alvo sem sinal é rotina: não decida.
+- Leia os fatores juntos: CPC com ACOS, conversão com ticket, 30d contra 7d (diverge → vale o 7d). Se já funciona, mantém (P-R00).
+- Respeite o contexto estratégico (postura, restrições). Em contenção, nenhuma decisão aumenta verba.
+- Causa fora do Ads (anúncio parado, estoque, preço) vira aviso ou tarefa, não mudança de campanha.
+- Cite só números que estão nos fatos, exatamente com a métrica e a janela de onde vieram.
+- No máximo 25 decisões, as de maior impacto em investimento primeiro.
+
+## Saída
+Responda SÓ com um JSON: {"decisoes": [ ... ]}. Cada decisão:
+{"alvo_id": "<chave do alvo nos fatos>", "acao": "<uma de: ${ACOES.join(", ")}>", "regra": "<S1..S12, P-R00..P-R20 ou id da regra>",
+ "evidencia": [{"janela": "30d|15d|7d|d1", "metrica": "custo|cliques|unidades|receita|roas|acos|cpc|conversao|ticket_medio", "valor": <número>}],
+ "tendencia": "<subindo|estável|caindo + 1 frase>", "confianca": "Seguro|Provável|Suposição",
+ "motivo": "<1 a 2 frases, em português, explicando a decisão para o dono da agência>",
+ "alternativa_descartada": "<o que não fazer e por quê>", "muda_se": "<o que mudaria a decisão>", "executar": false,
+ "roas_objetivo_proposto": <número, só para subir/descer ROAS e opcional para mover>, "etapa_destino": "<só para mover_campanha>",
+ "orcamento_proposto": <número, só para ajustar_orcamento>, "checagens_pausa": {"conversao_natural": true, "cpc": true, "acos": true} (só para pausar),
+ "instrucao_externa_id": "<só para desligar_visibilidade>", "falta": ["<só para dados_insuficientes>"]}
+Confiança Seguro exige pelo menos 2 evidências.`,
+    ].filter(Boolean).join("\n");
+}
+
+export function montarPedido(f: Fatos, est: Estrategia, correcao?: string[]): string {
+    const base = `<contexto_estrategico>\n${JSON.stringify(est)}\n</contexto_estrategico>\n<fatos>\n${JSON.stringify(f)}\n</fatos>`;
+    return correcao?.length
+        ? `${base}\n\nO validador em código rejeitou parte da sua resposta anterior. Corrija só estes pontos e devolva o JSON completo de novo. Se o número não existe nos fatos, tire a decisão.\n${correcao.map(c => `- ${c}`).join("\n")}`
+        : base;
+}
+
+/** Extrai {"decisoes":[...]} do texto do modelo (com ou sem cerca de código). */
+export function extrairDecisoes(texto: string): Decisao[] | null {
+    const t = String(texto || "").replace(/```(json)?/g, "");
+    const i = t.indexOf("{"), j = t.lastIndexOf("}");
+    if (i < 0 || j <= i) return null;
+    try {
+        const o = JSON.parse(t.slice(i, j + 1));
+        const arr = Array.isArray(o) ? o : o?.decisoes;
+        return Array.isArray(arr) ? arr : null;
+    } catch { return null; }
+}
+
+/* ───────── Validador (conferência por código) ───────── */
+
+export interface Evidencia { janela: string; metrica: string; valor: number }
+export interface Decisao {
+    alvo_id: string; acao: string; regra: string; evidencia: Evidencia[]; tendencia: string; confianca: string;
+    motivo?: string; alternativa_descartada: string; muda_se: string; executar: boolean;
+    roas_objetivo_proposto?: number; etapa_destino?: string; orcamento_proposto?: number;
+    checagens_pausa?: Record<string, boolean>; instrucao_externa_id?: string; falta?: string[];
+}
+const OBRIG = ["alvo_id", "acao", "regra", "evidencia", "tendencia", "confianca", "alternativa_descartada", "muda_se", "executar"] as const;
+const CONF = new Set(["Seguro", "Provável", "Suposição"]);
+
+function bate(dec: unknown, real: number) {
+    const d = Number(dec);
+    return Number.isFinite(d) && Math.abs(d - real) <= Math.max(0.01, Math.abs(real) * 0.01);
+}
+
+export function faixaRoas(etapa: string | null | undefined, r: Regua): [number, number | null] | null {
+    switch (etapa) {
+        case "visibilidade": return [r.visRoasMin, r.visRoasMax];
+        case "crescimento": return [r.cresRoasMin, r.cresRoasMax];
+        case "rentabilidade": return [r.rentRoasMin, null];
+        case "incubadora": return [r.incubRoasMin, r.incubRoasMax];
+        case "catalogo": return [r.catalogoRoasMin, null];
+        default: return null;
+    }
+}
+
+export function validarUma(d: Decisao, f: Fatos): string[] {
+    const faltando = OBRIG.filter(c => !(c in (d || {})));
+    if (faltando.length) return [`campos obrigatórios ausentes: ${faltando.join(", ")}`];
+    const mot: string[] = [];
+    if (!(ACOES as readonly string[]).includes(d.acao)) mot.push(`ação desconhecida: ${d.acao}`);
+    if (!CONF.has(d.confianca)) mot.push("confiança deve ser Seguro, Provável ou Suposição");
+    if (!String(d.regra || "").trim()) mot.push("regra vazia");
+    if (!Array.isArray(d.evidencia)) return [...mot, "evidência deve ser uma lista"];
+    const alvo = f.alvos[d.alvo_id];
+    if (!alvo) return [...mot, `alvo ${d.alvo_id} não existe nos fatos`];
+    if (f.fase === "simulacao" && d.executar !== false) mot.push("fase de simulação: executar tem que ser false");
+    if (d.acao !== "dados_insuficientes" && !d.evidencia.length) mot.push("decisão sem evidência numérica");
+    for (const e of d.evidencia) {
+        if (!JANS.includes(e?.janela as JanelaK)) { mot.push(`janela inválida: ${e?.janela}`); continue; }
+        const real = (alvo.janelas[e.janela as JanelaK] as any)?.[e.metrica];
+        if (real == null) mot.push(`evidência cita ${e.metrica} em ${e.janela}, que não existe nos dados`);
+        else if (!bate(e.valor, real)) mot.push(`evidência ${e.metrica} ${e.janela}: citou ${e.valor}, dado real é ${real}`);
+    }
+    if (d.confianca === "Seguro" && d.evidencia.length < 2) mot.push("confiança Seguro exige pelo menos 2 evidências");
+    if (d.acao === "dados_insuficientes" && !d.falta?.length) mot.push("dados_insuficientes exige a lista do que falta");
+    if (d.acao === "pausar") {
+        for (const c of ["conversao_natural", "cpc", "acos"]) if (d.checagens_pausa?.[c] !== true) mot.push(`pausar exige checagem de ${c}`);
+        if (!alvo.historico_correcoes.some(c => c.sem_melhora)) mot.push("pausar exige correção anterior registrada sem melhora");
+    }
+    if (d.acao === "desligar_visibilidade") {
+        if (alvo.etapa !== "visibilidade") mot.push("desligar_visibilidade só vale para campanha de visibilidade");
+        if (!f.instrucoes_externas.some(i => i.id === d.instrucao_externa_id)) mot.push("desligar visibilidade exige instrução externa registrada");
+    }
+    if (["subir_roas_objetivo", "descer_roas_objetivo", "mover_campanha"].includes(d.acao)) {
+        const p = d.roas_objetivo_proposto;
+        if (d.acao !== "mover_campanha" && (p == null || !Number.isFinite(Number(p)))) mot.push("ajuste de ROAS objetivo exige roas_objetivo_proposto");
+        if (p != null) {
+            const etapa = d.etapa_destino || alvo.etapa;
+            const fx = faixaRoas(etapa, f.regua);
+            if (!fx) mot.push(`etapa sem faixa de ROAS objetivo: ${etapa}`);
+            else if (p < fx[0] || (fx[1] != null && p > fx[1])) mot.push(`ROAS objetivo ${p} fora da faixa de ${etapa} (${fx[0]} a ${fx[1] ?? "sem teto"})`);
+        }
+    }
+    if (d.acao === "ajustar_orcamento" && !(Number(d.orcamento_proposto) > 0)) mot.push("ajustar_orcamento exige orcamento_proposto");
+    return mot;
+}
+
+export interface Validacao { aprovadas: Decisao[]; rejeitadas: { decisao: Decisao; motivos: string[] }[]; passou: boolean }
+
+/** Confere todas as decisões. Também barra aumento de verba quando a estratégia é de contenção. */
+export function validar(decisoes: Decisao[], f: Fatos, est?: Estrategia): Validacao {
+    const aprovadas: Decisao[] = [], rejeitadas: { decisao: Decisao; motivos: string[] }[] = [], vistos = new Set<string>();
+    for (const d of decisoes || []) {
+        const mot = validarUma(d, f);
+        const k = `${d?.alvo_id}|${d?.acao}`;
+        if (vistos.has(k)) mot.push("decisão repetida para o mesmo alvo e ação");
+        vistos.add(k);
+        if (est?.postura === "contencao" && d?.acao === "ajustar_orcamento") {
+            const atual = f.alvos[d.alvo_id]?.orcamento_diario;
+            if (atual != null && Number(d.orcamento_proposto) > atual) mot.push("estratégia de contenção: não pode aumentar orçamento");
+        }
+        if (mot.length) rejeitadas.push({ decisao: d, motivos: mot }); else aprovadas.push(d);
+    }
+    return { aprovadas, rejeitadas, passou: rejeitadas.length === 0 };
+}
+
+/* ───────── Comparação agente × gestor ───────── */
+
+export type Lado = "os_dois" | "diferente" | "so_agente" | "so_gestor";
+export interface MudancaGestor { tipo: string; entidade: string; entidade_id: string; nome: string; antes: string; depois: string }
+export interface LinhaComparacao { alvo_id: string; lado: Lado; gestor: string; decisaoIdx: number | null }
+
+const numDe = (s: string) => { const m = String(s || "").replace(/\./g, "").replace(",", ".").match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
+
+/** Converte uma mudança da foto diária na ação equivalente do agente. */
+export function acaoDaMudanca(m: MudancaGestor): string {
+    switch (m.tipo) {
+        case "campanha_roas": { const a = numDe(m.antes), d = numDe(m.depois); return a != null && d != null ? (d > a ? "subir_roas_objetivo" : "descer_roas_objetivo") : "ajustar_roas"; }
+        case "campanha_orcamento": return "ajustar_orcamento";
+        case "campanha_status": case "anuncio_status": return /paus|inativ/i.test(m.depois) ? "pausar" : "ativar";
+        case "anuncio_trocou": case "anuncio_entrou": case "anuncio_saiu": return "mover_campanha";
+        default: return m.tipo;
+    }
+}
+const SEM_ACAO = new Set(["manter", "observacao", "dados_insuficientes", "abrir_tarefa_conversao", "abrir_tarefa_revisao", "aviso_reposicao"]);
+
+/**
+ * Cruza as decisões do agente (dia D) com as mudanças do gestor na foto seguinte (D+1).
+ * - agente propôs ação de Ads e o gestor fez a mesma no mesmo alvo → os_dois;
+ * - os dois mexeram no alvo de jeitos diferentes → diferente;
+ * - agente propôs manter/observar/tarefa e o gestor não mexeu → os_dois (manteve);
+ * - agente propôs e o gestor não mexeu → so_agente; gestor mexeu sem decisão do agente → so_gestor.
+ * Sem a foto do dia seguinte, o lado do gestor fica "aguardando".
+ */
+export function compararLinhas(decisoes: { alvo_id: string; acao: string }[], mudancas: MudancaGestor[] | null): (LinhaComparacao | { alvo_id: string; lado: "aguardando"; gestor: string; decisaoIdx: number })[] {
+    if (mudancas == null) return decisoes.map((d, i) => ({ alvo_id: d.alvo_id, lado: "aguardando" as const, gestor: "aguardando a foto do dia seguinte", decisaoIdx: i }));
+    const porAlvo = new Map<string, MudancaGestor[]>();
+    for (const m of mudancas) { const k = m.entidade === "campanha" ? `CAMP-${m.entidade_id}` : m.entidade_id; porAlvo.set(k, [...(porAlvo.get(k) || []), m]); }
+    const usados = new Set<string>(), out: LinhaComparacao[] = [];
+    decisoes.forEach((d, i) => {
+        const ms = porAlvo.get(d.alvo_id) || [];
+        const texto = ms.map(m => `${m.tipo.replace(/_/g, " ")}: ${m.antes} → ${m.depois}`).join("; ");
+        let lado: Lado;
+        if (!ms.length) lado = SEM_ACAO.has(d.acao) ? "os_dois" : "so_agente";
+        else lado = ms.some(m => acaoDaMudanca(m) === d.acao) ? "os_dois" : "diferente";
+        if (ms.length) usados.add(d.alvo_id);
+        out.push({ alvo_id: d.alvo_id, lado, gestor: texto || (SEM_ACAO.has(d.acao) ? "não mexeu" : "não fez"), decisaoIdx: i });
+    });
+    for (const [k, ms] of porAlvo) if (!usados.has(k)) out.push({ alvo_id: k, lado: "so_gestor", gestor: ms.map(m => `${m.nome}: ${m.tipo.replace(/_/g, " ")} ${m.antes} → ${m.depois}`).join("; "), decisaoIdx: null });
+    return out;
+}
