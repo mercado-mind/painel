@@ -15,7 +15,7 @@ import { mensagensDoGrupo, relatorioDoGestor } from "./whatsappGestor";
 import { secaoPadroes } from "./aprendizado";
 import { alertasDaConta, diaDaSemanaSP, diaSemanalDaConta, type Alerta } from "./monitor";
 import {
-    estrategia, extrairDecisoes, montarFatos, montarPedido, montarSistema, validar,
+    estrategia, extrairDecisoes, historicoDasDecisoes, instrucoesDoGrupo, montarFatos, montarPedido, montarSistema, validar,
     type Decisao, type Estrategia, type Fatos, type Metas, type TarefaResumo, type Validacao,
 } from "./agente";
 
@@ -96,6 +96,37 @@ async function correcoesDoDono(ownerId: string) {
     return [...daConta, ...gerais];
 }
 
+/** Decisões anteriores da conta já medidas em D+7 (60 dias): viram o histórico de correções de cada alvo. */
+async function historicoDaConta(ownerId: string) {
+    const desde = new Date(Date.now() - 60 * 86400_000).toISOString().slice(0, 10);
+    const { data } = await supabase.from("ads_agent_comparativos").select("alvo_id,dia,acao_agente,resultado_d7").eq("owner_id", ownerId).gte("dia", desde).not("resultado_d7", "is", null).limit(1000);
+    return (data || []).map(r => ({ alvo_id: String(r.alvo_id), dia: String(r.dia), acao: String(r.acao_agente || ""), resultado_d7: r.resultado_d7 }));
+}
+
+/**
+ * Dia da análise semanal de cada conta pela grade do gestor: o dia da semana mais frequente da tarefa
+ * "Análise semanal da conta" no ClickUp (últimos 45 dias). Sem tarefa, cai no dia espalhado por diaSemanalDaConta.
+ */
+export async function gradeSemanal(contas: string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    const desde = Date.now() - 45 * 86400_000;
+    for (const o of contas) {
+        const listas = await listasDoCliente(o).catch(() => []);
+        if (listas.length) {
+            const { data } = await supabase.from("clickup_tasks").select("due_date").in("list_id", listas).ilike("name", "Análise semanal da conta%").is("deleted_at", null).not("due_date", "is", null).limit(60);
+            const cont = new Map<number, number>();
+            for (const t of data || []) {
+                const ms = Number(t.due_date); if (!(ms > desde)) continue;
+                const wd = diaDaSemanaSP(new Date(ms)); if (wd >= 1 && wd <= 5) cont.set(wd, (cont.get(wd) || 0) + 1);
+            }
+            const melhor = [...cont.entries()].sort((a, b) => b[1] - a[1])[0];
+            if (melhor) { out.set(o, melhor[0]); continue; }
+        }
+        out.set(o, diaSemanalDaConta(o));
+    }
+    return out;
+}
+
 /** Padrões que o dono aprovou: entram nas instruções do decisor. */
 export async function padroesAprovados(): Promise<string> {
     const { data } = await supabase.from("ads_agent_padroes").select("id,titulo,gatilho,acao").in("status", ["aprovado", "promovido"]).order("id");
@@ -143,7 +174,9 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     fatos.frente = frente;
     if (opts.alertas?.length) fatos.alertas = opts.alertas;
     fatos.correcoes_dono = await correcoesDoDono(ownerId).catch(() => []);
-    if (msgs?.length) fatos.mensagens_cliente = msgs.filter(m => !m.doGestor).slice(-20).map(m => ({ autor: m.autor, texto: m.texto.slice(0, 400), em: m.em.slice(0, 16) }));
+    if (msgs?.length) fatos.instrucoes_externas = instrucoesDoGrupo(msgs);
+    const hist = historicoDasDecisoes(await historicoDaConta(ownerId).catch(() => []));
+    for (const [k, h] of hist) if (fatos.alvos[k]) fatos.alvos[k].historico_correcoes = h;
     const est: Estrategia = estrategia(fatos);
     const runId = randomUUID(), traceId = opts.traceId || randomUUID(), inicio = Date.now();
     await supabase.from("agent_runs").insert({
@@ -229,7 +262,8 @@ export async function rodarMonitor(agora: Date, contas: string[]): Promise<Map<s
 
 /**
  * Rodada do dia, depois da coleta das 10h40 (SOP: monitorar todo dia, alterar só no ciclo semanal, salvo estouro):
- *  1. Análise semanal completa nas contas cujo dia fixo é hoje (segunda a sexta, espalhadas por diaSemanalDaConta).
+ *  1. Análise semanal completa nas contas cujo dia é hoje na grade do gestor (tarefa "Análise semanal da conta" no ClickUp;
+ *     sem tarefa, dia espalhado por diaSemanalDaConta).
  *     ADS_AGENT_DECISOR_MODO=diario faz a análise completa em todas, todo dia. Com ownerId (teste), roda a conta pedida.
  *  2. Monitor em todas as contas coletadas; conta com alerta grave (e sem análise semanal hoje) chama o decisor
  *     focado nos alvos do alerta (frente acompanhamento_diario).
@@ -245,7 +279,8 @@ export async function rodarDecisor(agora: Date, ownerId?: string): Promise<{ con
     const contas = [...new Set((data || []).filter(r => spDay(new Date(r.collected_at)) === dia).map(r => String(r.owner_id)))]
         .filter(o => !piloto.length || piloto.includes(o));
     const diario = process.env.ADS_AGENT_DECISOR_MODO === "diario" || !!ownerId, wd = diaDaSemanaSP(agora);
-    const semanais = diario ? contas : contas.filter(o => diaSemanalDaConta(o) === wd);
+    const grade = diario ? new Map<string, number>() : await gradeSemanal(contas).catch(() => new Map<string, number>());
+    const semanais = diario ? contas : contas.filter(o => (grade.get(o) ?? diaSemanalDaConta(o)) === wd);
     const traceId = randomUUID();
     const r = { contas: contas.length, semanais: semanais.length, diarias: 0, alertas: 0, concluidas: 0, rejeitadas: 0, erros: 0, usd: 0 };
     const conta = (x: any, o: string, frente: Frente) => {
