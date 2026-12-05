@@ -116,35 +116,40 @@ export default function TestandoAgente() {
     </span>
   );
 
+  // Campos do produto. Aparecem nas duas frentes (texto e imagem) e compartilham
+  // o mesmo estado — preenche uma vez, serve para as duas.
+  const camposProduto = () => (
+    <div className="grid gap-4 md:grid-cols-3">
+      <label className="flex flex-col gap-1">
+        <span className="text-sm font-semibold text-slate-700">Título / nome do produto</span>
+        <textarea value={titulo} onChange={(e) => setTitulo(e.target.value)} rows={3}
+          className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Ex.: Pegador Inox Multiuso 20cm" />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="text-sm font-semibold text-slate-700">Ficha técnica</span>
+        <textarea value={ficha} onChange={(e) => setFicha(e.target.value)} rows={3}
+          className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Material, medidas, cor, usos..." />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="text-sm font-semibold text-slate-700">Descrição / observações</span>
+        <textarea value={descricao} onChange={(e) => setDescricao(e.target.value)} rows={3}
+          className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Benefícios, diferenciais, público..." />
+      </label>
+    </div>
+  );
+
   return (
     <div className="mx-auto max-w-5xl p-6">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-900">Testando Agente · Criação de Anúncio</h1>
-        <p className="text-sm text-slate-500">Ambiente de homologação. Preencha os campos abaixo; eles valem tanto para o texto quanto para as imagens.</p>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-3">
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-semibold text-slate-700">Título / nome do produto</span>
-          <textarea value={titulo} onChange={(e) => setTitulo(e.target.value)} rows={3}
-            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Ex.: Pegador Inox Multiuso 20cm" />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-semibold text-slate-700">Ficha técnica</span>
-          <textarea value={ficha} onChange={(e) => setFicha(e.target.value)} rows={3}
-            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Material, medidas, cor, usos..." />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-semibold text-slate-700">Descrição / observações</span>
-          <textarea value={descricao} onChange={(e) => setDescricao(e.target.value)} rows={3}
-            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Benefícios, diferenciais, público..." />
-        </label>
+        <p className="text-sm text-slate-500">Ambiente de homologação. Os campos de produto (título, ficha, descrição) valem para as duas frentes — preencha uma vez e use no texto e nas imagens.</p>
       </div>
 
       {/* ============ TEXTO ============ */}
-      <h2 className="mt-8 mb-2 text-lg font-bold text-slate-900">1 · Texto (título, cauda longa, descrição)</h2>
+      <h2 className="mt-4 mb-2 text-lg font-bold text-slate-900">1 · Texto (título, cauda longa, descrição)</h2>
+      {camposProduto()}
       <button onClick={gerar} disabled={loading}
-        className="rounded-xl bg-slate-900 px-6 py-3 font-bold text-white disabled:opacity-50">
+        className="mt-4 rounded-xl bg-slate-900 px-6 py-3 font-bold text-white disabled:opacity-50">
         {loading ? "Gerando..." : "Gerar texto com o agente"}
       </button>
 
@@ -217,8 +222,10 @@ export default function TestandoAgente() {
       <hr className="my-10 border-slate-200" />
       <h2 className="mb-1 text-lg font-bold text-slate-900">2 · Imagens (Estrutura de Fotos · 6 peças)</h2>
       <p className="mb-3 text-sm text-slate-500">
-        Anexe a foto de capa do produto. O agente lê a foto + os campos acima, escreve os 6 prompts e gera as 6 imagens usando a sua foto como referência.
+        A imagem usa os três campos abaixo <b>+</b> a foto de capa. O agente lê tudo, escreve os 6 prompts e gera as 6 peças usando a sua foto como referência. (Os campos são os mesmos da parte de texto — se já preencheu lá, já estão aqui.)
       </p>
+
+      <div className="mb-4">{camposProduto()}</div>
 
       {imgCfg && (
         <div className={`mb-4 rounded-xl border p-3 text-sm ${imgCfg.hasOpenAI ? "border-green-200 bg-green-50 text-green-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
