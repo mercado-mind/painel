@@ -14,7 +14,7 @@ test("estouro de orçamento só acima da margem", () => {
 });
 
 test("cliques sem venda num dia e CPC disparado no anúncio", () => {
-    const a = alertasDaConta({ campanhas: [], anuncios: [ad("MLB1", M(20, 30, 0), M(70, 140, 5, 500)), ad("MLB2", M(30, 12, 1, 100), M(70, 140, 5, 500))] }, REGUA_PADRAO);
+    const a = alertasDaConta({ campanhas: [], anuncios: [ad("MLB1", M(30, 55, 0), M(70, 140, 5, 500)), ad("MLB2", M(30, 12, 1, 100), M(70, 140, 5, 500))] }, REGUA_PADRAO);
     assert.equal(a.find(x => x.alvo_id === "MLB1")?.tipo, "cliques_sem_venda");
     assert.equal(a.find(x => x.alvo_id === "MLB2")?.tipo, "cpc_disparado");
 });

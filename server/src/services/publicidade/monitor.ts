@@ -25,7 +25,7 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 /**
  * Alertas de uma conta a partir da coleta do dia.
  * - Estouro: gasto de ontem acima do orçamento diário + estouroOrcPct (grave).
- * - CPC disparado: CPC de ontem acima do CPC de 7 dias + cpcDisparadoPct, com 10+ cliques ontem (grave em anúncio com gasto relevante).
+ * - CPC disparado: CPC de ontem acima do CPC de 7 dias + cpcDisparadoPct (100% = o dobro), com 10+ cliques ontem (grave em anúncio com gasto relevante).
  * - Cliques sem venda: anúncio com cliquesSemVendaDia+ cliques ontem e 0 venda (grave).
  * - Parou de gastar: campanha ativa que gastava nos 7 dias e ontem gastou 0 (não grave: costuma ser estoque ou anúncio pausado).
  * - Meta do mês: gasto do mês projetado acima de 110% da meta de investimento (grave; o estratégico vira contenção).
