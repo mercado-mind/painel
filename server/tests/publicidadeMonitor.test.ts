@@ -36,7 +36,7 @@ test("frente diária: sem estouro só alerta ou tarefa; com estouro só contém 
     const cls = { anuncios: [], campanhas: [], cobertura: {} } as any;
     const f = montarFatos({ conta: "X", ownerId: "o", dia: "2026-12-05", regua: REGUA_PADRAO, comp, classificacao: cls, metas: null, tarefas: [], foco: new Set(["CAMP-1"]) });
     f.frente = "acompanhamento_diario";
-    const base: Decisao = { alvo_id: "CAMP-1", acao: "ajustar_orcamento", regra: "S9", evidencia: [{ janela: "d1", metrica: "custo", valor: 40 }, { janela: "7d", metrica: "custo", valor: 200 }], tendencia: "x", confianca: "Provável", alternativa_descartada: "x", muda_se: "x", executar: false, situacao: "x", sugestao: "x", porque: ["a", "b"], orcamento_proposto: 25, fatores: [{ fonte: "ads", leitura: "gasto de ontem acima do orçamento", peso: "a_favor" }, { fonte: "meta", leitura: "ritmo do mês", peso: "a_favor" }] };
+    const base: Decisao = { alvo_id: "CAMP-1", acao: "ajustar_orcamento", regra: "S9", evidencia: [{ janela: "d1", metrica: "custo", valor: 40 }, { janela: "7d", metrica: "custo", valor: 200 }], tendencia: "x", confianca: "Provável", alternativa_descartada: "x", muda_se: "x", executar: false, situacao: "x", sugestao: "x", porque: ["a", "b"], orcamento_proposto: 25, projecao: "R$ 25 × 30 × ROAS 7d", fatores: [{ fonte: "ads", leitura: "gasto de ontem acima do orçamento", peso: "a_favor" }, { fonte: "meta", leitura: "ritmo do mês", peso: "a_favor" }] };
     assert.match(validarUma(base, f).join(" "), /só com estouro/);
     f.alertas = [{ tipo: "estouro_orcamento", grave: true, alvo_id: "CAMP-1", alvo_nome: "Camp 1", detalhe: "", numeros: {} }];
     assert.deepEqual(validarUma(base, f), []);

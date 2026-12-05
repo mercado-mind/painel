@@ -8,6 +8,7 @@
  * Modelo: PUB_CLAUDE_MODEL (padrão claude-opus-5-5).
  */
 import { createHash, randomUUID } from "node:crypto";
+import { leituraDaConta } from "./leituraConta";
 import { supabase } from "../../config/supabase";
 import { ClickUpService } from "../clickupService";
 import { analisarConta, nomesDasContas } from "./analiseDeps";
@@ -172,6 +173,7 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     const livro = await supabase.from("ads_agent_gasto_dia").select("dia,custo").eq("owner_id", ownerId).gte("dia", `${dia.slice(0, 7)}-01`).lt("dia", dia).then(r => r.data || [], () => []);
     const exato = await supabase.from("ads_agent_gasto_mes").select("ate,custo").eq("owner_id", ownerId).eq("mes", dia.slice(0, 7)).maybeSingle().then(r => r.data as any, () => null);
     fatos.ritmo_mes = ritmoDoMes(livro as any[], fatos.totais["7d"]?.custo || 0, dia, metas?.investimento || null, exato);
+    fatos.leitura_conta = leituraDaConta({ campanhas: a.campanhas as any, anuncios: a.anuncios as any, itemDe: a.itemDe, regua: a.regua, metaRoas: metas?.roas || a.regua.roasConta, hoje: dia });
     const est: Estrategia = estrategia(fatos);
     // Ficha do cliente (estratégico v1): nova 1x por semana; no acompanhamento diário só reaproveita a última.
     const traceId0 = opts.traceId || randomUUID();

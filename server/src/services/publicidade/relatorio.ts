@@ -18,6 +18,9 @@ export interface InsumosRelatorio {
     alinhar_com_cliente?: string | null;
     /** Ritmo do mês: gasto até ontem e projeção contra a meta de investimento. */
     ritmo_mes?: { gasto_mes: number; projecao_mes: number; meta_investimento: number | null; pct_projecao: number | null } | null;
+    /** Remanejamento simulado (LIVE-0511) e próxima data sazonal. */
+    remanejamento?: { de: string; para: string; valor_dia: number; faturamento_mes_perdido: number; faturamento_mes_ganho: number }[];
+    data_sazonal?: { nome: string; data: string; dias: number } | null;
 }
 
 export interface Relatorio { mensagem: string; destaques: string[]; depende_do_cliente: string[]; leitura_cliente?: string[]; fora_do_ads_cliente?: { item: string; o_que_fazemos: string }[] }
@@ -31,6 +34,8 @@ Fase atual: o agente recomenda e a equipe executa. Então escreva "recomendamos"
 - Use só os números dados. Valores em R$ com vírgula decimal (R$ 1.234,56). ROAS com uma casa (ROAS 7,3).
 - Curto: no máximo 12 linhas. Tom próximo e profissional, sem jargão. *negrito* do WhatsApp só nos números-chave.
 - Compare a semana com a média semanal dos últimos 30 dias. Não invente causa.
+- A lógica que o cliente precisa enxergar é gastar melhor, não mais: verba no que já vende, tirada do que devolve pouco. Se houver remanejamento, explique com os números dados (o que sai, para onde vai, o que se espera ganhar).
+- Se houver data_sazonal próxima, diga o que estamos fazendo para ela (posicionar os anúncios antes, verba e estoque garantidos) e o que depende do cliente (estoque).
 - Termine com o que depende do cliente (estoque, preço, aprovação), se houver. Se houver alinhar_com_cliente, faça essa pergunta ao cliente com os números dados, de forma direta e sem alarme.
 - Sem emoji.
 
