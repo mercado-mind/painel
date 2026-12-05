@@ -546,10 +546,16 @@ export class ClickUpController {
                     const linhas = itens.map((f: any) =>
                         `- ${f?.name ?? ""} [id=${f?.id ?? ""}]: ${f?.value ?? ""}${f?.valueId ? ` [value_id=${f.valueId}]` : ""}`
                     );
+                    // No JSON (que vira o payload do ML) só entram atributos com valor real:
+                    // "Não se aplica" e vazios ficam de fora para não serem enviados ao ML.
+                    const attrsValidos = itens.filter((f: any) => {
+                        const v = String(f?.value ?? "").trim();
+                        return v && v.toLowerCase() !== "não se aplica";
+                    });
                     const jsonPayload = JSON.stringify({
                         category_id: categoriaId ?? null,
                         category_path: categoriaPath ?? null,
-                        attributes: itens.map((f: any) => ({ id: f?.id ?? null, name: f?.name ?? null, value_name: f?.value ?? null, value_id: f?.valueId ?? null })),
+                        attributes: attrsValidos.map((f: any) => ({ id: f?.id ?? null, name: f?.name ?? null, value_name: f?.value ?? null, value_id: f?.valueId ?? null })),
                     });
                     fichaBlock = [
                         "🧩 Ficha técnica (para automação)",

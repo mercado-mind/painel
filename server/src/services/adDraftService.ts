@@ -81,15 +81,15 @@ export async function referenceLookup(userId: string, ownerId: string | undefine
         try {
             const mlAttrs = await MLListingService.getCategoryAttributes(userId, ownerId as string, normalized.categoryId);
             const campos = buildFields(Array.isArray(mlAttrs) ? mlAttrs : [], normalized.specs);
-            // Mostra o que importa: obrigatórios + o que a referência preencheu.
-            const paraConferir = campos.filter((f) => f.required || f.fromReference);
-            // Specs da referência sem atributo correspondente na categoria também aparecem (como texto).
+            // Mostra TODOS os atributos preenchíveis da categoria (igual à criação de anúncio manual),
+            // pré-preenchidos com a referência — não só os obrigatórios/os que o Scavio trouxe.
+            // O cliente preenche o que faltar e marca "Não se aplica" no resto.
             const nomesConhecidos = new Set(campos.map((f) => normName(f.name)));
             const extrasDaReferencia = fichaDaReferencia.filter((f) => !nomesConhecidos.has(normName(f.name)));
             category = {
                 id: normalized.categoryId,
                 path: normalized.categoryPath,
-                requiredFields: [...paraConferir, ...extrasDaReferencia],
+                requiredFields: [...campos, ...extrasDaReferencia],
                 otherFieldsCount: 0,
             };
         } catch {

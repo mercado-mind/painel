@@ -282,7 +282,9 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
           };
           const joinNumUnit = (num: string, unit: string) => `${num || ""}${num && unit ? " " : ""}${unit || ""}`.trim();
 
+          const NA = "Não se aplica";
           const renderField = (f: RequiredField) => {
+            const isNA = f.value === NA;
             const label = <Label htmlFor={`req-${f.id}`}>{f.name}{f.required ? " *" : ""}</Label>;
             // Regra do Mercado Livre (value_type):
             //  - list / boolean  => SÓ valores pré-definidos (dropdown fechado, sem digitar).
@@ -290,18 +292,33 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
             //  - number_unit     => número livre + unidade da lista.
             const isClosed = (f.valueType === "list" || f.valueType === "boolean") && f.options.length > 0;
 
+            // Checkbox "Não se aplica" (igual à criação de anúncio manual): marca o campo como N/A
+            // e desabilita o input. Ao desmarcar, limpa o valor para o cliente preencher.
+            const toggleNA = (
+              <label className="flex items-center gap-1.5 cursor-pointer pt-0.5">
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 cursor-pointer"
+                  checked={isNA}
+                  onChange={(e) => setReqText(f.id, e.target.checked ? NA : "")}
+                />
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-tight">Não se aplica</span>
+              </label>
+            );
+
             // Número + unidade (ex.: 10 cm): número livre + unidade (lista fechada), ambos abrindo embaixo.
             if (f.valueType === "number_unit" && f.allowedUnits.length > 0) {
-              const [numPart, unitPart] = splitNumUnit(f.value, f.allowedUnits);
+              const [numPart, unitPart] = splitNumUnit(isNA ? "" : f.value, f.allowedUnits);
               return (
                 <div key={f.id} className="space-y-1">
                   {label}
                   <div className="flex gap-2">
-                    <Input id={`req-${f.id}`} inputMode="decimal" value={numPart} onChange={(e) => setReqText(f.id, joinNumUnit(e.target.value, unitPart))} placeholder="0" className="flex-1" />
+                    <Input id={`req-${f.id}`} inputMode="decimal" value={numPart} disabled={isNA} onChange={(e) => setReqText(f.id, joinNumUnit(e.target.value, unitPart))} placeholder={isNA ? "N/A" : "0"} className="flex-1" />
                     <div className="w-32 shrink-0">
-                      <AttributeCombobox value={unitPart} options={f.allowedUnits} allowCustom={false} placeholder="Unidade" onChange={(u) => setReqText(f.id, joinNumUnit(numPart, u))} />
+                      <AttributeCombobox value={unitPart} options={f.allowedUnits} allowCustom={false} disabled={isNA} placeholder="Unidade" onChange={(u) => setReqText(f.id, joinNumUnit(numPart, u))} />
                     </div>
                   </div>
+                  {toggleNA}
                 </div>
               );
             }
@@ -314,10 +331,12 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
                   <Input
                     id={`req-${f.id}`}
                     inputMode={f.valueType === "number" ? "decimal" : undefined}
-                    value={f.value}
+                    value={isNA ? "" : f.value}
+                    disabled={isNA}
                     onChange={(e) => setReqText(f.id, e.target.value)}
-                    placeholder={`Informe ${f.name.toLowerCase()}`}
+                    placeholder={isNA ? "N/A" : `Informe ${f.name.toLowerCase()}`}
                   />
+                  {toggleNA}
                 </div>
               );
             }
@@ -329,12 +348,14 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
                 {label}
                 <AttributeCombobox
                   id={`req-${f.id}`}
-                  value={f.value}
+                  value={isNA ? "" : f.value}
                   options={f.options}
                   allowCustom={!isClosed}
-                  placeholder={isClosed ? `Selecione ${f.name.toLowerCase()}` : `Informe ${f.name.toLowerCase()}`}
+                  disabled={isNA}
+                  placeholder={isNA ? "N/A" : (isClosed ? `Selecione ${f.name.toLowerCase()}` : `Informe ${f.name.toLowerCase()}`)}
                   onChange={(name, valueId) => setReqChoose(f.id, name, valueId)}
                 />
+                {toggleNA}
               </div>
             );
           };
