@@ -216,7 +216,8 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     const preco = PRECOS[modelo] || PRECOS["claude-opus-5-5"];
     const usd = Math.round(((usage.input_tokens + usage.cache_creation_input_tokens * 1.25 + usage.cache_read_input_tokens * 0.1) * preco[0] + usage.output_tokens * preco[1]) / 1e6 * 1e4) / 1e4;
     const aprovadas = val?.aprovadas || [];
-    const status: ResultadoConta["status"] = erro && !val ? "erro" : val?.passou ? "concluido" : "rejeitado";
+    // Concluído quando sai pelo menos uma decisão válida; as barradas pelo validador ficam registradas à parte (não derrubam a conta).
+    const status: ResultadoConta["status"] = erro && !val ? "erro" : val?.passou || aprovadas.length ? "concluido" : "rejeitado";
     await supabase.from("agent_runs").update({
         status, saida: { decisoes: aprovadas, total_propostas: decisoes.length, tentativas, lotes: lotes.length, stop_reason: stops },
         validacao: val ? { aprovadas: aprovadas.length, rejeitadas: val.rejeitadas } : null, passou: val?.passou ?? false,

@@ -61,7 +61,8 @@ export function iniciarFilaPublicidade(intervaloMs = 20_000) {
             if (presas) console.log(`[PUB-FILA] ${presas} execução(ões) presa(s) marcada(s) como interrompida(s).`);
             const r = await atenderUmPedido();
             if (r) console.log("[PUB-FILA]", JSON.stringify(r).slice(0, 400));
-            const ev = await processarEventos(20);
+            // Poucos eventos por ciclo: um pedido "Rodar agora" não espera atrás de 20 relatórios (~40 s cada).
+            const ev = await processarEventos(2);
             if (ev.lidos) console.log("[PUB-EVENTOS]", JSON.stringify(ev));
         } catch (e) { console.error("[PUB-FILA] Falha no ciclo:", curto(e)); }
         finally { rodando = false; }
