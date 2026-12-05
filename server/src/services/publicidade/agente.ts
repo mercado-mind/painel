@@ -43,7 +43,7 @@ export interface Alvo {
     estoque?: number | null;
     sinais: string[];
     janelas: Partial<Record<JanelaK, Metricas>>;
-    historico_correcoes: { data: string; sem_melhora: boolean }[];
+    historico_correcoes: { data: string; sem_melhora: boolean; acao?: string; leitura?: string }[];
     /** Anúncio: a campanha onde está hoje (nome, etapa, ROAS objetivo). */
     campanha_atual?: { id: string; nome: string; etapa: Etapa | null; roas_objetivo: number | null } | null;
     /** Anúncio: o item no painel (todas as vendas, Ads + orgânico), curva ABC e tendência. */
@@ -141,6 +141,36 @@ export function montarFatos(e: EntradaFatos): Fatos {
         totais: Object.fromEntries(JANS.filter(j => totais[j]).map(j => [j, metricas(totais[j])!])),
         metas: e.metas, instrucoes_externas: [], tarefas_recentes: e.tarefas.slice(0, 25), alvos,
     };
+}
+
+/* ───────── Instruções do cliente e histórico de correções ───────── */
+
+/** Mensagens do cliente no grupo (não do gestor) viram instruções externas com id estável WA-AAAAMMDDHHMM. */
+export function instrucoesDoGrupo(msgs: { autor: string; texto: string; em: string; doGestor: boolean }[]): { id: string; texto: string; fonte: string }[] {
+    const vistos = new Set<string>();
+    return msgs.filter(m => !m.doGestor && m.texto.trim().length >= 12 && m.em).slice(-20).map(m => {
+        let id = `WA-${m.em.slice(0, 16).replace(/\D/g, "")}`, n = 2;
+        while (vistos.has(id)) id = `WA-${m.em.slice(0, 16).replace(/\D/g, "")}-${n++}`;
+        vistos.add(id);
+        return { id, texto: m.texto.slice(0, 500), fonte: `WhatsApp · ${m.autor} · ${m.em.slice(0, 10).split("-").reverse().join("/")}` };
+    });
+}
+
+const CORRECOES = new Set(["abrir_tarefa_conversao", "abrir_tarefa_revisao", "subir_roas_objetivo", "descer_roas_objetivo", "mover_campanha", "ajustar_orcamento"]);
+/**
+ * Histórico de correções por alvo, a partir das decisões anteriores medidas em D+7:
+ * correção sugerida (tarefa ou ajuste) cujo problema continuou → sem_melhora. Mais recente primeiro.
+ */
+export function historicoDasDecisoes(linhas: { alvo_id: string; dia: string; acao: string; resultado_d7: any }[]): Map<string, Alvo["historico_correcoes"]> {
+    const out = new Map<string, Alvo["historico_correcoes"]>();
+    for (const l of [...linhas].sort((a, b) => b.dia.localeCompare(a.dia))) {
+        const r = l.resultado_d7;
+        if (!CORRECOES.has(l.acao) || !r?.previsao) continue;
+        const problema = ["abrir_tarefa_conversao", "abrir_tarefa_revisao", "subir_roas_objetivo"].includes(l.acao);
+        const semMelhora = problema ? r.previsao === "confirmou" : r.previsao === "nao_confirmou";
+        out.set(l.alvo_id, [...(out.get(l.alvo_id) || []), { data: l.dia, sem_melhora: semMelhora, acao: l.acao, leitura: String(r.leitura || "").slice(0, 200) }].slice(0, 5));
+    }
+    return out;
 }
 
 /* ───────── Item: curva ABC e vendas totais (aba Métricas) ───────── */
@@ -245,7 +275,8 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua, pa
 - Decida só sobre alvos que têm sinal ou que o contexto estratégico manda olhar. Alvo sem sinal é rotina: não decida.
 - Leia os fatores juntos: CPC com ACOS, conversão com ticket, 30d contra 7d (diverge → vale o 7d). Se já funciona, mantém (P-R00).
 - Respeite o contexto estratégico (postura, restrições). Em contenção, nenhuma decisão aumenta verba.
-- mensagens_cliente são do grupo de WhatsApp do cliente: pedidos de meta, teto de gasto ou produto valem acima da régua. Cite a data da mensagem no motivo.
+- instrucoes_externas são as mensagens do cliente no grupo de WhatsApp (id WA-...). Pedido de meta, teto de gasto, produto ou "não mexer" vale acima da régua: cite o id em instrucao_externa_id e no porquê. Mensagem que não é pedido (dúvida, agradecimento) não é instrução: ignore.
+- historico_correcoes de cada alvo vem das suas decisões anteriores medidas 7 dias depois. sem_melhora=true significa que a correção sugerida antes (tarefa, ajuste) não resolveu: só então pausar passa a ser uma opção.
 - Causa fora do Ads (anúncio parado, estoque, preço) vira aviso ou tarefa, não mudança de campanha.
 - Cite só números que estão nos fatos, exatamente com a métrica e a janela de onde vieram. Números do item (vendas totais, curva) usam janela "item".
 - NUNCA decida no primeiro dado. Toda mudança cruza pelo menos 2 fatores: Ads (30d, 15d, 7d) + o item na aba Métricas (curva ABC atual e anterior, vendas totais de todos os canais, quanto vem do Ads, tendência). Ex.: mover de campanha porque o item virou curva A (antes B), vende todo dia e o ROAS 7d sustenta a etapa seguinte — não só porque o CPC está alto.
