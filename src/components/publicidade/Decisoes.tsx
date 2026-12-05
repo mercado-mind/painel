@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Bot, ChevronDown, Play, ThumbsDown, ThumbsUp } from "lucide-react";
+import { ArrowRight, Bot, Check, ChevronDown, Copy, Play, ThumbsDown, ThumbsUp } from "lucide-react";
 import { apiPost, apiPut, apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Erro, Kpi, Loading, Pill, TOM, Vazio, brl, int, num, quando } from "./shared";
@@ -15,15 +15,19 @@ import { Erro, Kpi, Loading, Pill, TOM, Vazio, brl, int, num, quando } from "./s
 type M = { custo: number; cliques: number; unidades: number; receita: number; roas: number; acos: number; cpc: number; conversao: number };
 type Item = { curva: string | null; curva_anterior: string | null; unidades_30d: number; receita_30d: number; unidades_7d: number; receita_7d: number; unidades_30d_anterior: number; receita_30d_anterior: number; participacao_ads_pct: number | null; tendencia_vendas: string };
 type Snapshot = { janelas: Partial<Record<"30d" | "15d" | "7d" | "d1", Partial<M>>>; item: Item | null; campanha_atual: { nome: string; etapa: string | null; roas_objetivo: number | null } | null; etapa: string | null; roas_objetivo: number | null; orcamento_diario: number | null; preco: number | null; estoque: number | null };
+type Chamada = { metodo: string; caminho: string; corpo: Record<string, unknown>; efeito: string };
+type Plano = { tipo: string; chamadas: Chamada[]; desfazer: Chamada[]; nota: string; gate: string[] };
 type Decisao = {
-  id: string; frente?: string; alvo_id: string; alvo: string; alvo_tipo: string; acao: string; rotulo: string; situacao: string | null; sugestao: string | null; porque: string[]; motivo: string;
+  id: string; frente?: string; plano?: Plano | null; alvo_id: string; alvo: string; alvo_tipo: string; acao: string; rotulo: string; situacao: string | null; sugestao: string | null; porque: string[]; motivo: string;
   regra: string; confianca: string; tendencia: string; alternativa: string; muda_se: string;
   extra: { roas: number | null; etapa: string | null; orcamento: number | null }; snapshot: Snapshot | null; avaliacao: string; comentario: string | null;
   d7: { previsao: "confirmou" | "nao_confirmou" | "inconclusivo"; leitura: string; dia_medido: string; seguiu_sugestao: boolean } | null;
 };
 type Estrategia = { postura: string; gasto30: number; metaInvestimento: number | null; pctMeta: number | null; roas30: number | null; roas7: number | null; restricoes: string[]; prioridades: string[] };
 type Alerta = { tipo: string; rotulo: string; grave: boolean; alvo_id: string; alvo_nome: string; detalhe: string };
-type Conta = { owner_id: string; cliente: string; alertas?: Alerta[]; dia_semanal?: string; estrategia: Estrategia | null; decisoes: Decisao[]; run: { iniciado_em: string; usd: number | null; rejeitadas: number; origem: string | null } | null };
+type Ficha = { resumo: string; objetivo: string; pedidos_do_cliente: { id: string; pedido: string; data: string }[]; nao_mexer: string[]; produtos_foco: string[]; fora_do_ads: string[]; riscos: string[]; perguntas_em_aberto: string[] };
+type Rel = { run_id: string; status: string; em: string; mensagem: string | null; destaques: string[]; depende_do_cliente: string[]; estado: string; erros: string[] };
+type Conta = { owner_id: string; cliente: string; alertas?: Alerta[]; dia_semanal?: string; ficha?: Ficha | null; relatorio?: Rel | null; frente?: string | null; estrategia: Estrategia | null; decisoes: Decisao[]; run: { iniciado_em: string; usd: number | null; rejeitadas: number; origem: string | null } | null };
 type Resp = { dia: string | null; dias: string[]; ligado: boolean; chave: boolean; modelo: string; modo?: string; contas: Conta[]; resumo: null | { contas: number; decisoes: number; mudancas: number; avaliadas: number; concordo: number; alertas?: number } };
 
 const POSTURA: Record<string, [string, string, string]> = {
@@ -72,11 +76,11 @@ export function Decisoes() {
 }
 
 function RodarAgora() {
-  const [conta, setConta] = useState(""), [msg, setMsg] = useState<string | null>(null);
+  const [conta, setConta] = useState(""), [msg, setMsg] = useState<string | null>(null), [frente, setFrente] = useState("otimizacao_semanal");
   const contas = useQuery<{ contas: { owner_id: string; cliente: string }[] }>({ queryKey: ["publicidade", "coleta"], queryFn: () => apiRequest("/api/agente-mm/coleta", { noCache: true }) as any, staleTime: 60_000 });
   const qc = useQueryClient();
   const rodar = useMutation({
-    mutationFn: () => apiPost("/api/agente-mm/decisoes/rodar", { owner_id: conta }),
+    mutationFn: () => apiPost("/api/agente-mm/decisoes/rodar", { owner_id: conta, frente }),
     onSuccess: (r: any) => { setMsg(r?.mensagem || "Rodando."); setTimeout(() => qc.invalidateQueries({ queryKey: ["publicidade"] }), 90_000); },
     onError: (e: any) => setMsg(e?.message || "Não foi possível rodar."),
   });
@@ -84,6 +88,10 @@ function RodarAgora() {
     <select value={conta} onChange={(e) => setConta(e.target.value)} className="h-9 min-w-[200px] rounded-md border border-slate-300 bg-white px-2 text-sm" aria-label="Conta para rodar o agente">
       <option value="">Escolha uma conta…</option>
       {(contas.data?.contas || []).map((c) => <option key={c.owner_id} value={c.owner_id}>{c.cliente}</option>)}
+    </select>
+    <select value={frente} onChange={(e) => setFrente(e.target.value)} className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm" aria-label="Tipo de análise">
+      <option value="otimizacao_semanal">Análise semanal</option>
+      <option value="reestruturacao">Proposta de reestruturação</option>
     </select>
     <button type="button" disabled={!conta || rodar.isPending} onClick={() => { setMsg(null); rodar.mutate(); }} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-blue-700 px-3 text-sm font-semibold text-white disabled:opacity-50"><Play className="h-4 w-4" />Rodar agente agora</button>
     {msg && <span className="text-xs text-slate-600">{msg}</span>}
@@ -113,7 +121,10 @@ function ContaBloco({ c, dia, abertaInicial }: { c: Conta; dia: string; abertaIn
           </div>
           <ul className="list-disc space-y-1 pl-4 text-slate-700">{[...e.restricoes, ...e.prioridades].map((x) => <li key={x}>{x}</li>)}</ul>
         </div>
+        {c.ficha && <FichaCliente f={c.ficha} />}
       </div>}
+      {c.frente === "reestruturacao" && <p className="rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900"><b>Proposta de reestruturação.</b> Plano de reorganização do funil pelos padrões P-R. Nada é executado: depende da autorização do cliente.</p>}
+      {c.relatorio && <RelatorioCard r={c.relatorio} />}
       {!!c.alertas?.length && <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-4 text-sm">
         <p className="text-xs font-bold uppercase tracking-wide text-amber-800">Monitor diário · ontem contra os 7 dias</p>
         <ul className="mt-2 space-y-1.5">{c.alertas.map((a, i) => <li key={i} className="flex flex-wrap gap-x-2 text-slate-800"><Pill className={a.grave ? TOM.bad : TOM.warn}>{a.rotulo}</Pill><b>{a.alvo_nome}</b><span className="text-slate-600">{a.detalhe}</span></li>)}</ul>
@@ -164,6 +175,13 @@ function CartaoDecisao({ d, c, dia }: { d: Decisao; c: Conta; dia: string }) {
         <b>7 dias depois ({d.d7.dia_medido.split("-").reverse().join("/")}): {d.d7.previsao === "confirmou" ? "o agente acertou" : d.d7.previsao === "nao_confirmou" ? "o agente errou" : "sem como medir"}.</b> {d.d7.leitura}
       </div>}
     </div>
+    {d.plano && d.plano.tipo !== "nenhum" && <div className="border-t border-slate-100 px-4 py-2 text-xs">
+      <p className="font-semibold text-slate-600">{d.plano.tipo === "ads" ? "Se estivesse executando (fase 2)" : d.plano.tipo === "tarefa" ? "Na execução" : "Não dá para executar pela API"}</p>
+      {d.plano.chamadas.map((ch, i) => <p key={i} className="mt-0.5 font-mono text-[11px] text-slate-700">{ch.metodo} {ch.caminho} <span className="text-slate-500">{JSON.stringify(ch.corpo)}</span> <span className="font-sans text-slate-600">· {ch.efeito}</span></p>)}
+      {d.plano.desfazer.length > 0 && <p className="mt-0.5 text-slate-500">Desfazer: {d.plano.desfazer.map(x => x.efeito).join("; ")}</p>}
+      {d.plano.nota && <p className="mt-0.5 text-slate-600">{d.plano.nota}</p>}
+      {d.plano.tipo === "ads" && <p className="mt-0.5 text-slate-400">Libera quando: {d.plano.gate.join(" · ")}</p>}
+    </div>}
     {s && <div className="border-t border-slate-100 px-4 py-2">
       <button type="button" onClick={() => setVerNum(!verNum)} className="text-xs font-semibold text-blue-700">{verNum ? "esconder números" : "ver os números (Ads por janela e o item na aba Métricas)"}</button>
       {verNum && <Numeros s={s} />}
@@ -181,6 +199,38 @@ function CartaoDecisao({ d, c, dia }: { d: Decisao; c: Conta; dia: string }) {
       {coment && coment === salvo && <span className="text-emerald-700">comentário salvo · o agente vai ler na próxima rodada</span>}
     </footer>
   </article>;
+}
+
+function FichaCliente({ f }: { f: Ficha }) {
+  const linha = (t: string, xs: string[]) => xs.length ? <p><b className="text-slate-700">{t}:</b> {xs.join(" · ")}</p> : null;
+  return <div className="mt-3 border-t border-slate-200 pt-3 text-sm text-slate-700">
+    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Ficha do cliente (estratégico)</p>
+    {f.resumo && <p className="mt-1 text-slate-800">{f.resumo}</p>}
+    <div className="mt-1 space-y-0.5">
+      {f.objetivo && <p><b className="text-slate-700">Objetivo:</b> {f.objetivo}</p>}
+      {f.pedidos_do_cliente.length > 0 && <p><b className="text-slate-700">Pedidos do cliente:</b> {f.pedidos_do_cliente.map(p => `${p.pedido} (${p.data})`).join(" · ")}</p>}
+      {linha("Não mexer", f.nao_mexer)}{linha("Produtos foco", f.produtos_foco)}{linha("Fora do Ads", f.fora_do_ads)}{linha("Riscos", f.riscos)}{linha("Perguntas em aberto", f.perguntas_em_aberto)}
+    </div>
+  </div>;
+}
+
+function RelatorioCard({ r }: { r: Rel }) {
+  const [texto, setTexto] = useState(r.mensagem || ""), [estado, setEstado] = useState(r.estado), [copiado, setCopiado] = useState(false);
+  const salvar = useMutation({ mutationFn: (e: string) => apiPut(`/api/agente-mm/relatorios/${r.run_id}`, { estado: e, mensagem: texto }), onSuccess: (_x, e) => setEstado(e) });
+  if (!r.mensagem) return <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">Relatório da semana: {r.status === "em_execucao" ? "sendo escrito…" : `não saiu (${r.erros.join("; ") || r.status})`}</p>;
+  return <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-4 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">Relatório da semana para o cliente · {estado === "aprovado" ? "aprovado" : "rascunho"}</p>
+      <div className="flex gap-2">
+        <button type="button" onClick={() => { navigator.clipboard?.writeText(texto).then(() => { setCopiado(true); setTimeout(() => setCopiado(false), 1500); }).catch(() => undefined); }} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700"><Copy className="h-3.5 w-3.5" />{copiado ? "copiado" : "copiar"}</button>
+        {estado !== "aprovado" ? <button type="button" disabled={salvar.isPending} onClick={() => salvar.mutate("aprovado")} className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white"><Check className="h-3.5 w-3.5" />Aprovar texto</button>
+          : <button type="button" disabled={salvar.isPending} onClick={() => salvar.mutate("rascunho")} className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600">Voltar a rascunho</button>}
+      </div>
+    </div>
+    <textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={Math.min(14, texto.split("\n").length + 1)} className="mt-2 w-full rounded-md border border-slate-300 bg-white p-2 text-sm text-slate-800" aria-label="Texto do relatório" />
+    {texto !== (r.mensagem || "") && <button type="button" onClick={() => salvar.mutate(estado)} className="mt-1 rounded-md bg-slate-900 px-3 py-1 text-xs font-semibold text-white">Salvar edição</button>}
+    <p className="mt-1 text-xs text-slate-500">Fase 1: nada é enviado ao cliente. Aprovado, fica pronto para o envio pelo WhatsApp quando a fase 2 for liberada.{salvar.isError ? " · não salvou" : ""}</p>
+  </div>;
 }
 
 function Numeros({ s }: { s: Snapshot }) {

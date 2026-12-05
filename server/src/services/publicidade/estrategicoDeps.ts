@@ -1,0 +1,70 @@
+/**
+ * Estratégico (pub-estrategico v1), banco e modelo. A lógica fica em estrategico.ts.
+ * A ficha do cliente é gravada em agent_runs (operacao "ficha_cliente", saida.ficha) e vale 7 dias:
+ * o decisor reaproveita a última ficha válida e só pede uma nova quando ela venceu.
+ */
+import { randomUUID } from "node:crypto";
+import { supabase } from "../../config/supabase";
+import { chamarModelo, custoUsd, pubChave, pubModelo } from "./modelo";
+import { extrairFicha, fichaValida, montarPedidoEstrategico, montarSistemaEstrategico, validarFicha, type Ficha, type InsumosFicha } from "./estrategico";
+import type { MsgGrupo } from "./whatsappGestor";
+
+export const ESTRATEGICO_SLUG = "pub-estrategico";
+const curto = (e: unknown) => String((e as any)?.message || e).slice(0, 300);
+export const idMensagem = (em: string) => `WA-${em.slice(0, 16).replace(/\D/g, "")}`;
+
+export async function ultimaFicha(ownerId: string): Promise<{ ficha: Ficha; em: string; run_id: string } | null> {
+    const { data } = await supabase.from("agent_runs").select("id,iniciado_em,saida").eq("agent_slug", ESTRATEGICO_SLUG).eq("operacao", "ficha_cliente")
+        .eq("status", "concluido").eq("entrada->>owner_id", ownerId).order("iniciado_em", { ascending: false }).limit(1);
+    const r = data?.[0];
+    return r && (r.saida as any)?.ficha ? { ficha: (r.saida as any).ficha, em: String(r.iniciado_em), run_id: String(r.id) } : null;
+}
+
+async function tarefasComComentarios(listas: string[]) {
+    if (!listas.length) return [];
+    const desde = Date.now() - 30 * 86400_000;
+    const { data } = await supabase.from("clickup_tasks").select("task_id,name,status,date_done,clickup_updated_at")
+        .in("list_id", listas).is("deleted_at", null).gte("clickup_updated_at", desde).order("clickup_updated_at", { ascending: false }).limit(60);
+    const ts = (data || []).filter(t => !/^MLB:/.test(String(t.name))).slice(0, 30);
+    const ids = ts.map(t => String(t.task_id));
+    const com = ids.length ? await supabase.from("clickup_task_comments").select("task_id,author_name,comment_text").in("task_id", ids).is("deleted_at", null).limit(300) : { data: [] as any[] };
+    return ts.map(t => ({
+        nome: String(t.name).slice(0, 160), status: String(t.status || ""),
+        data: new Date(Number(t.date_done || t.clickup_updated_at)).toISOString().slice(0, 10),
+        comentarios: (com.data || []).filter((c: any) => String(c.task_id) === String(t.task_id)).slice(0, 3).map((c: any) => `${c.author_name}: ${String(c.comment_text || "").slice(0, 300)}`),
+    }));
+}
+
+/**
+ * Ficha do cliente: reaproveita a última se tiver menos de 7 dias (e não for forçada); senão monta uma nova com o modelo.
+ * Falha não derruba o decisor: devolve a última ficha que existir, ou null.
+ */
+export async function fichaDoCliente(ownerId: string, c: {
+    cliente: string; metas: InsumosFicha["metas"]; numeros: InsumosFicha["numeros"]; msgs: MsgGrupo[] | null; listas: string[];
+    agora?: Date; forcar?: boolean; traceId?: string; parentRunId?: string | null;
+}): Promise<{ ficha: Ficha; run_id: string; em: string; usd: number; nova: boolean } | null> {
+    const agora = c.agora || new Date();
+    const ant = await ultimaFicha(ownerId).catch(() => null);
+    if (ant && !c.forcar && fichaValida(ant.em, agora)) return { ...ant, usd: 0, nova: false };
+    const chave = pubChave(), modelo = pubModelo();
+    if (!chave) return ant ? { ...ant, usd: 0, nova: false } : null;
+    const mensagens = (c.msgs || []).filter(m => m.em && m.texto.trim()).slice(-80).map(m => ({ id: idMensagem(m.em), autor: m.autor, texto: m.texto.slice(0, 500), data: m.em.slice(0, 10), doGestor: m.doGestor }));
+    const tarefas = await tarefasComComentarios(c.listas).catch(() => []);
+    const insumos: InsumosFicha = { conta: c.cliente, metas: c.metas, numeros: c.numeros, mensagens, tarefas, ficha_anterior: ant?.ficha || null };
+    const id = randomUUID(), inicio = Date.now();
+    await supabase.from("agent_runs").insert({ id, trace_id: c.traceId || randomUUID(), parent_run_id: c.parentRunId || null, agent_slug: ESTRATEGICO_SLUG, operacao: "ficha_cliente", status: "em_execucao",
+        entrada: { owner_id: ownerId, cliente: c.cliente, mensagens: mensagens.length, tarefas: tarefas.length, ficha_anterior: ant?.run_id || null }, modelo, erros: [], iniciado_em: new Date(inicio).toISOString() });
+    try {
+        const r = await chamarModelo(montarSistemaEstrategico(), montarPedidoEstrategico(insumos), chave, modelo, 3000);
+        const usd = custoUsd(r.usage, modelo);
+        const f = extrairFicha(r.texto);
+        if (!f) throw new Error("resposta sem JSON da ficha");
+        const v = validarFicha(f, mensagens);
+        await supabase.from("agent_runs").update({ status: "concluido", passou: true, saida: { ficha: v.ficha, removidos: v.removidos }, usage: { ...r.usage, usd }, terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio }).eq("id", id);
+        await supabase.from("agent_events").insert({ tipo: "publicidade.ficha.atualizada", setor_origem: "publicidade", agent_slug: ESTRATEGICO_SLUG, payload: { owner_id: ownerId, run_id: id }, status: "pendente" });
+        return { ficha: v.ficha, run_id: id, em: new Date(inicio).toISOString(), usd, nova: true };
+    } catch (e) {
+        await supabase.from("agent_runs").update({ status: "erro", passou: false, erros: [curto(e)], terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio }).eq("id", id);
+        return ant ? { ...ant, usd: 0, nova: false } : null;
+    }
+}

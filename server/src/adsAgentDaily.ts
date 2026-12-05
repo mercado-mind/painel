@@ -6,6 +6,7 @@ import { atualizarFotos } from './services/publicidade/fotoDeps';
 import { atualizarItens } from './services/publicidade/itensDeps';
 import { decisorLigado, rodarDecisor } from './services/publicidade/agenteDeps';
 import { aprendizDevido, medirD7, rodarAprendiz } from './services/publicidade/aprendizadoDeps';
+import { processarEventos } from './services/publicidade/orquestracao';
 import { runWithObservabilityContext } from './utils/observability';
 
 // Coletor do Agente de Publicidade. Roda num cron próprio do Railway (10h40 de São Paulo = 13:40 UTC),
@@ -52,6 +53,10 @@ export async function runAdsAgentDaily(): Promise<number> {
                     .then(r => console.log('[ADS-AGENT] APRENDIZ', JSON.stringify(r)))
                     .catch((e: any) => console.error('[ADS-AGENT] Falha no Aprendiz:', String(e?.message || e).slice(0, 200)));
             }
+            // Barramento: quem assina os eventos da rodada (relatório semanal das contas analisadas hoje).
+            await processarEventos(200)
+                .then(r => console.log('[ADS-AGENT] EVENTOS', JSON.stringify(r)))
+                .catch((e: any) => console.error('[ADS-AGENT] Falha nos eventos:', String(e?.message || e).slice(0, 200)));
         }
     }
     if (ownerId && summary.accounts === 0) {

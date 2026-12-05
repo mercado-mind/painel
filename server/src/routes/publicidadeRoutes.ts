@@ -15,6 +15,8 @@ import { AGENTE_SLUG, MONITOR_SLUG, decidirConta, decisorLigado, gradeSemanal, p
 import { ROTULO_ALERTA, diaSemanalDaConta } from "../services/publicidade/monitor";
 import { APRENDIZ_SLUG, MEDIDOR_SLUG, rodarAprendiz } from "../services/publicidade/aprendizadoDeps";
 import { placar } from "../services/publicidade/aprendizado";
+import { ESTRATEGICO_SLUG } from "../services/publicidade/estrategicoDeps";
+import { RELATORIO_SLUG, processarEventos } from "../services/publicidade/orquestracao";
 
 /**
  * Publicidade (somente admin): configuração do Agente de Publicidade, coleta diária do Mercado Ads e rodadas.
@@ -156,9 +158,12 @@ router.get("/decisoes", async (req, res) => {
         const runIds = [...new Set(ultimaRun.values())].filter(x => x && x !== "null");
         const [nomes, runs] = await Promise.all([
             nomesDasContas(owners),
-            runIds.length ? supabase.from("agent_runs").select("id,status,modelo,usage,duracao_ms,iniciado_em,entrada->estrategia,entrada->origem,cliente:entrada->>cliente,validacao").in("id", runIds) : Promise.resolve({ data: [] as any[] }),
+            runIds.length ? supabase.from("agent_runs").select("id,status,operacao,modelo,usage,duracao_ms,iniciado_em,entrada->estrategia,entrada->origem,cliente:entrada->>cliente,ficha:entrada->fatos->ficha_cliente,validacao").in("id", runIds) : Promise.resolve({ data: [] as any[] }),
         ]);
         const runPor = new Map((runs.data || []).map((r: any) => [String(r.id), r]));
+        const rels = runIds.length ? await supabase.from("agent_runs").select("id,parent_run_id,status,saida,iniciado_em,erros").eq("agent_slug", RELATORIO_SLUG).in("parent_run_id", runIds).order("iniciado_em", { ascending: false }) : { data: [] as any[] };
+        const relPor = new Map<string, any>();
+        for (const r of rels.data || []) if (!relPor.has(String(r.parent_run_id))) relPor.set(String(r.parent_run_id), r);
         const grade = await gradeSemanal([...new Set([...owners, ...alertasPor.keys()])]).catch(() => new Map<string, number>());
         const SEMANA = ["", "segunda", "terça", "quarta", "quinta", "sexta"];
         const diaDe = (o: string) => SEMANA[grade.get(o) ?? diaSemanalDaConta(o)];
@@ -173,7 +178,7 @@ router.get("/decisoes", async (req, res) => {
                 if (!["manter", "observacao", "dados_insuficientes"].includes(String(d.acao))) mudancas++;
                 if (v && (v.veredito !== "pendente" || (v as any).comentario)) { avaliadas++; if (v.veredito === "agente_certo") concordo++; }
                 return {
-                    id: d.id, frente: (d as any).frente, alvo_id: d.alvo_id, alvo: d.alvo_nome, alvo_tipo: d.alvo_tipo, acao: d.acao, rotulo: (ROTULO_ACAO as any)[d.acao] || d.acao,
+                    id: d.id, frente: (d as any).frente, plano: x.plano_execucao || null, alvo_id: d.alvo_id, alvo: d.alvo_nome, alvo_tipo: d.alvo_tipo, acao: d.acao, rotulo: (ROTULO_ACAO as any)[d.acao] || d.acao,
                     situacao: x.situacao || null, sugestao: x.sugestao || null, porque: Array.isArray(x.porque) ? x.porque : [], motivo: x.motivo || "",
                     regra: d.regra, confianca: d.confianca, tendencia: d.tendencia, evidencia: d.evidencia, alternativa: d.alternativa_descartada, muda_se: d.muda_se,
                     extra: { roas: x.roas_objetivo_proposto ?? null, etapa: x.etapa_destino ?? null, orcamento: x.orcamento_proposto ?? null },
@@ -182,7 +187,8 @@ router.get("/decisoes", async (req, res) => {
                 };
             }).sort((a, b) => ORDEM_ACAO.indexOf(a.acao) - ORDEM_ACAO.indexOf(b.acao));
             return { owner_id: o, cliente: nomes.get(o) || run?.cliente || "Conta sem nome", run_id: ultimaRun.get(o), estrategia: run?.estrategia || null,
-                alertas: alertasPor.get(o) || [], dia_semanal: diaDe(o),
+                alertas: alertasPor.get(o) || [], dia_semanal: diaDe(o), ficha: run?.ficha || null, frente: run?.operacao || null,
+                relatorio: (() => { const r = relPor.get(String(ultimaRun.get(o))); return r ? { run_id: r.id, status: r.status, em: r.iniciado_em, mensagem: r.saida?.mensagem || null, destaques: r.saida?.destaques || [], depende_do_cliente: r.saida?.depende_do_cliente || [], estado: r.saida?.estado || "rascunho", erros: r.erros || [] } : null; })(),
                 run: run ? { status: run.status, modelo: run.modelo, usd: run.usage?.usd ?? null, duracao_ms: run.duracao_ms, iniciado_em: run.iniciado_em, origem: run.origem, rejeitadas: run.validacao?.rejeitadas?.length || 0 } : null,
                 decisoes };
         }).sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
@@ -227,12 +233,13 @@ router.post("/decisoes/rodar", async (req, res) => {
     if (rodando.has(ownerId)) return res.status(409).json({ error: "O agente já está rodando nesta conta." });
     if (rodando.size >= 3) return res.status(429).json({ error: "Já há 3 contas rodando. Espere terminar." });
     rodando.add(ownerId);
-    const tarefa = decidirConta(ownerId, { origem: `manual:${(req as AuthenticatedRequest).user?.email || "admin"}` })
-        .then(r => console.log("[PUB-AGENTE] manual", JSON.stringify(r)))
+    const frente = req.body?.frente === "reestruturacao" ? "reestruturacao" : "otimizacao_semanal";
+    const tarefa = decidirConta(ownerId, { origem: `manual:${(req as AuthenticatedRequest).user?.email || "admin"}`, frente })
+        .then(async r => { console.log("[PUB-AGENTE] manual", JSON.stringify(r)); await processarEventos(20).catch(() => null); })
         .catch(e => falha("decisoes/rodar", e))
         .finally(() => rodando.delete(ownerId));
     manterVivo(tarefa);
-    return res.status(202).json({ ok: true, mensagem: "Agente rodando. Leva de 1 a 3 minutos." });
+    return res.status(202).json({ ok: true, mensagem: frente === "reestruturacao" ? "Proposta de reestruturação em preparo. Leva de 2 a 5 minutos." : "Agente rodando. Leva de 1 a 3 minutos (mais o relatório)." });
 });
 
 /* ───────── Agentes e execuções ───────── */
@@ -240,10 +247,11 @@ router.post("/decisoes/rodar", async (req, res) => {
 const AGENTES = [
     { slug: "pub-coletor", nome: "Coletor", tipo: "código", papel: "Lê o Mercado Ads de cada conta todo dia às 10h40 (janelas 30, 15, 7 dias e ontem) e guarda a foto diária." },
     { slug: "pub-classificador", nome: "Classificador", tipo: "código", papel: "Aplica a régua por anúncio e campanha (sinais S1 a S12). Só mede, não decide." },
-    { slug: "pub-estrategico", nome: "Estratégico", tipo: "código (v0)", papel: "Lê metas do mês e tarefas do ClickUp e define a postura da conta: crescer, dentro do plano, contenção ou recuperar." },
+    { slug: ESTRATEGICO_SLUG, nome: "Estratégico", tipo: "agente (IA) + código", papel: "Uma vez por semana monta a ficha do cliente (pedidos no WhatsApp, o que não mexer, produtos foco, o que acontece fora do Ads). A postura da conta (crescer, conter, recuperar) sai das metas do mês, em código." },
     { slug: MONITOR_SLUG, nome: "Monitor diário", tipo: "código", papel: "Todo dia compara ontem com os 7 dias: estouro de orçamento, CPC disparado, cliques sem venda, campanha que parou. Alerta grave chama o decisor só naquele alvo." },
     { slug: AGENTE_SLUG, nome: "Decisor", tipo: "agente (IA)", papel: "Análise completa de cada conta uma vez por semana (dia fixo por conta) e, nos outros dias, só o que o monitor alertou. Fase 1: simulação, nada é executado." },
     { slug: "pub-validador", nome: "Validador", tipo: "código", papel: "Confere cada decisão: números citados existem, pausar e desligar visibilidade seguem as regras, ROAS dentro da faixa, nada executa." },
+    { slug: RELATORIO_SLUG, nome: "Relatório semanal", tipo: "agente (IA)", papel: "Depois da análise semanal, escreve a mensagem da conta para o cliente. Fica como rascunho para você aprovar; nada é enviado na fase 1." },
     { slug: MEDIDOR_SLUG, nome: "Medidor D+7", tipo: "código", papel: "Sete dias depois, mede de novo cada decisão: o problema que o agente apontou continuou? A oportunidade se manteve? Alguém mexeu?" },
     { slug: APRENDIZ_SLUG, nome: "Aprendiz", tipo: "agente (IA)", papel: "Lê suas avaliações e o resultado D+7 e propõe padrões. Padrão só vira regra do decisor depois que você aprova." },
     { slug: "pub-comparador", nome: "Comparador", tipo: "código (desligado)", papel: "Cruza a decisão do agente com o que o gestor fez. Desligado até o gestor registrar o que faz." },
@@ -253,7 +261,7 @@ router.get("/execucoes", async (_req, res) => {
     try {
         const [runs, rodadas] = await Promise.all([
             supabase.from("agent_runs").select("id,agent_slug,operacao,status,passou,erros,usage,modelo,iniciado_em,terminado_em,duracao_ms,cliente:entrada->>cliente,dia:entrada->>dia,origem:entrada->>origem,postura:entrada->estrategia->>postura,aprovadas:validacao->aprovadas,rejeitadas:validacao->rejeitadas")
-                .like("agent_slug", "pub-%").order("iniciado_em", { ascending: false }).limit(120),
+                .like("agent_slug", "pub-%").order("iniciado_em", { ascending: false }).limit(300),
             readCfg<unknown>(RODADAS_KEY, []),
         ]);
         if (runs.error) throw runs.error;
@@ -263,7 +271,11 @@ router.get("/execucoes", async (_req, res) => {
         const doDecisor = lista.filter(r => r.agent_slug === AGENTE_SLUG);
         const agentes = AGENTES.map(a => {
             if (a.slug === "pub-coletor") return { ...a, estado: rod[0] ? (rod[0].erros ? "com_erro" : "ok") : "sem_execucao", ultima: rod[0]?.inicio || null, resumo: rod[0] ? `${rod[0].contas} contas · ${rod[0].completas} janelas completas · ${rod[0].erros} erros` : "" };
-            if (a.slug === AGENTE_SLUG || a.slug === "pub-estrategico" || a.slug === "pub-validador") {
+            if (a.slug === RELATORIO_SLUG || (a.slug === ESTRATEGICO_SLUG && lista.some(r => r.agent_slug === ESTRATEGICO_SLUG))) {
+                const doAg = lista.filter(r => r.agent_slug === a.slug), u = doAg[0], deHoje = doAg.filter(r => String(r.iniciado_em).slice(0, 10) === hoje);
+                return { ...a, estado: !u ? (decisorLigado() ? "aguardando" : "desligado") : u.status === "erro" ? "com_erro" : u.status === "em_execucao" ? "rodando" : "ok", ultima: u?.iniciado_em || null, resumo: `${deHoje.length} hoje · US$ ${deHoje.reduce((s, r) => s + (r.usd || 0), 0).toFixed(2)}` };
+            }
+            if (a.slug === AGENTE_SLUG || a.slug === ESTRATEGICO_SLUG || a.slug === "pub-validador") {
                 const u = doDecisor[0], deHoje = doDecisor.filter(r => r.dia === hoje);
                 const resumo = a.slug === "pub-validador" ? `${deHoje.reduce((s, r) => s + r.aprovadas, 0)} aprovadas · ${deHoje.reduce((s, r) => s + r.rejeitadas, 0)} barradas hoje`
                     : a.slug === "pub-estrategico" ? `${deHoje.length} contas lidas hoje` : `${deHoje.length} execuções hoje · US$ ${deHoje.reduce((s, r) => s + (r.usd || 0), 0).toFixed(2)}`;
@@ -280,7 +292,16 @@ router.get("/execucoes", async (_req, res) => {
             }
             return a.slug === "pub-comparador" ? { ...a, estado: "desligado", ultima: null, resumo: "religa quando houver registro do gestor" } : { ...a, estado: rod[0] ? "ok" : "sem_execucao", ultima: rod[0]?.inicio || null, resumo: "roda junto da tela Contas e do decisor" };
         });
-        return res.json({ agentes, execucoes: lista, rodadas: rod.slice(0, 10), ligado: decisorLigado(), chave: !!pubChave(), modelo: pubModelo() });
+        // Custo e volume por agente nos últimos 7 dias; o que está rodando agora.
+        const desde7 = new Date(Date.now() - 7 * 86400_000).toISOString();
+        const porAgente: Record<string, { execucoes: number; erros: number; usd: number; rodando: number }> = {};
+        for (const r of lista) {
+            if (String(r.iniciado_em) < desde7) continue;
+            const x = (porAgente[r.agent_slug] ||= { execucoes: 0, erros: 0, usd: 0, rodando: 0 });
+            x.execucoes++; if (r.status === "erro") x.erros++; if (r.status === "em_execucao") x.rodando++; x.usd = Math.round((x.usd + (r.usd || 0)) * 100) / 100;
+        }
+        const ev = await supabase.from("agent_events").select("id,tipo,agent_slug,status,payload,created_at,processado_em").eq("setor_origem", "publicidade").order("created_at", { ascending: false }).limit(60);
+        return res.json({ agentes: agentes.map(a => ({ ...a, semana: porAgente[a.slug] || null, estado: porAgente[a.slug]?.rodando ? "rodando" : a.estado })), execucoes: lista, rodadas: rod.slice(0, 10), eventos: ev.data || [], ligado: decisorLigado(), chave: !!pubChave(), modelo: pubModelo() });
     } catch (e) { falha("execucoes", e); return res.status(503).json({ error: "Não foi possível ler as execuções." }); }
 });
 
@@ -293,6 +314,32 @@ router.get("/execucoes/:id", async (req, res) => {
         if (!data) return res.status(404).json({ error: "Execução não encontrada." });
         return res.json(data);
     } catch (e) { falha("execucoes/id", e); return res.status(503).json({ error: "Não foi possível ler a execução." }); }
+});
+
+/* ───────── Relatório semanal e eventos ───────── */
+
+/** Dono aprova ou edita o rascunho do relatório (fase 1: nada é enviado; aprovado fica pronto para o Suporte enviar na fase 2). */
+router.put("/relatorios/:id", async (req, res) => {
+    const id = String(req.params.id || ""), estado = String(req.body?.estado || "");
+    if (!UUID.test(id) || !["aprovado", "rascunho"].includes(estado)) return res.status(400).json({ error: "Relatório ou estado inválido." });
+    try {
+        const { data: r, error: e1 } = await supabase.from("agent_runs").select("saida").eq("id", id).eq("agent_slug", RELATORIO_SLUG).maybeSingle();
+        if (e1) throw e1;
+        if (!r) return res.status(404).json({ error: "Relatório não encontrado." });
+        const mensagem = typeof req.body?.mensagem === "string" && req.body.mensagem.trim() ? req.body.mensagem.trim().slice(0, 4000) : (r.saida as any)?.mensagem;
+        const por = String((req as AuthenticatedRequest).user?.email || "admin");
+        const { error } = await supabase.from("agent_runs").update({ saida: { ...(r.saida as any || {}), mensagem, estado, editado: mensagem !== (r.saida as any)?.mensagem, decidido_por: por, decidido_em: new Date().toISOString() } }).eq("id", id);
+        if (error) throw error;
+        if (estado === "aprovado") await supabase.from("agent_events").insert({ tipo: "publicidade.relatorio.aprovado", setor_origem: "publicidade", agent_slug: RELATORIO_SLUG, payload: { run_id: id, por }, status: "pendente" });
+        return res.json({ ok: true });
+    } catch (e) { falha("relatorios/id", e); return res.status(503).json({ error: "Não foi possível salvar." }); }
+});
+
+/** Processa agora os eventos pendentes (o cron também processa no fim da rodada). */
+router.post("/eventos/processar", async (_req, res) => {
+    const tarefa = processarEventos(60).then(r => console.log("[PUB-EVENTOS] manual", JSON.stringify(r))).catch(e => falha("eventos/processar", e));
+    manterVivo(tarefa);
+    return res.status(202).json({ ok: true, mensagem: "Processando os eventos pendentes." });
 });
 
 /* ───────── Aprendizado ───────── */
