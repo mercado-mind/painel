@@ -171,6 +171,26 @@ export class MLAccountController {
 
             console.log(`[Disconnect] Removendo dados da conta ${owner_id} (solicitado por ${userId})`);
 
+            // Desvincular tabelas que referenciam ml_tokens(id) com FK NO ACTION
+            // (contracts, client_links, client_onboarding_links). Sem isso, o delete de
+            // ml_tokens falha por violação de FK (23503) e devolve 500. Desvinculamos
+            // (ml_token_id = null) em vez de apagar, pra preservar contrato e histórico.
+            const { data: tokenRows } = await supabase
+                .from('ml_tokens')
+                .select('id')
+                .eq('owner_id', owner_id);
+            const tokenIds = (tokenRows || []).map((t: any) => t.id).filter(Boolean);
+            if (tokenIds.length > 0) {
+                const [contractsRes, linksRes, onboardingRes] = await Promise.all([
+                    supabase.from('contracts').update({ ml_token_id: null }).in('ml_token_id', tokenIds),
+                    supabase.from('client_links').update({ ml_token_id: null }).in('ml_token_id', tokenIds),
+                    supabase.from('client_onboarding_links').update({ ml_token_id: null }).in('ml_token_id', tokenIds),
+                ]);
+                if (contractsRes.error) console.error("[Disconnect] Erro ao desvincular contracts:", contractsRes.error);
+                if (linksRes.error) console.error("[Disconnect] Erro ao desvincular client_links:", linksRes.error);
+                if (onboardingRes.error) console.error("[Disconnect] Erro ao desvincular client_onboarding_links:", onboardingRes.error);
+            }
+
             // Excluir em paralelo todas as tabelas vinculadas
             const [listingsRes, healthRes, pricingRes, alertsRes, tokenRes] = await Promise.all([
                 supabase.from('ml_listings').delete().eq('owner_id', owner_id),

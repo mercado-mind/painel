@@ -47,6 +47,7 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
   // E filtrar somente role 'cliente' se for funcionário
   const accounts = (accountsData?.accounts || [])
     .filter(acc => acc.ml_user_id && acc.ml_user_id !== 'null')
+    .filter(acc => acc.is_active !== false) // seletor mostra só contas ativas (inativos ficam na gestão de clientes)
     .filter(acc => userRole !== 'funcionario' || acc.role === 'cliente');
 
   const visibleAccounts = useMemo(() => {
