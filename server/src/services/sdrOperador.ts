@@ -43,7 +43,7 @@ export async function responderOperador(body: string, now = Date.now(), itens: {
     for (const m of itens) {
       if (!/^\[áudio\]\s*$/.test(String(m.body || ""))) { partes.push(m.body); continue; }
       const t = transcricaoAtiva() ? await transcrever(daSdr, m.id).catch(() => null) ?? (daSdr !== inst ? await transcrever(inst, m.id).catch(() => null) : null) : null;
-      if (t) partes.push(t); else falhou++;
+      if (t) { partes.push(t); console.log("[SDR-OPERADOR] áudio transcrito:", t.length, "caracteres"); } else falhou++;
     }
     if (falhou && !partes.join("").trim()) {
       const o = await enviarTexto(inst, numero, transcricaoAtiva() ? "não consegui transcrever esse áudio agora (a OpenAI recusou ou o arquivo não baixou). Me manda por escrito que eu já resolvo" : "sem a chave da OpenAI no servidor eu não consigo ouvir áudio. Me manda por escrito");
@@ -252,13 +252,15 @@ ${numeros ? `NÚMEROS DO COMERCIAL:\n${numeros}\n` : ""}${fichas ? `LEADS CITADO
   for (const f of hist) { const role = f.de === "kaue" ? "user" : "assistant"; if (messages.at(-1)?.role === role) messages.at(-1).content += `\n${f.texto}`; else messages.push({ role, content: f.texto }); }
   if (messages[0]?.role === "assistant") messages.shift();
   if (messages.at(-1)?.role === "user") messages.at(-1).content += `\n${String(body).slice(0, 1200)}`; else messages.push({ role: "user", content: String(body).slice(0, 1200) });
-  const r: any = await client.messages.create({ model, max_tokens: 1200, system, messages });
+  const r: any = await client.messages.create({ model, max_tokens: 2000, system, messages });
   try {
     const u = r?.usage || {}, pr = PRICES[model];
     const usd = ((u.input_tokens || 0) * pr[0] + (u.output_tokens || 0) * pr[1]) / 1e6;
     await import("./sdrCustos").then((c) => c.registrarUsoIa("operador", (u.input_tokens || 0) + (u.output_tokens || 0), usd, now));
   } catch { /* só estatística */ }
-  const j = extrairJson(r.content.map((b: any) => (b.type === "text" ? b.text : "")).join(""));
+  const bruto = r.content.map((b: any) => (b.type === "text" ? b.text : "")).join("");
+  const j = extrairJson(bruto);
+  if (!j?.resposta) console.log("[SDR-OPERADOR] modelo sem JSON/resposta:", r.stop_reason, JSON.stringify(bruto.slice(0, 200)));
   const ids = new Set([...leads.map((l) => String(l.id)), ...al.map((a) => a.lead_id)]);
   const acoes: AcaoDono[] = (Array.isArray(j?.acoes) ? j.acoes : []).filter((a: any) => a && typeof a.tipo === "string" && (!("lead_id" in a) || ids.has(String(a.lead_id)))).slice(0, 4);
   // Formato antigo ({acao: "falei"}) continua valendo.
@@ -268,6 +270,9 @@ ${numeros ? `NÚMEROS DO COMERCIAL:\n${numeros}\n` : ""}${fichas ? `LEADS CITADO
   if (depois.length) await writeCfg(OPERADOR_PENDENTE_KEY, { acoes: depois, at: iso, resumo: depois.map((a) => a.tipo).join(",") } as Pendente);
   let texto = String(j?.resposta || "").trim().slice(0, 1500);
   if (feitos.length && !texto) texto = feitos.join("\n");
-  if (!texto) return { ok: true, summary: "operador: sem resposta" };
+  // 04/12: nunca deixa o Kaue no vácuo. Sem JSON, usa o texto que o modelo escreveu; sem nada, pede para repetir.
+  if (!texto) { const m = /"resposta"\s*:\s*"([\s\S]*?)"\s*(?:,\s*"acoes"|\}\s*$)/.exec(bruto); if (m) texto = m[1].replace(/\\n/g, "\n").replace(/\\"/g, '"').trim().slice(0, 1500); }
+  if (!texto) texto = bruto.replace(/```(?:json)?/gi, "").replace(/^\s*\{[\s\S]*\}\s*$/, "").trim().slice(0, 1500);
+  if (!texto) texto = "recebi, mas me enrolei aqui pra responder. manda de novo?";
   return responder(texto, `operador: respondido${feitos.length ? ` (${feitos.join("; ")})` : ""}${depois.length ? " (aguardando confirmação)" : ""}`);
 }
