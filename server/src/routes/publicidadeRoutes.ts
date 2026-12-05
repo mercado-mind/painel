@@ -11,7 +11,7 @@ import { resumoDaColeta, rodadasValidas } from "../services/publicidade/coleta";
 import { analisarConta, nomesDasContas } from "../services/publicidade/analiseDeps";
 import { ROTULO_TIPO } from "../services/publicidade/foto";
 import { ROTULO_ACAO } from "../services/publicidade/agente";
-import { AGENTE_SLUG, MONITOR_SLUG, decidirConta, decisorLigado, pubChave, pubModelo } from "../services/publicidade/agenteDeps";
+import { AGENTE_SLUG, MONITOR_SLUG, decidirConta, decisorLigado, gradeSemanal, pubChave, pubModelo } from "../services/publicidade/agenteDeps";
 import { ROTULO_ALERTA, diaSemanalDaConta } from "../services/publicidade/monitor";
 import { APRENDIZ_SLUG, MEDIDOR_SLUG, rodarAprendiz } from "../services/publicidade/aprendizadoDeps";
 import { placar } from "../services/publicidade/aprendizado";
@@ -159,6 +159,9 @@ router.get("/decisoes", async (req, res) => {
             runIds.length ? supabase.from("agent_runs").select("id,status,modelo,usage,duracao_ms,iniciado_em,entrada->estrategia,entrada->origem,cliente:entrada->>cliente,validacao").in("id", runIds) : Promise.resolve({ data: [] as any[] }),
         ]);
         const runPor = new Map((runs.data || []).map((r: any) => [String(r.id), r]));
+        const grade = await gradeSemanal([...new Set([...owners, ...alertasPor.keys()])]).catch(() => new Map<string, number>());
+        const SEMANA = ["", "segunda", "terça", "quarta", "quinta", "sexta"];
+        const diaDe = (o: string) => SEMANA[grade.get(o) ?? diaSemanalDaConta(o)];
         const aval = new Map((cq.data || []).map(v => [`${v.owner_id}|${v.alvo_id}`, v]));
         const ORDEM_ACAO = ["mover_campanha", "subir_roas_objetivo", "descer_roas_objetivo", "ajustar_orcamento", "pausar", "desligar_visibilidade", "abrir_tarefa_conversao", "abrir_tarefa_revisao", "aviso_reposicao", "manter", "observacao", "dados_insuficientes"];
         let mudancas = 0, avaliadas = 0, concordo = 0;
@@ -179,12 +182,12 @@ router.get("/decisoes", async (req, res) => {
                 };
             }).sort((a, b) => ORDEM_ACAO.indexOf(a.acao) - ORDEM_ACAO.indexOf(b.acao));
             return { owner_id: o, cliente: nomes.get(o) || run?.cliente || "Conta sem nome", run_id: ultimaRun.get(o), estrategia: run?.estrategia || null,
-                alertas: alertasPor.get(o) || [], dia_semanal: ["", "segunda", "terça", "quarta", "quinta", "sexta"][diaSemanalDaConta(o)],
+                alertas: alertasPor.get(o) || [], dia_semanal: diaDe(o),
                 run: run ? { status: run.status, modelo: run.modelo, usd: run.usage?.usd ?? null, duracao_ms: run.duracao_ms, iniciado_em: run.iniciado_em, origem: run.origem, rejeitadas: run.validacao?.rejeitadas?.length || 0 } : null,
                 decisoes };
         }).sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
         // Contas só com alerta (sem decisão no dia) também aparecem, para o dono ver o que o monitor viu.
-        for (const [o, al] of alertasPor) if (!owners.includes(o)) contas.push({ owner_id: o, cliente: "", run_id: undefined, estrategia: null, alertas: al, dia_semanal: ["", "segunda", "terça", "quarta", "quinta", "sexta"][diaSemanalDaConta(o)], run: null, decisoes: [] } as any);
+        for (const [o, al] of alertasPor) if (!owners.includes(o)) contas.push({ owner_id: o, cliente: "", run_id: undefined, estrategia: null, alertas: al, dia_semanal: diaDe(o), run: null, decisoes: [] } as any);
         if (contas.some(c => !c.cliente)) { const n = await nomesDasContas(contas.filter(c => !c.cliente).map(c => c.owner_id)); for (const c of contas) if (!c.cliente) c.cliente = n.get(c.owner_id) || "Conta sem nome"; }
         contas.sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
         const alertas = [...alertasPor.values()].reduce((s, a) => s + a.length, 0);

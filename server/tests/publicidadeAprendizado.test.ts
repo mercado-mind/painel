@@ -89,3 +89,27 @@ test("padrões aprovados entram nas instruções do decisor", () => {
     assert.match(sis, /AP-001/);
     assert.equal(secaoPadroes([]), "");
 });
+
+import { historicoDasDecisoes, instrucoesDoGrupo } from "../src/services/publicidade/agente";
+
+test("mensagens do cliente viram instruções com id estável; do gestor e curtas ficam de fora", () => {
+    const ins = instrucoesDoGrupo([
+        { autor: "Cliente", texto: "Não mexer no Chapéu Paris até o Natal, por favor", em: "2026-12-03T14:22:10.000Z", doGestor: false },
+        { autor: "Luan", texto: "Relatório da semana: ...............", em: "2026-12-03T15:00:00.000Z", doGestor: true },
+        { autor: "Cliente", texto: "ok", em: "2026-12-03T16:00:00.000Z", doGestor: false },
+    ]);
+    assert.equal(ins.length, 1);
+    assert.equal(ins[0].id, "WA-202612031422");
+    assert.match(ins[0].fonte, /Cliente · 03\/12\/2026/);
+});
+
+test("histórico: tarefa cujo problema continuou em D+7 vira correção sem melhora (libera pausar)", () => {
+    const h = historicoDasDecisoes([
+        { alvo_id: "MLB1", dia: "2026-11-27", acao: "abrir_tarefa_conversao", resultado_d7: { previsao: "confirmou", leitura: "continuou ruim" } },
+        { alvo_id: "MLB2", dia: "2026-11-27", acao: "abrir_tarefa_revisao", resultado_d7: { previsao: "nao_confirmou", leitura: "melhorou" } },
+        { alvo_id: "MLB3", dia: "2026-11-27", acao: "manter", resultado_d7: { previsao: "confirmou" } },
+    ]);
+    assert.equal(h.get("MLB1")?.[0].sem_melhora, true);
+    assert.equal(h.get("MLB2")?.[0].sem_melhora, false);
+    assert.equal(h.has("MLB3"), false);
+});
