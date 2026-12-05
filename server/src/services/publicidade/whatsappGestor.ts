@@ -11,6 +11,12 @@
 import { supabase } from "../../config/supabase";
 import { evolutionDirectoryCfg, pickInstance } from "../whatsappGroupsDirectory";
 
+/**
+ * Instância da Publicidade na Evolution: a do número que está nos grupos dos clientes (MM GROUPS).
+ * Nunca cai para a instância do SDR/atendimento: PUB_EVO_INSTANCE, senão "MM GROUPS".
+ */
+export const instanciaPublicidade = (env: NodeJS.ProcessEnv = process.env) => (env.PUB_EVO_INSTANCE || "MM GROUPS").trim();
+
 export interface MsgGrupo { autor: string; texto: string; em: string; doGestor: boolean; id?: string }
 
 const textoDe = (m: any): string => String(
@@ -46,7 +52,7 @@ export async function mensagensDoGrupo(ownerId: string, dias = 14): Promise<MsgG
         const h = { apikey: cfg.key, "Content-Type": "application/json" };
         const inst = await fetch(`${cfg.url}/instance/fetchInstances`, { headers: h, signal: AbortSignal.timeout(15_000) }).then(r => r.json());
         // Os grupos dos clientes ficam na instância de grupos (a mesma das trilhas do SDR).
-        const instance = pickInstance(cfg.instance || (process.env.SDR_GRUPOS_INSTANCE || "MM GROUPS").trim(), inst);
+        const instance = pickInstance(instanciaPublicidade(), inst);
         if (!instance) return null;
         const r = await fetch(`${cfg.url}/chat/findMessages/${encodeURIComponent(instance)}`, {
             method: "POST", headers: h, signal: AbortSignal.timeout(20_000),
