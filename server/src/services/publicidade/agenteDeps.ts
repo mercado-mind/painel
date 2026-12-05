@@ -7,7 +7,7 @@
  * Chave do modelo: ANTHROPIC_API_KEY_PUB (própria da Publicidade) ou, se não houver, ANTHROPIC_API_KEY.
  * Modelo: PUB_CLAUDE_MODEL (padrão claude-opus-5-5).
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { supabase } from "../../config/supabase";
 import { ClickUpService } from "../clickupService";
 import { analisarConta, nomesDasContas } from "./analiseDeps";
@@ -172,14 +172,17 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
         ? await ultimaFicha(ownerId).catch(() => null)
         : await fichaDoCliente(ownerId, { cliente: a.cliente, metas, numeros: { gasto30: est.gasto30, roas30: est.roas30, roas7: est.roas7, pctMeta: est.pctMeta, postura: est.postura }, msgs, listas, agora, traceId: traceId0 }).catch(() => null);
     if (fc) { if (fc.ficha) fatos.ficha_cliente = fc.ficha; usdFicha = (fc as any).usd || 0; }
+    const sistema = montarSistema(a.listas, a.regua, await padroesAprovados().catch(() => ""));
+    // Versão das instruções: cada decisão fica ligada ao texto exato que o agente leu (régua, listas, padrões aprovados).
+    const versaoInstrucoes = createHash("sha256").update(sistema).digest("hex").slice(0, 12);
+    await supabase.from("ads_agent_instrucoes").upsert({ versao: versaoInstrucoes, agent_slug: AGENTE_SLUG, texto: sistema }, { onConflict: "versao", ignoreDuplicates: true }).then(() => null, () => null);
     const runId = randomUUID(), traceId = traceId0, inicio = Date.now();
     await supabase.from("agent_runs").insert({
         id: runId, trace_id: traceId, parent_run_id: opts.parentRunId || null, agent_slug: AGENTE_SLUG, operacao: frente, status: "em_execucao",
-        entrada: { owner_id: ownerId, cliente: a.cliente, dia, origem: opts.origem || "cron", fatos, estrategia: est, nota_gestor: nota, grupo_whatsapp: msgs ? { mensagens: msgs.length, do_gestor: msgs.filter(m => m.doGestor).length } : null, cobertura: a.classificacao.cobertura },
+        entrada: { owner_id: ownerId, cliente: a.cliente, dia, origem: opts.origem || "cron", fatos, estrategia: est, nota_gestor: nota, grupo_whatsapp: msgs ? { mensagens: msgs.length, do_gestor: msgs.filter(m => m.doGestor).length } : null, cobertura: a.classificacao.cobertura, versao_instrucoes: versaoInstrucoes },
         modelo, erros: [], iniciado_em: new Date(inicio).toISOString(),
     });
 
-    const sistema = montarSistema(a.listas, a.regua, await padroesAprovados().catch(() => ""));
     let usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as Record<string, number>;
     const soma = (u: any) => { for (const k of Object.keys(usage)) usage[k] += Number(u?.[k] || 0); };
     let val: Validacao | null = null, decisoes: Decisao[] = [], tentativas = 0, erro: string | null = null;

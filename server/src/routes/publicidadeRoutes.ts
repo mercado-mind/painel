@@ -43,6 +43,20 @@ router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, ne
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
 
 /** Configuração do agente: estrutura das frentes, valores efetivos, padrões e histórico. */
+/** Versões das instruções que o agente leu (texto exato) e quantas execuções usaram cada uma. */
+router.get("/instrucoes", async (_req, res) => {
+    try {
+        const [vs, rs] = await Promise.all([
+            supabase.from("ads_agent_instrucoes").select("versao,agent_slug,texto,criado_em").order("criado_em", { ascending: false }).limit(10),
+            supabase.from("agent_runs").select("versao:entrada->>versao_instrucoes,iniciado_em").eq("agent_slug", AGENTE_SLUG).not("entrada->>versao_instrucoes", "is", null).order("iniciado_em", { ascending: false }).limit(1000),
+        ]);
+        if (vs.error) throw vs.error;
+        const uso = new Map<string, { n: number; ultima: string }>();
+        for (const r of (rs.data || []) as any[]) { const u = uso.get(r.versao) || { n: 0, ultima: r.iniciado_em }; u.n++; uso.set(r.versao, u); }
+        return res.json({ versoes: (vs.data || []).map(v => ({ ...v, execucoes: uso.get(v.versao)?.n || 0, ultima: uso.get(v.versao)?.ultima || null })) });
+    } catch (e) { falha("instrucoes", e); return res.status(503).json({ error: "Não foi possível ler as instruções." }); }
+});
+
 router.get("/agente", async (_req, res) => {
     try {
         const [salva, hist] = await Promise.all([readCfg<CfgSalva>(CFG_KEY, {}), readCfg<Hist[]>(HIST_KEY, [])]);
