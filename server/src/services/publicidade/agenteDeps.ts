@@ -169,7 +169,7 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     const fc = frente === "acompanhamento_diario"
         ? await ultimaFicha(ownerId).catch(() => null)
         : await fichaDoCliente(ownerId, { cliente: a.cliente, metas, numeros: { gasto30: est.gasto30, roas30: est.roas30, roas7: est.roas7, pctMeta: est.pctMeta, postura: est.postura }, msgs, listas, agora, traceId: traceId0 }).catch(() => null);
-    if (fc) { fatos.ficha_cliente = fc.ficha; usdFicha = (fc as any).usd || 0; }
+    if (fc) { if (fc.ficha) fatos.ficha_cliente = fc.ficha; usdFicha = (fc as any).usd || 0; }
     const runId = randomUUID(), traceId = traceId0, inicio = Date.now();
     await supabase.from("agent_runs").insert({
         id: runId, trace_id: traceId, parent_run_id: opts.parentRunId || null, agent_slug: AGENTE_SLUG, operacao: frente, status: "em_execucao",

@@ -80,3 +80,8 @@ test("resposta cortada pelo limite: aproveita as decisões completas", () => {
     assert.deepEqual(ds?.map(d => d.alvo_id), ["A", "B"]);
     assert.equal(extrairDecisoes("sem json nenhum"), null);
 });
+
+import { PEDIDOS } from "../src/services/publicidade/filaPublicidade";
+test("fila: os pedidos do painel ficam fora do despachante de eventos", () => {
+    assert.deepEqual(PEDIDOS, ["publicidade.rodar.solicitado", "publicidade.aprendiz.solicitado"]);
+});

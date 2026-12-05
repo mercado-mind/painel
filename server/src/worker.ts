@@ -371,6 +371,9 @@ async function runWorker() {
             registerComercialSchedule().then(() => console.log("[WORKER] Agenda do Comercial registrada (1 vez por dia, 06:30)."))
                 .catch((error: any) => console.error("[WORKER] Falha ao registrar a agenda do Comercial:", error.message));
         }
+        // Publicidade: pedidos do painel (Rodar agora, Aprendiz) e eventos dos agentes, sem o limite de 5 min da Vercel.
+        import("./services/publicidade/filaPublicidade").then(m => m.iniciarFilaPublicidade())
+            .catch((error: any) => console.error("[WORKER] Falha ao ligar a fila da Publicidade:", error.message));
     }
 
     if (workerType === "pricing" || workerType === "all") {

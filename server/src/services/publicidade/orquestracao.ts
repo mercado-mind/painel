@@ -47,7 +47,7 @@ export async function gerarRelatorio(decisorRunId: string, origem = "evento"): P
         const sistema = montarSistemaRelatorio(listas);
         let pedido = montarPedidoRelatorio(insumos), rel = null as ReturnType<typeof extrairRelatorio>, erros: string[] = [];
         for (let t = 0; t < 2; t++) {
-            const r = await chamarModelo(sistema, pedido, chave, modelo, 1500);
+            const r = await chamarModelo(sistema, pedido, chave, modelo, 6000);
             for (const [k, v] of Object.entries(r.usage)) usage[k] = (usage[k] || 0) + Number(v || 0);
             rel = extrairRelatorio(r.texto);
             erros = rel ? validarRelatorio(rel, insumos) : ["resposta sem JSON"];
@@ -68,7 +68,9 @@ export async function gerarRelatorio(decisorRunId: string, origem = "evento"): P
 /** Lê os eventos pendentes da Publicidade e chama quem assina cada um. */
 export async function processarEventos(limite = 60): Promise<{ lidos: number; processados: number; erros: number; relatorios: number; usd: number }> {
     const out = { lidos: 0, processados: 0, erros: 0, relatorios: 0, usd: 0 };
-    const { data } = await supabase.from("agent_events").select("id,tipo,payload").eq("setor_origem", "publicidade").eq("status", "pendente").order("created_at").limit(limite);
+    // Pedidos do painel (rodar conta, rodar Aprendiz) são da fila do worker, não do despachante.
+    const { data } = await supabase.from("agent_events").select("id,tipo,payload").eq("setor_origem", "publicidade").eq("status", "pendente")
+        .not("tipo", "in", "(publicidade.rodar.solicitado,publicidade.aprendiz.solicitado)").order("created_at").limit(limite);
     for (const ev of data || []) {
         // Reserva: só um despachante pega cada evento.
         const { data: res } = await supabase.from("agent_events").update({ status: "processando" }).eq("id", ev.id).eq("status", "pendente").select("id");

@@ -138,7 +138,6 @@ router.get("/mudancas", async (req, res) => {
 /* ───────── Decisões do agente × gestor ───────── */
 
 const VEREDITOS = new Set(["agente_certo", "gestor_certo", "nenhum", "pendente"]);
-const rodando = new Set<string>();
 
 /**
  * Decisões de um dia (padrão: o mais recente), por conta: situação de hoje, sugestão, porquê, números e a avaliação do dono.
@@ -258,17 +257,17 @@ function manterVivo(p: Promise<unknown>) {
 router.post("/decisoes/rodar", async (req, res) => {
     const ownerId = String(req.body?.owner_id || "");
     if (!UUID.test(ownerId)) return res.status(400).json({ error: "Conta inválida." });
-    if (!pubChave()) return res.status(409).json({ error: "Falta a chave da IA (ANTHROPIC_API_KEY_PUB ou ANTHROPIC_API_KEY) no servidor." });
-    if (rodando.has(ownerId)) return res.status(409).json({ error: "O agente já está rodando nesta conta." });
-    if (rodando.size >= 3) return res.status(429).json({ error: "Já há 3 contas rodando. Espere terminar." });
-    rodando.add(ownerId);
     const frente = req.body?.frente === "reestruturacao" ? "reestruturacao" : "otimizacao_semanal";
-    const tarefa = decidirConta(ownerId, { origem: `manual:${(req as AuthenticatedRequest).user?.email || "admin"}`, frente })
-        .then(async r => { console.log("[PUB-AGENTE] manual", JSON.stringify(r)); await processarEventos(20).catch(() => null); })
-        .catch(e => falha("decisoes/rodar", e))
-        .finally(() => rodando.delete(ownerId));
-    manterVivo(tarefa);
-    return res.status(202).json({ ok: true, mensagem: frente === "reestruturacao" ? "Proposta de reestruturação em preparo. Leva de 2 a 5 minutos." : "Agente rodando. Leva de 1 a 3 minutos (mais o relatório)." });
+    try {
+        // O worker da Railway executa (sem o limite de 5 min da Vercel). Aqui só entra o pedido.
+        const { count } = await supabase.from("agent_events").select("id", { count: "exact", head: true }).eq("tipo", "publicidade.rodar.solicitado").in("status", ["pendente", "processando"]).eq("payload->>owner_id", ownerId);
+        if ((count || 0) > 0) return res.status(409).json({ error: "Já há um pedido para esta conta na fila." });
+        const por = String((req as AuthenticatedRequest).user?.email || "admin");
+        const cliente = (await nomesDasContas([ownerId]).catch(() => new Map())).get(ownerId) || null;
+        const { error } = await supabase.from("agent_events").insert({ tipo: "publicidade.rodar.solicitado", setor_origem: "publicidade", agent_slug: AGENTE_SLUG, payload: { owner_id: ownerId, cliente, frente, por }, status: "pendente" });
+        if (error) throw error;
+        return res.status(202).json({ ok: true, mensagem: frente === "reestruturacao" ? "Pedido na fila. A proposta de reestruturação leva de 3 a 8 minutos." : "Pedido na fila. O agente começa em até 20 s e leva de 2 a 6 minutos." });
+    } catch (e) { falha("decisoes/rodar", e); return res.status(503).json({ error: "Não foi possível colocar o pedido na fila." }); }
 });
 
 /* ───────── Agentes e execuções ───────── */
@@ -416,18 +415,15 @@ router.put("/padroes/:id", async (req, res) => {
     } catch (e) { falha("padroes/id", e); return res.status(503).json({ error: "Não foi possível salvar." }); }
 });
 
-let aprendizRodando = false;
-/** Roda o Aprendiz agora (sem esperar o cron). */
+/** Roda o Aprendiz agora: o pedido vai para a fila do worker. */
 router.post("/aprendizado/rodar", async (req, res) => {
-    if (!pubChave()) return res.status(409).json({ error: "Falta a chave da IA (ANTHROPIC_API_KEY_PUB) no servidor." });
-    if (aprendizRodando) return res.status(409).json({ error: "O Aprendiz já está rodando." });
-    aprendizRodando = true;
-    const tarefa = rodarAprendiz(new Date(), `manual:${(req as AuthenticatedRequest).user?.email || "admin"}`)
-        .then(r => console.log("[PUB-APRENDIZ] manual", JSON.stringify(r)))
-        .catch(e => falha("aprendizado/rodar", e))
-        .finally(() => { aprendizRodando = false; });
-    manterVivo(tarefa);
-    return res.status(202).json({ ok: true, mensagem: "Aprendiz rodando. Leva cerca de 1 minuto." });
+    try {
+        const { count } = await supabase.from("agent_events").select("id", { count: "exact", head: true }).eq("tipo", "publicidade.aprendiz.solicitado").in("status", ["pendente", "processando"]);
+        if ((count || 0) > 0) return res.status(409).json({ error: "O Aprendiz já está na fila." });
+        const { error } = await supabase.from("agent_events").insert({ tipo: "publicidade.aprendiz.solicitado", setor_origem: "publicidade", agent_slug: APRENDIZ_SLUG, payload: { por: String((req as AuthenticatedRequest).user?.email || "admin") }, status: "pendente" });
+        if (error) throw error;
+        return res.status(202).json({ ok: true, mensagem: "Pedido na fila. O Aprendiz começa em até 20 s." });
+    } catch (e) { falha("aprendizado/rodar", e); return res.status(503).json({ error: "Não foi possível colocar o pedido na fila." }); }
 });
 
 export default router;
