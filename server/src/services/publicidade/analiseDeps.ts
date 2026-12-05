@@ -20,7 +20,7 @@ export async function nomesDasContas(owners: string[]) {
     return nomes;
 }
 
-export async function analisarConta(ownerId: string) {
+export async function analisarConta(ownerId: string, opts: { roasMeta?: number | null } = {}) {
     const { data, error } = await supabase.from("ads_agent_inbox")
         .select("janela,date_from,date_to,status,error,warnings,collected_at,payload")
         .eq("owner_id", ownerId).in("janela", JANELAS_VALIDAS);
@@ -58,6 +58,8 @@ export async function analisarConta(ownerId: string) {
         return r.price != null || r.estoque != null ? { price: r.price, estoque: r.estoque } : null;
     };
     const ef = efetiva(salva);
+    // A meta de ROAS do mês do cliente manda na régua: o ACOS aceitável passa a ser 100 / meta (cliente que aceita ROAS menor para faturar mais).
+    if (opts.roasMeta && opts.roasMeta > 0) ef.regua = { ...ef.regua, roasConta: opts.roasMeta, acosMax: Math.round((100 / opts.roasMeta) * 10) / 10 };
     const classificacao = classificar(comp.anuncios as any[], comp.campanhas as any[], ef.regua,
         ad => porId.get(String(ad.mlb_id || ad.item_id).toUpperCase()) || precoDoGrupo(String((ad as any).ad_group_id || "")) || porTitulo.get(normalizarTitulo(ad.title)) || null,
         { fat30: com.data?.length ? soma(d(30)) : null, fat7: com.data?.length ? soma(d(7)) : null });
@@ -70,7 +72,8 @@ export async function analisarConta(ownerId: string) {
         const direto = String(ad.mlb_id || ad.item_id || "").toUpperCase();
         if (direto) ids.add(direto);
         const achados = [...ids].map(i => ctx.porId.get(i)).filter(Boolean) as ItemContexto[];
-        if (achados.length) return somarContextos(achados);
+        const fat30 = com.data?.length ? soma(d(30)) : 0;
+        if (achados.length) { const it = somarContextos(achados)!; if (fat30 > 0) (it as any).participacao_faturamento_pct = Math.round((it.receita_30d / fat30) * 1000) / 10; return it; }
         const t = ctx.porTitulo.get(normalizarTitulo(ad.title || ""));
         return t ? { ...t } : null;
     };

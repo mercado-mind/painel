@@ -25,7 +25,8 @@ const base = (x: Partial<Decisao> = {}): Decisao => ({
     alvo_id: "CAMP-1", acao: "subir_roas_objetivo", regra: "S2", roas_objetivo_proposto: 5,
     situacao: "Visibilidade com ROAS obj. 4,5", sugestao: "Subir o ROAS obj. para 5", porque: ["173 cliques sem venda em 7 dias", "ROAS 30d de 2,34 já abaixo da faixa"],
     evidencia: [{ janela: "7d", metrica: "cliques", valor: 173 }, { janela: "30d", metrica: "roas", valor: 2.34 }],
-    tendencia: "caindo", confianca: "Seguro", alternativa_descartada: "pausar", muda_se: "venda", executar: false, ...x,
+    tendencia: "caindo", confianca: "Seguro", alternativa_descartada: "pausar", muda_se: "venda", executar: false,
+    fatores: [{ fonte: "ads", leitura: "173 cliques sem venda em 7 dias", peso: "a_favor" }, { fonte: "meta", leitura: "conta dentro do plano", peso: "neutro" }, { fonte: "item", leitura: "item sem venda fora do Ads", peso: "a_favor" }], ...x,
 });
 
 test("métricas derivadas por janela", () => {
@@ -41,10 +42,17 @@ test("fatos: campanhas ativas ou com gasto e só anúncios com sinal", () => {
     assert.equal(f.fase, "simulacao");
 });
 
-test("estratégico: gasto acima de 110% da meta é contenção", () => {
+test("estratégico: gasto acima de 110% da meta com resultado ruim é contenção; com resultado bom, acima do ritmo (sem corte)", () => {
     const e = estrategia(fatos());
     assert.equal(e.postura, "contencao");
-    assert.ok(e.restricoes[0].includes("nenhuma decisão pode aumentar verba"));
+    assert.ok(e.restricoes[0].includes("Nenhuma decisão aumenta verba"));
+    assert.ok(e.restricoes[0].includes("no máximo 30% por ciclo"));
+    const f = fatos(); const meta = f.metas!.roas || f.regua.roasConta;
+    f.totais["7d"] = metricas(m(100, 100 * (meta + 2), 100, 10)); f.totais["30d"] = metricas(m(f.totais["30d"]!.custo, f.totais["30d"]!.custo * (meta + 2), 400, 40));
+    const b = estrategia(f);
+    assert.equal(b.postura, "acima_do_ritmo");
+    assert.ok(b.prioridades[0].includes("NÃO cortar orçamento"));
+    assert.ok(b.conversaCliente && b.conversaCliente.includes("Perguntar ao cliente"));
 });
 
 test("estratégico: espaço de verba com ROAS na meta é crescer; sem meta é sem_meta", () => {

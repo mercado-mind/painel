@@ -77,7 +77,7 @@ router.get("/fontes", async (_req, res) => {
                     ultima_do_cliente: doCliente[0] ? { em: doCliente[0].em, autor: doCliente[0].autor, texto: String(doCliente[0].texto || "").slice(0, 160) } : null },
                 clickup: { pasta: !!t?.list_id, listas: listas.length, tarefas_30d: tar.count || 0, analise_semanal: sem.data?.[0] ? { nome: sem.data[0].name, em: new Date(Number(sem.data[0].clickup_updated_at)).toISOString(), status: sem.data[0].status } : null },
                 ficha: f ? { em: f.iniciado_em, mensagens: f.entrada?.mensagens ?? 0, tarefas: f.entrada?.tarefas ?? 0, analise_semanal: !!f.entrada?.analise_semanal, incremental: !!f.entrada?.incremental, desde: f.entrada?.desde || null,
-                    resumo: f.ficha?.resumo || null, pedidos: (f.ficha?.pedidos_do_cliente || []).length, nao_mexer: (f.ficha?.nao_mexer || []).length, perguntas: (f.ficha?.perguntas_em_aberto || []).slice(0, 3) } : null,
+                    resumo: f.ficha?.resumo || null, pedidos: (f.ficha?.pedidos_do_cliente || []).length, nao_mexer: (f.ficha?.nao_mexer || []).length, perguntas: (f.ficha?.perguntas_em_aberto || []).slice(0, 3), conversa: f.ficha?.conversa || null } : null,
                 ritmo: d?.ritmo || null, postura: d?.est?.postura || null, ultima_analise: d?.iniciado_em || null,
             };
         }));
@@ -256,7 +256,7 @@ router.get("/decisoes", async (req, res) => {
                 return {
                     id: d.id, frente: (d as any).frente, plano: x.plano_execucao || null, alvo_id: d.alvo_id, alvo: d.alvo_nome, alvo_tipo: d.alvo_tipo, acao: d.acao, rotulo: (ROTULO_ACAO as any)[d.acao] || d.acao,
                     situacao: x.situacao || null, sugestao: x.sugestao || null, porque: Array.isArray(x.porque) ? x.porque : [], motivo: x.motivo || "",
-                    regra: d.regra, confianca: d.confianca, tendencia: d.tendencia, evidencia: d.evidencia, alternativa: d.alternativa_descartada, muda_se: d.muda_se, proximo_passo: (d.decisao as any)?.proximo_passo || null,
+                    regra: d.regra, confianca: d.confianca, tendencia: d.tendencia, evidencia: d.evidencia, alternativa: d.alternativa_descartada, muda_se: d.muda_se, proximo_passo: (d.decisao as any)?.proximo_passo || null, fatores: Array.isArray((d.decisao as any)?.fatores) ? (d.decisao as any).fatores : [],
                     extra: { roas: x.roas_objetivo_proposto ?? null, etapa: x.etapa_destino ?? null, orcamento: x.orcamento_proposto ?? null },
                     snapshot: x.alvo_snapshot || null, avaliacao: v?.veredito || "pendente", avaliado_por: v?.veredito_por || null, comentario: (v as any)?.comentario || null,
                     d7: (v as any)?.resultado_d7 || null,
@@ -409,6 +409,23 @@ router.get("/execucoes/:id", async (req, res) => {
 });
 
 /* ───────── Relatório semanal e eventos ───────── */
+
+/** Dados da apresentação semanal ao cliente (slides): o relatório, os números que ele usou e os anúncios da semana. */
+router.get("/relatorios/:id/apresentacao", async (req, res) => {
+    const id = String(req.params.id || "");
+    if (!UUID.test(id)) return res.status(400).json({ error: "Relatório inválido." });
+    try {
+        const { data: r } = await supabase.from("agent_runs").select("id,parent_run_id,entrada,saida,iniciado_em").eq("id", id).eq("agent_slug", RELATORIO_SLUG).maybeSingle();
+        if (!r) return res.status(404).json({ error: "Relatório não encontrado." });
+        const { data: d } = r.parent_run_id ? await supabase.from("agent_runs").select("entrada").eq("id", r.parent_run_id).maybeSingle() : { data: null as any };
+        const fatos: any = (d?.entrada as any)?.fatos || {};
+        const anuncios = Object.entries(fatos.alvos || {}).filter(([, a]: any) => a?.tipo === "anuncio" && a?.janelas?.["7d"])
+            .map(([k, a]: any) => ({ id: k, nome: String(a.nome || ""), campanha: a.campanha_atual?.nome || a.campanha || "", investimento: a.janelas["7d"].custo, receita: a.janelas["7d"].receita, roas: a.janelas["7d"].roas, vendas: a.janelas["7d"].unidades, curva: a.item?.curva || null }))
+            .sort((a, b) => b.receita - a.receita).slice(0, 6);
+        const ent: any = r.entrada || {};
+        return res.json({ id: r.id, cliente: ent.cliente, dia: ent.dia, insumos: ent.insumos || {}, relatorio: r.saida || {}, anuncios, ficha: fatos.ficha_cliente ? { perguntas: fatos.ficha_cliente.perguntas_em_aberto || [], fora_do_ads: fatos.ficha_cliente.fora_do_ads || [] } : null });
+    } catch (e) { falha("relatorios/apresentacao", e); return res.status(503).json({ error: "Não foi possível ler o relatório." }); }
+});
 
 /** Dono aprova ou edita o rascunho do relatório (fase 1: nada é enviado; aprovado fica pronto para o Suporte enviar na fase 2). */
 router.put("/relatorios/:id", async (req, res) => {

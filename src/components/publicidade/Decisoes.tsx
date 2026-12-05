@@ -19,13 +19,14 @@ type Chamada = { metodo: string; caminho: string; corpo: Record<string, unknown>
 type Plano = { tipo: string; chamadas: Chamada[]; desfazer: Chamada[]; nota: string; gate: string[] };
 type Decisao = {
   id: string; frente?: string; plano?: Plano | null; alvo_id: string; alvo: string; alvo_tipo: string; acao: string; rotulo: string; situacao: string | null; sugestao: string | null; porque: string[]; motivo: string;
-  regra: string; confianca: string; tendencia: string; alternativa: string; muda_se: string; proximo_passo?: string | null;
+  regra: string; confianca: string; tendencia: string; alternativa: string; muda_se: string; proximo_passo?: string | null; fatores?: { fonte: string; leitura: string; peso: string }[];
   extra: { roas: number | null; etapa: string | null; orcamento: number | null }; snapshot: Snapshot | null; avaliacao: string; comentario: string | null;
   d7: { previsao: "confirmou" | "nao_confirmou" | "inconclusivo"; leitura: string; dia_medido: string; seguiu_sugestao: boolean } | null;
 };
-type Estrategia = { postura: string; gasto30: number; metaInvestimento: number | null; pctMeta: number | null; roas30: number | null; roas7: number | null; restricoes: string[]; prioridades: string[] };
+type Estrategia = { postura: string; gasto30: number; metaInvestimento: number | null; pctMeta: number | null; roas30: number | null; roas7: number | null; restricoes: string[]; prioridades: string[]; projecaoMes?: number | null; pctProjecao?: number | null; conversaCliente?: string | null };
 type Alerta = { tipo: string; rotulo: string; grave: boolean; alvo_id: string; alvo_nome: string; detalhe: string };
-type Ficha = { resumo: string; objetivo: string; pedidos_do_cliente: { id: string; pedido: string; data: string }[]; nao_mexer: string[]; produtos_foco: string[]; fora_do_ads: string[]; riscos: string[]; perguntas_em_aberto: string[] };
+export type Conversa = { direcao: string; pontos: { id: string; data: string; quem: "cliente" | "agencia"; assunto: string; detalhe: string; anuncios: string[] }[]; anuncios_citados: { anuncio: string; o_que: string; id: string }[] };
+type Ficha = { resumo: string; objetivo: string; pedidos_do_cliente: { id: string; pedido: string; data: string }[]; nao_mexer: string[]; produtos_foco: string[]; fora_do_ads: string[]; riscos: string[]; perguntas_em_aberto: string[]; conversa?: Conversa };
 type Rel = { run_id: string; status: string; em: string; mensagem: string | null; destaques: string[]; depende_do_cliente: string[]; estado: string; erros: string[] };
 type Conta = { owner_id: string; cliente: string; alertas?: Alerta[]; dia_semanal?: string; ficha?: Ficha | null; relatorio?: Rel | null; frente?: string | null; estrategia: Estrategia | null; decisoes: Decisao[]; run: { iniciado_em: string; usd: number | null; rejeitadas: number; origem: string | null } | null };
 type Rodada = { execucoes: number; concluidas: number; rodando: number; falhas: { cliente: string; erro: string; em: string; origem: string }[]; usd: number };
@@ -35,7 +36,8 @@ type Resp = { dia: string | null; dias: string[]; ligado: boolean; chave: boolea
 const POSTURA: Record<string, [string, string, string]> = {
   crescer: ["Crescer", TOM.ok, "Há espaço de verba na meta do mês e o retorno está bom."],
   dentro_do_plano: ["Dentro do plano", TOM.info, "Gasto e retorno dentro da meta do mês."],
-  contencao: ["Contenção", TOM.bad, "Gasto acima da meta do mês: nenhuma decisão aumenta verba."],
+  contencao: ["Contenção", TOM.bad, "Gasto acima do combinado e resultado abaixo da meta: remanejar e conter em degraus, sem aumentar verba."],
+  acima_do_ritmo: ["Acima do ritmo", TOM.warn, "Gasto acima do combinado com resultado na meta: não corta; mantém, remaneja e alinha com o cliente."],
   recuperar: ["Recuperar", TOM.warn, "Conta piorando: entender a queda antes de mexer em verba."],
   sem_meta: ["Sem meta do mês", TOM.mute, "Sem meta cadastrada: segue a régua padrão."],
 };
@@ -164,9 +166,11 @@ function ContaBloco({ c, dia, abertaInicial }: { c: Conta; dia: string; abertaIn
             <p className="text-slate-800">Gasto em 30 dias <b>{brl(e.gasto30)}</b>{e.metaInvestimento ? <> de uma meta de <b>{brl(e.metaInvestimento)}</b> no mês</> : " (sem meta cadastrada)"}</p>
             {e.metaInvestimento != null && <div className="mt-2 h-2.5 rounded bg-slate-200"><div className={cn("h-2.5 rounded", (e.pctMeta || 0) > 100 ? "bg-rose-500" : "bg-emerald-600")} style={{ width: `${Math.min(e.pctMeta || 0, 150) / 1.5}%` }} /></div>}
             <p className="mt-2 text-slate-700">ROAS da conta: <b>{num(e.roas30, 2)}x</b> em 30 dias → <b>{num(e.roas7, 2)}x</b> em 7 dias</p>
+            {e.projecaoMes != null && <p className="mt-1 text-slate-700">Projeção do mês: <b>{brl(e.projecaoMes)}</b>{e.pctProjecao != null ? <> ({num(e.pctProjecao, 0)}% da meta)</> : null}</p>}
           </div>
           <ul className="list-disc space-y-1 pl-4 text-slate-700">{[...e.restricoes, ...e.prioridades].map((x) => <li key={x}>{x}</li>)}</ul>
         </div>
+        {e.conversaCliente && <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"><b>Alinhar com o cliente:</b> {e.conversaCliente}</p>}
         {c.ficha && <FichaCliente f={c.ficha} />}
       </div>}
       {c.frente === "reestruturacao" && <p className="rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900"><b>Proposta de reestruturação.</b> Plano de reorganização do funil pelos padrões P-R. Nada é executado: depende da autorização do cliente.</p>}
@@ -224,6 +228,7 @@ function CartaoDecisao({ d, c, dia }: { d: Decisao; c: Conta; dia: string }) {
     <div className="px-4 pb-3">
       <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Por quê</p>
       <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-slate-800">{porque.map((p) => <li key={p}>{p}</li>)}</ul>
+      {!!d.fatores?.length && <Fatores fs={d.fatores} />}
       {d.proximo_passo && <p className="mt-2 rounded-md bg-sky-50 px-2.5 py-1.5 text-xs text-sky-900"><span className="font-semibold">Próximo passo:</span> {d.proximo_passo}</p>}
       <p className="mt-2 text-xs text-slate-500">Não fez: {d.alternativa} · Muda se: {d.muda_se} · Confiança: {d.confianca} · Regra {d.regra}</p>
       {d.d7 && <div className={cn("mt-2 rounded-md border px-3 py-2 text-sm", d.d7.previsao === "confirmou" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : d.d7.previsao === "nao_confirmou" ? "border-rose-200 bg-rose-50 text-rose-900" : "border-slate-200 bg-slate-50 text-slate-700")}>
@@ -266,6 +271,41 @@ function FichaCliente({ f }: { f: Ficha }) {
       {f.pedidos_do_cliente.length > 0 && <p><b className="text-slate-700">Pedidos do cliente:</b> {f.pedidos_do_cliente.map(p => `${p.pedido} (${p.data})`).join(" · ")}</p>}
       {linha("Não mexer", f.nao_mexer)}{linha("Produtos foco", f.produtos_foco)}{linha("Fora do Ads", f.fora_do_ads)}{linha("Riscos", f.riscos)}{linha("Perguntas em aberto", f.perguntas_em_aberto)}
     </div>
+    {f.conversa && <ConversaGrupo c={f.conversa} />}
+  </div>;
+}
+
+const FONTE: Record<string, string> = { ads: "Ads", item: "Item (Métricas)", cliente: "Cliente", painel: "Sinais do painel", meta: "Meta e postura", historico: "Histórico" };
+const PESO: Record<string, [string, string]> = { a_favor: ["a favor", "border-emerald-200 bg-emerald-50 text-emerald-800"], contra: ["contra", "border-rose-200 bg-rose-50 text-rose-800"], neutro: ["neutro", "border-slate-200 bg-slate-50 text-slate-600"] };
+
+/** Fatores que a decisão pesou, por fonte: mostra que o agente foi até a última camada. */
+function Fatores({ fs }: { fs: { fonte: string; leitura: string; peso: string }[] }) {
+  const fontes = [...new Set(fs.map(f => f.fonte))];
+  return <div className="mt-3 rounded-md border border-slate-200">
+    <p className="border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">Fatores considerados · {fontes.length} fontes</p>
+    <table className="w-full text-xs"><tbody>{fs.map((f, i) => { const p = PESO[f.peso] || PESO.neutro; return <tr key={i} className="border-t border-slate-100 first:border-t-0 align-top">
+      <td className="w-32 whitespace-nowrap px-3 py-1.5 font-semibold text-slate-600">{FONTE[f.fonte] || f.fonte}</td>
+      <td className="px-2 py-1.5 text-slate-800">{f.leitura}</td>
+      <td className="w-20 px-3 py-1.5 text-right"><span className={cn("inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold", p[1])}>{p[0]}</span></td>
+    </tr>; })}</tbody></table>
+  </div>;
+}
+
+/** Conversa do grupo organizada: direção, pontos principais (quem, quando, assunto, anúncios) e anúncios citados. */
+export function ConversaGrupo({ c }: { c: Conversa }) {
+  return <div className="mt-3 rounded-md border border-slate-200 bg-white">
+    <p className="border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">Conversa no grupo do cliente</p>
+    {c.direcao && <p className="px-3 pt-2 text-sm text-slate-800"><b>Direção:</b> {c.direcao}</p>}
+    {!!c.pontos.length && <table className="mt-1 w-full text-xs"><thead><tr className="text-left text-slate-500"><th className="px-3 py-1 font-semibold">Data</th><th className="px-2 py-1 font-semibold">Quem</th><th className="px-2 py-1 font-semibold">Assunto</th><th className="px-2 py-1 font-semibold">O que foi dito</th><th className="px-3 py-1 font-semibold">Anúncios</th></tr></thead>
+      <tbody>{c.pontos.map(p => <tr key={p.id} className="border-t border-slate-100 align-top">
+        <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-slate-600">{p.data}</td>
+        <td className="px-2 py-1.5"><span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-semibold", p.quem === "cliente" ? TOM.info : TOM.mute)}>{p.quem === "cliente" ? "cliente" : "agência"}</span></td>
+        <td className="whitespace-nowrap px-2 py-1.5 font-semibold text-slate-700">{p.assunto}</td>
+        <td className="px-2 py-1.5 text-slate-800">{p.detalhe}</td>
+        <td className="px-3 py-1.5 text-slate-600">{p.anuncios.join(" · ") || "—"}</td>
+      </tr>)}</tbody></table>}
+    {!!c.anuncios_citados.length && <div className="border-t border-slate-100 px-3 py-2 text-xs"><p className="font-semibold text-slate-600">Anúncios citados no grupo</p>
+      <ul className="mt-1 space-y-0.5">{c.anuncios_citados.map((a, i) => <li key={i}><b className="text-slate-800">{a.anuncio}</b> <span className="text-slate-600">— {a.o_que}</span> <span className="font-mono text-[10px] text-slate-400">{a.id}</span></li>)}</ul></div>}
   </div>;
 }
 
@@ -277,6 +317,7 @@ function RelatorioCard({ r }: { r: Rel }) {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">Relatório da semana para o cliente · {estado === "aprovado" ? "aprovado" : "rascunho"}</p>
       <div className="flex gap-2">
+        <a href={`/publicidade/relatorio/${r.run_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white">Ver apresentação</a>
         <button type="button" onClick={() => { navigator.clipboard?.writeText(texto).then(() => { setCopiado(true); setTimeout(() => setCopiado(false), 1500); }).catch(() => undefined); }} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700"><Copy className="h-3.5 w-3.5" />{copiado ? "copiado" : "copiar"}</button>
         {estado !== "aprovado" ? <button type="button" disabled={salvar.isPending} onClick={() => salvar.mutate("aprovado")} className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white"><Check className="h-3.5 w-3.5" />Aprovar texto</button>
           : <button type="button" disabled={salvar.isPending} onClick={() => salvar.mutate("rascunho")} className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600">Voltar a rascunho</button>}
