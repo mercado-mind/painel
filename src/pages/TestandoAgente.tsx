@@ -22,6 +22,7 @@ export default function TestandoAgente() {
   const [titulo, setTitulo] = useState("");
   const [ficha, setFicha] = useState("");
   const [descricao, setDescricao] = useState("");
+  const [descricaoTarefa, setDescricaoTarefa] = useState("");
 
   // ---- Copy ----
   const [loading, setLoading] = useState(false);
@@ -44,7 +45,7 @@ export default function TestandoAgente() {
   const gerar = async () => {
     setLoading(true); setErro(null); setRes(null);
     try {
-      const r = (await apiPost("/api/test-agente/gerar", { titulo, ficha, descricao })) as Resp;
+      const r = (await apiPost("/api/test-agente/gerar", { titulo, ficha, descricao, descricaoTarefa })) as Resp;
       if (r?.error) setErro(r.error);
       setRes(r);
     } catch (e: any) {
@@ -119,22 +120,30 @@ export default function TestandoAgente() {
   // Campos do produto. Aparecem nas duas frentes (texto e imagem) e compartilham
   // o mesmo estado — preenche uma vez, serve para as duas.
   const camposProduto = () => (
-    <div className="grid gap-4 md:grid-cols-3">
+    <div className="space-y-4">
+      {/* Fonte prioritária: o que o cliente escreveu na tarefa. Manda sobre as demais. */}
       <label className="flex flex-col gap-1">
-        <span className="text-sm font-semibold text-slate-700">Título / nome do produto</span>
-        <textarea value={titulo} onChange={(e) => setTitulo(e.target.value)} rows={3}
-          className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Ex.: Pegador Inox Multiuso 20cm" />
+        <span className="text-sm font-semibold text-indigo-700">★ Descrição da tarefa (cliente) — prioridade máxima</span>
+        <textarea value={descricaoTarefa} onChange={(e) => setDescricaoTarefa(e.target.value)} rows={2}
+          className="rounded-xl border-2 border-indigo-200 p-3 text-sm" placeholder="O que o cliente escreveu ao abrir a tarefa. Em caso de conflito, isto vence o anúncio. Ex.: 'o pedal é o grosso, não o fino'." />
       </label>
-      <label className="flex flex-col gap-1">
-        <span className="text-sm font-semibold text-slate-700">Ficha técnica</span>
-        <textarea value={ficha} onChange={(e) => setFicha(e.target.value)} rows={3}
-          className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Material, medidas, cor, usos..." />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="text-sm font-semibold text-slate-700">Descrição / observações</span>
-        <textarea value={descricao} onChange={(e) => setDescricao(e.target.value)} rows={3}
-          className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Benefícios, diferenciais, público..." />
-      </label>
+      <div className="grid gap-4 md:grid-cols-3">
+        <label className="flex flex-col gap-1">
+          <span className="text-sm font-semibold text-slate-700">Título do anúncio</span>
+          <textarea value={titulo} onChange={(e) => setTitulo(e.target.value)} rows={3}
+            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Ex.: Pegador Inox Multiuso 20cm" />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-sm font-semibold text-slate-700">Ficha técnica</span>
+          <textarea value={ficha} onChange={(e) => setFicha(e.target.value)} rows={3}
+            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Material, medidas, cor, usos..." />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-sm font-semibold text-slate-700">Descrição do anúncio</span>
+          <textarea value={descricao} onChange={(e) => setDescricao(e.target.value)} rows={3}
+            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Texto do anúncio (vem do link): benefícios, diferenciais, uso..." />
+        </label>
+      </div>
     </div>
   );
 

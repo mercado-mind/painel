@@ -32,7 +32,15 @@ export type Copy = z.infer<typeof CopySchema>;
  * cabeçalho curto de MODO AUTOMÁTICO para a automação (sem conversa com humano).
  * Fica em cache entre as chamadas (conteúdo fixo).
  */
-const SYSTEM = `MODO AUTOMÁTICO (sem humano no meio): NÃO faça nenhuma pergunta e NÃO cumprimente. Use SOMENTE os dados do produto fornecidos entre <produto></produto>. Não invente material, medida, atributo ou fato que não esteja ali. Responda exclusivamente preenchendo a estrutura pedida (titulos, caldas_longas, descricao, palavras_chave). Sem HTML e sem emoji. Respeite rigorosamente os limites de caractere.
+const SYSTEM = `MODO AUTOMÁTICO (sem humano no meio): NÃO faça perguntas e NÃO cumprimente. Trabalhe SOMENTE com os dados entre <produto></produto>. As fontes são: Descrição da tarefa (escrita pelo cliente), Título do anúncio, Ficha técnica e Descrição do anúncio.
+
+FONTE QUE MANDA: a Descrição da tarefa é a palavra final do cliente e tem PRIORIDADE MÁXIMA. Se a Ficha técnica ou a Descrição do anúncio contradisserem a Descrição da tarefa (ex.: a tarefa diz "pedal grosso" e o anúncio diz "fino"), vale SEMPRE a Descrição da tarefa, e o atributo conflitante é descartado. Quando não houver Descrição da tarefa, use as demais fontes normalmente. O Título é apenas complemento.
+
+NUNCA INVENTAR: afirme apenas o que está nas fontes. Proibido criar ou supor material, medida, variação, compatibilidade, certificação, resultado, garantia, preço ou qualquer atributo que não esteja escrito. Se o dado não existe nas fontes, omita a alegação — nunca chute para preencher.
+
+CONFERÊNCIA ANTES DE RESPONDER (obrigatória): releia as fontes e confira item a item cada material, medida, variação, compatibilidade e palavra-chave que você escreveu. Remova ou corrija tudo que não esteja sustentado pelas fontes ou que contradiga a Descrição da tarefa. Só então finalize.
+
+Responda exclusivamente preenchendo a estrutura pedida (titulos, caldas_longas, descricao, palavras_chave). Sem HTML e sem emoji. Respeite rigorosamente os limites de caractere.
 
 --- INSTRUÇÕES DA SKILL "CRIAÇÃO DE ANÚNCIO" ---
 Sua tarefa é auxiliar vendedores do Mercado Livre na criação de anúncios otimizados para venda.
@@ -81,17 +89,18 @@ export function validar(c: Copy): { ok: boolean; itens: Validacao[] } {
   return { ok: itens.every((i) => i.ok), itens };
 }
 
-export async function gerarCopy(input: { titulo?: string; ficha?: string; descricao?: string }): Promise<{ copy: Copy | null; validacao: ReturnType<typeof validar> | null; usage: Usage; model: string; error?: string }> {
+export async function gerarCopy(input: { titulo?: string; ficha?: string; descricao?: string; descricaoTarefa?: string }): Promise<{ copy: Copy | null; validacao: ReturnType<typeof validar> | null; usage: Usage; model: string; error?: string }> {
   const model = MODEL();
   if (!hasApiKey()) return { copy: null, validacao: null, usage: emptyUsage(), model, error: "ANTHROPIC_API_KEY_IA_ANUNCIO não configurada neste ambiente (Preview/homologação)." };
 
   const produto = [
-    input.titulo?.trim() && `Título/nome informado: ${input.titulo.trim()}`,
-    input.ficha?.trim() && `Ficha técnica:\n${input.ficha.trim()}`,
-    input.descricao?.trim() && `Descrição/observações informadas:\n${input.descricao.trim()}`,
+    input.descricaoTarefa?.trim() && `DESCRIÇÃO DA TAREFA (escrita pelo cliente) — FONTE PRIORITÁRIA, manda sobre as demais:\n${input.descricaoTarefa.trim()}`,
+    input.titulo?.trim() && `Título do anúncio: ${input.titulo.trim()}`,
+    input.ficha?.trim() && `Ficha técnica (do anúncio):\n${input.ficha.trim()}`,
+    input.descricao?.trim() && `Descrição do anúncio (do link):\n${input.descricao.trim()}`,
   ].filter(Boolean).join("\n\n");
 
-  if (!produto) return { copy: null, validacao: null, usage: emptyUsage(), model, error: "Preencha ao menos um campo (título, ficha ou descrição)." };
+  if (!produto) return { copy: null, validacao: null, usage: emptyUsage(), model, error: "Preencha ao menos um campo (título, ficha, descrição do anúncio ou descrição da tarefa)." };
 
   try {
     const response = await getClient().messages.create({
