@@ -1,18 +1,20 @@
 import { useState } from "react";
 import { Bot, Camera, CheckCircle2, ChevronDown, CircleDashed, Database, GitCompare, GraduationCap, ListChecks, Scale } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/api";
 import { MudancasDoDia } from "./Mudancas";
 import { Delta, Kpi, Pill, STATUS_JANELA, Secao, TOM, Vazio, brl, num, quando, roas, type Coleta, type ContaResumo, JANELAS } from "./shared";
 
 /* Visão geral: se a rotina rodou, quando, quais contas analisou e o estado de cada uma. */
 
-const ETAPAS: { t: string; d: string; ok: boolean; homolog?: boolean; icon: React.ElementType }[] = [
-  { t: "Coleta", d: "Todo dia às 10h40, conta por conta, janelas 30/15/7 dias e ontem.", ok: true, icon: Database },
-  { t: "Foto diária", d: "Depois da coleta guarda como cada conta está e lista o que mudou desde ontem.", ok: true, icon: Camera },
-  { t: "Classificação", d: "Régua aplicada por código: só mede, não decide. Separa rotina de exceção (aba Contas › Sinais).", ok: false, homolog: true, icon: Scale },
-  { t: "Decisão do agente", d: "Proposta no formato padrão, só para o que precisa de julgamento.", ok: false, icon: Bot },
-  { t: "Comparação", d: "Agente × gestor (mensagem no ClickUp + foto diária), nos dois sentidos; resultado 7 dias depois.", ok: false, icon: GitCompare },
-  { t: "Aprendizado", d: "Acerto ou erro vira padrão, só com a sua aprovação.", ok: false, icon: GraduationCap },
+const ETAPAS: { t: string; d: string; estado: "rodando" | "simulacao" | "construir"; icon: React.ElementType }[] = [
+  { t: "Coleta", d: "Todo dia às 10h40, conta por conta, janelas 30/15/7 dias e ontem.", estado: "rodando", icon: Database },
+  { t: "Foto diária", d: "Depois da coleta guarda como cada conta está e lista o que mudou desde ontem.", estado: "rodando", icon: Camera },
+  { t: "Classificação", d: "Régua aplicada por código: só mede, não decide. Separa rotina de exceção (aba Contas › Sinais).", estado: "rodando", icon: Scale },
+  { t: "Decisão do agente", d: "Estratégico (metas e ClickUp) + decisor (IA) no formato padrão, conferido pelo validador. Nada é executado.", estado: "simulacao", icon: Bot },
+  { t: "Sua avaliação", d: "Você marca concordo ou discordo em cada decisão. A comparação com o gestor volta quando ele registrar o que faz.", estado: "simulacao", icon: GitCompare },
+  { t: "Aprendizado", d: "Seus vereditos viram padrões, só com a sua aprovação. Resultado 7 dias depois.", estado: "construir", icon: GraduationCap },
 ];
 
 function proximaRodada() {
@@ -30,14 +32,14 @@ export function VisaoGeral({ coleta, abrirConta }: { coleta: Coleta; abrirConta:
       <Kpi titulo="Última rodada" valor={ultima ? quando(ultima.inicio) : resumo.ultimaColeta ? quando(resumo.ultimaColeta) : "—"} sub={`próxima: ${proximaRodada()}`} ajuda="A coleta roda sozinha no servidor (Railway), todo dia às 10h40, depois que o Mercado Ads fecha o dia anterior." />
       <Kpi titulo="Contas analisadas" valor={String(ultima?.contas ?? resumo.contas)} sub={ultima ? `${ultima.completas} janelas completas · ${ultima.erros} com erro` : `${resumo.completasDoDia} janelas completas hoje`} />
       <Kpi titulo="Com problema hoje" valor={String(contasComErro.length)} tom={contasComErro.length ? "text-rose-700" : "text-emerald-700"} sub={contasComErro.length ? "o agente não decide sem o dado do dia" : "nenhuma conta com erro"} />
-      <Kpi titulo="Decisões do agente" valor="—" sub="liga na próxima etapa" ajuda="O agente ainda não decide. Por enquanto só a coleta roda. Quando ligar, as decisões aparecem na aba Decisões." />
+      <DecisoesKpi />
     </div>
 
     <Secao titulo="Como o ciclo funciona" sub="O que já roda e o que vem a seguir.">
-      <ol className="grid gap-2 md:grid-cols-3 xl:grid-cols-6">{ETAPAS.map((e, i) => <li key={e.t} className={cn("relative rounded-lg border p-3", e.ok ? "border-emerald-200 bg-emerald-50/50" : "border-slate-200 bg-slate-50/60")}>
-        <div className="flex items-center gap-2"><e.icon className={cn("h-4 w-4", e.ok ? "text-emerald-700" : "text-slate-400")} /><span className="text-xs font-bold text-slate-900">{i + 1}. {e.t}</span></div>
+      <ol className="grid gap-2 md:grid-cols-3 xl:grid-cols-6">{ETAPAS.map((e, i) => <li key={e.t} className={cn("relative rounded-lg border p-3", e.estado === "rodando" ? "border-emerald-200 bg-emerald-50/50" : e.estado === "simulacao" ? "border-blue-200 bg-blue-50/50" : "border-slate-200 bg-slate-50/60")}>
+        <div className="flex items-center gap-2"><e.icon className={cn("h-4 w-4", e.estado === "rodando" ? "text-emerald-700" : e.estado === "simulacao" ? "text-blue-700" : "text-slate-400")} /><span className="text-xs font-bold text-slate-900">{i + 1}. {e.t}</span></div>
         <p className="mt-1 text-xs leading-snug text-slate-600">{e.d}</p>
-        <p className={cn("mt-2 flex items-center gap-1 text-[11px] font-semibold", e.ok ? "text-emerald-700" : "text-slate-400")}>{e.ok ? <><CheckCircle2 className="h-3.5 w-3.5" />rodando</> : <><CircleDashed className="h-3.5 w-3.5" />{e.homolog ? "em homologação" : "a construir"}</>}</p>
+        <p className={cn("mt-2 flex items-center gap-1 text-[11px] font-semibold", e.estado === "rodando" ? "text-emerald-700" : e.estado === "simulacao" ? "text-blue-700" : "text-slate-400")}>{e.estado === "rodando" ? <><CheckCircle2 className="h-3.5 w-3.5" />rodando</> : e.estado === "simulacao" ? <><CheckCircle2 className="h-3.5 w-3.5" />em simulação</> : <><CircleDashed className="h-3.5 w-3.5" />a construir</>}</p>
       </li>)}</ol>
     </Secao>
 
@@ -92,4 +94,10 @@ function Rodadas({ rodadas, contas }: { rodadas: Coleta["rodadas"]; contas: Cont
         </div>}
       </li>; })}</ul>}
   </Secao>;
+}
+
+function DecisoesKpi() {
+  const q = useQuery<{ dia: string | null; placar: { decisoes: number; contas: number } | null }>({ queryKey: ["publicidade", "decisoes", ""], queryFn: () => apiRequest("/api/agente-mm/decisoes", { noCache: true }) as any, retry: false, refetchOnWindowFocus: false });
+  const p = q.data?.placar;
+  return <Kpi titulo="Decisões do agente" valor={p ? String(p.decisoes) : "—"} sub={p && q.data?.dia ? `${p.contas} contas · ${q.data.dia.split("-").reverse().slice(0, 2).join("/")} · simulação` : "nenhuma ainda"} ajuda="Fase 1 (treinamento): o agente decide e registra, mas não executa nada. Avalie cada decisão na aba Decisões." />;
 }

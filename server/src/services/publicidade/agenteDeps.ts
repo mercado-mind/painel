@@ -1,0 +1,213 @@
+/**
+ * Agente de Publicidade (decisor), banco e modelo. A lógica fica em agente.ts.
+ *
+ * Fase 1 (simulação): lê, decide, confere e grava. Nunca chama o Mercado Livre para alterar nada
+ * e nunca escreve ao cliente. Grava só em agent_runs, agent_events e ads_agent_decisoes.
+ *
+ * Chave do modelo: ANTHROPIC_API_KEY_PUB (própria da Publicidade) ou, se não houver, ANTHROPIC_API_KEY.
+ * Modelo: PUB_CLAUDE_MODEL (padrão claude-opus-5-5).
+ */
+import { randomUUID } from "node:crypto";
+import { supabase } from "../../config/supabase";
+import { ClickUpService } from "../clickupService";
+import { analisarConta, nomesDasContas } from "./analiseDeps";
+import { mensagensDoGrupo, relatorioDoGestor } from "./whatsappGestor";
+import {
+    estrategia, extrairDecisoes, montarFatos, montarPedido, montarSistema, validar,
+    type Decisao, type Estrategia, type Fatos, type Metas, type TarefaResumo, type Validacao,
+} from "./agente";
+
+export const AGENTE_SLUG = "pub-decisor";
+const PRECOS: Record<string, [number, number]> = { "claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10], "claude-haiku-5-5": [0.1, 0.5] };
+export const pubModelo = () => { const m = process.env.PUB_CLAUDE_MODEL?.trim() || ""; return m in PRECOS ? m : "claude-opus-5-5"; };
+export const pubChave = () => process.env.ANTHROPIC_API_KEY_PUB?.trim() || process.env.ANTHROPIC_API_KEY?.trim() || "";
+const spDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+const curto = (e: unknown) => String((e as any)?.message || e).slice(0, 300);
+
+/* ───────── Contexto do cliente ───────── */
+
+async function metasDoMes(ownerId: string, dia: string): Promise<Metas | null> {
+    const { data } = await supabase.from("client_goals").select("revenue,ads_investment,roas,tacos").eq("owner_id", ownerId).eq("month", dia.slice(0, 7)).maybeSingle();
+    if (!data) return null;
+    const n = (v: any) => (v == null ? null : Number(v));
+    return { faturamento: n(data.revenue), investimento: n(data.ads_investment), roas: n(data.roas), tacos: n(data.tacos) };
+}
+
+/** Listas do ClickUp da pasta do cliente (ml_tokens.list_id = pasta; clickup_folders guarda as listas). */
+export async function listasDoCliente(ownerId: string): Promise<string[]> {
+    const { data: tok } = await supabase.from("ml_tokens").select("list_id").eq("owner_id", ownerId).not("list_id", "is", null).limit(1).maybeSingle();
+    if (!tok?.list_id) return [];
+    const { data: f } = await supabase.from("clickup_folders").select("folder_data").eq("folder_id", String(tok.list_id)).maybeSingle();
+    return ((f?.folder_data as any)?.lists || []).map((l: any) => String(l.id)).filter(Boolean);
+}
+
+async function tarefasRecentes(listas: string[], dia: string): Promise<TarefaResumo[]> {
+    if (!listas.length) return [];
+    const desde = new Date(`${dia}T00:00:00-03:00`).getTime() - 14 * 86400_000;
+    const { data } = await supabase.from("clickup_tasks").select("task_id,name,status,date_done,clickup_updated_at,task_data")
+        .in("list_id", listas).is("deleted_at", null).gte("clickup_updated_at", desde).order("clickup_updated_at", { ascending: false }).limit(60);
+    return (data || []).filter(t => !/^MLB:/.test(String(t.name))).slice(0, 25).map(t => ({
+        id: String(t.task_id), nome: String(t.name).slice(0, 140), status: String(t.status || ""),
+        responsavel: ((t.task_data as any)?.assignees || []).map((a: any) => a.username).join(", "),
+        data: new Date(Number(t.date_done || t.clickup_updated_at)).toISOString().slice(0, 10),
+    }));
+}
+
+/**
+ * O que o gestor anotou na análise semanal: o trecho "O que foi feito" da subtarefa "2. Análise da publicidade"
+ * mais recente da pasta do cliente (lida no ClickUp, só leitura). Vazio ou modelo sem preencher → null.
+ */
+export async function notaDoGestor(listas: string[], ateDia: string): Promise<{ texto: string | null; tarefa: string | null; concluida: string | null } | null> {
+    if (!listas.length) return null;
+    const ate = new Date(`${ateDia}T23:59:59-03:00`).getTime();
+    const { data } = await supabase.from("clickup_tasks").select("task_id,name,date_done,clickup_updated_at")
+        .in("list_id", listas).ilike("name", "2. Análise da publicidade%").is("deleted_at", null)
+        .lte("clickup_updated_at", ate).order("clickup_updated_at", { ascending: false }).limit(1);
+    const t = data?.[0];
+    if (!t) return null;
+    const concluida = t.date_done ? new Date(Number(t.date_done)).toISOString() : null;
+    try {
+        const full: any = await ClickUpService.getTask(String(t.task_id));
+        const desc = String(full?.markdown_description || full?.text_content || full?.description || "");
+        const i = desc.search(/O que foi feito/i);
+        let texto = i >= 0 ? desc.slice(i).replace(/^.*?O que foi feito[^\n]*\n/i, "").replace(/<sub>[\s\S]*$/i, "").replace(/_\(escreva aqui[^)]*\)_/i, "").trim() : "";
+        const coment = await supabase.from("clickup_task_comments").select("author_name,comment_text").eq("task_id", String(t.task_id)).is("deleted_at", null).limit(10);
+        const c = (coment.data || []).map(x => `${x.author_name}: ${x.comment_text}`).join("\n");
+        if (c) texto = [texto, c].filter(Boolean).join("\n");
+        return { texto: texto || null, tarefa: String(t.task_id), concluida };
+    } catch { return { texto: null, tarefa: String(t.task_id), concluida }; }
+}
+
+/** Avaliações do dono com discordo ou comentário: as desta conta (últimas 20) e as gerais mais recentes (até 15). */
+async function correcoesDoDono(ownerId: string) {
+    const desde = new Date(Date.now() - 45 * 86400_000).toISOString().slice(0, 10);
+    const { data } = await supabase.from("ads_agent_comparativos").select("owner_id,dia,alvo_id,acao_agente,veredito,comentario,decisao_id")
+        .gte("dia", desde).or("veredito.eq.nenhum,comentario.not.is.null").order("avaliado_em", { ascending: false }).limit(60);
+    const linhas = data || [];
+    const ids = [...new Set(linhas.map(l => l.decisao_id).filter(Boolean))] as string[];
+    const nomesAlvo = new Map<string, string>();
+    if (ids.length) { const { data: ds } = await supabase.from("ads_agent_decisoes").select("id,alvo_nome").in("id", ids); for (const d of ds || []) nomesAlvo.set(String(d.id), String(d.alvo_nome || "")); }
+    const nomes = await nomesDasContas([...new Set(linhas.map(l => String(l.owner_id)))]).catch(() => new Map<string, string>());
+    const fmt = (l: any) => ({ dia: String(l.dia), conta: nomes.get(String(l.owner_id)) || "", alvo: nomesAlvo.get(String(l.decisao_id)) || String(l.alvo_id), acao_agente: String(l.acao_agente || ""), avaliacao: l.veredito === "nenhum" ? "discordo" : l.veredito === "agente_certo" ? "concordo" : "comentou", comentario: l.comentario || null });
+    const daConta = linhas.filter(l => String(l.owner_id) === ownerId).slice(0, 20).map(fmt);
+    const gerais = linhas.filter(l => String(l.owner_id) !== ownerId && l.comentario).slice(0, 15).map(fmt);
+    return [...daConta, ...gerais];
+}
+
+/* ───────── Modelo ───────── */
+
+async function chamarModelo(sistema: string, pedido: string, chave: string, modelo: string) {
+    const { default: Anthropic } = await import("@anthropic-ai/sdk");
+    const client = new Anthropic({ apiKey: chave, timeout: 240_000, maxRetries: 1 });
+    const req: any = { model: modelo, max_tokens: 8000, system: [{ type: "text", text: sistema, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: pedido }] };
+    const r: any = await client.messages.create(req);
+    const texto = (r.content || []).map((b: any) => (b.type === "text" ? b.text : "")).join("");
+    return { texto, usage: r.usage || {} };
+}
+
+/* ───────── Uma conta ───────── */
+
+export interface ResultadoConta { owner_id: string; cliente: string; run_id: string | null; status: "concluido" | "rejeitado" | "erro" | "sem_dados"; decisoes: number; rejeitadas: number; erro?: string; usd?: number }
+
+export async function decidirConta(ownerId: string, opts: { agora?: Date; origem?: string; parentRunId?: string | null; traceId?: string } = {}): Promise<ResultadoConta> {
+    const agora = opts.agora || new Date(), dia = spDay(agora);
+    const chave = pubChave(), modelo = pubModelo();
+    const nome = (await nomesDasContas([ownerId]).catch(() => new Map())).get(ownerId) || "Conta sem nome";
+    if (!chave) return { owner_id: ownerId, cliente: nome, run_id: null, status: "erro", decisoes: 0, rejeitadas: 0, erro: "Falta a chave da IA (ANTHROPIC_API_KEY_PUB ou ANTHROPIC_API_KEY) no servidor." };
+    const a = await analisarConta(ownerId);
+    if (!a) return { owner_id: ownerId, cliente: nome, run_id: null, status: "sem_dados", decisoes: 0, rejeitadas: 0 };
+
+    const listas = await listasDoCliente(ownerId).catch(() => []);
+    const [metas, tarefas, notaClickup, msgs] = await Promise.all([metasDoMes(ownerId, dia).catch(() => null), tarefasRecentes(listas, dia).catch(() => []), notaDoGestor(listas, dia).catch(() => null), mensagensDoGrupo(ownerId).catch(() => null)]);
+    // Lado do gestor: anotação no ClickUp; se vazia, o relatório que ele mandou no grupo de WhatsApp do cliente.
+    const rel = msgs ? relatorioDoGestor(msgs) : [];
+    const nota = notaClickup?.texto ? { ...notaClickup, fonte: "clickup" } : rel.length
+        ? { texto: rel.map(m => `[${new Date(m.em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${m.autor}] ${m.texto}`).join("\n\n").slice(0, 6000), tarefa: notaClickup?.tarefa || null, concluida: rel[0].em, fonte: "whatsapp" }
+        : notaClickup ? { ...notaClickup, fonte: msgs ? "clickup+whatsapp_vazio" : "clickup" } : null;
+    const fatos: Fatos = montarFatos({ conta: a.cliente, ownerId, dia, regua: a.regua, comp: a, classificacao: a.classificacao, metas, tarefas, itemDe: a.itemDe });
+    fatos.correcoes_dono = await correcoesDoDono(ownerId).catch(() => []);
+    if (msgs?.length) fatos.mensagens_cliente = msgs.filter(m => !m.doGestor).slice(-20).map(m => ({ autor: m.autor, texto: m.texto.slice(0, 400), em: m.em.slice(0, 16) }));
+    const est: Estrategia = estrategia(fatos);
+    const runId = randomUUID(), traceId = opts.traceId || randomUUID(), inicio = Date.now();
+    await supabase.from("agent_runs").insert({
+        id: runId, trace_id: traceId, parent_run_id: opts.parentRunId || null, agent_slug: AGENTE_SLUG, operacao: "otimizacao_semanal", status: "em_execucao",
+        entrada: { owner_id: ownerId, cliente: a.cliente, dia, origem: opts.origem || "cron", fatos, estrategia: est, nota_gestor: nota, grupo_whatsapp: msgs ? { mensagens: msgs.length, do_gestor: msgs.filter(m => m.doGestor).length } : null, cobertura: a.classificacao.cobertura },
+        modelo, erros: [], iniciado_em: new Date(inicio).toISOString(),
+    });
+
+    const sistema = montarSistema(a.listas, a.regua);
+    let usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as Record<string, number>;
+    const soma = (u: any) => { for (const k of Object.keys(usage)) usage[k] += Number(u?.[k] || 0); };
+    let val: Validacao | null = null, decisoes: Decisao[] = [], tentativas = 0, erro: string | null = null;
+    try {
+        let pedido = montarPedido(fatos, est);
+        while (tentativas < 2) {
+            tentativas++;
+            const r = await chamarModelo(sistema, pedido, chave, modelo);
+            soma(r.usage);
+            const ds = extrairDecisoes(r.texto);
+            if (!ds) { erro = "resposta do modelo sem JSON de decisões"; pedido = montarPedido(fatos, est, ["Responda só com o JSON {\"decisoes\": [...]}."]); continue; }
+            decisoes = ds; erro = null;
+            val = validar(ds, fatos, est);
+            if (val.passou) break;
+            pedido = montarPedido(fatos, est, val.rejeitadas.flatMap(x => x.motivos.map(m => `${x.decisao?.alvo_id} (${x.decisao?.acao}): ${m}`)).slice(0, 40));
+        }
+    } catch (e) { erro = curto(e); }
+
+    const preco = PRECOS[modelo] || PRECOS["claude-opus-5-5"];
+    const usd = Math.round(((usage.input_tokens + usage.cache_creation_input_tokens * 1.25 + usage.cache_read_input_tokens * 0.1) * preco[0] + usage.output_tokens * preco[1]) / 1e6 * 1e4) / 1e4;
+    const aprovadas = val?.aprovadas || [];
+    const status: ResultadoConta["status"] = erro && !val ? "erro" : val?.passou ? "concluido" : "rejeitado";
+    await supabase.from("agent_runs").update({
+        status, saida: { decisoes: aprovadas, total_propostas: decisoes.length, tentativas },
+        validacao: val ? { aprovadas: aprovadas.length, rejeitadas: val.rejeitadas } : null, passou: val?.passou ?? false,
+        erros: erro ? [erro] : [], usage: { ...usage, usd }, terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio,
+    }).eq("id", runId);
+
+    if (aprovadas.length) {
+        const linhas = aprovadas.map(d => {
+            const alvo = fatos.alvos[d.alvo_id];
+            return {
+                run_id: runId, trace_id: traceId, owner_id: ownerId, dia, fase: "simulacao", frente: "otimizacao_semanal",
+                alvo_tipo: alvo?.tipo || "anuncio", alvo_id: d.alvo_id, alvo_nome: alvo?.nome || d.alvo_id, acao: d.acao, regra: String(d.regra).slice(0, 60),
+                evidencia: d.evidencia, tendencia: d.tendencia, confianca: d.confianca, alternativa_descartada: d.alternativa_descartada, muda_se: d.muda_se,
+                // Retrato do alvo no dia da decisão: a tela mostra os números lado a lado sem depender do log.
+                decisao: { ...d, alvo_snapshot: alvo ? { janelas: alvo.janelas, item: alvo.item || null, campanha_atual: alvo.campanha_atual || null, etapa: alvo.etapa, roas_objetivo: alvo.roas_objetivo ?? null, orcamento_diario: alvo.orcamento_diario ?? null, preco: alvo.preco ?? null, estoque: alvo.estoque ?? null } : null },
+                validacao: { passou: true }, status: "registrada",
+            };
+        });
+        const { error } = await supabase.from("ads_agent_decisoes").insert(linhas);
+        if (error) console.error("[PUB-AGENTE] Falha ao gravar decisões:", error.message);
+        await supabase.from("agent_events").insert({ tipo: "publicidade.decisao.registrada", setor_origem: "publicidade", agent_slug: AGENTE_SLUG, trace_id: traceId, payload: { run_id: runId, owner_id: ownerId, dia, decisoes: aprovadas.length }, status: "pendente" });
+    }
+    return { owner_id: ownerId, cliente: a.cliente, run_id: runId, status, decisoes: aprovadas.length, rejeitadas: val?.rejeitadas.length || 0, erro: erro || undefined, usd };
+}
+
+/* ───────── Todas as contas (cron) ───────── */
+
+export const decisorLigado = () => process.env.ADS_AGENT_DECISOR_ENABLED === "true";
+
+/**
+ * Roda o decisor nas contas com coleta completa do dia. ADS_AGENT_DECISOR_CONTAS (lista de owner_id separada por vírgula)
+ * limita a um piloto. Uma conta por vez; erro de uma não derruba as outras.
+ */
+export async function rodarDecisor(agora: Date, ownerId?: string): Promise<{ contas: number; concluidas: number; rejeitadas: number; erros: number; usd: number }> {
+    const dia = spDay(agora);
+    let q = supabase.from("ads_agent_inbox").select("owner_id,collected_at").eq("janela", "7d").eq("status", "completo");
+    if (ownerId) q = q.eq("owner_id", ownerId);
+    const { data, error } = await q;
+    if (error) throw error;
+    const piloto = (process.env.ADS_AGENT_DECISOR_CONTAS || "").split(",").map(s => s.trim()).filter(Boolean);
+    const contas = [...new Set((data || []).filter(r => spDay(new Date(r.collected_at)) === dia).map(r => String(r.owner_id)))]
+        .filter(o => !piloto.length || piloto.includes(o));
+    const traceId = randomUUID();
+    const r = { contas: contas.length, concluidas: 0, rejeitadas: 0, erros: 0, usd: 0 };
+    for (const o of contas) {
+        const x = await decidirConta(o, { agora, origem: "cron", traceId }).catch(e => ({ status: "erro", erro: curto(e), usd: 0 } as any));
+        if (x.status === "concluido") r.concluidas++; else if (x.status === "rejeitado") r.rejeitadas++; else if (x.status === "erro") r.erros++;
+        r.usd += x.usd || 0;
+        console.log("[PUB-AGENTE]", JSON.stringify({ owner_id: o, cliente: x.cliente, status: x.status, decisoes: x.decisoes, rejeitadas: x.rejeitadas, erro: x.erro }));
+    }
+    r.usd = Math.round(r.usd * 100) / 100;
+    return r;
+}

@@ -4,6 +4,7 @@ import { collectorEnabled, runAdsAgentCollection } from './services/adsAgentColl
 import { productionDeps, registrarRodada } from './services/adsAgentCollectorDeps';
 import { atualizarFotos } from './services/publicidade/fotoDeps';
 import { atualizarItens } from './services/publicidade/itensDeps';
+import { decisorLigado, rodarDecisor } from './services/publicidade/agenteDeps';
 import { runWithObservabilityContext } from './utils/observability';
 
 // Coletor do Agente de Publicidade. Roda num cron próprio do Railway (10h40 de São Paulo = 13:40 UTC),
@@ -11,6 +12,7 @@ import { runWithObservabilityContext } from './utils/observability';
 // serviço do cron (1000 ms = 1 chamada por segundo). Só lê o Mercado Livre e só escreve nas tabelas ads_agent_* (caixa, foto, mudanças e itens).
 // ADS_AGENT_ITENS_ENABLED=false desliga a etapa de itens dos grupos.
 // ADS_AGENT_OWNER_ID: roda só uma conta (teste). ADS_AGENT_COLLECTOR_ENABLED=true é obrigatório.
+// ADS_AGENT_DECISOR_ENABLED=true liga o decisor (simulação) depois da coleta; ADS_AGENT_DECISOR_CONTAS limita a um piloto.
 
 export async function runAdsAgentDaily(): Promise<number> {
     if (!collectorEnabled()) {
@@ -33,6 +35,12 @@ export async function runAdsAgentDaily(): Promise<number> {
             await atualizarItens(new Date(), ownerId)
                 .then(r => console.log('[ADS-AGENT] ITENS', JSON.stringify(r)))
                 .catch((e: any) => console.error('[ADS-AGENT] Falha nos itens dos grupos:', String(e?.message || e).slice(0, 200)));
+        }
+        // Agente de Publicidade em simulação (fase 1): decide e registra, não executa nada. Liga com ADS_AGENT_DECISOR_ENABLED=true.
+        if (decisorLigado()) {
+            await rodarDecisor(new Date(), ownerId)
+                .then(r => console.log('[ADS-AGENT] DECISOR', JSON.stringify(r)))
+                .catch((e: any) => console.error('[ADS-AGENT] Falha no decisor:', String(e?.message || e).slice(0, 200)));
         }
     }
     if (ownerId && summary.accounts === 0) {

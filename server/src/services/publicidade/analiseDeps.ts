@@ -1,0 +1,74 @@
+/**
+ * Análise de uma conta (banco): coleta nas 4 janelas, mudanças, preço/estoque e sinais da régua.
+ * Usada pela rota /coleta/:ownerId (tela Contas) e pelo agente (decisor). Só leitura.
+ */
+import { supabase } from "../../config/supabase";
+import { readCfg } from "../comercialData";
+import { CFG_KEY, efetiva, type CfgSalva } from "./config";
+import { JANELAS_VALIDAS, comparativo } from "./coleta";
+import { ROTULO_TIPO } from "./foto";
+import { precoEstoqueDoGrupo } from "./itens";
+import { classificar, normalizarTitulo, type Listing } from "./sinais";
+import { contextoDosItens, type ItemContexto } from "./agente";
+
+export async function nomesDasContas(owners: string[]) {
+    const nomes = new Map<string, string>();
+    if (!owners.length) return nomes;
+    const { data, error } = await supabase.from("ml_tokens").select("owner_id,client_name").in("owner_id", owners);
+    if (error) throw error;
+    for (const t of data || []) if (t.client_name) nomes.set(String(t.owner_id), String(t.client_name));
+    return nomes;
+}
+
+export async function analisarConta(ownerId: string) {
+    const { data, error } = await supabase.from("ads_agent_inbox")
+        .select("janela,date_from,date_to,status,error,warnings,collected_at,payload")
+        .eq("owner_id", ownerId).in("janela", JANELAS_VALIDAS);
+    if (error) throw error;
+    if (!data?.length) return null;
+    const hoje = new Date(), d = (n: number) => { const x = new Date(hoje); x.setDate(x.getDate() - n); return x.toISOString().slice(0, 10); };
+    const [nomes, mud, salva, lst, com, grp, ven] = await Promise.all([
+        nomesDasContas([ownerId]),
+        supabase.from("ads_agent_mudancas").select("dia,dia_anterior,origem,tipo,entidade,entidade_id,nome,campanha,antes,depois")
+            .eq("owner_id", ownerId).order("dia", { ascending: false }).limit(300),
+        readCfg<CfgSalva>(CFG_KEY, {}),
+        supabase.from("ml_listings").select("item_id,title,price,available_quantity").eq("owner_id", ownerId).limit(20000),
+        supabase.from("ml_client_commerce_daily").select("metric_date,total_revenue").eq("owner_id", ownerId).gte("metric_date", d(30)).lte("metric_date", d(1)),
+        supabase.from("ads_agent_itens").select("ad_group_id,item_id,price").eq("owner_id", ownerId).neq("item_id", "").limit(50000),
+        // Vendas de todos os canais por item (aba Métricas): curva ABC e tendência do item, não só do Ads.
+        supabase.from("ml_item_sales_daily").select("item_id,title,metric_date,revenue,units").eq("owner_id", ownerId).gte("metric_date", d(60)).lte("metric_date", d(1)).limit(50000),
+    ]);
+    if (mud.error) throw mud.error;
+    const mudancas = (mud.data || []).map(m => ({ ...m, rotulo: ROTULO_TIPO[m.tipo] || m.tipo }));
+    const comp = comparativo(data as any[]);
+    // Preço e estoque: por MLB quando casa; senão pelo grupo do Ads; por último pelo título (sem chutar título repetido).
+    const porId = new Map<string, Listing>(), porTitulo = new Map<string, Listing | null>();
+    for (const l of lst.data || []) {
+        const v = { price: l.price != null ? Number(l.price) : null, estoque: l.available_quantity != null ? Number(l.available_quantity) : null };
+        porId.set(String(l.item_id).toUpperCase(), v);
+        const t = normalizarTitulo(String(l.title || ""));
+        if (t) porTitulo.set(t, porTitulo.has(t) ? null : v);
+    }
+    const soma = (desde: string) => (com.data || []).filter(r => String(r.metric_date) >= desde).reduce((s, r) => s + Number(r.total_revenue || 0), 0);
+    const itensPorGrupo = new Map<string, { item_id: string; price: number | null }[]>();
+    for (const g of grp.data || []) itensPorGrupo.set(String(g.ad_group_id), [...(itensPorGrupo.get(String(g.ad_group_id)) || []), { item_id: String(g.item_id), price: g.price != null ? Number(g.price) : null }]);
+    const precoDoGrupo = (gid: string): Listing | null => {
+        const itens = itensPorGrupo.get(gid); if (!itens?.length) return null;
+        const r = precoEstoqueDoGrupo(itens, mlb => porId.get(mlb));
+        return r.price != null || r.estoque != null ? { price: r.price, estoque: r.estoque } : null;
+    };
+    const ef = efetiva(salva);
+    const classificacao = classificar(comp.anuncios as any[], comp.campanhas as any[], ef.regua,
+        ad => porId.get(String(ad.mlb_id || ad.item_id).toUpperCase()) || precoDoGrupo(String((ad as any).ad_group_id || "")) || porTitulo.get(normalizarTitulo(ad.title)) || null,
+        { fat30: com.data?.length ? soma(d(30)) : null, fat7: com.data?.length ? soma(d(7)) : null });
+    const ctx = contextoDosItens((ven.data || []) as any[], d(1));
+    const itemDe = (ad: any): ItemContexto | null => {
+        const id = String(ad.mlb_id || ad.item_id || "").toUpperCase();
+        const direto = ctx.porId.get(id);
+        if (direto) return { ...direto };
+        for (const it of itensPorGrupo.get(String(ad.ad_group_id || "")) || []) { const c = ctx.porId.get(String(it.item_id).toUpperCase()); if (c) return { ...c }; }
+        const t = ctx.porTitulo.get(normalizarTitulo(ad.title || ""));
+        return t ? { ...t } : null;
+    };
+    return { owner_id: ownerId, cliente: nomes.get(ownerId) || "Conta sem nome", ...comp, mudancas, classificacao, regua: ef.regua, listas: ef.listas, itemDe };
+}
