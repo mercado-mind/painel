@@ -23,7 +23,8 @@ const classificacao: any = {
 const fatos = (): Fatos => montarFatos({ conta: "João", ownerId: "o1", dia: "2026-12-04", regua: REGUA_PADRAO, comp, classificacao, metas: { faturamento: 40000, investimento: 1000, roas: 10, tacos: 5 }, tarefas: [] });
 const base = (x: Partial<Decisao> = {}): Decisao => ({
     alvo_id: "CAMP-1", acao: "subir_roas_objetivo", regra: "S2", roas_objetivo_proposto: 5,
-    evidencia: [{ janela: "7d", metrica: "cliques", valor: 173 }, { janela: "7d", metrica: "unidades", valor: 0 }],
+    situacao: "Visibilidade com ROAS obj. 4,5", sugestao: "Subir o ROAS obj. para 5", porque: ["173 cliques sem venda em 7 dias", "ROAS 30d de 2,34 já abaixo da faixa"],
+    evidencia: [{ janela: "7d", metrica: "cliques", valor: 173 }, { janela: "30d", metrica: "roas", valor: 2.34 }],
     tendencia: "caindo", confianca: "Seguro", alternativa_descartada: "pausar", muda_se: "venda", executar: false, ...x,
 });
 
@@ -61,7 +62,7 @@ test("validador aprova decisão correta", () => {
 
 test("validador barra número inventado, métrica inexistente e execução na simulação", () => {
     const f = fatos();
-    assert.match(validar([base({ evidencia: [{ janela: "7d", metrica: "cliques", valor: 999 }, { janela: "7d", metrica: "unidades", valor: 0 }] })], f).rejeitadas[0].motivos.join(), /citou 999/);
+    assert.match(validar([base({ evidencia: [{ janela: "7d", metrica: "cliques", valor: 999 }, { janela: "30d", metrica: "roas", valor: 2.34 }] })], f).rejeitadas[0].motivos.join(), /citou 999/);
     assert.equal(validar([base({ evidencia: [{ janela: "15d", metrica: "cliques", valor: 1 }, { janela: "7d", metrica: "unidades", valor: 0 }] })], f).passou, false);
     assert.equal(validar([base({ executar: true })], f).passou, false);
 });
@@ -78,7 +79,7 @@ test("validador: pausar sem correção anterior e desligar visibilidade sem inst
 
 test("validador: contenção barra aumento de orçamento", () => {
     const f = fatos(), est = estrategia(f);
-    const d = base({ alvo_id: "CAMP-2", acao: "ajustar_orcamento", orcamento_proposto: 90, roas_objetivo_proposto: undefined, evidencia: [{ janela: "7d", metrica: "roas", valor: 10.17 }, { janela: "7d", metrica: "custo", valor: 271.77 }] });
+    const d = base({ alvo_id: "CAMP-2", acao: "ajustar_orcamento", orcamento_proposto: 90, roas_objetivo_proposto: undefined, evidencia: [{ janela: "7d", metrica: "roas", valor: 10.17 }, { janela: "30d", metrica: "custo", valor: 936.77 }] });
     assert.equal(validar([d], f).passou, true);
     assert.match(validar([d], f, est).rejeitadas[0].motivos.join(), /contenção/);
 });
@@ -86,6 +87,7 @@ test("validador: contenção barra aumento de orçamento", () => {
 test("validador: Seguro com 1 evidência, duplicata e dados insuficientes sem lista", () => {
     const f = fatos();
     assert.equal(validar([base({ evidencia: [{ janela: "7d", metrica: "cliques", valor: 173 }] })], f).passou, false);
+    assert.equal(validar([base({ acao: "dados_insuficientes", evidencia: [], confianca: "Suposição", falta: ["preço"] })], f).passou, true);
     assert.equal(validar([base(), base()], f).rejeitadas.length, 1);
     assert.equal(validar([base({ acao: "dados_insuficientes", evidencia: [], confianca: "Suposição" })], f).passou, false);
 });
@@ -133,4 +135,34 @@ test("WhatsApp: separa o relatório do gestor das mensagens do cliente", () => {
     assert.equal(msgs.length, 3);
     assert.equal(relatorioDoGestor(msgs).length, 1);
     assert.equal(msgs.filter(m => !m.doGestor)[0].texto, "Quero gastar no máximo 1000 no mês");
+});
+
+import { contextoDosItens, curvaABC } from "../src/services/publicidade/agente";
+
+test("nunca decidir no primeiro dado: mudança com 1 fator ou 1 janela é barrada", () => {
+    const f = fatos();
+    assert.match(validar([base({ porque: ["só o CPC"] })], f).rejeitadas[0].motivos.join(), /2 fatores/);
+    assert.match(validar([base({ evidencia: [{ janela: "7d", metrica: "cliques", valor: 173 }, { janela: "7d", metrica: "unidades", valor: 0 }] })], f).rejeitadas[0].motivos.join(), /mais de uma janela/);
+    assert.match(validar([base({ situacao: "" })], f).rejeitadas[0].motivos.join(), /situação/);
+});
+
+test("curva ABC 80/15/5 e contexto do item com curva anterior e tendência", () => {
+    const c = curvaABC(new Map([["a", 800], ["b", 150], ["c", 50]]));
+    assert.deepEqual([c.get("a"), c.get("b"), c.get("c")], ["A", "B", "C"]);
+    const v: any[] = [];
+    for (let i = 0; i < 30; i++) { const dia = new Date(Date.UTC(2026, 11, 3 - i)).toISOString().slice(0, 10); v.push({ item_id: "MLB1", title: "Massa", metric_date: dia, revenue: 100, units: 1 }, { item_id: "MLB2", title: "Cera", metric_date: dia, revenue: 10, units: 1 }); }
+    for (let i = 30; i < 60; i++) { const dia = new Date(Date.UTC(2026, 11, 3 - i)).toISOString().slice(0, 10); v.push({ item_id: "MLB2", title: "Cera", metric_date: dia, revenue: 100, units: 1 }, { item_id: "MLB1", title: "Massa", metric_date: dia, revenue: 5, units: 1 }); }
+    const ctx = contextoDosItens(v, "2026-12-03");
+    const m1 = ctx.porId.get("MLB1")!;
+    assert.equal(m1.curva, "A"); assert.equal(m1.curva_anterior, "C"); assert.equal(m1.unidades_30d, 30); assert.equal(m1.unidades_7d, 7);
+    assert.equal(ctx.porTitulo.get("cera")!.curva, "B");
+});
+
+test("mover de campanha exige olhar o item quando há dado do item", () => {
+    const f = fatos();
+    f.alvos["MLB1"].item = { curva: "A", curva_anterior: "B", unidades_30d: 40, receita_30d: 4000, unidades_7d: 12, receita_7d: 1200, unidades_30d_anterior: 20, receita_30d_anterior: 2000, participacao_ads_pct: 10, tendencia_vendas: "subindo" };
+    const mover = base({ alvo_id: "MLB1", acao: "mover_campanha", etapa_destino: "rentabilidade", roas_objetivo_proposto: 12, evidencia: [{ janela: "7d", metrica: "cliques", valor: 27 }, { janela: "30d", metrica: "roas", valor: 6.32 }] });
+    assert.match(validar([mover], f).rejeitadas[0].motivos.join(), /olhar o item/);
+    const ok = { ...mover, evidencia: [...mover.evidencia, { janela: "item", metrica: "unidades_30d", valor: 40 }] };
+    assert.equal(validar([ok], f).passou, true, JSON.stringify(validar([ok], f).rejeitadas));
 });

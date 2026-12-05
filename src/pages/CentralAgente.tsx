@@ -31,7 +31,7 @@ export default function Publicidade() {
         <p className="text-sm text-slate-500">Coleta diária das contas, análise por janela, decisões do agente e a configuração de como ele pensa.</p></div>
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
         <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700" title="O painel lê o Mercado Ads de cada conta uma vez por dia, às 10h40."><span className="h-2 w-2 rounded-full bg-emerald-600" />{ultima ? `Coleta de ${quando(ultima)}` : "Coleta diária"} · todo dia, 10h40</span>
-        <span className={cn("inline-flex items-center gap-1.5 font-semibold", ultimaDecisao ? "text-blue-700" : "text-slate-500")} title="Fase 1 (treinamento): o agente decide e registra, mas não executa nada. As decisões aparecem em Decisões, ao lado do gestor."><span className={cn("h-2 w-2 rounded-full", ultimaDecisao ? "bg-blue-600" : "bg-slate-300")} />Agente: em simulação{ultimaDecisao ? ` · última ${quando(ultimaDecisao)}` : exec.data?.ligado ? " · roda após a coleta" : ""}</span>
+        <span className={cn("inline-flex items-center gap-1.5 font-semibold", ultimaDecisao ? "text-blue-700" : "text-slate-500")} title="Fase 1 (treinamento): o agente decide e registra, mas não executa nada. As decisões aparecem na aba Decisões."><span className={cn("h-2 w-2 rounded-full", ultimaDecisao ? "bg-blue-600" : "bg-slate-300")} />Agente: em simulação{ultimaDecisao ? ` · última ${quando(ultimaDecisao)}` : exec.data?.ligado ? " · roda após a coleta" : ""}</span>
       </div>
     </div>
 

@@ -9,6 +9,7 @@ import { JANELAS_VALIDAS, comparativo } from "./coleta";
 import { ROTULO_TIPO } from "./foto";
 import { precoEstoqueDoGrupo } from "./itens";
 import { classificar, normalizarTitulo, type Listing } from "./sinais";
+import { contextoDosItens, type ItemContexto } from "./agente";
 
 export async function nomesDasContas(owners: string[]) {
     const nomes = new Map<string, string>();
@@ -26,7 +27,7 @@ export async function analisarConta(ownerId: string) {
     if (error) throw error;
     if (!data?.length) return null;
     const hoje = new Date(), d = (n: number) => { const x = new Date(hoje); x.setDate(x.getDate() - n); return x.toISOString().slice(0, 10); };
-    const [nomes, mud, salva, lst, com, grp] = await Promise.all([
+    const [nomes, mud, salva, lst, com, grp, ven] = await Promise.all([
         nomesDasContas([ownerId]),
         supabase.from("ads_agent_mudancas").select("dia,dia_anterior,origem,tipo,entidade,entidade_id,nome,campanha,antes,depois")
             .eq("owner_id", ownerId).order("dia", { ascending: false }).limit(300),
@@ -34,6 +35,8 @@ export async function analisarConta(ownerId: string) {
         supabase.from("ml_listings").select("item_id,title,price,available_quantity").eq("owner_id", ownerId).limit(20000),
         supabase.from("ml_client_commerce_daily").select("metric_date,total_revenue").eq("owner_id", ownerId).gte("metric_date", d(30)).lte("metric_date", d(1)),
         supabase.from("ads_agent_itens").select("ad_group_id,item_id,price").eq("owner_id", ownerId).neq("item_id", "").limit(50000),
+        // Vendas de todos os canais por item (aba Métricas): curva ABC e tendência do item, não só do Ads.
+        supabase.from("ml_item_sales_daily").select("item_id,title,metric_date,revenue,units").eq("owner_id", ownerId).gte("metric_date", d(60)).lte("metric_date", d(1)).limit(50000),
     ]);
     if (mud.error) throw mud.error;
     const mudancas = (mud.data || []).map(m => ({ ...m, rotulo: ROTULO_TIPO[m.tipo] || m.tipo }));
@@ -58,5 +61,14 @@ export async function analisarConta(ownerId: string) {
     const classificacao = classificar(comp.anuncios as any[], comp.campanhas as any[], ef.regua,
         ad => porId.get(String(ad.mlb_id || ad.item_id).toUpperCase()) || precoDoGrupo(String((ad as any).ad_group_id || "")) || porTitulo.get(normalizarTitulo(ad.title)) || null,
         { fat30: com.data?.length ? soma(d(30)) : null, fat7: com.data?.length ? soma(d(7)) : null });
-    return { owner_id: ownerId, cliente: nomes.get(ownerId) || "Conta sem nome", ...comp, mudancas, classificacao, regua: ef.regua, listas: ef.listas };
+    const ctx = contextoDosItens((ven.data || []) as any[], d(1));
+    const itemDe = (ad: any): ItemContexto | null => {
+        const id = String(ad.mlb_id || ad.item_id || "").toUpperCase();
+        const direto = ctx.porId.get(id);
+        if (direto) return { ...direto };
+        for (const it of itensPorGrupo.get(String(ad.ad_group_id || "")) || []) { const c = ctx.porId.get(String(it.item_id).toUpperCase()); if (c) return { ...c }; }
+        const t = ctx.porTitulo.get(normalizarTitulo(ad.title || ""));
+        return t ? { ...t } : null;
+    };
+    return { owner_id: ownerId, cliente: nomes.get(ownerId) || "Conta sem nome", ...comp, mudancas, classificacao, regua: ef.regua, listas: ef.listas, itemDe };
 }

@@ -13,7 +13,7 @@ const ETAPAS: { t: string; d: string; estado: "rodando" | "simulacao" | "constru
   { t: "Foto diária", d: "Depois da coleta guarda como cada conta está e lista o que mudou desde ontem.", estado: "rodando", icon: Camera },
   { t: "Classificação", d: "Régua aplicada por código: só mede, não decide. Separa rotina de exceção (aba Contas › Sinais).", estado: "rodando", icon: Scale },
   { t: "Decisão do agente", d: "Estratégico (metas e ClickUp) + decisor (IA) no formato padrão, conferido pelo validador. Nada é executado.", estado: "simulacao", icon: Bot },
-  { t: "Comparação", d: "Agente × gestor (foto do dia seguinte + anotação no ClickUp), nos quatro lados, com o seu veredito.", estado: "simulacao", icon: GitCompare },
+  { t: "Sua avaliação", d: "Você marca concordo ou discordo em cada decisão. A comparação com o gestor volta quando ele registrar o que faz.", estado: "simulacao", icon: GitCompare },
   { t: "Aprendizado", d: "Seus vereditos viram padrões, só com a sua aprovação. Resultado 7 dias depois.", estado: "construir", icon: GraduationCap },
 ];
 
@@ -99,5 +99,5 @@ function Rodadas({ rodadas, contas }: { rodadas: Coleta["rodadas"]; contas: Cont
 function DecisoesKpi() {
   const q = useQuery<{ dia: string | null; placar: { decisoes: number; contas: number } | null }>({ queryKey: ["publicidade", "decisoes", ""], queryFn: () => apiRequest("/api/agente-mm/decisoes", { noCache: true }) as any, retry: false, refetchOnWindowFocus: false });
   const p = q.data?.placar;
-  return <Kpi titulo="Decisões do agente" valor={p ? String(p.decisoes) : "—"} sub={p && q.data?.dia ? `${p.contas} contas · ${q.data.dia.split("-").reverse().slice(0, 2).join("/")} · simulação` : "nenhuma ainda"} ajuda="Fase 1 (treinamento): o agente decide e registra, mas não executa nada. Compare com o gestor na aba Decisões." />;
+  return <Kpi titulo="Decisões do agente" valor={p ? String(p.decisoes) : "—"} sub={p && q.data?.dia ? `${p.contas} contas · ${q.data.dia.split("-").reverse().slice(0, 2).join("/")} · simulação` : "nenhuma ainda"} ajuda="Fase 1 (treinamento): o agente decide e registra, mas não executa nada. Avalie cada decisão na aba Decisões." />;
 }
