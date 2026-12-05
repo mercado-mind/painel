@@ -49,6 +49,8 @@ import { CLICKUP_WEBHOOK_QUEUE } from "./queues/clickupWebhookQueue";
 import { ClickUpWebhookJob, ClickUpWebhookJobService } from "./services/clickupWebhookJobService";
 import { ANUNCIO_FLOW_QUEUE } from "./queues/anuncioFlowQueue";
 import { AnuncioFlowJobService } from "./services/anuncioFlowJobService";
+import { ANUNCIO_PUBLISH_QUEUE } from "./queues/anuncioPublishQueue";
+import { AnuncioPublishJobService } from "./services/anuncioPublishJobService";
 import { scheduleCommentWebhookSetupOnBoot } from "./services/clickupWebhookCommentSetupRuntime";
 
 dotenv.config();
@@ -313,6 +315,20 @@ async function runWorker() {
             }
         });
         console.log("[WORKER] Fila persistente de ANUNCIO_FLOW ativa.");
+
+        // [Fase 2] Publicação do anúncio (copy + ML). Concurrency 1.
+        const anuncioPublishWorker = manageWorker(new Worker(ANUNCIO_PUBLISH_QUEUE, async (job: any) => {
+            console.log(`[WORKER] Processando ANUNCIO_PUBLISH tarefa ${job.data.taskId}`);
+            await AnuncioPublishJobService.process(job.data);
+        }, { connection: redisConnection, concurrency: 1 }));
+        anuncioPublishWorker.on("failed", async (job: any, err: any) => {
+            console.error(`[WORKER] Falha no ANUNCIO_PUBLISH ${job?.id}:`, err.message);
+            const attempts = Number(job?.opts?.attempts || 1);
+            if (job && job.attemptsMade >= attempts) {
+                await AnuncioPublishJobService.markFailed(job.data.taskId, err.message).catch(() => {});
+            }
+        });
+        console.log("[WORKER] Fila persistente de ANUNCIO_PUBLISH ativa.");
         // Confere/acrescenta os eventos de comentário no webhook (lock evita execução dupla).
         scheduleCommentWebhookSetupOnBoot();
 

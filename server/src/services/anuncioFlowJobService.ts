@@ -23,6 +23,9 @@ import { ClickUpService } from "./clickupService";
 import { scavioProduct } from "./scavioService";
 import { gerarPrompts, gerarImagem } from "./adImageAgent";
 import { getAnuncioFlowQueue } from "../queues/anuncioFlowQueue";
+import { AnuncioPublishJobService } from "./anuncioPublishJobService";
+
+const BUCKET_IMAGENS = "test-agente-imagens";
 
 /** Lista "Demanda Anúncio" do DEMO Mercado Mind — único alvo nesta fase. */
 export const DEMO_LIST_ID = "1400480000018648";
@@ -70,8 +73,8 @@ export class AnuncioFlowJobService {
             (await axios.get(cover, { responseType: "arraybuffer", timeout: 30_000 })).data as ArrayBuffer,
         );
         const coverB64 = coverBuf.toString("base64");
-        await ClickUpService.attachBufferToTask(taskId, coverBuf, "capa.png")
-            .catch((e) => console.error(`[AnuncioFlow] falha ao anexar capa:`, e?.message));
+        await ClickUpService.attachBufferToTask(taskId, coverBuf, "00-referencia.png")
+            .catch((e) => console.error(`[AnuncioFlow] falha ao anexar referência:`, e?.message));
 
         // 5) gera os 6 prompts (capa como referência)
         let t0 = Date.now();
@@ -79,21 +82,36 @@ export class AnuncioFlowJobService {
         await this.registrar(data, "prompts", null, pr.error, pr.model, t0, pr.custoUsd);
         if (!pr.prompts.length) throw new Error(pr.error || "Agente não devolveu os prompts.");
 
-        // 6) gera cada imagem e anexa na tarefa (uma a uma, sempre a capa original como referência)
+        // 6) gera cada imagem: anexa na tarefa (01..06) e sobe pro storage (URL pública p/ o ML na Fase 2)
+        const imagensGeradas: { tipo: string; ordem: number; url: string }[] = [];
+        let ordem = 0;
         for (const p of pr.prompts) {
+            ordem++;
             t0 = Date.now();
             const img = await gerarImagem({ prompt: p.prompt, imagemBase64: coverB64 });
             if (img.b64) {
                 const buf = Buffer.from(img.b64, "base64");
-                await ClickUpService.attachBufferToTask(taskId, buf, `${p.tipo}.png`)
-                    .catch((e) => console.error(`[AnuncioFlow] falha ao anexar ${p.tipo}:`, e?.message));
+                const nome = `0${ordem}-${p.tipo}.png`;
+                await ClickUpService.attachBufferToTask(taskId, buf, nome)
+                    .catch((e) => console.error(`[AnuncioFlow] falha ao anexar ${nome}:`, e?.message));
+                try {
+                    const path = `${taskId}/${nome}`;
+                    const { error: upErr } = await supabase.storage.from(BUCKET_IMAGENS).upload(path, buf, { contentType: "image/png", upsert: true });
+                    if (!upErr) {
+                        const { data: pub } = supabase.storage.from(BUCKET_IMAGENS).getPublicUrl(path);
+                        if (pub?.publicUrl) imagensGeradas.push({ tipo: p.tipo, ordem, url: pub.publicUrl });
+                    }
+                } catch (e: any) {
+                    console.error(`[AnuncioFlow] falha ao subir ${nome} no storage:`, e?.message);
+                }
             }
             await this.registrar(data, p.tipo, img.b64 ? "ok" : null, img.error, img.model, t0, img.custoUsd);
         }
 
-        // 7) move para "criação de anúncio" (o agente de copy assume na Fase 2)
+        // 7) move para "criação de anúncio" e encadeia a Fase 2 (copy + publicação)
         await ClickUpService.updateTaskStatus(taskId, STATUS_CRIACAO_ANUNCIO);
-        console.log(`[AnuncioFlow] Concluído tarefa ${taskId}`);
+        await AnuncioPublishJobService.enqueue({ taskId, traceId, userId: data.userId, imagens: imagensGeradas });
+        console.log(`[AnuncioFlow] Concluído tarefa ${taskId} — Fase 2 enfileirada (${imagensGeradas.length} imagens).`);
     }
 
     static async markFailed(taskId: string, message: string): Promise<void> {
