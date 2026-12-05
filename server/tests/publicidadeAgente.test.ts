@@ -87,9 +87,11 @@ test("validador: pausar sem correção anterior e desligar visibilidade sem inst
 
 test("validador: contenção barra aumento de orçamento", () => {
     const f = fatos(), est = estrategia(f);
-    const d = base({ alvo_id: "CAMP-2", acao: "ajustar_orcamento", orcamento_proposto: 90, roas_objetivo_proposto: undefined, evidencia: [{ janela: "7d", metrica: "roas", valor: 10.17 }, { janela: "30d", metrica: "custo", valor: 936.77 }] });
+    const d = base({ alvo_id: "CAMP-2", acao: "ajustar_orcamento", orcamento_proposto: 90, projecao: "R$ 90 × 30 × ROAS 7d 10,17 = R$ 27.459", roas_objetivo_proposto: undefined, evidencia: [{ janela: "7d", metrica: "roas", valor: 10.17 }, { janela: "30d", metrica: "custo", valor: 936.77 }] });
     assert.equal(validar([d], f).passou, true);
     assert.match(validar([d], f, est).rejeitadas[0].motivos.join(), /contenção/);
+    // Sem a projeção, barra.
+    assert.match(validar([{ ...d, projecao: "" }], f).rejeitadas[0].motivos.join(), /projecao/);
 });
 
 test("validador: Seguro com 1 evidência, duplicata e dados insuficientes sem lista", () => {

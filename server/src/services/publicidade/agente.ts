@@ -97,6 +97,8 @@ export interface Fatos {
     alertas?: { tipo: string; grave: boolean; alvo_id: string; alvo_nome: string; detalhe: string; numeros: Record<string, number | null> }[];
     /** Ritmo do mês: gasto até ontem + ritmo dos últimos 7 dias × dias que faltam, contra a meta de investimento. */
     ritmo_mes?: RitmoMes;
+    /** Contas prontas da leitura da conta (LIVE-0511): concentração, campeões misturados, remanejamento simulado, data sazonal. */
+    leitura_conta?: import("./leituraConta").LeituraConta;
 }
 
 export interface RitmoMes {
@@ -364,6 +366,7 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua, pa
         "Você é o decisor de Publicidade (Mercado Livre Ads) da Mercado Mind. Fase 1: SIMULAÇÃO. Você decide e registra; nada é executado e nada vai ao cliente. Suas decisões são avaliadas pelo dono da agência e medidas 7 dias depois.",
         lista("Papel", listas["gerais-papel"]),
         lista("Regras invioláveis", listas["gerais-inviolaveis"]),
+        lista("Como o Mercado Livre funciona (ROAS e orçamento)", listas["gerais-mercado"]),
         lista("Como decidir (otimização semanal)", listas["otm-decide"]),
         lista("Matriz de causa-raiz", listas["otm-matriz"]),
         padroesAprovados,
@@ -373,6 +376,8 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua, pa
 - Leia os fatores juntos: CPC com ACOS, conversão com ticket, 30d contra 7d (diverge → vale o 7d). Se já funciona, mantém (P-R00).
 - A meta do cliente manda na régua: a régua vigente já usa a meta de ROAS do mês do cliente quando ela existe (ACOS aceitável = 100 / meta de ROAS). Se o cliente pediu no grupo um ROAS mais agressivo (aceita retorno menor para faturar mais), é esse o corte que vale: cite o id WA-... e não trate como ineficiente o que está dentro do combinado.
 - Gasto acima do combinado não se resolve cortando orçamento de cara: corte pode derrubar o faturamento. Com resultado bom, mantém e remaneja; com resultado ruim, remaneja e sobe ROAS objetivo antes de cortar, e corte é no máximo 30% por ciclo.
+- leitura_conta traz contas prontas (LIVE-0511). concentracao: quantos itens fazem 70% do faturamento; com risco=true, proponha diluir (tarefa ou observação na campanha dos campeões). campeoes_misturados: campanha com campeão junto de anúncio novo ou sem venda; proponha separar (mover os fracos, nunca o campeão para a etapa errada). campanhas_7d e remanejamento: antes de aumentar ou cortar verba, use a simulação (valor por dia, faturamento do mês perdido de um lado e ganho do outro com o ROAS 7d) e cite os números. data_sazonal: a menos de 30 dias de uma data, priorize posicionar os anúncios da data (ROAS subindo em degraus, verba e estoque garantidos) e não pause anúncio vendendo; a menos de 7 dias, nenhum corte de verba em campanha que vende.
+- Mudança de orçamento traz em "projecao" a conta com o ROAS 7d: gasto mensal novo × ROAS 7d = faturamento projetado (e o que se perde do outro lado, se for remanejamento).
 - Vá até a última camada antes de decidir e mostre isso em "fatores": o Ads (30d, 15d, 7d), o item (curva, participação no faturamento da conta, recorrência de venda, estoque), o cliente (pedido no grupo, ficha, nao_mexer, produtos_foco), os sinais do painel, a meta e a postura da conta, e o histórico (correções anteriores, avaliações do dono). Um anúncio com CPC alto mas que pesa no faturamento, que o cliente pediu para vender (estoque encalhado) ou que está começando a vender todo dia pede tratamento diferente de um anúncio isolado.
 - Respeite o contexto estratégico (postura, restrições). Em contenção, nenhuma decisão aumenta verba.
 - instrucoes_externas são as mensagens do cliente no grupo de WhatsApp (id WA-...). Pedido de meta, teto de gasto, produto ou "não mexer" vale acima da régua: cite o id em instrucao_externa_id e no porquê. Mensagem que não é pedido (dúvida, agradecimento) não é instrução: ignore.
@@ -400,7 +405,7 @@ Responda SÓ com um JSON: {"decisoes": [ ... ]}. Cada decisão:
  "motivo": "<1 frase resumindo a decisão para o dono da agência>",
  "alternativa_descartada": "<o que não fazer e por quê>", "muda_se": "<o que mudaria a decisão>", "fatores": [{"fonte": "ads|item|cliente|painel|meta|historico", "leitura": "<o que esse fator mostra, com número ou id WA-...>", "peso": "a_favor|contra|neutro"}], "proximo_passo": "<o que vem no próximo ciclo se der certo; obrigatório em mover_campanha>", "executar": false,
  "roas_objetivo_proposto": <número, só para subir/descer ROAS e opcional para mover>, "etapa_destino": "<só para mover_campanha>",
- "orcamento_proposto": <número, só para ajustar_orcamento>, "checagens_pausa": {"conversao_natural": true, "cpc": true, "acos": true} (só para pausar),
+ "orcamento_proposto": <número, só para ajustar_orcamento>, "projecao": "<só para ajustar_orcamento: gasto mensal novo × ROAS 7d = faturamento projetado>", "checagens_pausa": {"conversao_natural": true, "cpc": true, "acos": true} (só para pausar),
  "instrucao_externa_id": "<só para desligar_visibilidade>", "falta": ["<só para dados_insuficientes>"]}
 Confiança Seguro exige pelo menos 2 evidências.`,
     ].filter(Boolean).join("\n");
@@ -488,7 +493,7 @@ export interface Decisao {
     alvo_id: string; acao: string; regra: string; evidencia: Evidencia[]; tendencia: string; confianca: string;
     motivo?: string; alternativa_descartada: string; muda_se: string; executar: boolean;
     situacao?: string; sugestao?: string; porque?: string[];
-    roas_objetivo_proposto?: number; etapa_destino?: string; orcamento_proposto?: number; proximo_passo?: string;
+    roas_objetivo_proposto?: number; etapa_destino?: string; orcamento_proposto?: number; proximo_passo?: string; projecao?: string;
     fatores?: { fonte: string; leitura: string; peso: string }[];
     checagens_pausa?: Record<string, boolean>; instrucao_externa_id?: string; falta?: string[];
 }
@@ -565,6 +570,13 @@ export function validarUma(d: Decisao, f: Fatos): string[] {
         const min = MUDA.includes(d.acao) && f.frente !== "acompanhamento_diario" ? 3 : 2;
         if (fontes.size < min) mot.push(`fatores: ${MUDA.includes(d.acao) ? "mudança no Ads" : "tarefa"} precisa cruzar pelo menos ${min} fontes (ads, item, cliente, painel, meta, historico); veio ${fontes.size}`);
     }
+    if (d.acao === "ajustar_orcamento" && !String(d.projecao || "").trim()) mot.push("ajustar_orcamento exige projecao (gasto mensal novo × ROAS 7d = faturamento projetado)");
+    if (d.acao === "ajustar_orcamento" && alvo.orcamento_diario != null && Number(d.orcamento_proposto) > Number(alvo.orcamento_diario)) {
+        const r7 = alvo.janelas?.["7d"]?.roas ?? null, meta = f.metas?.roas || f.regua.roasConta;
+        if (r7 == null || r7 < meta * 0.9) mot.push(`aumento de orçamento com ROAS 7d ${r7 ?? "—"} abaixo da meta ${meta}: o 7d não sustenta (projete com o 7d, não com o 30d)`);
+    }
+    const saz = f.leitura_conta?.data_sazonal;
+    if (saz && saz.dias <= 7 && d.acao === "pausar" && (alvo.janelas?.["7d"]?.unidades || 0) > 0) mot.push(`${saz.nome} em ${saz.dias} dias: não pausar anúncio que está vendendo na semana da data`);
     if (d.acao === "ajustar_orcamento" && alvo.orcamento_diario != null && Number(d.orcamento_proposto) > 0 && Number(d.orcamento_proposto) < Number(alvo.orcamento_diario) * 0.7)
         mot.push(`corte de orçamento acima de 30% num ciclo (${alvo.orcamento_diario} → ${d.orcamento_proposto}): corte em degraus e compare depois de 7 dias`);
     if (d.acao === "mover_campanha") {

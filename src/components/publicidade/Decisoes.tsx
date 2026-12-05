@@ -19,7 +19,7 @@ type Chamada = { metodo: string; caminho: string; corpo: Record<string, unknown>
 type Plano = { tipo: string; chamadas: Chamada[]; desfazer: Chamada[]; nota: string; gate: string[] };
 type Decisao = {
   id: string; frente?: string; plano?: Plano | null; alvo_id: string; alvo: string; alvo_tipo: string; acao: string; rotulo: string; situacao: string | null; sugestao: string | null; porque: string[]; motivo: string;
-  regra: string; confianca: string; tendencia: string; alternativa: string; muda_se: string; proximo_passo?: string | null; fatores?: { fonte: string; leitura: string; peso: string }[];
+  regra: string; confianca: string; tendencia: string; alternativa: string; muda_se: string; proximo_passo?: string | null; projecao?: string | null; fatores?: { fonte: string; leitura: string; peso: string }[];
   extra: { roas: number | null; etapa: string | null; orcamento: number | null }; snapshot: Snapshot | null; avaliacao: string; comentario: string | null;
   d7: { previsao: "confirmou" | "nao_confirmou" | "inconclusivo"; leitura: string; dia_medido: string; seguiu_sugestao: boolean } | null;
 };
@@ -28,7 +28,8 @@ type Alerta = { tipo: string; rotulo: string; grave: boolean; alvo_id: string; a
 export type Conversa = { direcao: string; pontos: { id: string; data: string; quem: "cliente" | "agencia"; assunto: string; detalhe: string; anuncios: string[] }[]; anuncios_citados: { anuncio: string; o_que: string; id: string }[] };
 type Ficha = { resumo: string; objetivo: string; pedidos_do_cliente: { id: string; pedido: string; data: string }[]; nao_mexer: string[]; produtos_foco: string[]; fora_do_ads: string[]; riscos: string[]; perguntas_em_aberto: string[]; conversa?: Conversa };
 type Rel = { run_id: string; status: string; em: string; mensagem: string | null; destaques: string[]; depende_do_cliente: string[]; estado: string; erros: string[] };
-type Conta = { owner_id: string; cliente: string; alertas?: Alerta[]; dia_semanal?: string; ficha?: Ficha | null; relatorio?: Rel | null; frente?: string | null; estrategia: Estrategia | null; decisoes: Decisao[]; run: { iniciado_em: string; usd: number | null; rejeitadas: number; origem: string | null } | null };
+type Leitura = { concentracao: { itens_para_70pct: number; risco: boolean; campeoes: { anuncio: string; participacao_pct: number; campanha: string }[] } | null; campeoes_misturados: { campanha: string; campeoes: string[]; novos_ou_sem_venda: number; exemplos: string[] }[]; campanhas_7d: { campanha: string; etapa: string; orcamento_diario: number | null; gasto_7d: number; teto_7d: number | null; no_teto: boolean; roas_7d: number | null }[]; remanejamento: { de: string; para: string; valor_dia: number; roas_7d_de: number; roas_7d_para: number; faturamento_mes_perdido: number; faturamento_mes_ganho: number }[]; data_sazonal: { nome: string; data: string; dias: number } | null };
+type Conta = { owner_id: string; cliente: string; leitura?: Leitura | null; alertas?: Alerta[]; dia_semanal?: string; ficha?: Ficha | null; relatorio?: Rel | null; frente?: string | null; estrategia: Estrategia | null; decisoes: Decisao[]; run: { iniciado_em: string; usd: number | null; rejeitadas: number; origem: string | null } | null };
 type Rodada = { execucoes: number; concluidas: number; rodando: number; falhas: { cliente: string; erro: string; em: string; origem: string }[]; usd: number };
 type Pend = { avaliar: number; relatorios: number; alertas_graves: number; padroes: number };
 type Resp = { dia: string | null; dias: string[]; ligado: boolean; chave: boolean; modelo: string; modo?: string; contas: Conta[]; rodada?: Rodada; pendencias?: Pend; resumo: null | { contas: number; decisoes: number; mudancas: number; avaliadas: number; concordo: number; alertas?: number } };
@@ -170,6 +171,7 @@ function ContaBloco({ c, dia, abertaInicial }: { c: Conta; dia: string; abertaIn
           </div>
           <ul className="list-disc space-y-1 pl-4 text-slate-700">{[...e.restricoes, ...e.prioridades].map((x) => <li key={x}>{x}</li>)}</ul>
         </div>
+        {c.leitura && <LeituraConta l={c.leitura} />}
         {e.conversaCliente && <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"><b>Alinhar com o cliente:</b> {e.conversaCliente}</p>}
         {c.ficha && <FichaCliente f={c.ficha} />}
       </div>}
@@ -229,6 +231,7 @@ function CartaoDecisao({ d, c, dia }: { d: Decisao; c: Conta; dia: string }) {
       <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Por quê</p>
       <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-slate-800">{porque.map((p) => <li key={p}>{p}</li>)}</ul>
       {!!d.fatores?.length && <Fatores fs={d.fatores} />}
+      {d.projecao && <p className="mt-2 rounded-md bg-violet-50 px-2.5 py-1.5 text-xs text-violet-900"><span className="font-semibold">Projeção:</span> {d.projecao}</p>}
       {d.proximo_passo && <p className="mt-2 rounded-md bg-sky-50 px-2.5 py-1.5 text-xs text-sky-900"><span className="font-semibold">Próximo passo:</span> {d.proximo_passo}</p>}
       <p className="mt-2 text-xs text-slate-500">Não fez: {d.alternativa} · Muda se: {d.muda_se} · Confiança: {d.confianca} · Regra {d.regra}</p>
       {d.d7 && <div className={cn("mt-2 rounded-md border px-3 py-2 text-sm", d.d7.previsao === "confirmou" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : d.d7.previsao === "nao_confirmou" ? "border-rose-200 bg-rose-50 text-rose-900" : "border-slate-200 bg-slate-50 text-slate-700")}>
@@ -350,6 +353,25 @@ function Numeros({ s }: { s: Snapshot }) {
         {s.preco != null && <><dt>Preço</dt><dd className="text-right">{brl(s.preco)}</dd></>}
         {s.estoque != null && <><dt>Estoque</dt><dd className="text-right">{int(s.estoque)}</dd></>}
       </dl> : <p className="mt-1 text-slate-500">{s.roas_objetivo != null ? `Campanha · ROAS objetivo ${num(s.roas_objetivo, 1)}${s.orcamento_diario != null ? ` · orçamento ${brl(s.orcamento_diario)}/dia` : ""}` : "Item não encontrado nas vendas do painel."}</p>}
+    </div>
+  </div>;
+}
+
+/** Contas prontas da leitura da conta (LIVE-0511): o que o agente recebeu além dos números de cada anúncio. */
+function LeituraConta({ l }: { l: Leitura }) {
+  const c = l.concentracao;
+  return <div className="mt-3 grid gap-3 lg:grid-cols-2">
+    {l.data_sazonal && <div className={cn("rounded-md border px-3 py-2 text-sm lg:col-span-2", l.data_sazonal.dias <= 7 ? "border-rose-200 bg-rose-50 text-rose-900" : "border-amber-200 bg-amber-50 text-amber-900")}><b>{l.data_sazonal.nome} em {l.data_sazonal.dias} dias</b> ({l.data_sazonal.data.split("-").reverse().join("/")}): posicionar os anúncios da data antes, ROAS subindo em degraus, verba e estoque garantidos; nada de pausar o que vende na semana da data.</div>}
+    {c && <div className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm">
+      <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Concentração do faturamento</p>
+      <p className={cn("mt-1", c.risco ? "text-rose-800" : "text-slate-800")}><b>{c.itens_para_70pct} {c.itens_para_70pct === 1 ? "item faz" : "itens fazem"} 70%</b> do faturamento{c.risco ? ": conta concentrada, vale diluir em mais anúncios." : "."}</p>
+      <ul className="mt-1 space-y-0.5 text-xs text-slate-600">{c.campeoes.slice(0, 5).map((x, i) => <li key={i}>{num(x.participacao_pct, 1)}% · {x.anuncio} <span className="text-slate-400">({x.campanha})</span></li>)}</ul>
+      {l.campeoes_misturados.map((m, i) => <p key={i} className="mt-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Campanha <b>{m.campanha}</b> mistura campeões com {m.novos_ou_sem_venda} anúncio(s) novo(s) ou sem venda (ex.: {m.exemplos.join("; ")}).</p>)}
+    </div>}
+    <div className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm">
+      <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Verba nos últimos 7 dias</p>
+      <table className="mt-1 w-full text-xs"><tbody>{l.campanhas_7d.map((x, i) => <tr key={i} className="border-t border-slate-100 first:border-t-0"><td className="py-1 pr-2 text-slate-700">{x.campanha}</td><td className="py-1 text-right tabular-nums text-slate-600">{brl(x.gasto_7d)}{x.teto_7d ? ` de ${brl(x.teto_7d)}` : ""}</td><td className="py-1 pl-2 text-right tabular-nums text-slate-800">{x.roas_7d == null ? "—" : `${num(x.roas_7d, 1)}x`}</td><td className="py-1 pl-2 text-right">{x.no_teto && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">no teto</span>}</td></tr>)}</tbody></table>
+      {l.remanejamento.map((r, i) => <p key={i} className="mt-2 rounded bg-violet-50 px-2 py-1 text-xs text-violet-900">Remanejar <b>{brl(r.valor_dia)}/dia</b> de {r.de} (ROAS 7d {num(r.roas_7d_de, 1)}x) para {r.para} ({num(r.roas_7d_para, 1)}x, no teto): perde ~{brl(r.faturamento_mes_perdido)} e ganha ~{brl(r.faturamento_mes_ganho)} por mês.</p>)}
     </div>
   </div>;
 }

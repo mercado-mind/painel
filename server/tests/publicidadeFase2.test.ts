@@ -142,3 +142,23 @@ test("ritmo do mês: leitura exata do Mercado Ads substitui a estimativa", async
     assert.equal(r.dias_estimados, 0); assert.equal(r.dias_com_dado, 4); assert.equal(r.gasto_mes, 805);
     assert.equal(r.projecao_mes, 805 + 200 * 27);
 });
+
+test("leitura da conta (LIVE-0511): concentração, campeões misturados, remanejamento e data sazonal", async () => {
+    const { leituraDaConta, proximaDataSazonal, datasSazonais } = await import("../src/services/publicidade/leituraConta");
+    const { REGUA_PADRAO } = await import("../src/services/publicidade/config");
+    assert.equal(datasSazonais(2026).find(x => x.nome === "Black Friday")!.data, "2026-11-27");
+    assert.deepEqual(proximaDataSazonal("2026-12-05"), { nome: "Natal", data: "2026-12-25", dias: 20 });
+    const camp = (id: string, name: string, budget: number, cost7: number, rev7: number, roasT: number) => ({ id, name, status: "active", budget, roas_target: roasT, j: { "7d": { cost: cost7, revenue: rev7 } } });
+    const ad = (id: string, camp: string, cname: string) => ({ item_id: id, mlb_id: id, title: `Item ${id}`, status: "active", campaign_id: camp, campaign_name: cname, j: {} });
+    const part: Record<string, any> = { MLB1: { participacao_faturamento_pct: 50, unidades_30d: 40, dias_com_venda_14d: 14 }, MLB2: { participacao_faturamento_pct: 25, unidades_30d: 20, dias_com_venda_14d: 12 }, MLB3: { participacao_faturamento_pct: 0, unidades_30d: 0, dias_com_venda_14d: 0 } };
+    const l = leituraDaConta({
+        campanhas: [camp("1", "Rentabilidade", 100, 700, 15960, 15) as any, camp("2", "Crescimento", 50, 300, 1068, 7) as any],
+        anuncios: [ad("MLB1", "1", "Rentabilidade") as any, ad("MLB2", "1", "Rentabilidade") as any, ad("MLB3", "1", "Rentabilidade") as any],
+        itemDe: (a: any) => part[a.mlb_id] || null, regua: REGUA_PADRAO, metaRoas: 10, hoje: "2026-12-05",
+    });
+    assert.equal(l.concentracao!.itens_para_70pct, 2); assert.equal(l.concentracao!.risco, true);
+    assert.equal(l.campeoes_misturados[0].novos_ou_sem_venda, 1);
+    assert.equal(l.remanejamento[0].de, "Crescimento"); assert.equal(l.remanejamento[0].para, "Rentabilidade");
+    assert.ok(l.remanejamento[0].faturamento_mes_ganho > l.remanejamento[0].faturamento_mes_perdido);
+    assert.equal(l.data_sazonal!.nome, "Natal");
+});

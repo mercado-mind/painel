@@ -234,7 +234,7 @@ router.get("/decisoes", async (req, res) => {
         const runIds = [...new Set(ultimaRun.values())].filter(x => x && x !== "null");
         const [nomes, runs, rels, grade] = await Promise.all([
             nomesDasContas(owners),
-            runIds.length ? supabase.from("agent_runs").select("id,status,operacao,modelo,usage,duracao_ms,iniciado_em,entrada->estrategia,entrada->origem,cliente:entrada->>cliente,ficha:entrada->fatos->ficha_cliente,validacao").in("id", runIds) : Promise.resolve({ data: [] as any[] }),
+            runIds.length ? supabase.from("agent_runs").select("id,status,operacao,modelo,usage,duracao_ms,iniciado_em,entrada->estrategia,entrada->origem,cliente:entrada->>cliente,ficha:entrada->fatos->ficha_cliente,leitura:entrada->fatos->leitura_conta,validacao").in("id", runIds) : Promise.resolve({ data: [] as any[] }),
             runIds.length ? supabase.from("agent_runs").select("id,parent_run_id,status,saida,iniciado_em,erros").eq("agent_slug", RELATORIO_SLUG).in("parent_run_id", runIds).order("iniciado_em", { ascending: false }) : Promise.resolve({ data: [] as any[] }),
             gradeSemanal([...new Set([...owners, ...alertasPor.keys()])]).catch(() => new Map<string, number>()),
         ]);
@@ -256,14 +256,14 @@ router.get("/decisoes", async (req, res) => {
                 return {
                     id: d.id, frente: (d as any).frente, plano: x.plano_execucao || null, alvo_id: d.alvo_id, alvo: d.alvo_nome, alvo_tipo: d.alvo_tipo, acao: d.acao, rotulo: (ROTULO_ACAO as any)[d.acao] || d.acao,
                     situacao: x.situacao || null, sugestao: x.sugestao || null, porque: Array.isArray(x.porque) ? x.porque : [], motivo: x.motivo || "",
-                    regra: d.regra, confianca: d.confianca, tendencia: d.tendencia, evidencia: d.evidencia, alternativa: d.alternativa_descartada, muda_se: d.muda_se, proximo_passo: (d.decisao as any)?.proximo_passo || null, fatores: Array.isArray((d.decisao as any)?.fatores) ? (d.decisao as any).fatores : [],
+                    regra: d.regra, confianca: d.confianca, tendencia: d.tendencia, evidencia: d.evidencia, alternativa: d.alternativa_descartada, muda_se: d.muda_se, proximo_passo: (d.decisao as any)?.proximo_passo || null, projecao: (d.decisao as any)?.projecao || null, fatores: Array.isArray((d.decisao as any)?.fatores) ? (d.decisao as any).fatores : [],
                     extra: { roas: x.roas_objetivo_proposto ?? null, etapa: x.etapa_destino ?? null, orcamento: x.orcamento_proposto ?? null },
                     snapshot: x.alvo_snapshot || null, avaliacao: v?.veredito || "pendente", avaliado_por: v?.veredito_por || null, comentario: (v as any)?.comentario || null,
                     d7: (v as any)?.resultado_d7 || null,
                 };
             }).sort((a, b) => ORDEM_ACAO.indexOf(a.acao) - ORDEM_ACAO.indexOf(b.acao));
             return { owner_id: o, cliente: nomes.get(o) || run?.cliente || "Conta sem nome", run_id: ultimaRun.get(o), estrategia: run?.estrategia || null,
-                alertas: alertasPor.get(o) || [], dia_semanal: diaDe(o), ficha: run?.ficha || null, frente: run?.operacao || null,
+                alertas: alertasPor.get(o) || [], dia_semanal: diaDe(o), ficha: run?.ficha || null, leitura: run?.leitura || null, frente: run?.operacao || null,
                 relatorio: (() => { const r = relPor.get(String(ultimaRun.get(o))); return r ? { run_id: r.id, status: r.status, em: r.iniciado_em, mensagem: r.saida?.mensagem || null, destaques: r.saida?.destaques || [], depende_do_cliente: r.saida?.depende_do_cliente || [], estado: r.saida?.estado || "rascunho", erros: r.erros || [] } : null; })(),
                 run: run ? { status: run.status, modelo: run.modelo, usd: run.usage?.usd ?? null, duracao_ms: run.duracao_ms, iniciado_em: run.iniciado_em, origem: run.origem, rejeitadas: run.validacao?.rejeitadas?.length || 0 } : null,
                 decisoes };

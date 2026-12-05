@@ -34,6 +34,8 @@ export async function gerarRelatorio(decisorRunId: string, origem = "evento"): P
         metas: ent.fatos?.metas ? { investimento: ent.fatos.metas.investimento ?? null, roas: ent.fatos.metas.roas ?? null } : null,
         postura: String(est.postura || ""),
         alinhar_com_cliente: est.conversaCliente || null,
+        remanejamento: (ent.fatos?.leitura_conta?.remanejamento || []).slice(0, 2).map((r: any) => ({ de: r.de, para: r.para, valor_dia: r.valor_dia, faturamento_mes_perdido: r.faturamento_mes_perdido, faturamento_mes_ganho: r.faturamento_mes_ganho })),
+        data_sazonal: ent.fatos?.leitura_conta?.data_sazonal || null,
         ritmo_mes: ent.fatos?.ritmo_mes ? { gasto_mes: ent.fatos.ritmo_mes.gasto_mes, projecao_mes: ent.fatos.ritmo_mes.projecao_mes, meta_investimento: ent.fatos.ritmo_mes.meta_investimento, pct_projecao: ent.fatos.ritmo_mes.pct_projecao } : null,
         mudancas: (decs || []).filter(d => !SEM_MUDANCA.has(d.acao) && !TAREFA.has(d.acao)).slice(0, 8).map(d => ({ alvo: String(d.alvo_nome || "").slice(0, 80), sugestao: String((d.decisao as any)?.sugestao || d.acao), porque: String(((d.decisao as any)?.porque || [])[0] || "") })),
         tarefas: (decs || []).filter(d => TAREFA.has(d.acao)).slice(0, 6).map(d => ({ alvo: String(d.alvo_nome || "").slice(0, 80), sugestao: String((d.decisao as any)?.sugestao || d.acao) })),
