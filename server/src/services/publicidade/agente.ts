@@ -109,14 +109,19 @@ export interface RitmoMes {
  * Projeção do gasto do mês. dias_passados = do dia 1 até ontem; dias_restantes = de hoje ao fim do mês.
  * Dia sem registro no livro (antes de o livro existir, coleta que falhou) é estimado pelo ritmo de 7 dias e contado em dias_estimados.
  */
-export function ritmoDoMes(gastos: { dia: string; custo: number }[], custo7d: number, hoje: string, meta: number | null): RitmoMes {
+export function ritmoDoMes(gastos: { dia: string; custo: number }[], custo7d: number, hoje: string, meta: number | null, exato?: { ate: string; custo: number } | null): RitmoMes {
     const mes = hoje.slice(0, 7), [y, m] = mes.split("-").map(Number);
     const diasNoMes = new Date(Date.UTC(y, m, 0)).getUTCDate(), passados = Number(hoje.slice(8, 10)) - 1;
     const doMes = gastos.filter(g => String(g.dia).slice(0, 7) === mes && String(g.dia) < hoje);
-    const ritmo = r2((custo7d || 0) / 7), estimados = Math.max(0, passados - doMes.length);
-    const gasto = r2(doMes.reduce((t, g) => t + (Number(g.custo) || 0), 0) + estimados * ritmo);
+    const ritmo = r2((custo7d || 0) / 7);
+    // Leitura exata do mês (Mercado Ads, dia 1 até "ate") + livro diário dos dias depois dela; o que faltar, estimado pelo ritmo.
+    const base = exato && String(exato.ate).slice(0, 7) === mes && String(exato.ate) < hoje ? exato : null;
+    const depois = base ? doMes.filter(g => String(g.dia) > String(base.ate)) : doMes;
+    const comDado = base ? Number(String(base.ate).slice(8, 10)) + depois.length : doMes.length;
+    const estimados = Math.max(0, passados - comDado);
+    const gasto = r2((base ? Number(base.custo) || 0 : 0) + depois.reduce((t, g) => t + (Number(g.custo) || 0), 0) + estimados * ritmo);
     const restantes = diasNoMes - passados, proj = r2(gasto + ritmo * restantes);
-    return { mes, dias_no_mes: diasNoMes, dias_passados: passados, dias_restantes: restantes, gasto_mes: gasto, dias_com_dado: doMes.length, dias_estimados: estimados,
+    return { mes, dias_no_mes: diasNoMes, dias_passados: passados, dias_restantes: restantes, gasto_mes: gasto, dias_com_dado: comDado, dias_estimados: estimados,
         ritmo_dia_7d: ritmo, projecao_mes: proj, meta_investimento: meta, pct_projecao: meta ? r2((proj / meta) * 100) : null };
 }
 

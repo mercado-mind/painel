@@ -19,7 +19,7 @@ type Dados = {
     pedidos_do_cliente?: { id: string; pedido: string }[]; fora_do_ads?: string[]; alinhar_com_cliente?: string | null;
     ritmo_mes?: { gasto_mes: number; projecao_mes: number; meta_investimento: number | null; pct_projecao: number | null } | null;
   };
-  relatorio: { mensagem?: string; destaques?: string[]; depende_do_cliente?: string[]; estado?: string; leitura_cliente?: string[] };
+  relatorio: { mensagem?: string; destaques?: string[]; depende_do_cliente?: string[]; estado?: string; leitura_cliente?: string[]; fora_do_ads_cliente?: { item: string; o_que_fazemos: string }[] };
   anuncios: { id: string; nome: string; campanha: string; investimento: number; receita: number; roas: number; vendas: number; curva: string | null }[];
   ficha: { perguntas: string[]; fora_do_ads: string[] } | null;
 };
@@ -59,7 +59,7 @@ export default function ApresentacaoRelatorio() {
     <Meta key="meta" d={d} />,
     d.anuncios.length ? <Anuncios key="anu" a={d.anuncios} /> : null,
     (d.insumos.mudancas?.length || d.relatorio.destaques?.length) ? <Recomendacoes key="rec" d={d} /> : null,
-    (d.insumos.tarefas?.length || d.insumos.fora_do_ads?.length) ? <ForaDoAds key="fora" d={d} /> : null,
+    (d.relatorio.fora_do_ads_cliente?.length || d.insumos.tarefas?.length || d.insumos.fora_do_ads?.length) ? <ForaDoAds key="fora" d={d} /> : null,
     <Voce key="voce" d={d} />,
     <Fim key="fim" cliente={d.cliente} />,
   ].filter(Boolean) as JSX.Element[];
@@ -188,7 +188,10 @@ function Recomendacoes({ d }: { d: Dados }) {
 }
 
 function ForaDoAds({ d }: { d: Dados }) {
-  const ts = (d.insumos.tarefas || []).slice(0, 6), fora = (d.insumos.fora_do_ads || []).slice(0, 4);
+  // Texto para o cliente (relatório novo); nos antigos, as tarefas sem os termos internos mais comuns.
+  const limpa = (t: string) => t.replace(/^Manter[^.:]*?\be abrir tarefa (de|para)\s*/i, "Estamos tratando: ").replace(/\babrir tarefa (de|para)\s*/gi, "").replace(/\b(HOLD|stand by)\b/gi, "pausa");
+  const ts = (d.relatorio.fora_do_ads_cliente?.length ? d.relatorio.fora_do_ads_cliente.map(x => ({ alvo: x.item, sugestao: x.o_que_fazemos })) : (d.insumos.tarefas || []).map(t => ({ ...t, sugestao: limpa(t.sugestao) }))).slice(0, 6);
+  const fora = (d.insumos.fora_do_ads || []).slice(0, 4);
   return <div>
     <Titulo sobre="Além da publicidade" t="O que influencia as vendas fora do Ads" />
     <p className="mt-3 px-16 text-[17px]" style={{ color: CINZA }}>Preço, estoque, promoções e a experiência de compra pesam tanto quanto o lance. Estes são os pontos que estamos tratando.</p>

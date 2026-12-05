@@ -134,3 +134,11 @@ test("ritmo do mês: projeta o gasto com os dias que faltam e estima os dias sem
     const e = ritmoDoMes([], 700, "2026-12-05", 5000);
     assert.equal(e.dias_estimados, 4); assert.equal(e.gasto_mes, 400); assert.equal(e.projecao_mes, 3100);
 });
+
+test("ritmo do mês: leitura exata do Mercado Ads substitui a estimativa", async () => {
+    const { ritmoDoMes } = await import("../src/services/publicidade/agente");
+    // Hoje 05/12: exato de 01 a 03/12 = R$ 600; livro tem 04/12 = R$ 205; nenhum dia estimado.
+    const r = ritmoDoMes([{ dia: "2026-12-04", custo: 205 }], 1400, "2026-12-05", 5000, { ate: "2026-12-03", custo: 600 });
+    assert.equal(r.dias_estimados, 0); assert.equal(r.dias_com_dado, 4); assert.equal(r.gasto_mes, 805);
+    assert.equal(r.projecao_mes, 805 + 200 * 27);
+});
