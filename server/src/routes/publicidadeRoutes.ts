@@ -152,7 +152,7 @@ router.get("/decisoes", async (req, res) => {
         const runIds = [...new Set(ultimaRun.values())].filter(x => x && x !== "null");
         const [nomes, runs, mud] = await Promise.all([
             nomesDasContas(owners),
-            runIds.length ? supabase.from("agent_runs").select("id,status,modelo,usage,duracao_ms,iniciado_em,entrada->estrategia,entrada->nota_gestor,entrada->origem,validacao").in("id", runIds) : Promise.resolve({ data: [] as any[] }),
+            runIds.length ? supabase.from("agent_runs").select("id,status,modelo,usage,duracao_ms,iniciado_em,entrada->estrategia,entrada->nota_gestor,entrada->origem,cliente:entrada->>cliente,validacao").in("id", runIds) : Promise.resolve({ data: [] as any[] }),
             owners.length ? supabase.from("ads_agent_mudancas").select("owner_id,dia,origem,tipo,entidade,entidade_id,nome,antes,depois").in("owner_id", owners).gt("dia", dia).eq("origem", "gestor").order("dia").limit(3000) : Promise.resolve({ data: [] as any[] }),
         ]);
         const runPor = new Map((runs.data || []).map((r: any) => [String(r.id), r]));
@@ -176,7 +176,7 @@ router.get("/decisoes", async (req, res) => {
                 };
             });
             const run: any = runPor.get(ultimaRun.get(o) || "");
-            return { owner_id: o, cliente: nomes.get(o) || "Conta sem nome", run_id: ultimaRun.get(o), run: run ? { status: run.status, modelo: run.modelo, usd: run.usage?.usd ?? null, duracao_ms: run.duracao_ms, iniciado_em: run.iniciado_em, origem: run.origem, rejeitadas: run.validacao?.rejeitadas?.length || 0 } : null,
+            return { owner_id: o, cliente: nomes.get(o) || run?.cliente || "Conta sem nome", run_id: ultimaRun.get(o), run: run ? { status: run.status, modelo: run.modelo, usd: run.usage?.usd ?? null, duracao_ms: run.duracao_ms, iniciado_em: run.iniciado_em, origem: run.origem, rejeitadas: run.validacao?.rejeitadas?.length || 0 } : null,
                 estrategia: run?.estrategia || null, nota_gestor: run?.nota_gestor || null, foto_seguinte: proximo || (fotoDepois.has(o) ? "sem mudanças" : null), linhas };
         }).sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
         return res.json({ ...base, contas, placar });
