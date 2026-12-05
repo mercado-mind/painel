@@ -27,6 +27,17 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const falha = (onde: string, error: unknown) => console.error(`[PUBLICIDADE] ${onde}:`, String((error as any)?.message || error).slice(0, 200));
 
 const router = Router();
+
+/**
+ * A rodada diária roda na Railway; a API do painel roda na Vercel e não enxerga as variáveis de lá.
+ * Então "ligada" é lido do que aconteceu: houve execução do decisor pelo cron nas últimas 36 horas.
+ */
+async function rodadaLigada(): Promise<boolean> {
+    if (decisorLigado()) return true;
+    const { count } = await supabase.from("agent_runs").select("id", { count: "exact", head: true }).eq("agent_slug", "pub-decisor")
+        .gte("iniciado_em", new Date(Date.now() - 36 * 3600_000).toISOString()).like("entrada->>origem", "cron%");
+    return (count || 0) > 0;
+}
 router.use(authenticateUser);
 router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, next));
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
@@ -140,8 +151,12 @@ router.get("/decisoes", async (req, res) => {
         const diasQ = await supabase.from("ads_agent_decisoes").select("dia").order("dia", { ascending: false }).limit(3000);
         if (diasQ.error) throw diasQ.error;
         const dias = [...new Set((diasQ.data || []).map(d => String(d.dia)))].slice(0, 30);
-        const dia = pedido || dias[0] || null;
-        const base = { dia, dias, ligado: decisorLigado(), chave: !!pubChave(), modelo: pubModelo() };
+        const hojeSP = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+        // Padrão: hoje, se o agente já rodou hoje (mesmo que tenha falhado); senão o último dia com decisões.
+        const { count: rodouHoje } = await supabase.from("agent_runs").select("id", { count: "exact", head: true }).eq("agent_slug", AGENTE_SLUG).gte("iniciado_em", new Date(`${hojeSP}T00:00:00-03:00`).toISOString());
+        if ((rodouHoje || 0) > 0 && !dias.includes(hojeSP)) dias.unshift(hojeSP);
+        const dia = pedido || ((rodouHoje || 0) > 0 ? hojeSP : dias[0]) || hojeSP;
+        const base = { dia, dias, ligado: await rodadaLigada(), chave: !!pubChave(), modelo: pubModelo() };
         if (!dia) return res.json({ ...base, contas: [], resumo: null });
         const [dq, cq] = await Promise.all([
             supabase.from("ads_agent_decisoes").select("id,run_id,owner_id,frente,alvo_tipo,alvo_id,alvo_nome,acao,regra,evidencia,tendencia,confianca,alternativa_descartada,muda_se,decisao,criado_em").eq("dia", dia).eq("status", "registrada").order("criado_em", { ascending: false }).limit(3000),
@@ -175,7 +190,7 @@ router.get("/decisoes", async (req, res) => {
             const decisoes = decs.filter(d => String(d.owner_id) === o).map(d => {
                 const x: any = d.decisao || {};
                 const v = aval.get(`${o}|${d.alvo_id}`);
-                if (!["manter", "observacao", "dados_insuficientes"].includes(String(d.acao))) mudancas++;
+                if (!["manter", "observacao", "dados_insuficientes", "abrir_tarefa_conversao", "abrir_tarefa_revisao", "aviso_reposicao"].includes(String(d.acao))) mudancas++;
                 if (v && (v.veredito !== "pendente" || (v as any).comentario)) { avaliadas++; if (v.veredito === "agente_certo") concordo++; }
                 return {
                     id: d.id, frente: (d as any).frente, plano: x.plano_execucao || null, alvo_id: d.alvo_id, alvo: d.alvo_nome, alvo_tipo: d.alvo_tipo, acao: d.acao, rotulo: (ROTULO_ACAO as any)[d.acao] || d.acao,
@@ -197,7 +212,21 @@ router.get("/decisoes", async (req, res) => {
         if (contas.some(c => !c.cliente)) { const n = await nomesDasContas(contas.filter(c => !c.cliente).map(c => c.owner_id)); for (const c of contas) if (!c.cliente) c.cliente = n.get(c.owner_id) || "Conta sem nome"; }
         contas.sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
         const alertas = [...alertasPor.values()].reduce((s, a) => s + a.length, 0);
-        return res.json({ ...base, modo: process.env.ADS_AGENT_DECISOR_MODO === "diario" ? "diario" : "semanal", contas, resumo: { contas: contas.length, decisoes: decs.length, mudancas, avaliadas, concordo, alertas } });
+        // Rodada do dia (o que rodou, o que falhou) e o que espera o dono.
+        const inicioDia = new Date(`${dia}T00:00:00-03:00`).toISOString(), fimDia = new Date(`${dia}T23:59:59-03:00`).toISOString();
+        const [rd, pads] = await Promise.all([
+            supabase.from("agent_runs").select("id,status,erros,usage,cliente:entrada->>cliente,origem:entrada->>origem,iniciado_em").eq("agent_slug", AGENTE_SLUG).gte("iniciado_em", inicioDia).lte("iniciado_em", fimDia).order("iniciado_em", { ascending: false }).limit(200),
+            supabase.from("ads_agent_padroes").select("id", { count: "exact", head: true }).eq("status", "proposto"),
+        ]);
+        const runsDia = rd.data || [];
+        const rodada = {
+            execucoes: runsDia.length, concluidas: runsDia.filter((r: any) => r.status === "concluido").length, rodando: runsDia.filter((r: any) => r.status === "em_execucao").length,
+            falhas: runsDia.filter((r: any) => r.status === "erro").map((r: any) => ({ cliente: r.cliente, erro: (r.erros || [])[0] || "erro", em: r.iniciado_em, origem: r.origem })),
+            usd: Math.round(runsDia.reduce((s: number, r: any) => s + Number(r.usage?.usd || 0), 0) * 100) / 100,
+        };
+        const totalDecisoes = contas.reduce((s, c: any) => s + (c.decisoes || []).length, 0);
+        const pendencias = { avaliar: totalDecisoes - avaliadas, relatorios: contas.filter((c: any) => c.relatorio?.mensagem && c.relatorio.estado !== "aprovado").length, alertas_graves: [...alertasPor.values()].flat().filter((a: any) => a.grave).length, padroes: pads.count || 0 };
+        return res.json({ ...base, modo: process.env.ADS_AGENT_DECISOR_MODO === "diario" ? "diario" : "semanal", contas, rodada, pendencias, resumo: { contas: contas.length, decisoes: decs.length, mudancas, avaliadas, concordo, alertas } });
     } catch (e) { falha("decisoes", e); return res.status(503).json({ error: "Não foi possível ler as decisões." }); }
 });
 
@@ -273,22 +302,23 @@ router.get("/execucoes", async (_req, res) => {
             if (a.slug === "pub-coletor") return { ...a, estado: rod[0] ? (rod[0].erros ? "com_erro" : "ok") : "sem_execucao", ultima: rod[0]?.inicio || null, resumo: rod[0] ? `${rod[0].contas} contas · ${rod[0].completas} janelas completas · ${rod[0].erros} erros` : "" };
             if (a.slug === RELATORIO_SLUG || (a.slug === ESTRATEGICO_SLUG && lista.some(r => r.agent_slug === ESTRATEGICO_SLUG))) {
                 const doAg = lista.filter(r => r.agent_slug === a.slug), u = doAg[0], deHoje = doAg.filter(r => String(r.iniciado_em).slice(0, 10) === hoje);
-                return { ...a, estado: !u ? (decisorLigado() ? "aguardando" : "desligado") : u.status === "erro" ? "com_erro" : u.status === "em_execucao" ? "rodando" : "ok", ultima: u?.iniciado_em || null, resumo: `${deHoje.length} hoje · US$ ${deHoje.reduce((s, r) => s + (r.usd || 0), 0).toFixed(2)}` };
+                return { ...a, estado: !u ? "aguardando" : u.status === "erro" ? "com_erro" : u.status === "em_execucao" ? "rodando" : "ok", ultima: u?.iniciado_em || null, resumo: `${deHoje.length} hoje · US$ ${deHoje.reduce((s, r) => s + (r.usd || 0), 0).toFixed(2)}` };
             }
             if (a.slug === AGENTE_SLUG || a.slug === ESTRATEGICO_SLUG || a.slug === "pub-validador") {
                 const u = doDecisor[0], deHoje = doDecisor.filter(r => r.dia === hoje);
                 const resumo = a.slug === "pub-validador" ? `${deHoje.reduce((s, r) => s + r.aprovadas, 0)} aprovadas · ${deHoje.reduce((s, r) => s + r.rejeitadas, 0)} barradas hoje`
                     : a.slug === "pub-estrategico" ? `${deHoje.length} contas lidas hoje` : `${deHoje.length} execuções hoje · US$ ${deHoje.reduce((s, r) => s + (r.usd || 0), 0).toFixed(2)}`;
-                return { ...a, estado: !u ? (decisorLigado() ? "aguardando" : "desligado") : u.status === "erro" ? "com_erro" : "ok", ultima: u?.iniciado_em || null, resumo };
+                const estado = !u ? "aguardando" : a.slug === AGENTE_SLUG ? (u.status === "erro" ? "com_erro" : u.status === "em_execucao" ? "rodando" : "ok") : "ok";
+                return { ...a, estado, ultima: u?.iniciado_em || null, resumo };
             }
             if (a.slug === MONITOR_SLUG) {
                 const u = lista.find(r => r.agent_slug === a.slug);
-                return { ...a, estado: !u ? (decisorLigado() ? "aguardando" : "desligado") : u.status === "erro" ? "com_erro" : "ok", ultima: u?.iniciado_em || null, resumo: u ? "veja os alertas na aba Decisões" : "roda junto do decisor, depois da coleta" };
+                return { ...a, estado: !u ? "aguardando" : u.status === "erro" ? "com_erro" : "ok", ultima: u?.iniciado_em || null, resumo: u ? "veja os alertas na aba Decisões" : "roda junto do decisor, depois da coleta" };
             }
             if (a.slug === MEDIDOR_SLUG || a.slug === APRENDIZ_SLUG) {
                 const u = lista.find(r => r.agent_slug === a.slug);
                 const resumo = !u ? (a.slug === MEDIDOR_SLUG ? "começa 7 dias depois da primeira decisão" : "roda quando houver avaliação nova sua") : a.slug === APRENDIZ_SLUG ? `${u.aprovadas} padrões propostos na última execução` : `última medição em ${String(u.iniciado_em).slice(0, 10)}`;
-                return { ...a, estado: !u ? (decisorLigado() ? "aguardando" : "desligado") : u.status === "erro" ? "com_erro" : "ok", ultima: u?.iniciado_em || null, resumo };
+                return { ...a, estado: !u ? "aguardando" : u.status === "erro" ? "com_erro" : "ok", ultima: u?.iniciado_em || null, resumo };
             }
             return a.slug === "pub-comparador" ? { ...a, estado: "desligado", ultima: null, resumo: "religa quando houver registro do gestor" } : { ...a, estado: rod[0] ? "ok" : "sem_execucao", ultima: rod[0]?.inicio || null, resumo: "roda junto da tela Contas e do decisor" };
         });
@@ -301,7 +331,7 @@ router.get("/execucoes", async (_req, res) => {
             x.execucoes++; if (r.status === "erro") x.erros++; if (r.status === "em_execucao") x.rodando++; x.usd = Math.round((x.usd + (r.usd || 0)) * 100) / 100;
         }
         const ev = await supabase.from("agent_events").select("id,tipo,agent_slug,status,payload,created_at,processado_em").eq("setor_origem", "publicidade").order("created_at", { ascending: false }).limit(60);
-        return res.json({ agentes: agentes.map(a => ({ ...a, semana: porAgente[a.slug] || null, estado: porAgente[a.slug]?.rodando ? "rodando" : a.estado })), execucoes: lista, rodadas: rod.slice(0, 10), eventos: ev.data || [], ligado: decisorLigado(), chave: !!pubChave(), modelo: pubModelo() });
+        return res.json({ agentes: agentes.map(a => ({ ...a, semana: porAgente[a.slug] || null, estado: porAgente[a.slug]?.rodando ? "rodando" : a.estado })), execucoes: lista, rodadas: rod.slice(0, 10), eventos: ev.data || [], ligado: await rodadaLigada(), chave: !!pubChave(), modelo: pubModelo() });
     } catch (e) { falha("execucoes", e); return res.status(503).json({ error: "Não foi possível ler as execuções." }); }
 });
 
