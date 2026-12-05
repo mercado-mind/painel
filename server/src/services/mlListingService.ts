@@ -1567,6 +1567,22 @@ export class MLListingService {
                     }
                 }
 
+                if (!corrected) {
+                    // GTIN obrigatório ausente (categorias que exigem código universal).
+                    // Gera um GTIN-13 válido com o mesmo mecanismo dos fluxos de variação/duplicação,
+                    // de modo que o create-zero se auto-cure tanto no botão manual quanto na automação.
+                    const precisaGtin = causes.some((c: any) =>
+                        (c.code === 'item.attribute.missing_conditional_required' || /required/i.test(c.code || '')) &&
+                        /\bGTIN\b/.test(c.message || c.references?.join(' ') || ''));
+                    const jaTemGtin = (currentPayload.attributes || []).some((a: any) => a.id === 'GTIN' || a.id === 'EAN');
+                    if (precisaGtin && !jaTemGtin) {
+                        currentPayload.attributes = currentPayload.attributes || [];
+                        currentPayload.attributes.push({ id: 'GTIN', value_name: this.generateGTIN13() });
+                        corrected = true;
+                        console.log('[MLListingService] GTIN obrigatório ausente — gerando GTIN-13 automaticamente.');
+                    }
+                }
+
                 if (!corrected) break;
             }
         }
