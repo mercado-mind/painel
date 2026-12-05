@@ -83,7 +83,8 @@ async function contextoInstagram(chave: string | null, trilha: string): Promise<
 /** 04/12: lead antigo que recebeu a mensagem de reativação ("lembrei de você, como estão as vendas?"). */
 export const CONTEXTO_REATIVACAO = `- ORIGEM: REATIVAÇÃO. Ele deixou contato com a gente há um tempo e não avançou. Agora recebeu "lembrei de você, como estão as vendas por aí hoje?". Não fale do formulário antigo como se fosse ontem; trate como retomada de contato, leve, de quem lembrou dele.
 - O que ele contar AGORA vale mais que o formulário antigo. Descubra primeiro, uma pergunta por mensagem: se já vende no Mercado Livre, há quanto tempo, quantas vendas por mês, o que trava.
-- Já vende (mesmo pouco, ex.: 10 vendas): o caminho é a gestão 360 da conta. Este mês a gente abriu para contas menores. Qualifique com calma (é o momento dele? é isso que ele quer?), eleve a consciência mostrando o que trava o crescimento, explique a gestão em 1 ou 2 frases e só então convide para a reunião por Google Meet com o Kaue, com 2 horários. Nunca fale valor da gestão.
+- Fatura a partir de 30 mil: gestão de publicidade (o diagnóstico do TACOS e a reunião, como no CAMINHO DO LEAD).
+- Já vende, mas abaixo de 30 mil: veja se tem perfil para a gestão 360 (quer que alguém cuide, tem produto e estoque, é fabricante ou tem boa margem, quer crescer). Com perfil e interesse, qualifique com calma, eleve a consciência e leve para a reunião por Google Meet com o Kaue (marque "qualificado_gestao"). Sem esse perfil, comunidade. Nunca fale valor da gestão.
 - Ainda não vende: o caminho é o curso, com a mesma calma (entender o momento antes de oferecer).
 - Se ele sumir no meio, as retomadas são cutucadas leves de quem quer ajudar ("e aí, conseguiu ver?"), nunca cobrança.`;
 
@@ -104,7 +105,7 @@ export function tacosEstimado(fat: string | undefined | null, ads: string | unde
 }
 
 export type WaRow = { id: string; phone_key: string; phone?: string | null; lead_id: string | null; from_me: boolean; source: string; body: string; at: string; push_name?: string | null };
-type Estado = Record<string, { ate: string; n: number; parou?: boolean }>;
+type Estado = Record<string, { ate: string; n: number; parou?: boolean; gestao?: boolean }>;
 type Fala = { at: string; nossa: boolean; humana: boolean };
 
 /**
@@ -512,7 +513,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (!textoFixo) for (const m of bloco.filter((x) => /^\[imagem\]/.test(x.body)).slice(-3)) { const b = await midiaBase64(instance, m.id).catch(() => null); if (b && /^image\//.test(b.mime)) imagens.push(b); }
   const t: TurnoIa = textoFixo
     ? { resposta: textoFixo, bloqueada: false, motivos: [convite ? "e-mail do convite (resposta por regra)" : `botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
-    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva + avisoAceite + numeradas, meet, imagens);
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva + avisoAceite + numeradas + (st.gestao ? "\n- JÁ QUALIFICADO PARA A GESTÃO 360 numa conversa anterior (fatura menos de 30 mil, mas tem perfil e quer o serviço): siga levando para a reunião." : ""), meet, imagens, !!st.gestao);
   const ehMeet = meet && t.caminho === "publicidade";
   // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
   let google: Marcado | null = null;
@@ -587,7 +588,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   }
   // Não tenta de novo a mesma mensagem (gastaria token a cada rodada); a próxima mensagem do lead abre outra tentativa.
   const atual = await readCfg<Estado>(ESTADO_KEY, {});
-  atual[pk] = { ate: ultima.at, n: st.n + (out.ok ? 1 : 0), parou: t.intencao === "sem_interesse" ? true : undefined };
+  atual[pk] = { ate: ultima.at, n: st.n + (out.ok ? 1 : 0), parou: t.intencao === "sem_interesse" ? true : undefined, ...(t.gestao || st.gestao ? { gestao: true } : {}) };
   await writeCfg(ESTADO_KEY, atual);
   const log: IaLog = { at: new Date(now).toISOString(), leadId: lead?.id ?? `tel:${pk.slice(-4)}`, nome: lead?.name || ultima.push_name || "Teste", lead: corpo.slice(0, 300), ia: resposta, ...(t.original ? { iaOriginal: t.original } : {}), bloqueada: t.bloqueada, motivos: t.motivos, intencao: t.intencao, ligacao: ligacaoTxt, ...(erro ? { erro } : {}) };
   await writeCfg(SDR_IA_LOG_KEY, [...(await readCfg<IaLog[]>(SDR_IA_LOG_KEY, [])), log].slice(-100));
