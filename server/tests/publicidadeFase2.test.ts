@@ -98,3 +98,10 @@ test("item com variações: soma as vendas de todas e fica com a melhor curva", 
     assert.equal(r.curva_anterior, "A");
     assert.equal(r.variacoes, 2);
 });
+
+test("relatório: número citado dentro do texto de uma decisão passa no validador", async () => {
+    const { validarRelatorio } = await import("../src/services/publicidade/relatorio");
+    const insumos: any = { semana: { investimento_7d: 100 }, mudancas: [{ alvo: "Filme Pvc", sugestao: "mover", porque: "ROAS 7d de 20,9 contra objetivo 7" }] };
+    assert.deepEqual(validarRelatorio({ mensagem: "Filme Pvc (ROAS 20,9 na semana)" } as any, insumos), []);
+    assert.equal(validarRelatorio({ mensagem: "Filme Pvc (ROAS 33,4 na semana)" } as any, insumos).length, 1);
+});

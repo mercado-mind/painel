@@ -51,6 +51,8 @@ const brNum = (s: string) => Number(s.replace(/\./g, "").replace(",", "."));
 /** Todos os números do insumo (para conferir o texto). */
 function numerosDe(v: unknown, out: number[] = []): number[] {
     if (typeof v === "number" && Number.isFinite(v)) out.push(v);
+    // Números dentro dos textos das decisões (ex.: "ROAS 7d de 20,9") também valem: vieram de decisões já validadas.
+    else if (typeof v === "string") for (const m of v.matchAll(/\d[\d.]*(?:,\d+)?/g)) { const n = brNum(m[0]); if (Number.isFinite(n)) out.push(n); }
     else if (Array.isArray(v)) v.forEach(x => numerosDe(x, out));
     else if (v && typeof v === "object") Object.values(v).forEach(x => numerosDe(x, out));
     return out;
