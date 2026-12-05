@@ -12,13 +12,14 @@ import { supabase } from "../../config/supabase";
 import { ClickUpService } from "../clickupService";
 import { analisarConta, nomesDasContas } from "./analiseDeps";
 import { mensagensDoGrupo, relatorioDoGestor } from "./whatsappGestor";
+import { secaoPadroes } from "./aprendizado";
 import {
     estrategia, extrairDecisoes, montarFatos, montarPedido, montarSistema, validar,
     type Decisao, type Estrategia, type Fatos, type Metas, type TarefaResumo, type Validacao,
 } from "./agente";
 
 export const AGENTE_SLUG = "pub-decisor";
-const PRECOS: Record<string, [number, number]> = { "claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10], "claude-haiku-5-5": [0.1, 0.5] };
+export const PRECOS: Record<string, [number, number]> = { "claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10], "claude-haiku-5-5": [0.1, 0.5] };
 export const pubModelo = () => { const m = process.env.PUB_CLAUDE_MODEL?.trim() || ""; return m in PRECOS ? m : "claude-opus-5-5"; };
 export const pubChave = () => process.env.ANTHROPIC_API_KEY_PUB?.trim() || process.env.ANTHROPIC_API_KEY?.trim() || "";
 const spDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
@@ -94,9 +95,20 @@ async function correcoesDoDono(ownerId: string) {
     return [...daConta, ...gerais];
 }
 
+/** Padrões que o dono aprovou: entram nas instruções do decisor. */
+export async function padroesAprovados(): Promise<string> {
+    const { data } = await supabase.from("ads_agent_padroes").select("id,titulo,gatilho,acao").in("status", ["aprovado", "promovido"]).order("id");
+    return secaoPadroes((data || []).map(p => ({ id: String(p.id), titulo: String(p.titulo), gatilho: String(p.gatilho), acao: String(p.acao) })));
+}
+
+export function custoUsd(usage: Record<string, number>, modelo: string) {
+    const preco = PRECOS[modelo] || PRECOS["claude-opus-5-5"];
+    return Math.round(((Number(usage.input_tokens || 0) + Number(usage.cache_creation_input_tokens || 0) * 1.25 + Number(usage.cache_read_input_tokens || 0) * 0.1) * preco[0] + Number(usage.output_tokens || 0) * preco[1]) / 1e6 * 1e4) / 1e4;
+}
+
 /* ───────── Modelo ───────── */
 
-async function chamarModelo(sistema: string, pedido: string, chave: string, modelo: string) {
+export async function chamarModelo(sistema: string, pedido: string, chave: string, modelo: string) {
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
     const client = new Anthropic({ apiKey: chave, timeout: 240_000, maxRetries: 1 });
     const req: any = { model: modelo, max_tokens: 8000, system: [{ type: "text", text: sistema, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: pedido }] };
@@ -135,7 +147,7 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
         modelo, erros: [], iniciado_em: new Date(inicio).toISOString(),
     });
 
-    const sistema = montarSistema(a.listas, a.regua);
+    const sistema = montarSistema(a.listas, a.regua, await padroesAprovados().catch(() => ""));
     let usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as Record<string, number>;
     const soma = (u: any) => { for (const k of Object.keys(usage)) usage[k] += Number(u?.[k] || 0); };
     let val: Validacao | null = null, decisoes: Decisao[] = [], tentativas = 0, erro: string | null = null;

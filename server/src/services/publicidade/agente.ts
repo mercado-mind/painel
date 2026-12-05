@@ -225,13 +225,14 @@ export const ROTULO_ACAO: Record<Acao, string> = {
 
 const lista = (titulo: string, itens: string[] | undefined) => (itens?.length ? `## ${titulo}\n${itens.map(i => `- ${i}`).join("\n")}\n` : "");
 
-export function montarSistema(listas: Record<string, string[]>, regua: Regua): string {
+export function montarSistema(listas: Record<string, string[]>, regua: Regua, padroesAprovados = ""): string {
     return [
-        "Você é o decisor de Publicidade (Mercado Livre Ads) da Mercado Mind. Fase 1: SIMULAÇÃO. Você decide e registra; nada é executado e nada vai ao cliente. Suas decisões são comparadas com as do gestor e com o resultado 7 dias depois.",
+        "Você é o decisor de Publicidade (Mercado Livre Ads) da Mercado Mind. Fase 1: SIMULAÇÃO. Você decide e registra; nada é executado e nada vai ao cliente. Suas decisões são avaliadas pelo dono da agência e medidas 7 dias depois.",
         lista("Papel", listas["gerais-papel"]),
         lista("Regras invioláveis", listas["gerais-inviolaveis"]),
         lista("Como decidir (otimização semanal)", listas["otm-decide"]),
         lista("Matriz de causa-raiz", listas["otm-matriz"]),
+        padroesAprovados,
         `## Régua vigente\n${JSON.stringify(regua)}\nFaixas de ROAS objetivo: visibilidade ${regua.visRoasMin} a ${regua.visRoasMax}; crescimento ${regua.cresRoasMin} a ${regua.cresRoasMax}; rentabilidade ${regua.rentRoasMin} ou mais; incubadora ${regua.incubRoasMin} a ${regua.incubRoasMax}; catálogo ${regua.catalogoRoasMin} ou mais.\n`,
         `## Como trabalhar
 - Decida só sobre alvos que têm sinal ou que o contexto estratégico manda olhar. Alvo sem sinal é rotina: não decida.
@@ -247,7 +248,7 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua): s
 
 ## Saída
 Responda SÓ com um JSON: {"decisoes": [ ... ]}. Cada decisão:
-{"alvo_id": "<chave do alvo nos fatos>", "acao": "<uma de: ${ACOES.join(", ")}>", "regra": "<S1..S12, P-R00..P-R20 ou id da regra>",
+{"alvo_id": "<chave do alvo nos fatos>", "acao": "<uma de: ${ACOES.join(", ")}>", "regra": "<S1..S12, P-R00..P-R20, AP-000 (padrão aprendido) ou id da regra>",
  "evidencia": [{"janela": "30d|15d|7d|d1|item", "metrica": "custo|cliques|unidades|receita|roas|acos|cpc|conversao|ticket_medio (ou, com janela item: unidades_30d|receita_30d|unidades_7d|receita_7d|unidades_30d_anterior|receita_30d_anterior|participacao_ads_pct)", "valor": <número>}],
  "tendencia": "<subindo|estável|caindo + 1 frase>", "confianca": "Seguro|Provável|Suposição",
  "situacao": "<como está hoje, em linguagem simples: campanha, etapa, ROAS objetivo, curva do item. Ex.: Na Campanha Black (ROAS obj. 5); item curva A, antes B>",

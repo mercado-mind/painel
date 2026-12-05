@@ -5,6 +5,7 @@ import { productionDeps, registrarRodada } from './services/adsAgentCollectorDep
 import { atualizarFotos } from './services/publicidade/fotoDeps';
 import { atualizarItens } from './services/publicidade/itensDeps';
 import { decisorLigado, rodarDecisor } from './services/publicidade/agenteDeps';
+import { aprendizDevido, medirD7, rodarAprendiz } from './services/publicidade/aprendizadoDeps';
 import { runWithObservabilityContext } from './utils/observability';
 
 // Coletor do Agente de Publicidade. Roda num cron próprio do Railway (10h40 de São Paulo = 13:40 UTC),
@@ -13,6 +14,7 @@ import { runWithObservabilityContext } from './utils/observability';
 // ADS_AGENT_ITENS_ENABLED=false desliga a etapa de itens dos grupos.
 // ADS_AGENT_OWNER_ID: roda só uma conta (teste). ADS_AGENT_COLLECTOR_ENABLED=true é obrigatório.
 // ADS_AGENT_DECISOR_ENABLED=true liga o decisor (simulação) depois da coleta; ADS_AGENT_DECISOR_CONTAS limita a um piloto.
+// Com o decisor ligado, roda também o medidor D+7 e, quando há avaliação nova do dono, o Aprendiz.
 
 export async function runAdsAgentDaily(): Promise<number> {
     if (!collectorEnabled()) {
@@ -41,6 +43,15 @@ export async function runAdsAgentDaily(): Promise<number> {
             await rodarDecisor(new Date(), ownerId)
                 .then(r => console.log('[ADS-AGENT] DECISOR', JSON.stringify(r)))
                 .catch((e: any) => console.error('[ADS-AGENT] Falha no decisor:', String(e?.message || e).slice(0, 200)));
+            // Aprendizado: mede as decisões de 7 dias atrás (código) e, se houver avaliação nova, o Aprendiz propõe padrões.
+            await medirD7(new Date())
+                .then(r => console.log('[ADS-AGENT] D+7', JSON.stringify(r)))
+                .catch((e: any) => console.error('[ADS-AGENT] Falha no D+7:', String(e?.message || e).slice(0, 200)));
+            if (await aprendizDevido(new Date()).catch(() => false)) {
+                await rodarAprendiz(new Date(), 'cron')
+                    .then(r => console.log('[ADS-AGENT] APRENDIZ', JSON.stringify(r)))
+                    .catch((e: any) => console.error('[ADS-AGENT] Falha no Aprendiz:', String(e?.message || e).slice(0, 200)));
+            }
         }
     }
     if (ownerId && summary.accounts === 0) {
