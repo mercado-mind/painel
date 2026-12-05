@@ -161,8 +161,21 @@ test("curva ABC 80/15/5 e contexto do item com curva anterior e tendência", () 
 test("mover de campanha exige olhar o item quando há dado do item", () => {
     const f = fatos();
     f.alvos["MLB1"].item = { curva: "A", curva_anterior: "B", unidades_30d: 40, receita_30d: 4000, unidades_7d: 12, receita_7d: 1200, unidades_30d_anterior: 20, receita_30d_anterior: 2000, participacao_ads_pct: 10, tendencia_vendas: "subindo" };
-    const mover = base({ alvo_id: "MLB1", acao: "mover_campanha", etapa_destino: "rentabilidade", roas_objetivo_proposto: 12, evidencia: [{ janela: "7d", metrica: "cliques", valor: 27 }, { janela: "30d", metrica: "roas", valor: 6.32 }] });
+    const mover = base({ alvo_id: "MLB1", acao: "mover_campanha", etapa_destino: "rentabilidade", roas_objetivo_proposto: 12, proximo_passo: "manter se o ROAS segurar", evidencia: [{ janela: "7d", metrica: "cliques", valor: 27 }, { janela: "30d", metrica: "roas", valor: 6.32 }] });
     assert.match(validar([mover], f).rejeitadas[0].motivos.join(), /olhar o item/);
     const ok = { ...mover, evidencia: [...mover.evidencia, { janela: "item", metrica: "unidades_30d", valor: 40 }] };
     assert.equal(validar([ok], f).passou, true, JSON.stringify(validar([ok], f).rejeitadas));
+    // Sem o próximo passo, barra.
+    assert.match(validar([{ ...ok, proximo_passo: "" }], f).rejeitadas[0].motivos.join(), /proximo_passo/);
+});
+
+test("mover de campanha: sobe uma etapa por ciclo (visibilidade não vai direto para rentabilidade)", () => {
+    const f = fatos();
+    f.alvos["MLB1"].etapa = "visibilidade";
+    f.alvos["MLB1"].item = { curva: "A", curva_anterior: "B", unidades_30d: 40, receita_30d: 4000, unidades_7d: 12, receita_7d: 1200, unidades_30d_anterior: 20, receita_30d_anterior: 2000, participacao_ads_pct: 10, tendencia_vendas: "subindo" };
+    const ev = [{ janela: "7d", metrica: "cliques", valor: 27 }, { janela: "30d", metrica: "roas", valor: 6.32 }, { janela: "item", metrica: "unidades_30d", valor: 40 }];
+    const salto = base({ alvo_id: "MLB1", acao: "mover_campanha", etapa_destino: "rentabilidade", roas_objetivo_proposto: 12, proximo_passo: "x", evidencia: ev });
+    assert.match(validar([salto], f).rejeitadas[0].motivos.join(), /salto de etapa/);
+    const passo = { ...salto, etapa_destino: "crescimento", roas_objetivo_proposto: f.regua.cresRoasMin };
+    assert.doesNotMatch(JSON.stringify(validar([passo], f).rejeitadas), /salto de etapa/);
 });

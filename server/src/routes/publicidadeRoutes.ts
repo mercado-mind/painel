@@ -11,7 +11,7 @@ import { resumoDaColeta, rodadasValidas } from "../services/publicidade/coleta";
 import { analisarConta, nomesDasContas } from "../services/publicidade/analiseDeps";
 import { ROTULO_TIPO } from "../services/publicidade/foto";
 import { ROTULO_ACAO } from "../services/publicidade/agente";
-import { AGENTE_SLUG, MONITOR_SLUG, decidirConta, decisorLigado, gradeSemanal, pubChave, pubModelo } from "../services/publicidade/agenteDeps";
+import { AGENTE_SLUG, MONITOR_SLUG, decidirConta, decisorLigado, gradeSemanal, listasDoCliente, pubChave, pubModelo } from "../services/publicidade/agenteDeps";
 import { ROTULO_ALERTA, diaSemanalDaConta } from "../services/publicidade/monitor";
 import { APRENDIZ_SLUG, MEDIDOR_SLUG, rodarAprendiz } from "../services/publicidade/aprendizadoDeps";
 import { placar } from "../services/publicidade/aprendizado";
@@ -43,6 +43,49 @@ router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, ne
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
 
 /** Configuração do agente: estrutura das frentes, valores efetivos, padrões e histórico. */
+/**
+ * Fontes do cliente: o que o agente tem de cada conta (grupo de WhatsApp, mensagens guardadas, ClickUp, análise semanal,
+ * ficha, ritmo do mês). Para conferir que ele está lendo os grupos e as tarefas certas.
+ */
+router.get("/fontes", async (_req, res) => {
+    try {
+        const desde30 = new Date(Date.now() - 30 * 86400_000);
+        const { data: inbox } = await supabase.from("ads_agent_inbox").select("owner_id").eq("janela", "d1");
+        const owners = [...new Set((inbox || []).map(r => String(r.owner_id)))];
+        if (!owners.length) return res.json({ contas: [] });
+        const [tok, msgs, fichas, decs] = await Promise.all([
+            supabase.from("ml_tokens").select("owner_id,client_name,whatsapp_group_jid,list_id").in("owner_id", owners),
+            supabase.from("pub_grupo_mensagens").select("owner_id,autor,texto,em,do_gestor").in("owner_id", owners).gte("em", desde30.toISOString()).order("em", { ascending: false }).limit(10000),
+            supabase.from("agent_runs").select("iniciado_em,entrada,ficha:saida->ficha").eq("agent_slug", ESTRATEGICO_SLUG).eq("operacao", "ficha_cliente").eq("status", "concluido").in("entrada->>owner_id", owners).order("iniciado_em", { ascending: false }).limit(400),
+            supabase.from("agent_runs").select("iniciado_em,owner:entrada->>owner_id,ritmo:entrada->fatos->ritmo_mes,est:entrada->estrategia").eq("agent_slug", AGENTE_SLUG).eq("status", "concluido").in("entrada->>owner_id", owners).order("iniciado_em", { ascending: false }).limit(400),
+        ]);
+        const contas = await Promise.all(owners.map(async o => {
+            const t = (tok.data || []).find(x => String(x.owner_id) === o);
+            const m = (msgs.data || []).filter(x => String(x.owner_id) === o);
+            const doCliente = m.filter(x => !x.do_gestor);
+            const listas = await listasDoCliente(o).catch(() => [] as string[]);
+            const [tar, sem] = listas.length ? await Promise.all([
+                supabase.from("clickup_tasks").select("task_id", { count: "exact", head: true }).in("list_id", listas).is("deleted_at", null).not("name", "like", "MLB:%").gte("clickup_updated_at", desde30.getTime()),
+                supabase.from("clickup_tasks").select("name,clickup_updated_at,status").in("list_id", listas).ilike("name", "Análise semanal da conta%").is("deleted_at", null).order("clickup_updated_at", { ascending: false }).limit(1),
+            ]) : [{ count: 0 } as any, { data: [] } as any];
+            const f = (fichas.data || []).find((x: any) => String(x.entrada?.owner_id) === o) as any;
+            const d = (decs.data || []).find((x: any) => String(x.owner) === o) as any;
+            return {
+                owner_id: o, cliente: t?.client_name || "Conta sem nome",
+                whatsapp: { grupo: !!t?.whatsapp_group_jid, jid: t?.whatsapp_group_jid ? String(t.whatsapp_group_jid).slice(-26) : null, mensagens_30d: m.length, do_cliente_30d: doCliente.length,
+                    ultima: m[0] ? { em: m[0].em, autor: m[0].autor, texto: String(m[0].texto || "").slice(0, 160), do_gestor: !!m[0].do_gestor } : null,
+                    ultima_do_cliente: doCliente[0] ? { em: doCliente[0].em, autor: doCliente[0].autor, texto: String(doCliente[0].texto || "").slice(0, 160) } : null },
+                clickup: { pasta: !!t?.list_id, listas: listas.length, tarefas_30d: tar.count || 0, analise_semanal: sem.data?.[0] ? { nome: sem.data[0].name, em: new Date(Number(sem.data[0].clickup_updated_at)).toISOString(), status: sem.data[0].status } : null },
+                ficha: f ? { em: f.iniciado_em, mensagens: f.entrada?.mensagens ?? 0, tarefas: f.entrada?.tarefas ?? 0, analise_semanal: !!f.entrada?.analise_semanal, incremental: !!f.entrada?.incremental, desde: f.entrada?.desde || null,
+                    resumo: f.ficha?.resumo || null, pedidos: (f.ficha?.pedidos_do_cliente || []).length, nao_mexer: (f.ficha?.nao_mexer || []).length, perguntas: (f.ficha?.perguntas_em_aberto || []).slice(0, 3) } : null,
+                ritmo: d?.ritmo || null, postura: d?.est?.postura || null, ultima_analise: d?.iniciado_em || null,
+            };
+        }));
+        contas.sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
+        return res.json({ contas });
+    } catch (e) { falha("fontes", e); return res.status(503).json({ error: "Não foi possível ler as fontes." }); }
+});
+
 /** Versões das instruções que o agente leu (texto exato) e quantas execuções usaram cada uma. */
 router.get("/instrucoes", async (_req, res) => {
     try {
@@ -213,7 +256,7 @@ router.get("/decisoes", async (req, res) => {
                 return {
                     id: d.id, frente: (d as any).frente, plano: x.plano_execucao || null, alvo_id: d.alvo_id, alvo: d.alvo_nome, alvo_tipo: d.alvo_tipo, acao: d.acao, rotulo: (ROTULO_ACAO as any)[d.acao] || d.acao,
                     situacao: x.situacao || null, sugestao: x.sugestao || null, porque: Array.isArray(x.porque) ? x.porque : [], motivo: x.motivo || "",
-                    regra: d.regra, confianca: d.confianca, tendencia: d.tendencia, evidencia: d.evidencia, alternativa: d.alternativa_descartada, muda_se: d.muda_se,
+                    regra: d.regra, confianca: d.confianca, tendencia: d.tendencia, evidencia: d.evidencia, alternativa: d.alternativa_descartada, muda_se: d.muda_se, proximo_passo: (d.decisao as any)?.proximo_passo || null,
                     extra: { roas: x.roas_objetivo_proposto ?? null, etapa: x.etapa_destino ?? null, orcamento: x.orcamento_proposto ?? null },
                     snapshot: x.alvo_snapshot || null, avaliacao: v?.veredito || "pendente", avaliado_por: v?.veredito_por || null, comentario: (v as any)?.comentario || null,
                     d7: (v as any)?.resultado_d7 || null,

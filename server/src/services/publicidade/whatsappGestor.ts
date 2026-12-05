@@ -11,7 +11,7 @@
 import { supabase } from "../../config/supabase";
 import { evolutionDirectoryCfg, pickInstance } from "../whatsappGroupsDirectory";
 
-export interface MsgGrupo { autor: string; texto: string; em: string; doGestor: boolean }
+export interface MsgGrupo { autor: string; texto: string; em: string; doGestor: boolean; id?: string }
 
 const textoDe = (m: any): string => String(
     m?.message?.conversation || m?.message?.extendedTextMessage?.text || m?.message?.imageMessage?.caption ||
@@ -26,7 +26,7 @@ export function normalizarMensagens(raw: any, nomesGestor: string[], desdeMs: nu
         const ts = Number(m?.messageTimestamp || 0);
         const ms = ts > 1e12 ? ts : ts * 1000;
         const autor = String(m?.pushName || m?.key?.participant || "").trim();
-        return { autor, texto: textoDe(m), em: ms ? new Date(ms).toISOString() : "", doGestor: nomes.some(n => autor.toLowerCase().includes(n)) };
+        return { autor, texto: textoDe(m), em: ms ? new Date(ms).toISOString() : "", doGestor: nomes.some(n => autor.toLowerCase().includes(n)), id: m?.key?.id ? String(m.key.id) : undefined };
     }).filter(m => m.texto && m.em && new Date(m.em).getTime() >= desdeMs)
         .sort((a, b) => a.em.localeCompare(b.em));
 }
@@ -54,6 +54,13 @@ export async function mensagensDoGrupo(ownerId: string, dias = 14): Promise<MsgG
         });
         if (!r.ok) return null;
         const nomes = (process.env.PUB_GESTOR_NOMES || "Luan").split(",").map(s => s.trim());
-        return normalizarMensagens(await r.json(), nomes, Date.now() - dias * 86400_000);
+        const novas = normalizarMensagens(await r.json(), nomes, Date.now() - 90 * 86400_000);
+        // Memória: cada mensagem lida fica guardada (o grupo pode apagar ou a Evolution pode não devolver as antigas).
+        const linhas = novas.filter(m => m.id).map(m => ({ owner_id: ownerId, msg_id: m.id, grupo_jid: jid, autor: m.autor, texto: m.texto.slice(0, 4000), em: m.em, do_gestor: m.doGestor }));
+        for (let i = 0; i < linhas.length; i += 200) await supabase.from("pub_grupo_mensagens").upsert(linhas.slice(i, i + 200), { onConflict: "owner_id,msg_id", ignoreDuplicates: true }).then(() => null, () => null);
+        const desde = new Date(Date.now() - dias * 86400_000).toISOString();
+        const { data: guardadas } = await supabase.from("pub_grupo_mensagens").select("msg_id,autor,texto,em,do_gestor").eq("owner_id", ownerId).gte("em", desde).order("em").limit(2000);
+        if (guardadas?.length) return guardadas.map(g => ({ id: String(g.msg_id), autor: String(g.autor || ""), texto: String(g.texto || ""), em: new Date(g.em).toISOString(), doGestor: !!g.do_gestor }));
+        return novas.filter(m => new Date(m.em).getTime() >= Date.now() - dias * 86400_000);
     } catch { return null; }
 }

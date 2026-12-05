@@ -17,7 +17,7 @@ import { planoDeExecucao } from "./execucao";
 import { fichaDoCliente, ultimaFicha } from "./estrategicoDeps";
 import { alertasDaConta, diaDaSemanaSP, diaSemanalDaConta, type Alerta } from "./monitor";
 import {
-    dividirEmLotes, estrategia, extrairDecisoes, historicoDasDecisoes, instrucoesDoGrupo, montarFatos, montarPedido, montarSistema, validar,
+    dividirEmLotes, estrategia, extrairDecisoes, historicoDasDecisoes, instrucoesDoGrupo, montarFatos, montarPedido, montarSistema, ritmoDoMes, validar,
     type Decisao, type Estrategia, type Fatos, type Metas, type TarefaResumo, type Validacao,
 } from "./agente";
 
@@ -149,6 +149,9 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     if (!chave) return { owner_id: ownerId, cliente: nome, run_id: null, status: "erro", decisoes: 0, rejeitadas: 0, erro: "Falta a chave da IA (ANTHROPIC_API_KEY_PUB ou ANTHROPIC_API_KEY) no servidor." };
     const a = await analisarConta(ownerId);
     if (!a) return { owner_id: ownerId, cliente: nome, run_id: null, status: "sem_dados", decisoes: 0, rejeitadas: 0 };
+    // Conta sem publicidade rodando (nenhuma campanha ativa e nada gasto em 30 dias): não é erro e não gasta IA.
+    const ativa = (a.campanhas as any[]).some(c => String(c.status).toLowerCase() === "active") || (a.campanhas as any[]).some(c => (c.j?.["30d"]?.cost || 0) > 0);
+    if (!ativa) return { owner_id: ownerId, cliente: a.cliente || nome, run_id: null, status: "sem_dados", decisoes: 0, rejeitadas: 0, erro: "sem publicidade ativa" };
 
     const listas = await listasDoCliente(ownerId).catch(() => []);
     const [metas, tarefas, notaClickup, msgs] = await Promise.all([metasDoMes(ownerId, dia).catch(() => null), tarefasRecentes(listas, dia).catch(() => []), notaDoGestor(listas, dia).catch(() => null), mensagensDoGrupo(ownerId, 30).catch(() => null)]);
@@ -157,20 +160,23 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     const nota = notaClickup?.texto ? { ...notaClickup, fonte: "clickup" } : rel.length
         ? { texto: rel.map(m => `[${new Date(m.em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${m.autor}] ${m.texto}`).join("\n\n").slice(0, 6000), tarefa: notaClickup?.tarefa || null, concluida: rel[0].em, fonte: "whatsapp" }
         : notaClickup ? { ...notaClickup, fonte: msgs ? "clickup+whatsapp_vazio" : "clickup" } : null;
-    const fatos: Fatos = montarFatos({ conta: a.cliente, ownerId, dia, regua: a.regua, comp: a, classificacao: a.classificacao, metas, tarefas, itemDe: a.itemDe, foco: opts.foco, todos: frente === "reestruturacao", maxAnuncios: frente === "reestruturacao" ? 120 : undefined });
+    const fatos: Fatos = montarFatos({ conta: a.cliente, ownerId, dia, regua: a.regua, comp: a, classificacao: a.classificacao, metas, tarefas, itemDe: a.itemDe, sinaisDe: (a as any).sinaisDe, foco: opts.foco, todos: frente === "reestruturacao", maxAnuncios: frente === "reestruturacao" ? 120 : undefined });
     fatos.frente = frente;
     if (opts.alertas?.length) fatos.alertas = opts.alertas;
     fatos.correcoes_dono = await correcoesDoDono(ownerId).catch(() => []);
     if (msgs?.length) fatos.instrucoes_externas = instrucoesDoGrupo(msgs);
     const hist = historicoDasDecisoes(await historicoDaConta(ownerId).catch(() => []));
     for (const [k, h] of hist) if (fatos.alvos[k]) fatos.alvos[k].historico_correcoes = h;
+    // Ritmo do mês (livro do gasto diário) para projetar a meta de investimento.
+    const livro = await supabase.from("ads_agent_gasto_dia").select("dia,custo").eq("owner_id", ownerId).gte("dia", `${dia.slice(0, 7)}-01`).lt("dia", dia).then(r => r.data || [], () => []);
+    fatos.ritmo_mes = ritmoDoMes(livro as any[], fatos.totais["7d"]?.custo || 0, dia, metas?.investimento || null);
     const est: Estrategia = estrategia(fatos);
     // Ficha do cliente (estratégico v1): nova 1x por semana; no acompanhamento diário só reaproveita a última.
     const traceId0 = opts.traceId || randomUUID();
     let usdFicha = 0;
     const fc = frente === "acompanhamento_diario"
         ? await ultimaFicha(ownerId).catch(() => null)
-        : await fichaDoCliente(ownerId, { cliente: a.cliente, metas, numeros: { gasto30: est.gasto30, roas30: est.roas30, roas7: est.roas7, pctMeta: est.pctMeta, postura: est.postura }, msgs, listas, agora, traceId: traceId0 }).catch(() => null);
+        : await fichaDoCliente(ownerId, { cliente: a.cliente, metas, numeros: { gasto30: est.gasto30, roas30: est.roas30, roas7: est.roas7, pctMeta: est.pctMeta, postura: est.postura, projecaoMes: est.projecaoMes, pctProjecao: est.pctProjecao }, msgs, listas, agora, traceId: traceId0 }).catch(() => null);
     if (fc) { if (fc.ficha) fatos.ficha_cliente = fc.ficha; usdFicha = (fc as any).usd || 0; }
     const sistema = montarSistema(a.listas, a.regua, await padroesAprovados().catch(() => ""));
     // Versão das instruções: cada decisão fica ligada ao texto exato que o agente leu (régua, listas, padrões aprovados).

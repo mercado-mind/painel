@@ -21,10 +21,14 @@ export interface Ficha {
 export interface InsumosFicha {
     conta: string;
     metas: { faturamento: number | null; investimento: number | null; roas: number | null; tacos: number | null } | null;
-    numeros: { gasto30: number; roas30: number | null; roas7: number | null; pctMeta: number | null; postura: string };
+    numeros: { gasto30: number; roas30: number | null; roas7: number | null; pctMeta: number | null; postura: string; projecaoMes?: number | null; pctProjecao?: number | null };
     mensagens: { id: string; autor: string; texto: string; data: string; doGestor: boolean }[];
     tarefas: { nome: string; status: string; data: string; comentarios: string[] }[];
     ficha_anterior: Ficha | null;
+    /** Descrição da última "Análise semanal da conta" do gestor (gerada pelo painel): ruptura, quedas por item, parados, sinais cruzados, melhorias. */
+    analise_semanal?: string | null;
+    /** Quando presente, mensagens e tarefas são só as novas desde esta data: a ficha anterior resume o período antes dela. */
+    so_novidades_desde?: string;
 }
 
 export function montarSistemaEstrategico(): string {
@@ -39,14 +43,15 @@ Regras:
 - fora_do_ads: o que afeta o Ads mas não é campanha: estoque, preço, Full, foto, lançamento, sazonalidade (das tarefas e mensagens).
 - riscos: o que pode dar errado nas próximas semanas (estoque acabando, meta estourando, cliente insatisfeito).
 - perguntas_em_aberto: o que falta saber do cliente para decidir melhor.
-- Se a ficha anterior ainda vale, mantenha os itens e só atualize o que mudou.
+- analise_semanal é a tarefa que o gestor recebe toda semana com os números da conta: ruptura, quedas por item com a causa provável, parados, anúncios com sinais cruzados (preço acima do competitivo, promoção, divergência de preço, experiência de compra) e as melhorias enviadas. Use para fora_do_ads e riscos, citando item e número.
+- Se a ficha anterior ainda vale, mantenha os itens e só atualize o que mudou. Com so_novidades_desde, as mensagens e tarefas são só as novas desde essa data: a ficha anterior é a memória do período antes dela; não apague pedido ou "não mexer" antigo só porque não reaparece.
 - Português simples. Listas curtas (no máximo 6 itens cada). resumo: 2 frases.
 
 Saída: SÓ um JSON {"ficha": {"resumo": "...", "objetivo": "...", "pedidos_do_cliente": [{"id": "WA-...", "pedido": "...", "data": "DD/MM"}], "nao_mexer": [], "produtos_foco": [], "fora_do_ads": [], "riscos": [], "perguntas_em_aberto": []}}`;
 }
 
 export function montarPedidoEstrategico(i: InsumosFicha): string {
-    return `<conta>${i.conta}</conta>\n<metas_do_mes>${JSON.stringify(i.metas)}</metas_do_mes>\n<numeros>${JSON.stringify(i.numeros)}</numeros>\n<ficha_anterior>${JSON.stringify(i.ficha_anterior)}</ficha_anterior>\n<whatsapp_30d>${JSON.stringify(i.mensagens)}</whatsapp_30d>\n<clickup_30d>${JSON.stringify(i.tarefas)}</clickup_30d>`;
+    return `<conta>${i.conta}</conta>\n<metas_do_mes>${JSON.stringify(i.metas)}</metas_do_mes>\n<numeros>${JSON.stringify(i.numeros)}</numeros>\n<ficha_anterior>${JSON.stringify(i.ficha_anterior)}</ficha_anterior>${i.so_novidades_desde ? `\n<so_novidades_desde>${i.so_novidades_desde}</so_novidades_desde>` : ""}\n<whatsapp_30d>${JSON.stringify(i.mensagens)}</whatsapp_30d>\n<clickup_30d>${JSON.stringify(i.tarefas)}</clickup_30d>${i.analise_semanal ? `\n<analise_semanal>\n${i.analise_semanal}\n</analise_semanal>` : ""}`;
 }
 
 export function extrairFicha(texto: string): Ficha | null {

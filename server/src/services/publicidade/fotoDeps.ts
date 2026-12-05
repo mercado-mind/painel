@@ -14,7 +14,7 @@ export async function atualizarFotos(agora: Date, ownerId?: string): Promise<Res
     const dia = spDay(agora);
     const resumo: ResumoFoto = { contas: 0, primeiras: 0, mudancas: 0, erros: 0 };
     // O estado (campanha, ROAS objetivo, orçamento, status) é o atual em qualquer janela: lê só a de ontem, a mais leve.
-    let q = supabase.from("ads_agent_inbox").select("owner_id, janela, status, collected_at, payload").eq("status", "completo").eq("janela", "d1");
+    let q = supabase.from("ads_agent_inbox").select("owner_id, janela, status, collected_at, date_to, payload").eq("status", "completo").eq("janela", "d1");
     if (ownerId) q = q.eq("owner_id", ownerId);
     const { data: linhas, error } = await q;
     if (error) throw new Error(`Falha ao ler a coleta: ${error.message}`);
@@ -24,6 +24,9 @@ export async function atualizarFotos(agora: Date, ownerId?: string): Promise<Res
 
     for (const [owner, linha] of porConta) {
         try {
+            // Livro do gasto diário (ontem): soma do mês para projetar a meta de investimento. Falha aqui não derruba a foto.
+            const tot = (linha.payload as any)?.totals?.campaigns || (linha.payload as any)?.totals?.ads;
+            if (tot && linha.date_to) await supabase.from("ads_agent_gasto_dia").upsert({ owner_id: owner, dia: String(linha.date_to), custo: Number(tot.cost) || 0, receita: Number(tot.revenue) || 0, atualizado_em: agora.toISOString() }, { onConflict: "owner_id,dia" }).then(() => null, () => null);
             const estado = montarEstado(linha.payload);
             const { data: atual, error: e1 } = await supabase.from("ads_agent_estado").select("owner_id, dia, estado, dia_anterior, estado_anterior").eq("owner_id", owner).maybeSingle();
             if (e1) throw e1;

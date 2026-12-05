@@ -8,6 +8,7 @@ import { supabase } from "../../config/supabase";
 import { chamarModelo, custoUsd, pubChave, pubModelo } from "./modelo";
 import { extrairFicha, fichaValida, montarPedidoEstrategico, montarSistemaEstrategico, validarFicha, type Ficha, type InsumosFicha } from "./estrategico";
 import type { MsgGrupo } from "./whatsappGestor";
+import { ClickUpService } from "../clickupService";
 
 export const ESTRATEGICO_SLUG = "pub-estrategico";
 const curto = (e: unknown) => String((e as any)?.message || e).slice(0, 300);
@@ -35,6 +36,18 @@ async function tarefasComComentarios(listas: string[]) {
     }));
 }
 
+/** Última "Análise semanal da conta" do gestor: a descrição gerada pelo painel, sem o bloco de cronômetro e metas de tempo. */
+export async function analiseSemanalDoGestor(listas: string[]): Promise<string | null> {
+    if (!listas.length) return null;
+    const { data } = await supabase.from("clickup_tasks").select("task_id").in("list_id", listas).ilike("name", "Análise semanal da conta%").is("deleted_at", null).order("clickup_updated_at", { ascending: false }).limit(1);
+    const id = data?.[0]?.task_id;
+    if (!id) return null;
+    const full: any = await ClickUpService.getTask(String(id));
+    const d = String(full?.markdown_description || full?.text_content || "");
+    const i = d.search(/\*\*N[úu]meros da conta/i);
+    return (i >= 0 ? d.slice(i) : d).replace(/<sub>[\s\S]*?<\/sub>/g, "").slice(0, 7000).trim() || null;
+}
+
 /**
  * Ficha do cliente: reaproveita a última se tiver menos de 7 dias (e não for forçada); senão monta uma nova com o modelo.
  * Falha não derruba o decisor: devolve a última ficha que existir, ou null.
@@ -48,12 +61,18 @@ export async function fichaDoCliente(ownerId: string, c: {
     if (ant && !c.forcar && fichaValida(ant.em, agora)) return { ...ant, usd: 0, nova: false };
     const chave = pubChave(), modelo = pubModelo();
     if (!chave) return ant ? { ...ant, usd: 0, nova: false } : null;
-    const mensagens = (c.msgs || []).filter(m => m.em && m.texto.trim()).slice(-80).map(m => ({ id: idMensagem(m.em), autor: m.autor, texto: m.texto.slice(0, 500), data: m.em.slice(0, 10), doGestor: m.doGestor }));
-    const tarefas = await tarefasComComentarios(c.listas).catch(() => []);
-    const insumos: InsumosFicha = { conta: c.cliente, metas: c.metas, numeros: c.numeros, mensagens, tarefas, ficha_anterior: ant?.ficha || null };
+    // Incremental: a ficha anterior já resume o que veio antes. Se ela foi feita com o grupo lido (base completa),
+    // só entram as mensagens e tarefas novas desde ela; senão (primeira vez, ou grupo indisponível na época) os 30 dias.
+    const baseAnt = ant ? await supabase.from("agent_runs").select("entrada").eq("id", ant.run_id).maybeSingle().then(r => (r.data as any)?.entrada || null, () => null) : null;
+    const incremental = !!(ant && baseAnt?.base_completa);
+    const desdeMs = incremental ? new Date(ant!.em).getTime() : 0;
+    const mensagens = (c.msgs || []).filter(m => m.em && m.texto.trim() && new Date(m.em).getTime() > desdeMs).slice(-120).map(m => ({ id: idMensagem(m.em), autor: m.autor, texto: m.texto.slice(0, 500), data: m.em.slice(0, 10), doGestor: m.doGestor }));
+    const [tarefasTodas, analise] = await Promise.all([tarefasComComentarios(c.listas).catch(() => []), analiseSemanalDoGestor(c.listas).catch(() => null)]);
+    const tarefas = incremental ? tarefasTodas.filter(t => t.data >= new Date(desdeMs).toISOString().slice(0, 10)) : tarefasTodas;
+    const insumos: InsumosFicha = { conta: c.cliente, metas: c.metas, numeros: c.numeros, mensagens, tarefas, ficha_anterior: ant?.ficha || null, analise_semanal: analise, ...(incremental ? { so_novidades_desde: ant!.em.slice(0, 10) } : {}) };
     const id = randomUUID(), inicio = Date.now();
     await supabase.from("agent_runs").insert({ id, trace_id: c.traceId || randomUUID(), parent_run_id: c.parentRunId || null, agent_slug: ESTRATEGICO_SLUG, operacao: "ficha_cliente", status: "em_execucao",
-        entrada: { owner_id: ownerId, cliente: c.cliente, mensagens: mensagens.length, tarefas: tarefas.length, ficha_anterior: ant?.run_id || null }, modelo, erros: [], iniciado_em: new Date(inicio).toISOString() });
+        entrada: { owner_id: ownerId, cliente: c.cliente, mensagens: mensagens.length, tarefas: tarefas.length, analise_semanal: !!analise, ficha_anterior: ant?.run_id || null, incremental, desde: incremental ? ant!.em : null, base_completa: c.msgs != null || incremental }, modelo, erros: [], iniciado_em: new Date(inicio).toISOString() });
     let usoFalha: Record<string, number> | null = null;
     try {
         const r = await chamarModelo(montarSistemaEstrategico(), montarPedidoEstrategico(insumos), chave, modelo, 12000);

@@ -45,6 +45,8 @@ export interface Alvo {
     sinais: string[];
     janelas: Partial<Record<JanelaK, Metricas>>;
     historico_correcoes: { data: string; sem_melhora: boolean; acao?: string; leitura?: string }[];
+    /** Sinais do painel sobre o anúncio (os da análise semanal do gestor): experiência de compra, pendências de saúde do ML, tarefas do robô. */
+    sinais_painel?: { experiencia_de_compra: string | null; pendencias_ml: string[]; tarefas_do_robo: string[] } | null;
     /** Anúncio: grupo do Mercado Ads (é por ele que a API move ou pausa o anúncio). */
     ad_group_id?: string | null;
     /** Anúncio: a campanha onde está hoje (nome, etapa, ROAS objetivo). */
@@ -59,6 +61,11 @@ export interface ItemContexto {
     unidades_30d_anterior: number; receita_30d_anterior: number;
     participacao_ads_pct: number | null;
     tendencia_vendas: "subindo" | "estável" | "caindo" | "sem venda";
+    /** Unidades por dia nos últimos 14 dias (todos os canais), do mais antigo para ontem: mostra venda recorrente ou espigada. */
+    vendas_14d?: number[];
+    dias_com_venda_7d?: number; dias_com_venda_14d?: number;
+    /** Dias seguidos vendendo até ontem. "Vende todo dia" = 7 ou mais. */
+    dias_seguidos_vendendo?: number;
     /** Quantas variações (MLBs) do grupo do Ads foram somadas. */
     variacoes?: number;
 }
@@ -86,6 +93,29 @@ export interface Fatos {
     frente?: "otimizacao_semanal" | "acompanhamento_diario" | "reestruturacao";
     /** Acompanhamento diário: os alertas do monitor que motivaram esta execução. */
     alertas?: { tipo: string; grave: boolean; alvo_id: string; alvo_nome: string; detalhe: string; numeros: Record<string, number | null> }[];
+    /** Ritmo do mês: gasto até ontem + ritmo dos últimos 7 dias × dias que faltam, contra a meta de investimento. */
+    ritmo_mes?: RitmoMes;
+}
+
+export interface RitmoMes {
+    mes: string; dias_no_mes: number; dias_passados: number; dias_restantes: number;
+    gasto_mes: number; dias_com_dado: number; dias_estimados: number;
+    ritmo_dia_7d: number; projecao_mes: number; meta_investimento: number | null; pct_projecao: number | null;
+}
+
+/**
+ * Projeção do gasto do mês. dias_passados = do dia 1 até ontem; dias_restantes = de hoje ao fim do mês.
+ * Dia sem registro no livro (antes de o livro existir, coleta que falhou) é estimado pelo ritmo de 7 dias e contado em dias_estimados.
+ */
+export function ritmoDoMes(gastos: { dia: string; custo: number }[], custo7d: number, hoje: string, meta: number | null): RitmoMes {
+    const mes = hoje.slice(0, 7), [y, m] = mes.split("-").map(Number);
+    const diasNoMes = new Date(Date.UTC(y, m, 0)).getUTCDate(), passados = Number(hoje.slice(8, 10)) - 1;
+    const doMes = gastos.filter(g => String(g.dia).slice(0, 7) === mes && String(g.dia) < hoje);
+    const ritmo = r2((custo7d || 0) / 7), estimados = Math.max(0, passados - doMes.length);
+    const gasto = r2(doMes.reduce((t, g) => t + (Number(g.custo) || 0), 0) + estimados * ritmo);
+    const restantes = diasNoMes - passados, proj = r2(gasto + ritmo * restantes);
+    return { mes, dias_no_mes: diasNoMes, dias_passados: passados, dias_restantes: restantes, gasto_mes: gasto, dias_com_dado: doMes.length, dias_estimados: estimados,
+        ritmo_dia_7d: ritmo, projecao_mes: proj, meta_investimento: meta, pct_projecao: meta ? r2((proj / meta) * 100) : null };
 }
 
 export interface EntradaFatos {
@@ -96,6 +126,7 @@ export interface EntradaFatos {
     tarefas: TarefaResumo[];
     maxAnuncios?: number;
     itemDe?: (ad: any) => ItemContexto | null;
+    sinaisDe?: (ad: any) => Alvo["sinais_painel"];
     /** Acompanhamento diário: só estes alvos (anúncio pelo MLB, campanha como CAMP-<id>), mesmo sem sinal. */
     foco?: Set<string>;
     /** Reestruturação: todos os anúncios com gasto ou ativos, não só os com sinal. */
@@ -145,6 +176,7 @@ export function montarFatos(e: EntradaFatos): Fatos {
             sinais: cls.sinais.map(s => `${s.id} ${s.rotulo}: ${s.detalhe}`),
             janelas: Object.fromEntries(JANS.filter(j => a.j?.[j]).map(j => [j, metricas(a.j[j])!])),
             historico_correcoes: [],
+            ...(() => { const sp = e.sinaisDe?.(a); return sp ? { sinais_painel: sp } : {}; })(),
         };
     }
     return {
@@ -197,6 +229,13 @@ export function curvaABC(receitas: Map<string, number>): Map<string, "A" | "B" |
     return out;
 }
 
+/** Recorrência a partir das unidades por dia (14 dias, do mais antigo para ontem). */
+export function recorrencia(v: number[]): Pick<ItemContexto, "vendas_14d" | "dias_com_venda_7d" | "dias_com_venda_14d" | "dias_seguidos_vendendo"> {
+    let seguidos = 0;
+    for (let i = v.length - 1; i >= 0 && v.at(i)! > 0; i--) seguidos++;
+    return { vendas_14d: v, dias_com_venda_7d: v.slice(-7).filter(x => x > 0).length, dias_com_venda_14d: v.filter(x => x > 0).length, dias_seguidos_vendendo: seguidos };
+}
+
 /**
  * Contexto de cada item a partir das vendas diárias de todos os canais (ml_item_sales_daily):
  * curva ABC dos últimos 30 dias e dos 30 anteriores, vendas em 30d e 7d e tendência (7d contra a média semanal de 30d).
@@ -205,13 +244,15 @@ export function curvaABC(receitas: Map<string, number>): Map<string, "A" | "B" |
 export function contextoDosItens(vendas: VendaDia[], ontem: string): { porId: Map<string, ItemContexto>; porTitulo: Map<string, ItemContexto | null> } {
     const d = (n: number) => { const x = new Date(`${ontem}T12:00:00Z`); x.setUTCDate(x.getUTCDate() - n); return x.toISOString().slice(0, 10); };
     const ini30 = d(29), ini7 = d(6), ini60 = d(59);
-    const ag = new Map<string, { title: string; r30: number; u30: number; r7: number; u7: number; rAnt: number; uAnt: number }>();
+    const ini14 = d(13);
+    const ag = new Map<string, { title: string; r30: number; u30: number; r7: number; u7: number; rAnt: number; uAnt: number; dia14: number[] }>();
     for (const v of vendas) {
         const dia = String(v.metric_date).slice(0, 10);
         if (dia < ini60 || dia > ontem) continue;
         const k = String(v.item_id).toUpperCase();
-        const a = ag.get(k) || { title: String(v.title || ""), r30: 0, u30: 0, r7: 0, u7: 0, rAnt: 0, uAnt: 0 };
+        const a = ag.get(k) || { title: String(v.title || ""), r30: 0, u30: 0, r7: 0, u7: 0, rAnt: 0, uAnt: 0, dia14: new Array(14).fill(0) };
         const r = Number(v.revenue) || 0, u = Number(v.units) || 0;
+        if (dia >= ini14) { const i = Math.round((Date.parse(dia) - Date.parse(ini14)) / 864e5); if (i >= 0 && i < 14) a.dia14.splice(i, 1, a.dia14.at(i)! + u); }
         if (dia >= ini30) { a.r30 += r; a.u30 += u; if (dia >= ini7) { a.r7 += r; a.u7 += u; } } else { a.rAnt += r; a.uAnt += u; }
         if (!a.title && v.title) a.title = String(v.title);
         ag.set(k, a);
@@ -221,7 +262,7 @@ export function contextoDosItens(vendas: VendaDia[], ontem: string): { porId: Ma
     for (const [k, a] of ag) {
         const semana = a.u30 / (30 / 7);
         const tend = a.u30 === 0 ? "sem venda" : a.u7 > semana * 1.15 ? "subindo" : a.u7 < semana * 0.85 ? "caindo" : "estável";
-        const ctx: ItemContexto = { curva: c30.get(k) || null, curva_anterior: cAnt.get(k) || null, unidades_30d: a.u30, receita_30d: r2(a.r30), unidades_7d: a.u7, receita_7d: r2(a.r7), unidades_30d_anterior: a.uAnt, receita_30d_anterior: r2(a.rAnt), participacao_ads_pct: null, tendencia_vendas: tend };
+        const ctx: ItemContexto = { curva: c30.get(k) || null, curva_anterior: cAnt.get(k) || null, unidades_30d: a.u30, receita_30d: r2(a.r30), unidades_7d: a.u7, receita_7d: r2(a.r7), unidades_30d_anterior: a.uAnt, receita_30d_anterior: r2(a.rAnt), participacao_ads_pct: null, tendencia_vendas: tend, ...recorrencia(a.dia14) };
         porId.set(k, ctx);
         const t = String(a.title || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
         if (t) porTitulo.set(t, porTitulo.has(t) ? null : ctx);
@@ -246,13 +287,14 @@ export function somarContextos(cs: ItemContexto[]): ItemContexto | null {
         unidades_30d_anterior: soma("unidades_30d_anterior"), receita_30d_anterior: r2(soma("receita_30d_anterior")),
         participacao_ads_pct: null, tendencia_vendas: u30 === 0 ? "sem venda" : u7 > semana * 1.15 ? "subindo" : u7 < semana * 0.85 ? "caindo" : "estável",
         variacoes: cs.length,
+        ...recorrencia(Array.from({ length: 14 }, (_, i) => cs.reduce((t, c) => t + (c.vendas_14d?.at(i) || 0), 0))),
     } as ItemContexto;
 }
 
 /* ───────── Estratégico (v0, por código) ───────── */
 
 export type Postura = "crescer" | "dentro_do_plano" | "contencao" | "recuperar" | "sem_meta";
-export interface Estrategia { postura: Postura; gasto30: number; metaInvestimento: number | null; pctMeta: number | null; roas30: number | null; roas7: number | null; restricoes: string[]; prioridades: string[] }
+export interface Estrategia { postura: Postura; gasto30: number; metaInvestimento: number | null; pctMeta: number | null; roas30: number | null; roas7: number | null; restricoes: string[]; prioridades: string[]; projecaoMes?: number | null; pctProjecao?: number | null }
 
 /**
  * Leitura estratégica da conta a partir das metas do mês e da tendência.
@@ -265,16 +307,20 @@ export function estrategia(f: Fatos): Estrategia {
     const meta = f.metas?.investimento || null, pct = meta ? r2((g30 / meta) * 100) : null;
     const queda = 1 - f.regua.quedaPiorandoPct / 100;
     const metaRoas = f.metas?.roas || f.regua.roasConta;
+    // Com o livro do mês, vale a projeção (gasto até ontem + ritmo de 7 dias × dias que faltam); sem ele, o gasto de 30 dias.
+    const rm = f.ritmo_mes && meta ? f.ritmo_mes : null, pp = rm?.pct_projecao ?? null;
     let postura: Postura = meta ? "dentro_do_plano" : "sem_meta";
-    if (pct != null && pct > 110) postura = "contencao";
+    if (pp != null ? pp > 105 : pct != null && pct > 110) postura = "contencao";
     else if (r7 != null && r30 != null && r7 < r30 * queda) postura = "recuperar";
-    else if (pct != null && pct < 70 && r7 != null && r7 >= metaRoas) postura = "crescer";
+    else if ((pp != null ? pp < 80 : pct != null && pct < 70) && r7 != null && r7 >= metaRoas) postura = "crescer";
     const restricoes: string[] = [], prioridades: string[] = [];
-    if (postura === "contencao") restricoes.push(`Gasto de 30 dias em ${pct}% da meta mensal de investimento: nenhuma decisão pode aumentar verba.`);
+    const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+    if (postura === "contencao" && rm) restricoes.push(`Projeção do mês estoura a meta: gasto até ontem ${brl(rm.gasto_mes)} em ${rm.dias_passados} dias${rm.dias_estimados ? ` (${rm.dias_estimados} estimados)` : ""}, ritmo de ${brl(rm.ritmo_dia_7d)}/dia nos últimos 7 dias × ${rm.dias_restantes} dias que faltam = ${brl(rm.projecao_mes)}, ${pp}% da meta de ${brl(meta!)}. Nenhuma decisão aumenta verba; reduzir o ritmo para caber em ${brl(Math.max(0, (meta! - rm.gasto_mes) / Math.max(1, rm.dias_restantes)))}/dia.`);
+    else if (postura === "contencao") restricoes.push(`Gasto de 30 dias em ${pct}% da meta mensal de investimento: nenhuma decisão pode aumentar verba.`);
     if (postura === "recuperar") restricoes.push("Conta piorando: não aumentar verba antes de entender a queda; checar estoque, preço e anúncios parados.");
-    if (postura === "crescer") prioridades.push(`Há espaço de verba (${pct}% da meta): aumentar em degraus só onde o ROAS passa de ${metaRoas}.`);
+    if (postura === "crescer") prioridades.push(rm ? `Há espaço de verba (projeção do mês em ${pp}% da meta): aumentar em degraus só onde o ROAS passa de ${metaRoas}.` : `Há espaço de verba (${pct}% da meta): aumentar em degraus só onde o ROAS passa de ${metaRoas}.`);
     if (postura === "sem_meta") restricoes.push("Conta sem meta do mês no painel: seguir a régua padrão e não aumentar verba.");
-    return { postura, gasto30: g30, metaInvestimento: meta, pctMeta: pct, roas30: r30, roas7: r7, restricoes, prioridades };
+    return { postura, gasto30: g30, metaInvestimento: meta, pctMeta: pct, roas30: r30, roas7: r7, restricoes, prioridades, projecaoMes: rm?.projecao_mes ?? null, pctProjecao: pp };
 }
 
 /* ───────── Instruções (vêm da aba Agente) ───────── */
@@ -310,28 +356,35 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua, pa
 - ficha_cliente é a leitura do estratégico sobre o cliente: respeite nao_mexer e os pedidos_do_cliente (cite o id WA-... no porquê), priorize produtos_foco e trate fora_do_ads como causa antes de mexer em campanha.
 - historico_correcoes de cada alvo vem das suas decisões anteriores medidas 7 dias depois. sem_melhora=true significa que a correção sugerida antes (tarefa, ajuste) não resolveu: só então pausar passa a ser uma opção.
 - Causa fora do Ads (anúncio parado, estoque, preço) vira aviso ou tarefa, não mudança de campanha.
+- sinais_painel do anúncio são os mesmos da análise semanal do gestor: experiência de compra ruim ou em alerta, pendências do Mercado Livre (preço para recuperar exposição, promoção, catálogo, estoque) e tarefas do robô ainda abertas. Conversão baixa com um desses sinais é causa de oferta: tarefa antes de mexer em campanha, citando o sinal no porquê. Subir de etapa um anúncio com experiência ruim ou preço acima do competitivo exige dizer por que vale mesmo assim.
 - Cite só números que estão nos fatos, exatamente com a métrica e a janela de onde vieram. Números do item (vendas totais, curva) usam janela "item".
 - NUNCA decida no primeiro dado. Toda mudança cruza pelo menos 2 fatores: Ads (30d, 15d, 7d) + o item na aba Métricas (curva ABC atual e anterior, vendas totais de todos os canais, quanto vem do Ads, tendência). Ex.: mover de campanha porque o item virou curva A (antes B), vende todo dia e o ROAS 7d sustenta a etapa seguinte — não só porque o CPC está alto.
 - Conversão baixa só no Ads com o item vendendo bem no orgânico não é problema de oferta: é campanha/lance.
+- Venda recorrente: use dias_seguidos_vendendo, dias_com_venda_7d e vendas_14d do item (unidades por dia, do mais antigo para ontem). "Vende todo dia" = 7 dias seguidos ou mais vendendo; venda concentrada em 1 ou 2 dias é espigada, não recorrente. Cite com janela "item".
+- Etapas sobem UMA por ciclo: visibilidade → crescimento → rentabilidade. Nunca de visibilidade direto para rentabilidade, mesmo com item curva A: primeiro crescimento para absorver, e diga no proximo_passo quando sobe de novo (ex.: "mantendo as vendas em crescimento, semana que vem rentabilidade").
+- Antes de subir de etapa por CPC, pese o tamanho do problema: CPC pouco acima do limite com o anúncio começando a vender pode segurar mais um ciclo na etapa atual para se qualificar (registre isso em proximo_passo). CPC muito acima com venda recorrente justifica subir uma etapa já.
 - correcoes_dono são as avaliações do dono da agência sobre suas decisões anteriores (desta conta e de outras). Elas valem como regra aprendida: não repita o que ele marcou como errado e aplique o que ele explicou. Quando uma correção mudar sua decisão, diga isso no porquê.
 - Decida sobre todos os alvos que pedem ação, os de maior impacto em investimento primeiro. Alvo sem nada a fazer não precisa de decisão. Explique o porquê com o detalhe que a decisão pedir.
 
 ## Saída
 Responda SÓ com um JSON: {"decisoes": [ ... ]}. Cada decisão:
 {"alvo_id": "<chave do alvo nos fatos>", "acao": "<uma de: ${ACOES.join(", ")}>", "regra": "<S1..S12, P-R00..P-R20, AP-000 (padrão aprendido) ou id da regra>",
- "evidencia": [{"janela": "30d|15d|7d|d1|item", "metrica": "custo|cliques|unidades|receita|roas|acos|cpc|conversao|ticket_medio (ou, com janela item: unidades_30d|receita_30d|unidades_7d|receita_7d|unidades_30d_anterior|receita_30d_anterior|participacao_ads_pct)", "valor": <número>}],
+ "evidencia": [{"janela": "30d|15d|7d|d1|item", "metrica": "custo|cliques|unidades|receita|roas|acos|cpc|conversao|ticket_medio (ou, com janela item: unidades_30d|receita_30d|unidades_7d|receita_7d|unidades_30d_anterior|receita_30d_anterior|participacao_ads_pct|dias_seguidos_vendendo|dias_com_venda_7d|dias_com_venda_14d)", "valor": <número>}],
  "tendencia": "<subindo|estável|caindo + 1 frase>", "confianca": "Seguro|Provável|Suposição",
  "situacao": "<como está hoje, em linguagem simples: campanha, etapa, ROAS objetivo, curva do item. Ex.: Na Campanha Black (ROAS obj. 5); item curva A, antes B>",
  "sugestao": "<o que mudar, de → para. Ex.: Mover para Rentabilidade com ROAS obj. 12>",
  "porque": ["<fator 1 com número>", "<fator 2 com número>", "<fator 3, opcional>"],
  "motivo": "<1 frase resumindo a decisão para o dono da agência>",
- "alternativa_descartada": "<o que não fazer e por quê>", "muda_se": "<o que mudaria a decisão>", "executar": false,
+ "alternativa_descartada": "<o que não fazer e por quê>", "muda_se": "<o que mudaria a decisão>", "proximo_passo": "<o que vem no próximo ciclo se der certo; obrigatório em mover_campanha>", "executar": false,
  "roas_objetivo_proposto": <número, só para subir/descer ROAS e opcional para mover>, "etapa_destino": "<só para mover_campanha>",
  "orcamento_proposto": <número, só para ajustar_orcamento>, "checagens_pausa": {"conversao_natural": true, "cpc": true, "acos": true} (só para pausar),
  "instrucao_externa_id": "<só para desligar_visibilidade>", "falta": ["<só para dados_insuficientes>"]}
 Confiança Seguro exige pelo menos 2 evidências.`,
     ].filter(Boolean).join("\n");
 }
+
+/** Funil de etapas: visibilidade → crescimento → rentabilidade. Incubadora e catálogo ficam fora da escada. */
+export const ORDEM_ETAPA: Record<string, number> = { visibilidade: 0, crescimento: 1, rentabilidade: 2 };
 
 export const ACOES_DIARIO = new Set(["observacao", "abrir_tarefa_conversao", "abrir_tarefa_revisao", "aviso_reposicao", "subir_roas_objetivo", "ajustar_orcamento", "manter", "dados_insuficientes"]);
 const FRENTE_DIARIA = `<frente>ACOMPANHAMENTO DIÁRIO. O monitor encontrou os alertas em fatos.alertas. Decida só sobre os alvos desses alertas.
@@ -410,12 +463,12 @@ export interface Decisao {
     alvo_id: string; acao: string; regra: string; evidencia: Evidencia[]; tendencia: string; confianca: string;
     motivo?: string; alternativa_descartada: string; muda_se: string; executar: boolean;
     situacao?: string; sugestao?: string; porque?: string[];
-    roas_objetivo_proposto?: number; etapa_destino?: string; orcamento_proposto?: number;
+    roas_objetivo_proposto?: number; etapa_destino?: string; orcamento_proposto?: number; proximo_passo?: string;
     checagens_pausa?: Record<string, boolean>; instrucao_externa_id?: string; falta?: string[];
 }
 const OBRIG = ["alvo_id", "acao", "regra", "evidencia", "tendencia", "confianca", "alternativa_descartada", "muda_se", "executar", "situacao", "sugestao", "porque"] as const;
 const SEM_MUDANCA = new Set(["manter", "observacao", "dados_insuficientes"]);
-const METRICAS_ITEM = ["unidades_30d", "receita_30d", "unidades_7d", "receita_7d", "unidades_30d_anterior", "receita_30d_anterior", "participacao_ads_pct"];
+const METRICAS_ITEM = ["unidades_30d", "receita_30d", "unidades_7d", "receita_7d", "unidades_30d_anterior", "receita_30d_anterior", "participacao_ads_pct", "dias_seguidos_vendendo", "dias_com_venda_7d", "dias_com_venda_14d"];
 const CONF = new Set(["Seguro", "Provável", "Suposição"]);
 
 function bate(dec: unknown, real: number) {
@@ -475,6 +528,12 @@ export function validarUma(d: Decisao, f: Fatos): string[] {
     if (d.acao === "desligar_visibilidade") {
         if (alvo.etapa !== "visibilidade") mot.push("desligar_visibilidade só vale para campanha de visibilidade");
         if (!f.instrucoes_externas.some(i => i.id === d.instrucao_externa_id)) mot.push("desligar visibilidade exige instrução externa registrada");
+    }
+    if (d.acao === "mover_campanha") {
+        // Funil sobe uma etapa por ciclo (visibilidade → crescimento → rentabilidade). Descer pode pular (matriz: boa conversão sem visitas volta para visibilidade).
+        const deE = ORDEM_ETAPA[String(alvo.etapa || "")], paraE = ORDEM_ETAPA[String(d.etapa_destino || "")];
+        if (deE != null && paraE != null && paraE - deE > 1) mot.push(`salto de etapa: ${alvo.etapa} → ${d.etapa_destino}. Sobe uma etapa por ciclo (primeiro crescimento)`);
+        if (!String(d.proximo_passo || "").trim()) mot.push("mover_campanha exige proximo_passo (o que vem no próximo ciclo)");
     }
     if (["subir_roas_objetivo", "descer_roas_objetivo", "mover_campanha"].includes(d.acao)) {
         const p = d.roas_objetivo_proposto;
