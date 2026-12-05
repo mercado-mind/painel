@@ -1,7 +1,7 @@
 -- Agente de Publicidade em simulação (PRJ-TI-014) e barramento de agentes (Padrão de Agentes de IA, degrau A).
 -- agents / agent_runs / agent_events: mesmo desenho do DEV, agora em produção (cadastro, execuções e eventos de todos os agentes).
 -- ads_agent_decisoes: cada decisão aprovada pelo validador (fase 1: nada é executado).
--- ads_agent_comparativos: veredito do dono por linha (agente × gestor).
+-- ads_agent_comparativos: avaliação do dono por decisão (concordo/discordo + comentário; o agente lê nas próximas rodadas).
 -- ads_agent_padroes: padrões propostos a partir dos vereditos (promoção só com aprovação).
 -- Aprovação: Kauê, 04/12/2026. Reversão no fim do arquivo.
 
@@ -46,7 +46,7 @@ create table if not exists public.ads_agent_comparativos (
     lado text not null check (lado in ('os_dois','diferente','so_agente','so_gestor')), acao_agente text, acao_gestor text,
     fonte_gestor text check (fonte_gestor in ('clickup','foto_diaria')),
     veredito text not null default 'pendente' check (veredito in ('pendente','agente_certo','gestor_certo','nenhum')),
-    veredito_por text, resultado_d7 jsonb, avaliado_em timestamptz, criado_em timestamptz not null default now(),
+    veredito_por text, comentario text, resultado_d7 jsonb, avaliado_em timestamptz, criado_em timestamptz not null default now(),
     unique (owner_id, dia, alvo_id)
 );
 

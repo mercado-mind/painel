@@ -78,6 +78,22 @@ export async function notaDoGestor(listas: string[], ateDia: string): Promise<{ 
     } catch { return { texto: null, tarefa: String(t.task_id), concluida }; }
 }
 
+/** Avaliações do dono com discordo ou comentário: as desta conta (últimas 20) e as gerais mais recentes (até 15). */
+async function correcoesDoDono(ownerId: string) {
+    const desde = new Date(Date.now() - 45 * 86400_000).toISOString().slice(0, 10);
+    const { data } = await supabase.from("ads_agent_comparativos").select("owner_id,dia,alvo_id,acao_agente,veredito,comentario,decisao_id")
+        .gte("dia", desde).or("veredito.eq.nenhum,comentario.not.is.null").order("avaliado_em", { ascending: false }).limit(60);
+    const linhas = data || [];
+    const ids = [...new Set(linhas.map(l => l.decisao_id).filter(Boolean))] as string[];
+    const nomesAlvo = new Map<string, string>();
+    if (ids.length) { const { data: ds } = await supabase.from("ads_agent_decisoes").select("id,alvo_nome").in("id", ids); for (const d of ds || []) nomesAlvo.set(String(d.id), String(d.alvo_nome || "")); }
+    const nomes = await nomesDasContas([...new Set(linhas.map(l => String(l.owner_id)))]).catch(() => new Map<string, string>());
+    const fmt = (l: any) => ({ dia: String(l.dia), conta: nomes.get(String(l.owner_id)) || "", alvo: nomesAlvo.get(String(l.decisao_id)) || String(l.alvo_id), acao_agente: String(l.acao_agente || ""), avaliacao: l.veredito === "nenhum" ? "discordo" : l.veredito === "agente_certo" ? "concordo" : "comentou", comentario: l.comentario || null });
+    const daConta = linhas.filter(l => String(l.owner_id) === ownerId).slice(0, 20).map(fmt);
+    const gerais = linhas.filter(l => String(l.owner_id) !== ownerId && l.comentario).slice(0, 15).map(fmt);
+    return [...daConta, ...gerais];
+}
+
 /* ───────── Modelo ───────── */
 
 async function chamarModelo(sistema: string, pedido: string, chave: string, modelo: string) {
@@ -108,7 +124,8 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     const nota = notaClickup?.texto ? { ...notaClickup, fonte: "clickup" } : rel.length
         ? { texto: rel.map(m => `[${new Date(m.em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${m.autor}] ${m.texto}`).join("\n\n").slice(0, 6000), tarefa: notaClickup?.tarefa || null, concluida: rel[0].em, fonte: "whatsapp" }
         : notaClickup ? { ...notaClickup, fonte: msgs ? "clickup+whatsapp_vazio" : "clickup" } : null;
-    const fatos: Fatos = montarFatos({ conta: a.cliente, ownerId, dia, regua: a.regua, comp: a, classificacao: a.classificacao, metas, tarefas });
+    const fatos: Fatos = montarFatos({ conta: a.cliente, ownerId, dia, regua: a.regua, comp: a, classificacao: a.classificacao, metas, tarefas, itemDe: a.itemDe });
+    fatos.correcoes_dono = await correcoesDoDono(ownerId).catch(() => []);
     if (msgs?.length) fatos.mensagens_cliente = msgs.filter(m => !m.doGestor).slice(-20).map(m => ({ autor: m.autor, texto: m.texto.slice(0, 400), em: m.em.slice(0, 16) }));
     const est: Estrategia = estrategia(fatos);
     const runId = randomUUID(), traceId = opts.traceId || randomUUID(), inicio = Date.now();
@@ -154,7 +171,9 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
                 run_id: runId, trace_id: traceId, owner_id: ownerId, dia, fase: "simulacao", frente: "otimizacao_semanal",
                 alvo_tipo: alvo?.tipo || "anuncio", alvo_id: d.alvo_id, alvo_nome: alvo?.nome || d.alvo_id, acao: d.acao, regra: String(d.regra).slice(0, 60),
                 evidencia: d.evidencia, tendencia: d.tendencia, confianca: d.confianca, alternativa_descartada: d.alternativa_descartada, muda_se: d.muda_se,
-                decisao: d, validacao: { passou: true }, status: "registrada",
+                // Retrato do alvo no dia da decisão: a tela mostra os números lado a lado sem depender do log.
+                decisao: { ...d, alvo_snapshot: alvo ? { janelas: alvo.janelas, item: alvo.item || null, campanha_atual: alvo.campanha_atual || null, etapa: alvo.etapa, roas_objetivo: alvo.roas_objetivo ?? null, orcamento_diario: alvo.orcamento_diario ?? null, preco: alvo.preco ?? null, estoque: alvo.estoque ?? null } : null },
+                validacao: { passou: true }, status: "registrada",
             };
         });
         const { error } = await supabase.from("ads_agent_decisoes").insert(linhas);

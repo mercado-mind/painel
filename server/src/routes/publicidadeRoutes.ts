@@ -10,7 +10,7 @@ import {
 import { resumoDaColeta, rodadasValidas } from "../services/publicidade/coleta";
 import { analisarConta, nomesDasContas } from "../services/publicidade/analiseDeps";
 import { ROTULO_TIPO } from "../services/publicidade/foto";
-import { ROTULO_ACAO, compararLinhas, type MudancaGestor } from "../services/publicidade/agente";
+import { ROTULO_ACAO } from "../services/publicidade/agente";
 import { AGENTE_SLUG, decidirConta, decisorLigado, pubChave, pubModelo } from "../services/publicidade/agenteDeps";
 
 /**
@@ -76,7 +76,7 @@ router.get("/coleta/:ownerId", async (req, res) => {
     try {
         const a = await analisarConta(ownerId);
         if (!a) return res.status(404).json({ error: "Ainda não há coleta para esta conta." });
-        const { regua: _r, listas: _l, ...resto } = a;
+        const { regua: _r, listas: _l, itemDe: _i, ...resto } = a;
         return res.json(resto);
     } catch (e) { falha("coleta/conta", e); return res.status(503).json({ error: "Não foi possível ler a coleta desta conta." }); }
 });
@@ -125,8 +125,8 @@ const VEREDITOS = new Set(["agente_certo", "gestor_certo", "nenhum", "pendente"]
 const rodando = new Set<string>();
 
 /**
- * Decisões de um dia (padrão: o mais recente), por conta, já cruzadas com o que o gestor fez na foto seguinte.
- * Lado do gestor: mudanças da foto diária (origem gestor) do primeiro dia depois da decisão + a anotação dele na análise semanal.
+ * Decisões de um dia (padrão: o mais recente), por conta: situação de hoje, sugestão, porquê, números e a avaliação do dono.
+ * A comparação com o gestor está desligada (o gestor não registra o que faz). O comparador continua em agente.ts para religar depois.
  */
 router.get("/decisoes", async (req, res) => {
     const pedido = String(req.query.dia || "");
@@ -137,63 +137,59 @@ router.get("/decisoes", async (req, res) => {
         const dias = [...new Set((diasQ.data || []).map(d => String(d.dia)))].slice(0, 30);
         const dia = pedido || dias[0] || null;
         const base = { dia, dias, ligado: decisorLigado(), chave: !!pubChave(), modelo: pubModelo() };
-        if (!dia) return res.json({ ...base, contas: [], placar: null });
-        const [dq, cq, eq] = await Promise.all([
+        if (!dia) return res.json({ ...base, contas: [], resumo: null });
+        const [dq, cq] = await Promise.all([
             supabase.from("ads_agent_decisoes").select("id,run_id,owner_id,alvo_tipo,alvo_id,alvo_nome,acao,regra,evidencia,tendencia,confianca,alternativa_descartada,muda_se,decisao,criado_em").eq("dia", dia).eq("status", "registrada").order("criado_em", { ascending: false }).limit(3000),
-            supabase.from("ads_agent_comparativos").select("owner_id,alvo_id,veredito,veredito_por,avaliado_em").eq("dia", dia),
-            supabase.from("ads_agent_estado").select("owner_id,dia"),
+            supabase.from("ads_agent_comparativos").select("owner_id,alvo_id,veredito,veredito_por,comentario").eq("dia", dia),
         ]);
         if (dq.error) throw dq.error;
-        // Só a rodada mais recente de cada conta no dia.
         const ultimaRun = new Map<string, string>();
         for (const d of dq.data || []) if (!ultimaRun.has(String(d.owner_id))) ultimaRun.set(String(d.owner_id), String(d.run_id));
         const decs = (dq.data || []).filter(d => ultimaRun.get(String(d.owner_id)) === String(d.run_id));
         const owners = [...ultimaRun.keys()];
         const runIds = [...new Set(ultimaRun.values())].filter(x => x && x !== "null");
-        const [nomes, runs, mud] = await Promise.all([
+        const [nomes, runs] = await Promise.all([
             nomesDasContas(owners),
-            runIds.length ? supabase.from("agent_runs").select("id,status,modelo,usage,duracao_ms,iniciado_em,entrada->estrategia,entrada->nota_gestor,entrada->origem,cliente:entrada->>cliente,validacao").in("id", runIds) : Promise.resolve({ data: [] as any[] }),
-            owners.length ? supabase.from("ads_agent_mudancas").select("owner_id,dia,origem,tipo,entidade,entidade_id,nome,antes,depois").in("owner_id", owners).gt("dia", dia).eq("origem", "gestor").order("dia").limit(3000) : Promise.resolve({ data: [] as any[] }),
+            runIds.length ? supabase.from("agent_runs").select("id,status,modelo,usage,duracao_ms,iniciado_em,entrada->estrategia,entrada->origem,cliente:entrada->>cliente,validacao").in("id", runIds) : Promise.resolve({ data: [] as any[] }),
         ]);
         const runPor = new Map((runs.data || []).map((r: any) => [String(r.id), r]));
-        const veredito = new Map((cq.data || []).map(v => [`${v.owner_id}|${v.alvo_id}`, v]));
-        const fotoDepois = new Set((eq.data || []).filter(e => String(e.dia) > dia).map(e => String(e.owner_id)));
-        const placar = { os_dois: 0, diferente: 0, so_agente: 0, so_gestor: 0, aguardando: 0, decisoes: decs.length, contas: owners.length };
+        const aval = new Map((cq.data || []).map(v => [`${v.owner_id}|${v.alvo_id}`, v]));
+        const ORDEM_ACAO = ["mover_campanha", "subir_roas_objetivo", "descer_roas_objetivo", "ajustar_orcamento", "pausar", "desligar_visibilidade", "abrir_tarefa_conversao", "abrir_tarefa_revisao", "aviso_reposicao", "manter", "observacao", "dados_insuficientes"];
+        let mudancas = 0, avaliadas = 0, concordo = 0;
         const contas = owners.map(o => {
-            const minhas = decs.filter(d => String(d.owner_id) === o);
-            // Mudanças do primeiro dia de foto depois da decisão.
-            const todas = (mud.data || []).filter((m: any) => String(m.owner_id) === o);
-            const proximo = todas[0]?.dia;
-            const ms: MudancaGestor[] | null = fotoDepois.has(o) ? todas.filter((m: any) => m.dia === proximo) : null;
-            const linhas = compararLinhas(minhas.map(d => ({ alvo_id: String(d.alvo_id), acao: String(d.acao) })), ms).map(l => {
-                const d = l.decisaoIdx != null ? minhas[l.decisaoIdx] : null;
-                const v = veredito.get(`${o}|${l.alvo_id}`);
-                (placar as any)[l.lado]++;
-                return {
-                    lado: l.lado, alvo_id: l.alvo_id, gestor: l.gestor, veredito: v?.veredito || "pendente", veredito_por: v?.veredito_por || null,
-                    alvo: d?.alvo_nome || l.gestor.split(":")[0], alvo_tipo: d?.alvo_tipo || null,
-                    decisao: d ? { id: d.id, acao: d.acao, rotulo: (ROTULO_ACAO as any)[d.acao] || d.acao, regra: d.regra, confianca: d.confianca, evidencia: d.evidencia, tendencia: d.tendencia, motivo: (d.decisao as any)?.motivo || "", alternativa: d.alternativa_descartada, muda_se: d.muda_se, extra: { roas: (d.decisao as any)?.roas_objetivo_proposto ?? null, etapa: (d.decisao as any)?.etapa_destino ?? null, orcamento: (d.decisao as any)?.orcamento_proposto ?? null } } : null,
-                };
-            });
             const run: any = runPor.get(ultimaRun.get(o) || "");
-            return { owner_id: o, cliente: nomes.get(o) || run?.cliente || "Conta sem nome", run_id: ultimaRun.get(o), run: run ? { status: run.status, modelo: run.modelo, usd: run.usage?.usd ?? null, duracao_ms: run.duracao_ms, iniciado_em: run.iniciado_em, origem: run.origem, rejeitadas: run.validacao?.rejeitadas?.length || 0 } : null,
-                estrategia: run?.estrategia || null, nota_gestor: run?.nota_gestor || null, foto_seguinte: proximo || (fotoDepois.has(o) ? "sem mudanças" : null), linhas };
+            const decisoes = decs.filter(d => String(d.owner_id) === o).map(d => {
+                const x: any = d.decisao || {};
+                const v = aval.get(`${o}|${d.alvo_id}`);
+                if (!["manter", "observacao", "dados_insuficientes"].includes(String(d.acao))) mudancas++;
+                if (v && (v.veredito !== "pendente" || (v as any).comentario)) { avaliadas++; if (v.veredito === "agente_certo") concordo++; }
+                return {
+                    id: d.id, alvo_id: d.alvo_id, alvo: d.alvo_nome, alvo_tipo: d.alvo_tipo, acao: d.acao, rotulo: (ROTULO_ACAO as any)[d.acao] || d.acao,
+                    situacao: x.situacao || null, sugestao: x.sugestao || null, porque: Array.isArray(x.porque) ? x.porque : [], motivo: x.motivo || "",
+                    regra: d.regra, confianca: d.confianca, tendencia: d.tendencia, evidencia: d.evidencia, alternativa: d.alternativa_descartada, muda_se: d.muda_se,
+                    extra: { roas: x.roas_objetivo_proposto ?? null, etapa: x.etapa_destino ?? null, orcamento: x.orcamento_proposto ?? null },
+                    snapshot: x.alvo_snapshot || null, avaliacao: v?.veredito || "pendente", avaliado_por: v?.veredito_por || null, comentario: (v as any)?.comentario || null,
+                };
+            }).sort((a, b) => ORDEM_ACAO.indexOf(a.acao) - ORDEM_ACAO.indexOf(b.acao));
+            return { owner_id: o, cliente: nomes.get(o) || run?.cliente || "Conta sem nome", run_id: ultimaRun.get(o), estrategia: run?.estrategia || null,
+                run: run ? { status: run.status, modelo: run.modelo, usd: run.usage?.usd ?? null, duracao_ms: run.duracao_ms, iniciado_em: run.iniciado_em, origem: run.origem, rejeitadas: run.validacao?.rejeitadas?.length || 0 } : null,
+                decisoes };
         }).sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
-        return res.json({ ...base, contas, placar });
+        return res.json({ ...base, contas, resumo: { contas: contas.length, decisoes: decs.length, mudancas, avaliadas, concordo } });
     } catch (e) { falha("decisoes", e); return res.status(503).json({ error: "Não foi possível ler as decisões." }); }
 });
 
-/** Veredito do dono em uma linha: agente certo, gestor certo ou nenhum. Vira base para padrões (com aprovação). */
+/** Avaliação do dono em uma decisão: concordo (agente_certo) ou discordo (nenhum). Vira base para padrões (com aprovação). */
 router.put("/decisoes/veredito", async (req, res) => {
-    const { owner_id, dia, alvo_id, decisao_id, lado, acao_agente, acao_gestor, veredito } = req.body || {};
+    const { owner_id, dia, alvo_id, decisao_id, acao_agente, veredito, comentario } = req.body || {};
     if (!UUID.test(String(owner_id || "")) || !/^\d{4}-\d{2}-\d{2}$/.test(String(dia || "")) || !alvo_id || !VEREDITOS.has(String(veredito))) return res.status(400).json({ error: "Dados do veredito inválidos." });
     try {
         const por = String((req as AuthenticatedRequest).user?.email || "admin");
         const { error } = await supabase.from("ads_agent_comparativos").upsert({
             owner_id, dia, alvo_id: String(alvo_id).slice(0, 80), decisao_id: UUID.test(String(decisao_id || "")) ? decisao_id : null,
-            lado: ["os_dois", "diferente", "so_agente", "so_gestor"].includes(lado) ? lado : "so_agente",
-            acao_agente: acao_agente ? String(acao_agente).slice(0, 120) : null, acao_gestor: acao_gestor ? String(acao_gestor).slice(0, 400) : null,
+            lado: "so_agente", acao_agente: acao_agente ? String(acao_agente).slice(0, 120) : null,
             veredito, veredito_por: por, avaliado_em: new Date().toISOString(),
+            comentario: typeof comentario === "string" && comentario.trim() ? comentario.trim().slice(0, 2000) : null,
         }, { onConflict: "owner_id,dia,alvo_id" });
         if (error) throw error;
         return res.json({ ok: true, veredito_por: por });
@@ -223,7 +219,7 @@ const AGENTES = [
     { slug: "pub-estrategico", nome: "Estratégico", tipo: "código (v0)", papel: "Lê metas do mês e tarefas do ClickUp e define a postura da conta: crescer, dentro do plano, contenção ou recuperar." },
     { slug: AGENTE_SLUG, nome: "Decisor", tipo: "agente (IA)", papel: "Decide só o que tem sinal e exige julgamento, no formato padrão. Fase 1: simulação, nada é executado." },
     { slug: "pub-validador", nome: "Validador", tipo: "código", papel: "Confere cada decisão: números citados existem, pausar e desligar visibilidade seguem as regras, ROAS dentro da faixa, nada executa." },
-    { slug: "pub-comparador", nome: "Comparador", tipo: "código", papel: "Cruza a decisão do agente com o que o gestor fez na foto do dia seguinte, nos quatro lados." },
+    { slug: "pub-comparador", nome: "Comparador", tipo: "código (desligado)", papel: "Cruza a decisão do agente com o que o gestor fez. Desligado até o gestor registrar o que faz." },
 ];
 
 router.get("/execucoes", async (_req, res) => {
@@ -246,7 +242,7 @@ router.get("/execucoes", async (_req, res) => {
                     : a.slug === "pub-estrategico" ? `${deHoje.length} contas lidas hoje` : `${deHoje.length} execuções hoje · US$ ${deHoje.reduce((s, r) => s + (r.usd || 0), 0).toFixed(2)}`;
                 return { ...a, estado: !u ? (decisorLigado() ? "aguardando" : "desligado") : u.status === "erro" ? "com_erro" : "ok", ultima: u?.iniciado_em || null, resumo };
             }
-            return { ...a, estado: rod[0] ? "ok" : "sem_execucao", ultima: rod[0]?.inicio || null, resumo: a.slug === "pub-classificador" ? "roda junto da tela Contas e do decisor" : "roda ao abrir Decisões" };
+            return a.slug === "pub-comparador" ? { ...a, estado: "desligado", ultima: null, resumo: "religa quando houver registro do gestor" } : { ...a, estado: rod[0] ? "ok" : "sem_execucao", ultima: rod[0]?.inicio || null, resumo: "roda junto da tela Contas e do decisor" };
         });
         return res.json({ agentes, execucoes: lista, rodadas: rod.slice(0, 10), ligado: decisorLigado(), chave: !!pubChave(), modelo: pubModelo() });
     } catch (e) { falha("execucoes", e); return res.status(503).json({ error: "Não foi possível ler as execuções." }); }

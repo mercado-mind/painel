@@ -44,6 +44,18 @@ export interface Alvo {
     sinais: string[];
     janelas: Partial<Record<JanelaK, Metricas>>;
     historico_correcoes: { data: string; sem_melhora: boolean }[];
+    /** Anúncio: a campanha onde está hoje (nome, etapa, ROAS objetivo). */
+    campanha_atual?: { id: string; nome: string; etapa: Etapa | null; roas_objetivo: number | null } | null;
+    /** Anúncio: o item no painel (todas as vendas, Ads + orgânico), curva ABC e tendência. */
+    item?: ItemContexto | null;
+}
+export interface ItemContexto {
+    curva: "A" | "B" | "C" | null;
+    curva_anterior: "A" | "B" | "C" | null;
+    unidades_30d: number; receita_30d: number; unidades_7d: number; receita_7d: number;
+    unidades_30d_anterior: number; receita_30d_anterior: number;
+    participacao_ads_pct: number | null;
+    tendencia_vendas: "subindo" | "estável" | "caindo" | "sem venda";
 }
 export interface Metas { faturamento: number | null; investimento: number | null; roas: number | null; tacos: number | null }
 export interface TarefaResumo { id: string; nome: string; status: string; responsavel: string; data: string }
@@ -58,6 +70,8 @@ export interface Fatos {
     instrucoes_externas: { id: string; texto: string; fonte: string }[];
     tarefas_recentes: TarefaResumo[];
     mensagens_cliente?: { autor: string; texto: string; em: string }[];
+    /** O que o dono disse das decisões anteriores (discordo + comentário). O agente não repete o erro. */
+    correcoes_dono?: { dia: string; conta: string; alvo: string; acao_agente: string; avaliacao: string; comentario: string | null }[];
     alvos: Record<string, Alvo>;
 }
 
@@ -68,6 +82,7 @@ export interface EntradaFatos {
     metas: Metas | null;
     tarefas: TarefaResumo[];
     maxAnuncios?: number;
+    itemDe?: (ad: any) => ItemContexto | null;
 }
 
 /**
@@ -101,8 +116,13 @@ export function montarFatos(e: EntradaFatos): Fatos {
         .slice(0, e.maxAnuncios ?? 60);
     for (const a of anuncios) {
         const k = a.mlb_id || a.item_id, cls = comSinal.get(k)!;
+        const camp = e.comp.campanhas.find((c: any) => String(c.id) === String(a.campaign_id));
+        const item = e.itemDe?.(a) || null;
+        if (item && a.j?.["30d"]) item.participacao_ads_pct = item.receita_30d > 0 ? r2(Math.min(100, ((a.j["30d"].revenue || 0) / item.receita_30d) * 100)) : null;
         alvos[k] = {
             tipo: "anuncio", nome: a.title, etapa: cls.etapa, campanha: a.campaign_name || "", status: a.status,
+            campanha_atual: camp ? { id: String(camp.id), nome: camp.name, etapa: etapaDaCampanha(camp.name || "", camp.roas_target ?? null, e.regua), roas_objetivo: camp.roas_target ?? null } : null,
+            item,
             preco: cls.preco, estoque: cls.estoque,
             sinais: cls.sinais.map(s => `${s.id} ${s.rotulo}: ${s.detalhe}`),
             janelas: Object.fromEntries(JANS.filter(j => a.j?.[j]).map(j => [j, metricas(a.j[j])!])),
@@ -114,6 +134,51 @@ export function montarFatos(e: EntradaFatos): Fatos {
         totais: Object.fromEntries(JANS.filter(j => totais[j]).map(j => [j, metricas(totais[j])!])),
         metas: e.metas, instrucoes_externas: [], tarefas_recentes: e.tarefas.slice(0, 25), alvos,
     };
+}
+
+/* ───────── Item: curva ABC e vendas totais (aba Métricas) ───────── */
+
+export interface VendaDia { item_id: string; title: string | null; metric_date: string; revenue: number; units: number }
+
+/** Curva ABC por receita (80/15/5): A até 80% acumulado, B até 95%, C o resto. */
+export function curvaABC(receitas: Map<string, number>): Map<string, "A" | "B" | "C"> {
+    const lista = [...receitas.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    const total = lista.reduce((s, [, v]) => s + v, 0), out = new Map<string, "A" | "B" | "C">();
+    let acum = 0;
+    for (const [k, v] of lista) { const antes = acum / total; acum += v; out.set(k, antes < 0.8 ? "A" : antes < 0.95 ? "B" : "C"); }
+    return out;
+}
+
+/**
+ * Contexto de cada item a partir das vendas diárias de todos os canais (ml_item_sales_daily):
+ * curva ABC dos últimos 30 dias e dos 30 anteriores, vendas em 30d e 7d e tendência (7d contra a média semanal de 30d).
+ * Devolve mapas por MLB e por título normalizado (para anúncio que a coleta traz só pelo grupo).
+ */
+export function contextoDosItens(vendas: VendaDia[], ontem: string): { porId: Map<string, ItemContexto>; porTitulo: Map<string, ItemContexto | null> } {
+    const d = (n: number) => { const x = new Date(`${ontem}T12:00:00Z`); x.setUTCDate(x.getUTCDate() - n); return x.toISOString().slice(0, 10); };
+    const ini30 = d(29), ini7 = d(6), ini60 = d(59);
+    const ag = new Map<string, { title: string; r30: number; u30: number; r7: number; u7: number; rAnt: number; uAnt: number }>();
+    for (const v of vendas) {
+        const dia = String(v.metric_date).slice(0, 10);
+        if (dia < ini60 || dia > ontem) continue;
+        const k = String(v.item_id).toUpperCase();
+        const a = ag.get(k) || { title: String(v.title || ""), r30: 0, u30: 0, r7: 0, u7: 0, rAnt: 0, uAnt: 0 };
+        const r = Number(v.revenue) || 0, u = Number(v.units) || 0;
+        if (dia >= ini30) { a.r30 += r; a.u30 += u; if (dia >= ini7) { a.r7 += r; a.u7 += u; } } else { a.rAnt += r; a.uAnt += u; }
+        if (!a.title && v.title) a.title = String(v.title);
+        ag.set(k, a);
+    }
+    const c30 = curvaABC(new Map([...ag].map(([k, a]) => [k, a.r30]))), cAnt = curvaABC(new Map([...ag].map(([k, a]) => [k, a.rAnt])));
+    const porId = new Map<string, ItemContexto>(), porTitulo = new Map<string, ItemContexto | null>();
+    for (const [k, a] of ag) {
+        const semana = a.u30 / (30 / 7);
+        const tend = a.u30 === 0 ? "sem venda" : a.u7 > semana * 1.15 ? "subindo" : a.u7 < semana * 0.85 ? "caindo" : "estável";
+        const ctx: ItemContexto = { curva: c30.get(k) || null, curva_anterior: cAnt.get(k) || null, unidades_30d: a.u30, receita_30d: r2(a.r30), unidades_7d: a.u7, receita_7d: r2(a.r7), unidades_30d_anterior: a.uAnt, receita_30d_anterior: r2(a.rAnt), participacao_ads_pct: null, tendencia_vendas: tend };
+        porId.set(k, ctx);
+        const t = String(a.title || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+        if (t) porTitulo.set(t, porTitulo.has(t) ? null : ctx);
+    }
+    return { porId, porTitulo };
 }
 
 /* ───────── Estratégico (v0, por código) ───────── */
@@ -174,15 +239,21 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua): s
 - Respeite o contexto estratégico (postura, restrições). Em contenção, nenhuma decisão aumenta verba.
 - mensagens_cliente são do grupo de WhatsApp do cliente: pedidos de meta, teto de gasto ou produto valem acima da régua. Cite a data da mensagem no motivo.
 - Causa fora do Ads (anúncio parado, estoque, preço) vira aviso ou tarefa, não mudança de campanha.
-- Cite só números que estão nos fatos, exatamente com a métrica e a janela de onde vieram.
+- Cite só números que estão nos fatos, exatamente com a métrica e a janela de onde vieram. Números do item (vendas totais, curva) usam janela "item".
+- NUNCA decida no primeiro dado. Toda mudança cruza pelo menos 2 fatores: Ads (30d, 15d, 7d) + o item na aba Métricas (curva ABC atual e anterior, vendas totais de todos os canais, quanto vem do Ads, tendência). Ex.: mover de campanha porque o item virou curva A (antes B), vende todo dia e o ROAS 7d sustenta a etapa seguinte — não só porque o CPC está alto.
+- Conversão baixa só no Ads com o item vendendo bem no orgânico não é problema de oferta: é campanha/lance.
+- correcoes_dono são as avaliações do dono da agência sobre suas decisões anteriores (desta conta e de outras). Elas valem como regra aprendida: não repita o que ele marcou como errado e aplique o que ele explicou. Quando uma correção mudar sua decisão, diga isso no porquê.
 - No máximo 25 decisões, as de maior impacto em investimento primeiro.
 
 ## Saída
 Responda SÓ com um JSON: {"decisoes": [ ... ]}. Cada decisão:
 {"alvo_id": "<chave do alvo nos fatos>", "acao": "<uma de: ${ACOES.join(", ")}>", "regra": "<S1..S12, P-R00..P-R20 ou id da regra>",
- "evidencia": [{"janela": "30d|15d|7d|d1", "metrica": "custo|cliques|unidades|receita|roas|acos|cpc|conversao|ticket_medio", "valor": <número>}],
+ "evidencia": [{"janela": "30d|15d|7d|d1|item", "metrica": "custo|cliques|unidades|receita|roas|acos|cpc|conversao|ticket_medio (ou, com janela item: unidades_30d|receita_30d|unidades_7d|receita_7d|unidades_30d_anterior|receita_30d_anterior|participacao_ads_pct)", "valor": <número>}],
  "tendencia": "<subindo|estável|caindo + 1 frase>", "confianca": "Seguro|Provável|Suposição",
- "motivo": "<1 a 2 frases, em português, explicando a decisão para o dono da agência>",
+ "situacao": "<como está hoje, em linguagem simples: campanha, etapa, ROAS objetivo, curva do item. Ex.: Na Campanha Black (ROAS obj. 5); item curva A, antes B>",
+ "sugestao": "<o que mudar, de → para. Ex.: Mover para Rentabilidade com ROAS obj. 12>",
+ "porque": ["<fator 1 com número>", "<fator 2 com número>", "<fator 3, opcional>"],
+ "motivo": "<1 frase resumindo a decisão para o dono da agência>",
  "alternativa_descartada": "<o que não fazer e por quê>", "muda_se": "<o que mudaria a decisão>", "executar": false,
  "roas_objetivo_proposto": <número, só para subir/descer ROAS e opcional para mover>, "etapa_destino": "<só para mover_campanha>",
  "orcamento_proposto": <número, só para ajustar_orcamento>, "checagens_pausa": {"conversao_natural": true, "cpc": true, "acos": true} (só para pausar),
@@ -216,10 +287,13 @@ export interface Evidencia { janela: string; metrica: string; valor: number }
 export interface Decisao {
     alvo_id: string; acao: string; regra: string; evidencia: Evidencia[]; tendencia: string; confianca: string;
     motivo?: string; alternativa_descartada: string; muda_se: string; executar: boolean;
+    situacao?: string; sugestao?: string; porque?: string[];
     roas_objetivo_proposto?: number; etapa_destino?: string; orcamento_proposto?: number;
     checagens_pausa?: Record<string, boolean>; instrucao_externa_id?: string; falta?: string[];
 }
-const OBRIG = ["alvo_id", "acao", "regra", "evidencia", "tendencia", "confianca", "alternativa_descartada", "muda_se", "executar"] as const;
+const OBRIG = ["alvo_id", "acao", "regra", "evidencia", "tendencia", "confianca", "alternativa_descartada", "muda_se", "executar", "situacao", "sugestao", "porque"] as const;
+const SEM_MUDANCA = new Set(["manter", "observacao", "dados_insuficientes"]);
+const METRICAS_ITEM = ["unidades_30d", "receita_30d", "unidades_7d", "receita_7d", "unidades_30d_anterior", "receita_30d_anterior", "participacao_ads_pct"];
 const CONF = new Set(["Seguro", "Provável", "Suposição"]);
 
 function bate(dec: unknown, real: number) {
@@ -251,12 +325,26 @@ export function validarUma(d: Decisao, f: Fatos): string[] {
     if (f.fase === "simulacao" && d.executar !== false) mot.push("fase de simulação: executar tem que ser false");
     if (d.acao !== "dados_insuficientes" && !d.evidencia.length) mot.push("decisão sem evidência numérica");
     for (const e of d.evidencia) {
+        if (e?.janela === "item") {
+            const real = (alvo.item as any)?.[e.metrica];
+            if (!METRICAS_ITEM.includes(e.metrica) || real == null) mot.push(`evidência cita ${e.metrica} do item, que não existe nos dados`);
+            else if (!bate(e.valor, real)) mot.push(`evidência ${e.metrica} do item: citou ${e.valor}, dado real é ${real}`);
+            continue;
+        }
         if (!JANS.includes(e?.janela as JanelaK)) { mot.push(`janela inválida: ${e?.janela}`); continue; }
         const real = (alvo.janelas[e.janela as JanelaK] as any)?.[e.metrica];
         if (real == null) mot.push(`evidência cita ${e.metrica} em ${e.janela}, que não existe nos dados`);
         else if (!bate(e.valor, real)) mot.push(`evidência ${e.metrica} ${e.janela}: citou ${e.valor}, dado real é ${real}`);
     }
     if (d.confianca === "Seguro" && d.evidencia.length < 2) mot.push("confiança Seguro exige pelo menos 2 evidências");
+    // Nunca decidir no primeiro dado: mudança exige pelo menos 2 fatores no porquê e evidência de mais de uma janela (ou do item).
+    if (!SEM_MUDANCA.has(d.acao)) {
+        if (!Array.isArray(d.porque) || d.porque.filter(p => String(p).trim()).length < 2) mot.push("mudança exige pelo menos 2 fatores no porquê");
+        const fontes = new Set(d.evidencia.map(e => e?.janela));
+        if (fontes.size < 2) mot.push("mudança exige evidência de mais de uma janela (ou do item), não um dado só");
+        if (d.acao === "mover_campanha" && !d.evidencia.some(e => e?.janela === "item") && alvo.item) mot.push("mover de campanha exige olhar o item (curva e vendas totais), não só o Ads");
+    }
+    if (!String(d.situacao || "").trim() || !String(d.sugestao || "").trim()) mot.push("situação de hoje e sugestão são obrigatórias");
     if (d.acao === "dados_insuficientes" && !d.falta?.length) mot.push("dados_insuficientes exige a lista do que falta");
     if (d.acao === "pausar") {
         for (const c of ["conversao_natural", "cpc", "acos"]) if (d.checagens_pausa?.[c] !== true) mot.push(`pausar exige checagem de ${c}`);
