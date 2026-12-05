@@ -20,7 +20,7 @@ export interface InsumosRelatorio {
     ritmo_mes?: { gasto_mes: number; projecao_mes: number; meta_investimento: number | null; pct_projecao: number | null } | null;
 }
 
-export interface Relatorio { mensagem: string; destaques: string[]; depende_do_cliente: string[] }
+export interface Relatorio { mensagem: string; destaques: string[]; depende_do_cliente: string[]; leitura_cliente?: string[] }
 
 export function montarSistemaRelatorio(listas: Record<string, string[]>): string {
     const l = (t: string, xs?: string[]) => (xs?.length ? `## ${t}\n${xs.map(x => `- ${x}`).join("\n")}\n` : "");
@@ -34,7 +34,9 @@ Fase atual: o agente recomenda e a equipe executa. Então escreva "recomendamos"
 - Termine com o que depende do cliente (estoque, preço, aprovação), se houver. Se houver alinhar_com_cliente, faça essa pergunta ao cliente com os números dados, de forma direta e sem alarme.
 - Sem emoji.
 
-Saída: SÓ um JSON {"mensagem": "...", "destaques": ["..."], "depende_do_cliente": ["..."]}`].filter(Boolean).join("\n");
+- leitura_cliente: 3 frases curtas para a apresentação ao cliente (o que a semana mostrou, em linguagem de cliente, com número): sem jargão interno (contenção, régua, postura, ACOS, curva), sem nomes de regra.
+
+Saída: SÓ um JSON {"mensagem": "...", "destaques": ["..."], "depende_do_cliente": ["..."], "leitura_cliente": ["...", "...", "..."]}`].filter(Boolean).join("\n");
 }
 
 export function montarPedidoRelatorio(i: InsumosRelatorio): string { return `<dados>\n${JSON.stringify(i)}\n</dados>`; }
@@ -46,7 +48,7 @@ export function extrairRelatorio(texto: string): Relatorio | null {
     try {
         const o = JSON.parse(t.slice(a, b + 1));
         if (typeof o?.mensagem !== "string" || !o.mensagem.trim()) return null;
-        return { mensagem: o.mensagem.trim(), destaques: Array.isArray(o.destaques) ? o.destaques.map(String).slice(0, 6) : [], depende_do_cliente: Array.isArray(o.depende_do_cliente) ? o.depende_do_cliente.map(String).slice(0, 6) : [] };
+        return { mensagem: o.mensagem.trim(), destaques: Array.isArray(o.destaques) ? o.destaques.map(String).slice(0, 6) : [], depende_do_cliente: Array.isArray(o.depende_do_cliente) ? o.depende_do_cliente.map(String).slice(0, 6) : [], leitura_cliente: Array.isArray(o.leitura_cliente) ? o.leitura_cliente.map(String).slice(0, 4) : [] };
     } catch { return null; }
 }
 
@@ -67,8 +69,9 @@ export function validarRelatorio(r: Relatorio, i: InsumosRelatorio): string[] {
     const ok = numerosDe(i);
     const bate = (n: number) => ok.some(x => Math.abs(x - n) <= Math.max(0.6, Math.abs(x) * 0.01));
     const erros: string[] = [];
-    for (const m of r.mensagem.matchAll(/R\$\s*([\d.]+(?:,\d+)?)/g)) { const n = brNum(m[1]); if (!bate(n)) erros.push(`valor R$ ${m[1]} não está nos dados`); }
-    for (const m of r.mensagem.matchAll(/ROAS\s*(?:de\s*)?([\d]+(?:,\d+)?)/gi)) { const n = brNum(m[1]); if (!bate(n)) erros.push(`ROAS ${m[1]} não está nos dados`); }
+    const comNumeros = [r.mensagem, ...(r.leitura_cliente || [])].join("\n");
+    for (const m of comNumeros.matchAll(/R\$\s*([\d.]+(?:,\d+)?)/g)) { const n = brNum(m[1]); if (!bate(n)) erros.push(`valor R$ ${m[1]} não está nos dados`); }
+    for (const m of comNumeros.matchAll(/ROAS\s*(?:de\s*)?([\d]+(?:,\d+)?)/gi)) { const n = brNum(m[1]); if (!bate(n)) erros.push(`ROAS ${m[1]} não está nos dados`); }
     if (/\b(ajustamos|alteramos|pausamos|movemos|subimos|reduzimos)\b/i.test(r.mensagem)) erros.push("fase de recomendação: não diga que algo já foi feito");
     if (r.mensagem.split("\n").length > 16) erros.push("mensagem longa demais (máximo 12 linhas)");
     return erros;

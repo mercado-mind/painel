@@ -19,7 +19,7 @@ type Dados = {
     pedidos_do_cliente?: { id: string; pedido: string }[]; fora_do_ads?: string[]; alinhar_com_cliente?: string | null;
     ritmo_mes?: { gasto_mes: number; projecao_mes: number; meta_investimento: number | null; pct_projecao: number | null } | null;
   };
-  relatorio: { mensagem?: string; destaques?: string[]; depende_do_cliente?: string[]; estado?: string };
+  relatorio: { mensagem?: string; destaques?: string[]; depende_do_cliente?: string[]; estado?: string; leitura_cliente?: string[] };
   anuncios: { id: string; nome: string; campanha: string; investimento: number; receita: number; roas: number; vendas: number; curva: string | null }[];
   ficha: { perguntas: string[]; fora_do_ads: string[] } | null;
 };
@@ -28,6 +28,7 @@ const W = 1280, H = 720;
 const brl = (v: number | null | undefined, casas = 0) => v == null ? "—" : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: casas, maximumFractionDigits: casas });
 const n1 = (v: number | null | undefined) => v == null ? "—" : v.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const int = (v: number | null | undefined) => v == null ? "—" : Math.round(v).toLocaleString("pt-BR");
+const corta = (t: string, n: number) => t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t;
 const dataBR = (iso: string) => iso ? iso.slice(0, 10).split("-").reverse().join("/") : "";
 const menos = (iso: string, d: number) => { const x = new Date(`${iso}T12:00:00Z`); x.setUTCDate(x.getUTCDate() - d); return x.toISOString().slice(0, 10); };
 
@@ -40,7 +41,7 @@ export default function ApresentacaoRelatorio() {
   const [escala, setEscala] = useState(1);
   useEffect(() => {
     const el = box.current; if (!el) return;
-    const ro = new ResizeObserver(() => setEscala(Math.min(1, el.clientWidth / W)));
+    const ro = new ResizeObserver(() => setEscala(Math.min(1, (el.clientWidth - 32) / W)));
     ro.observe(el); return () => ro.disconnect();
   }, [q.data]);
   if (q.isLoading) return <p className="p-10 text-sm text-slate-500">Montando a apresentação…</p>;
@@ -109,11 +110,11 @@ function Numeros({ s, periodo, metaRoas }: { s: Semana; periodo: string; metaRoa
   return <div>
     <Titulo sobre={`A semana em números · ${periodo}`} t="Como a publicidade foi nesta semana" />
     <div className="mt-10 grid grid-cols-4 gap-6 px-16">
-      {cards.map(([t, v, med, a, b, altoBom]) => { const dv = a != null && b ? ((a - b) / Math.abs(b)) * 100 : null; const bom = dv == null ? null : altoBom ? dv >= 0 : dv <= 0;
+      {cards.map(([t, v, med, a, b, altoBom]) => { const dv = a != null && b ? ((a - b) / Math.abs(b)) * 100 : null; const bom = dv == null || !altoBom ? null : dv >= 0;
         return <div key={t} className="rounded-2xl border p-6" style={{ borderColor: LINHA }}>
           <p className="text-[15px] font-semibold" style={{ color: CINZA }}>{t}</p>
           <p className="mt-3 text-[40px] font-bold tabular-nums leading-none">{v}</p>
-          {dv != null && Math.abs(dv) >= 1 && <p className="mt-3 text-[16px] font-semibold" style={{ color: bom ? VERDE : VERMELHO }}>{dv > 0 ? "▲" : "▼"} {Math.abs(dv).toFixed(0)}% contra a média</p>}
+          {dv != null && Math.abs(dv) >= 1 && <p className="mt-3 text-[16px] font-semibold" style={{ color: bom == null ? CINZA : bom ? VERDE : VERMELHO }}>{dv > 0 ? "▲" : "▼"} {Math.abs(dv).toFixed(0)}% {dv > 0 ? "acima" : "abaixo"} da média</p>}
           <p className="mt-2 text-[14px]" style={{ color: CINZA }}>média semanal dos últimos 30 dias: <b style={{ color: NAVY }}>{med}</b></p>
         </div>; })}
     </div>
@@ -127,7 +128,8 @@ function Meta({ d }: { d: Dados }) {
   return <div>
     <Titulo sobre="Investimento do mês" t={meta ? "Onde estamos em relação ao combinado" : "Investimento do mês"} />
     <div className="mt-12 px-16">
-      {!meta || !r ? <p className="text-[20px]" style={{ color: CINZA }}>Ainda não temos uma meta de investimento cadastrada para este mês. Vamos combinar o valor para acompanhar o ritmo semana a semana.</p> : <>
+      {!meta ? <p className="text-[20px]" style={{ color: CINZA }}>Ainda não temos uma meta de investimento cadastrada para este mês. Vamos combinar o valor para acompanhar o ritmo semana a semana.</p>
+        : !r ? <div className="grid grid-cols-2 gap-6"><Bloco t="Meta de investimento do mês" v={brl(meta)} /><Bloco t="Investido nesta semana" v={brl(d.insumos.semana?.investimento_7d)} /></div> : <>
         <div className="relative h-14 w-full overflow-hidden rounded-full" style={{ background: "#EEF2F7" }}>
           <div className="absolute left-0 top-0 h-full rounded-full" style={{ width: `${(pp / 140) * 100}%`, background: "#BFDBFE" }} />
           <div className="absolute left-0 top-0 h-full rounded-full" style={{ width: `${(pg / 140) * 100}%`, background: AZUL }} />
@@ -164,18 +166,18 @@ function Anuncios({ a }: { a: Dados["anuncios"] }) {
 }
 
 function Recomendacoes({ d }: { d: Dados }) {
-  const ms = (d.insumos.mudancas || []).slice(0, 5), ds = d.relatorio.destaques || [];
+  const ms = (d.insumos.mudancas || []).slice(0, 5);
+  const ds = (d.relatorio.leitura_cliente?.length ? d.relatorio.leitura_cliente : (d.relatorio.destaques || []).filter(x => !/conten[çc][ãa]o|r[ée]gua|postura|ACOS/i.test(x))).map(x => corta(x, 170));
   return <div>
     <Titulo sobre="O que vimos e o que recomendamos" t="Próximos ajustes nas campanhas" />
     <div className="mt-8 grid grid-cols-[1fr_1.5fr] gap-8 px-16">
       <div className="rounded-2xl p-6" style={{ background: "#F1F5F9" }}>
         <p className="text-[14px] font-semibold uppercase tracking-wide" style={{ color: AZUL }}>Leitura da semana</p>
-        <ul className="mt-3 space-y-3 text-[17px] leading-snug">{ds.slice(0, 5).map((x, i) => <li key={i} className="flex gap-2"><span style={{ color: AZUL }}>●</span><span>{x}</span></li>)}</ul>
+        <ul className="mt-3 space-y-3 text-[17px] leading-snug">{ds.slice(0, 4).map((x, i) => <li key={i} className="flex gap-2"><span style={{ color: AZUL }}>●</span><span>{x}</span></li>)}</ul>
       </div>
       <div className="space-y-3">{ms.length ? ms.map((m, i) => <div key={i} className="rounded-xl border p-4" style={{ borderColor: LINHA }}>
         <p className="text-[16px] font-bold leading-tight">{m.alvo.length > 70 ? `${m.alvo.slice(0, 68)}…` : m.alvo}</p>
-        <p className="mt-1 text-[15px]" style={{ color: AZUL }}>{m.sugestao}</p>
-        {m.porque && <p className="mt-1 text-[13px] leading-snug" style={{ color: CINZA }}>{m.porque}</p>}
+        <p className="mt-1 text-[15px] leading-snug" style={{ color: AZUL }}>{corta(m.sugestao, 150)}</p>
       </div>) : <p className="text-[18px]" style={{ color: CINZA }}>Nesta semana a recomendação é manter as campanhas como estão e acompanhar.</p>}</div>
     </div>
   </div>;
@@ -197,7 +199,7 @@ function ForaDoAds({ d }: { d: Dados }) {
 }
 
 function Voce({ d }: { d: Dados }) {
-  const dep = d.relatorio.depende_do_cliente || [], perg = (d.ficha?.perguntas || []).slice(0, 3);
+  const dep = d.relatorio.depende_do_cliente || [], perg = (d.ficha?.perguntas || []).slice(0, 3).map(x => x.replace(/\bO cliente\b/g, "Você").replace(/\bo cliente\b/g, "você").replace(/\bdo cliente\b/g, "seu"));
   return <div>
     <Titulo sobre="Para a próxima semana" t="O que precisamos de você" />
     <div className="mt-8 grid grid-cols-2 gap-8 px-16">
