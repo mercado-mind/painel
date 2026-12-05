@@ -6,6 +6,7 @@
 import { supabase } from "../../config/supabase";
 import { enviarTexto, evoCfg } from "../sdrEvolution";
 import { evolutionDirectoryCfg, pickInstance } from "../whatsappGroupsDirectory";
+import { instanciaPublicidade } from "./whatsappGestor";
 import { AGENTE_SLUG, MONITOR_SLUG } from "./agenteDeps";
 import { RELATORIO_SLUG } from "./orquestracao";
 import { proximaDataSazonal } from "./leituraConta";
@@ -22,11 +23,15 @@ export function destinoValido(numero: string, permitidos: string[]): boolean {
     return /^55\d{10,11}$/.test(d) && permitidos.includes(d);
 }
 
+/** Só a instância da Publicidade, e só conectada: desconectada, não envia (nunca troca por outra). */
 async function instancia(): Promise<string | null> {
     const cfg = evolutionDirectoryCfg();
     if (!cfg) return null;
-    const inst = await fetch(`${cfg.url}/instance/fetchInstances`, { headers: { apikey: cfg.key }, signal: AbortSignal.timeout(15_000) }).then(r => r.json()).catch(() => []);
-    return pickInstance(cfg.instance || (process.env.SDR_GRUPOS_INSTANCE || "MM GROUPS").trim(), inst);
+    const inst: any[] = await fetch(`${cfg.url}/instance/fetchInstances`, { headers: { apikey: cfg.key }, signal: AbortSignal.timeout(15_000) }).then(r => r.json()).catch(() => []);
+    const nome = pickInstance(instanciaPublicidade(), inst);
+    const i = (Array.isArray(inst) ? inst : []).find(x => String(x?.name ?? x?.instance?.instanceName ?? x?.instanceName ?? "") === nome);
+    const estado = String(i?.connectionStatus ?? i?.instance?.status ?? i?.status ?? "");
+    return nome && /open|connected/i.test(estado) ? nome : null;
 }
 
 /** Envia o texto para todos os números permitidos. */
@@ -34,7 +39,7 @@ export async function avisarDono(texto: string): Promise<{ enviados: number; fal
     const permitidos = destinosPermitidos(), out = { enviados: 0, falhas: [] as string[] };
     if (!permitidos.length) return { enviados: 0, falhas: ["PUB_AVISO_NUMEROS vazio"] };
     const inst = await instancia(), cfg = evoCfg();
-    if (!inst || !cfg) return { enviados: 0, falhas: ["Evolution sem configuração ou instância"] };
+    if (!inst || !cfg) return { enviados: 0, falhas: [`instância da Publicidade (${instanciaPublicidade()}) desconectada ou não encontrada: nada enviado`] };
     for (const n of permitidos) {
         if (!destinoValido(n, permitidos)) { out.falhas.push(`destino recusado: ${n}`); continue; }
         const r = await enviarTexto(inst, n, texto, cfg, fetch, 1200);
