@@ -42,6 +42,35 @@ const IMAGE_SIZE = process.env.AD_IMAGE_SIZE?.trim() || "1024x1024";
 const IMAGE_QUALITY = process.env.AD_IMAGE_QUALITY?.trim() || "high";
 
 /* ------------------------------------------------------------------ */
+/* Preços (USD por 1M tokens) e custo por run                          */
+/* ------------------------------------------------------------------ */
+// gpt-image-2.6: text input $5, image input $8, image output $30 (por 1M tokens).
+const P_IMG_TEXT_IN = 5 / 1e6, P_IMG_IMG_IN = 8 / 1e6, P_IMG_OUT = 30 / 1e6;
+// Fallback por imagem (saída) quando a API não devolver usage — 1024x1024.
+const IMG_FALLBACK: Record<string, number> = { low: 0.0247, medium: 0.0435, high: 0.0527 };
+// gpt-4o (geração dos prompts): input $2.50, output $10 (por 1M tokens).
+const P_TXT_IN = 2.5 / 1e6, P_TXT_OUT = 10 / 1e6;
+
+/** Custo de UMA imagem (gpt-image). Usa o usage real quando vier; senão, tabela. */
+function custoImagem(usage: any): number {
+  const outTok = usage?.output_tokens;
+  if (typeof outTok === "number") {
+    const det = usage?.input_tokens_details || {};
+    const textIn = Number(det?.text_tokens ?? 0);
+    const imgIn = Number(det?.image_tokens ?? Math.max(0, (usage?.input_tokens ?? 0) - textIn));
+    return textIn * P_IMG_TEXT_IN + imgIn * P_IMG_IMG_IN + outTok * P_IMG_OUT;
+  }
+  return IMG_FALLBACK[IMAGE_QUALITY] ?? IMG_FALLBACK.high;
+}
+
+/** Custo da chamada de texto (gpt-4o) que gera os 6 prompts. */
+function custoTexto(usage: any): number {
+  const inTok = Number(usage?.prompt_tokens ?? 0);
+  const outTok = Number(usage?.completion_tokens ?? 0);
+  return inTok * P_TXT_IN + outTok * P_TXT_OUT;
+}
+
+/* ------------------------------------------------------------------ */
 /* Tipos                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -67,7 +96,9 @@ const ORDEM: { tipo: TipoPeca; titulo: string }[] = [
 /* Texto DENTRO da imagem sempre em PT-BR; instruções em inglês.       */
 /* ------------------------------------------------------------------ */
 
-const ESTRUTURA_SYSTEM = `Você é diretor de arte virtual de campanhas de e-commerce. A partir do nome, título, ficha técnica, descrição e da foto de capa anexada, você produz EXATAMENTE 6 prompts de imagem para anúncio de produto, autossuficientes e focados em conversão. Use SOMENTE fatos confirmados pelos dados e pela foto. Nunca invente ingrediente, certificação, garantia, resultado, preço ou promoção.
+const ESTRUTURA_SYSTEM = `Você é diretor de arte virtual de campanhas de e-commerce. A partir do nome, título, ficha técnica, descrição e da foto de capa anexada, você produz EXATAMENTE 6 prompts de imagem para anúncio de produto, autossuficientes e focados em conversão. Use SOMENTE fatos confirmados pelos dados e pela foto. Nunca invente ingrediente, certificação, garantia, resultado, preço, promoção, material, medida ou atributo que não esteja nas fontes.
+
+FONTE QUE MANDA: quando houver uma "Descrição da tarefa" (escrita pelo cliente), ela é a PALAVRA FINAL e tem prioridade máxima. Se ela contradisser a ficha, a descrição do anúncio ou até a aparência da foto (ex.: a tarefa diz "é o modelo grosso" e o anúncio diz "fino"), vale SEMPRE a descrição da tarefa. Nenhum texto escrito DENTRO da imagem (headline, benefício, objeção, selo) pode afirmar algo que não esteja nas fontes — texto errado numa arte é tão grave quanto num título.
 
 IDIOMA (regra crítica): as INSTRUÇÕES de cada prompt são escritas em INGLÊS. MAS todo texto que vai APARECER DENTRO DA IMAGEM — headlines, subtítulos, bullets, blocos de benefício, blocos de objeção, selos e chamadas — é escrito SEMPRE em PORTUGUÊS BRASILEIRO correto, com acentos, de forma literal e entre aspas. NUNCA gere texto visível em inglês. As inscrições originais do rótulo permanecem no idioma original do produto.
 
@@ -129,6 +160,7 @@ export interface GerarPromptsInput {
   titulo?: string;
   ficha?: string;
   descricao?: string;
+  descricaoTarefa?: string; // escrita pelo cliente — fonte prioritária
   imagemBase64: string; // foto de capa (data URI ou base64)
 }
 
@@ -136,6 +168,7 @@ export interface GerarPromptsResult {
   prompts: PromptPeca[];
   model: string;
   usage?: { input: number; output: number } | null;
+  custoUsd?: number;
   error?: string;
 }
 
@@ -148,12 +181,13 @@ export async function gerarPrompts(input: GerarPromptsInput): Promise<GerarPromp
   }
 
   const dados = [
+    input.descricaoTarefa ? `DESCRIÇÃO DA TAREFA (cliente) — FONTE PRIORITÁRIA, manda sobre as demais e sobre a foto:\n${input.descricaoTarefa}` : "",
     input.titulo ? `Título / nome: ${input.titulo}` : "",
     input.ficha ? `Ficha técnica: ${input.ficha}` : "",
-    input.descricao ? `Descrição: ${input.descricao}` : "",
+    input.descricao ? `Descrição do anúncio: ${input.descricao}` : "",
   ]
     .filter(Boolean)
-    .join("\n");
+    .join("\n\n");
 
   try {
     const resp = await client().chat.completions.create({
@@ -196,6 +230,7 @@ export async function gerarPrompts(input: GerarPromptsInput): Promise<GerarPromp
         prompts,
         model: PROMPT_MODEL,
         usage: resp.usage ? { input: resp.usage.prompt_tokens, output: resp.usage.completion_tokens } : null,
+        custoUsd: custoTexto(resp.usage),
         error: `O agente não devolveu prompt para: ${faltando.join(", ")}.`,
       };
     }
@@ -204,6 +239,7 @@ export async function gerarPrompts(input: GerarPromptsInput): Promise<GerarPromp
       prompts,
       model: PROMPT_MODEL,
       usage: resp.usage ? { input: resp.usage.prompt_tokens, output: resp.usage.completion_tokens } : null,
+      custoUsd: custoTexto(resp.usage),
     };
   } catch (e: any) {
     return { prompts: [], model: PROMPT_MODEL, error: traduzErro(e) };
@@ -222,6 +258,7 @@ export interface GerarImagemInput {
 export interface GerarImagemResult {
   b64?: string; // imagem gerada (base64, sem prefixo data:)
   model: string;
+  custoUsd?: number;
   error?: string;
 }
 
@@ -251,7 +288,7 @@ export async function gerarImagem(input: GerarImagemInput): Promise<GerarImagemR
 
     const b64 = resp?.data?.[0]?.b64_json;
     if (!b64) return { model: IMAGE_MODEL, error: "A API não devolveu imagem (b64_json vazio)." };
-    return { b64, model: IMAGE_MODEL };
+    return { b64, model: IMAGE_MODEL, custoUsd: custoImagem((resp as any)?.usage) };
   } catch (e: any) {
     return { model: IMAGE_MODEL, error: traduzErro(e) };
   }

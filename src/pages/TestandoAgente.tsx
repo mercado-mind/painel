@@ -23,6 +23,10 @@ export default function TestandoAgente() {
   const [ficha, setFicha] = useState("");
   const [descricao, setDescricao] = useState("");
   const [descricaoTarefa, setDescricaoTarefa] = useState("");
+  // Um trace por anúncio: texto + imagem gravam sob o mesmo id → custo completo = SUM(trace).
+  const uid = () =>
+    (globalThis.crypto as any)?.randomUUID?.() || `t-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const [traceId, setTraceId] = useState<string>(() => uid());
 
   // ---- Copy ----
   const [loading, setLoading] = useState(false);
@@ -45,7 +49,7 @@ export default function TestandoAgente() {
   const gerar = async () => {
     setLoading(true); setErro(null); setRes(null);
     try {
-      const r = (await apiPost("/api/test-agente/gerar", { titulo, ficha, descricao, descricaoTarefa })) as Resp;
+      const r = (await apiPost("/api/test-agente/gerar", { titulo, ficha, descricao, descricaoTarefa, traceId })) as Resp;
       if (r?.error) setErro(r.error);
       setRes(r);
     } catch (e: any) {
@@ -65,9 +69,6 @@ export default function TestandoAgente() {
     reader.onload = () => setFotoBase64(String(reader.result || ""));
     reader.readAsDataURL(file);
   };
-
-  const uid = () =>
-    (globalThis.crypto as any)?.randomUUID?.() || `t-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
   // Gera 1 imagem (usada no fluxo e no "Regerar" por peça).
   const gerarUma = async (p: PromptPeca, traceId: string) => {
@@ -89,7 +90,7 @@ export default function TestandoAgente() {
     try {
       // Etapa 1 — 6 prompts
       const r = (await apiPost("/api/test-agente/imagens/prompts", {
-        titulo, ficha, descricao, imagemBase64: fotoBase64,
+        titulo, ficha, descricao, descricaoTarefa, imagemBase64: fotoBase64, traceId,
       })) as { prompts: PromptPeca[]; error?: string };
       if (!r?.prompts?.length) { setImgErro(r?.error || "O agente não devolveu os prompts."); return; }
       setPecas(r.prompts);
@@ -98,8 +99,7 @@ export default function TestandoAgente() {
       r.prompts.forEach((p) => (init[p.tipo] = { estado: "pendente" }));
       setImagens(init);
 
-      // Etapa 2 — 6 imagens, uma a uma (mesma foto como referência)
-      const traceId = uid();
+      // Etapa 2 — 6 imagens, uma a uma (mesma foto como referência), sob o mesmo trace do anúncio
       for (const p of r.prompts) {
         if (!p.prompt) { setImagens((s) => ({ ...s, [p.tipo]: { estado: "erro", erro: "Sem prompt" } })); continue; }
         await gerarUma(p, traceId);
@@ -282,7 +282,7 @@ export default function TestandoAgente() {
                     <a href={st.url} target="_blank" rel="noreferrer" className="text-xs font-semibold text-indigo-600 hover:underline">abrir</a>
                   )}
                   {(st.estado === "erro" || st.estado === "ok") && (
-                    <button onClick={() => gerarUma(p, uid())} className="text-xs font-semibold text-slate-500 hover:underline">regerar</button>
+                    <button onClick={() => gerarUma(p, traceId)} className="text-xs font-semibold text-slate-500 hover:underline">regerar</button>
                   )}
                 </div>
                 <details className="mt-2">

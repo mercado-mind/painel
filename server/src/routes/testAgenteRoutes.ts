@@ -21,21 +21,26 @@ const BUCKET_IMAGENS = "test-agente-imagens";
 // Status da parte de imagem: diz se a chave OpenAI está no ambiente e qual config vale.
 router.get("/imagens/status", (_req, res) => res.json(imagemConfig()));
 
-// Etapa 1: gera os 6 prompts a partir da foto de capa + ficha/título/descrição.
+// Etapa 1: gera os 6 prompts a partir da foto de capa + descrição da tarefa + ficha/título/descrição.
 router.post("/imagens/prompts", async (req: AuthenticatedRequest, res) => {
-  const b = (req.body || {}) as { titulo?: string; ficha?: string; descricao?: string; imagemBase64?: string };
+  const b = (req.body || {}) as { titulo?: string; ficha?: string; descricao?: string; descricaoTarefa?: string; imagemBase64?: string; traceId?: string };
   if (!b.imagemBase64) return res.status(400).json({ error: "Envie a foto de capa (imagemBase64)." });
+  const traceId = b.traceId || randomUUID();
+  const inicio = Date.now();
   try {
     const r = await gerarPrompts({
       titulo: b.titulo,
       ficha: b.ficha,
       descricao: b.descricao,
+      descricaoTarefa: b.descricaoTarefa,
       imagemBase64: b.imagemBase64,
     });
+    // Telemetria da chamada de prompts (custo próprio, mesmo trace_id das imagens).
+    void registrarImagemRun(req, { traceId, tipo: "prompts", promptLen: 0 }, null, r.error, r.model, inicio, r.custoUsd);
     if (r.error && !r.prompts.length) {
-      return res.status(r.error.includes("OPENAI") ? 503 : 400).json(r);
+      return res.status(r.error.includes("OPENAI") ? 503 : 400).json({ ...r, traceId });
     }
-    return res.json(r);
+    return res.json({ ...r, traceId });
   } catch (e: any) {
     return res.status(500).json({ error: e?.message || "Erro inesperado ao gerar prompts." });
   }
@@ -55,7 +60,7 @@ router.post("/imagens/gerar", async (req: AuthenticatedRequest, res) => {
   try {
     const r = await gerarImagem({ prompt: b.prompt, imagemBase64: b.imagemBase64 });
     if (r.error || !r.b64) {
-      void registrarImagemRun(req, { traceId, tipo, promptLen: b.prompt.length }, null, r.error, r.model, inicio);
+      void registrarImagemRun(req, { traceId, tipo, promptLen: b.prompt.length }, null, r.error, r.model, inicio, r.custoUsd);
       return res.status(r.error?.includes("OPENAI") ? 503 : 400).json({ error: r.error || "Falha ao gerar imagem.", model: r.model });
     }
 
@@ -73,10 +78,10 @@ router.post("/imagens/gerar", async (req: AuthenticatedRequest, res) => {
     const { data: pub } = supabase.storage.from(BUCKET_IMAGENS).getPublicUrl(filePath);
     const url = pub.publicUrl;
 
-    void registrarImagemRun(req, { traceId, tipo, promptLen: b.prompt.length }, url, undefined, r.model, inicio);
+    void registrarImagemRun(req, { traceId, tipo, promptLen: b.prompt.length }, url, undefined, r.model, inicio, r.custoUsd);
     return res.json({ tipo, url, model: r.model });
   } catch (e: any) {
-    void registrarImagemRun(req, { traceId, tipo, promptLen: b.prompt?.length || 0 }, null, e?.message, undefined, inicio);
+    void registrarImagemRun(req, { traceId, tipo, promptLen: b.prompt?.length || 0 }, null, e?.message, undefined, inicio, undefined);
     return res.status(500).json({ error: e?.message || "Erro inesperado ao gerar imagem." });
   }
 });
@@ -89,18 +94,20 @@ async function registrarImagemRun(
   erro: string | undefined,
   modelo: string | undefined,
   inicio: number,
+  custoUsd?: number,
 ) {
   try {
     const { error } = await supabase.from("agent_runs").insert({
       trace_id: input.traceId,
       agent_slug: "anuncio-imagem",
-      operacao: "invoke",
+      operacao: input.tipo === "prompts" ? "prompts" : "invoke",
       status: erro ? "erro" : "ok",
       entrada: { tipo: input.tipo, prompt_len: input.promptLen },
       saida: url ? { url } : null,
       passou: !erro,
       erros: erro ? [erro] : [],
       modelo: modelo ?? null,
+      custo_usd: custoUsd ?? null,
       user_id: req.user?.id ?? null,
       duracao_ms: Date.now() - inicio,
       terminado_em: new Date().toISOString(),
@@ -112,11 +119,11 @@ async function registrarImagemRun(
 }
 
 router.post("/gerar", async (req: AuthenticatedRequest, res) => {
-  const input = (req.body || {}) as { titulo?: string; ficha?: string; descricao?: string; descricaoTarefa?: string };
+  const input = (req.body || {}) as { titulo?: string; ficha?: string; descricao?: string; descricaoTarefa?: string; traceId?: string };
   try {
     const r = await gerarCopy({ titulo: input.titulo, ficha: input.ficha, descricao: input.descricao, descricaoTarefa: input.descricaoTarefa });
-    // Registra a geração (coleta p/ análise de erros e futuro autotreino). Fire-and-forget: nunca quebra a resposta.
-    void registrarRun(req, input, r);
+    // Registra a geração sob o trace do anúncio (texto + imagem compartilham o mesmo). Fire-and-forget.
+    void registrarRun(req, input, r, input.traceId || randomUUID());
     if (r.error) return res.status(r.error.includes("ANTHROPIC") ? 503 : 400).json(r);
     return res.json(r);
   } catch (e: any) {
@@ -132,11 +139,12 @@ async function registrarRun(
   req: AuthenticatedRequest,
   input: { titulo?: string; ficha?: string; descricao?: string; descricaoTarefa?: string },
   r: Awaited<ReturnType<typeof gerarCopy>>,
+  traceId: string,
 ) {
   try {
     const failures = (r.validacao?.itens || []).filter((i) => !i.ok).map((i) => i.campo);
     const { error } = await supabase.from("agent_runs").insert({
-      trace_id: randomUUID(),
+      trace_id: traceId,
       agent_slug: "anuncio-copy",
       operacao: "invoke",
       status: r.error ? "erro" : "ok",
@@ -146,6 +154,7 @@ async function registrarRun(
       passou: r.validacao?.ok ?? false,
       erros: failures,
       usage: r.usage,
+      custo_usd: r.usage?.usd ?? null,
       modelo: r.model,
       user_id: req.user?.id ?? null,
       terminado_em: new Date().toISOString(),
