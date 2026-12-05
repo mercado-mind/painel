@@ -1,7 +1,7 @@
 // [TESTE] Página isolada de homologação para testar o agente de criação de anúncio.
 // Rota: /testando-agente. Pode apagar este arquivo + a rota no App.tsx depois.
-import { useState } from "react";
-import { apiPost } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { apiGet, apiPost } from "@/lib/api";
 
 type Validacao = { campo: string; ok: boolean; detalhe: string };
 type Copy = { titulos: string[]; caldas_longas: string[]; descricao: string; palavras_chave: string[] };
@@ -13,13 +13,33 @@ type Resp = {
   error?: string;
 };
 
+type TipoPeca = "capa" | "beneficios" | "objecoes" | "coringa" | "ambientada" | "conexao";
+type PromptPeca = { tipo: TipoPeca; titulo: string; prompt: string };
+type ImgStatus = { estado: "pendente" | "gerando" | "ok" | "erro"; url?: string; erro?: string };
+type ImgConfig = { hasOpenAI: boolean; promptModel: string; imageModel: string; size: string; quality: string };
+
 export default function TestandoAgente() {
   const [titulo, setTitulo] = useState("");
   const [ficha, setFicha] = useState("");
   const [descricao, setDescricao] = useState("");
+
+  // ---- Copy ----
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [res, setRes] = useState<Resp | null>(null);
+
+  // ---- Imagem ----
+  const [fotoBase64, setFotoBase64] = useState<string | null>(null);
+  const [fotoNome, setFotoNome] = useState<string>("");
+  const [imgCfg, setImgCfg] = useState<ImgConfig | null>(null);
+  const [imgLoading, setImgLoading] = useState(false);
+  const [imgErro, setImgErro] = useState<string | null>(null);
+  const [pecas, setPecas] = useState<PromptPeca[]>([]);
+  const [imagens, setImagens] = useState<Record<string, ImgStatus>>({});
+
+  useEffect(() => {
+    apiGet("/api/test-agente/imagens/status").then((c) => setImgCfg(c as ImgConfig)).catch(() => {});
+  }, []);
 
   const gerar = async () => {
     setLoading(true); setErro(null); setRes(null);
@@ -35,6 +55,61 @@ export default function TestandoAgente() {
     }
   };
 
+  const onFoto = (file?: File) => {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { setImgErro("Foto muito grande. Use até 5 MB."); return; }
+    setImgErro(null);
+    setFotoNome(file.name);
+    const reader = new FileReader();
+    reader.onload = () => setFotoBase64(String(reader.result || ""));
+    reader.readAsDataURL(file);
+  };
+
+  const uid = () =>
+    (globalThis.crypto as any)?.randomUUID?.() || `t-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+  // Gera 1 imagem (usada no fluxo e no "Regerar" por peça).
+  const gerarUma = async (p: PromptPeca, traceId: string) => {
+    setImagens((s) => ({ ...s, [p.tipo]: { estado: "gerando" } }));
+    try {
+      const r = (await apiPost("/api/test-agente/imagens/gerar", {
+        tipo: p.tipo, prompt: p.prompt, imagemBase64: fotoBase64, traceId,
+      })) as { url?: string; error?: string };
+      if (r?.url) setImagens((s) => ({ ...s, [p.tipo]: { estado: "ok", url: r.url } }));
+      else setImagens((s) => ({ ...s, [p.tipo]: { estado: "erro", erro: r?.error || "Falha" } }));
+    } catch (e: any) {
+      setImagens((s) => ({ ...s, [p.tipo]: { estado: "erro", erro: e?.data?.error || e?.message || "Falha" } }));
+    }
+  };
+
+  const gerarImagens = async () => {
+    if (!fotoBase64) { setImgErro("Anexe a foto de capa primeiro."); return; }
+    setImgLoading(true); setImgErro(null); setPecas([]); setImagens({});
+    try {
+      // Etapa 1 — 6 prompts
+      const r = (await apiPost("/api/test-agente/imagens/prompts", {
+        titulo, ficha, descricao, imagemBase64: fotoBase64,
+      })) as { prompts: PromptPeca[]; error?: string };
+      if (!r?.prompts?.length) { setImgErro(r?.error || "O agente não devolveu os prompts."); return; }
+      setPecas(r.prompts);
+      if (r.error) setImgErro(r.error); // parcial, mas segue com o que veio
+      const init: Record<string, ImgStatus> = {};
+      r.prompts.forEach((p) => (init[p.tipo] = { estado: "pendente" }));
+      setImagens(init);
+
+      // Etapa 2 — 6 imagens, uma a uma (mesma foto como referência)
+      const traceId = uid();
+      for (const p of r.prompts) {
+        if (!p.prompt) { setImagens((s) => ({ ...s, [p.tipo]: { estado: "erro", erro: "Sem prompt" } })); continue; }
+        await gerarUma(p, traceId);
+      }
+    } catch (e: any) {
+      setImgErro(e?.data?.error || e?.message || "Falha ao gerar imagens.");
+    } finally {
+      setImgLoading(false);
+    }
+  };
+
   const Chip = ({ ok }: { ok: boolean }) => (
     <span className={`ml-2 rounded-full px-2 py-0.5 text-xs font-bold ${ok ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"}`}>
       {ok ? "OK" : "FORA"}
@@ -45,30 +120,32 @@ export default function TestandoAgente() {
     <div className="mx-auto max-w-5xl p-6">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-900">Testando Agente · Criação de Anúncio</h1>
-        <p className="text-sm text-slate-500">Ambiente de homologação — só para testar a geração de título, cauda longa e descrição. Preencha o que tiver e clique em Gerar.</p>
+        <p className="text-sm text-slate-500">Ambiente de homologação. Preencha os campos abaixo; eles valem tanto para o texto quanto para as imagens.</p>
       </div>
 
       <div className="grid gap-4 md:grid-cols-3">
         <label className="flex flex-col gap-1">
           <span className="text-sm font-semibold text-slate-700">Título / nome do produto</span>
           <textarea value={titulo} onChange={(e) => setTitulo(e.target.value)} rows={3}
-            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Ex.: Tênis Mizuno Space 6 Masculino" />
+            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Ex.: Pegador Inox Multiuso 20cm" />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-sm font-semibold text-slate-700">Ficha técnica</span>
           <textarea value={ficha} onChange={(e) => setFicha(e.target.value)} rows={3}
-            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Marca, gênero, cor, material, tamanhos, usos..." />
+            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Material, medidas, cor, usos..." />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-sm font-semibold text-slate-700">Descrição / observações</span>
           <textarea value={descricao} onChange={(e) => setDescricao(e.target.value)} rows={3}
-            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Qualquer detalhe extra que queira incluir" />
+            className="rounded-xl border border-slate-300 p-3 text-sm" placeholder="Benefícios, diferenciais, público..." />
         </label>
       </div>
 
+      {/* ============ TEXTO ============ */}
+      <h2 className="mt-8 mb-2 text-lg font-bold text-slate-900">1 · Texto (título, cauda longa, descrição)</h2>
       <button onClick={gerar} disabled={loading}
-        className="mt-4 rounded-xl bg-slate-900 px-6 py-3 font-bold text-white disabled:opacity-50">
-        {loading ? "Gerando..." : "Gerar com o agente"}
+        className="rounded-xl bg-slate-900 px-6 py-3 font-bold text-white disabled:opacity-50">
+        {loading ? "Gerando..." : "Gerar texto com o agente"}
       </button>
 
       {erro && <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{erro}</div>}
@@ -91,7 +168,7 @@ export default function TestandoAgente() {
           )}
 
           <section>
-            <h2 className="mb-2 font-bold text-slate-800">Títulos (máx. 60)</h2>
+            <h3 className="mb-2 font-bold text-slate-800">Títulos (máx. 60)</h3>
             <ul className="space-y-2">
               {res.copy.titulos.map((t, i) => (
                 <li key={i} className="rounded-lg border border-slate-200 p-3 text-sm">
@@ -103,7 +180,7 @@ export default function TestandoAgente() {
           </section>
 
           <section>
-            <h2 className="mb-2 font-bold text-slate-800">Caudas longas (100–120, só palavras-chave)</h2>
+            <h3 className="mb-2 font-bold text-slate-800">Caudas longas (100–120, só palavras-chave)</h3>
             <ul className="space-y-2">
               {res.copy.caldas_longas.map((t, i) => (
                 <li key={i} className="rounded-lg border border-slate-200 p-3 text-sm">
@@ -115,12 +192,12 @@ export default function TestandoAgente() {
           </section>
 
           <section>
-            <h2 className="mb-2 font-bold text-slate-800">Descrição</h2>
+            <h3 className="mb-2 font-bold text-slate-800">Descrição</h3>
             <pre className="whitespace-pre-wrap rounded-lg border border-slate-200 p-4 text-sm text-slate-800">{res.copy.descricao}</pre>
           </section>
 
           <section>
-            <h2 className="mb-2 font-bold text-slate-800">Palavras-chave (10)</h2>
+            <h3 className="mb-2 font-bold text-slate-800">Palavras-chave (10)</h3>
             <div className="flex flex-wrap gap-2">
               {res.copy.palavras_chave.map((k, i) => (
                 <span key={i} className="rounded-full bg-slate-100 px-3 py-1 text-sm">{k}</span>
@@ -133,6 +210,72 @@ export default function TestandoAgente() {
               Modelo: {res.model} · entrada {res.usage.input} tok · saída {res.usage.output} tok · custo ~US$ {res.usage.usd.toFixed(6)}
             </div>
           )}
+        </div>
+      )}
+
+      {/* ============ IMAGEM ============ */}
+      <hr className="my-10 border-slate-200" />
+      <h2 className="mb-1 text-lg font-bold text-slate-900">2 · Imagens (Estrutura de Fotos · 6 peças)</h2>
+      <p className="mb-3 text-sm text-slate-500">
+        Anexe a foto de capa do produto. O agente lê a foto + os campos acima, escreve os 6 prompts e gera as 6 imagens usando a sua foto como referência.
+      </p>
+
+      {imgCfg && (
+        <div className={`mb-4 rounded-xl border p-3 text-sm ${imgCfg.hasOpenAI ? "border-green-200 bg-green-50 text-green-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+          {imgCfg.hasOpenAI
+            ? <>Chave OpenAI detectada ✅ · modelo imagem <b>{imgCfg.imageModel}</b> · {imgCfg.size} · qualidade {imgCfg.quality}</>
+            : <>Chave OpenAI <b>não encontrada</b> no ambiente. Cadastre <code>OPENAI_API_KEY_IA_ANUNCIO</code> no Preview para gerar imagens.</>}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-4">
+        <label className="cursor-pointer rounded-xl border border-dashed border-slate-400 px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+          {fotoNome ? `Trocar foto (${fotoNome})` : "Anexar foto de capa"}
+          <input type="file" accept="image/*" className="hidden" onChange={(e) => onFoto(e.target.files?.[0])} />
+        </label>
+        {fotoBase64 && <img src={fotoBase64} alt="capa" className="h-20 w-20 rounded-lg border border-slate-200 object-contain" />}
+        <button onClick={gerarImagens} disabled={imgLoading || !fotoBase64 || (imgCfg ? !imgCfg.hasOpenAI : false)}
+          className="rounded-xl bg-indigo-600 px-6 py-3 font-bold text-white disabled:opacity-50">
+          {imgLoading ? "Gerando imagens..." : "Gerar 6 imagens"}
+        </button>
+      </div>
+
+      {imgErro && <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{imgErro}</div>}
+
+      {pecas.length > 0 && (
+        <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {pecas.map((p) => {
+            const st = imagens[p.tipo] || { estado: "pendente" as const };
+            return (
+              <div key={p.tipo} className="rounded-xl border border-slate-200 p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-800">{p.titulo}</span>
+                  <span className="text-xs text-slate-400">{st.estado}</span>
+                </div>
+                <div className="flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-slate-50">
+                  {st.estado === "ok" && st.url
+                    ? <img src={st.url} alt={p.titulo} className="h-full w-full object-contain" />
+                    : st.estado === "gerando"
+                      ? <span className="text-sm text-slate-400">gerando…</span>
+                      : st.estado === "erro"
+                        ? <span className="px-2 text-center text-xs text-red-600">{st.erro}</span>
+                        : <span className="text-sm text-slate-300">aguardando</span>}
+                </div>
+                <div className="mt-2 flex items-center gap-2">
+                  {st.estado === "ok" && st.url && (
+                    <a href={st.url} target="_blank" rel="noreferrer" className="text-xs font-semibold text-indigo-600 hover:underline">abrir</a>
+                  )}
+                  {(st.estado === "erro" || st.estado === "ok") && (
+                    <button onClick={() => gerarUma(p, uid())} className="text-xs font-semibold text-slate-500 hover:underline">regerar</button>
+                  )}
+                </div>
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-xs text-slate-400">ver prompt</summary>
+                  <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-2 text-[11px] text-slate-600">{p.prompt}</pre>
+                </details>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
