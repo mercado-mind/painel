@@ -9,5 +9,10 @@
       "source": "/((?!api/|assets/).*)",
       "destination": "/"
     }
-  ]
+  ],
+  "functions": {
+    "api/index.ts": {
+      "maxDuration": 300
+    }
+  }
 }

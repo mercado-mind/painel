@@ -197,6 +197,13 @@ router.put("/decisoes/veredito", async (req, res) => {
 });
 
 /** Roda o agente agora para uma conta (simulação). Responde na hora; o resultado aparece em Execuções e Decisões. */
+// Na Vercel a função congela depois da resposta: o waitUntil do contexto da requisição mantém o agente
+// rodando até terminar (mesmo mecanismo do @vercel/functions, sem a dependência). Fora da Vercel, não faz nada.
+function manterVivo(p: Promise<unknown>) {
+    const ctx = (globalThis as any)[Symbol.for("@vercel/request-context")]?.get?.();
+    ctx?.waitUntil?.(p);
+}
+
 router.post("/decisoes/rodar", async (req, res) => {
     const ownerId = String(req.body?.owner_id || "");
     if (!UUID.test(ownerId)) return res.status(400).json({ error: "Conta inválida." });
@@ -204,10 +211,11 @@ router.post("/decisoes/rodar", async (req, res) => {
     if (rodando.has(ownerId)) return res.status(409).json({ error: "O agente já está rodando nesta conta." });
     if (rodando.size >= 3) return res.status(429).json({ error: "Já há 3 contas rodando. Espere terminar." });
     rodando.add(ownerId);
-    decidirConta(ownerId, { origem: `manual:${(req as AuthenticatedRequest).user?.email || "admin"}` })
+    const tarefa = decidirConta(ownerId, { origem: `manual:${(req as AuthenticatedRequest).user?.email || "admin"}` })
         .then(r => console.log("[PUB-AGENTE] manual", JSON.stringify(r)))
         .catch(e => falha("decisoes/rodar", e))
         .finally(() => rodando.delete(ownerId));
+    manterVivo(tarefa);
     return res.status(202).json({ ok: true, mensagem: "Agente rodando. Leva de 1 a 3 minutos." });
 });
 
