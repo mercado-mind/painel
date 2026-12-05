@@ -83,7 +83,7 @@ test("resposta cortada pelo limite: aproveita as decisões completas", () => {
 
 import { PEDIDOS } from "../src/services/publicidade/filaPublicidade";
 test("fila: os pedidos do painel ficam fora do despachante de eventos", () => {
-    assert.deepEqual(PEDIDOS, ["publicidade.rodar.solicitado", "publicidade.aprendiz.solicitado", "publicidade.grupos.solicitado", "publicidade.fichas.solicitado"]);
+    assert.deepEqual(PEDIDOS, ["publicidade.rodar.solicitado", "publicidade.aprendiz.solicitado", "publicidade.grupos.solicitado", "publicidade.fichas.solicitado", "publicidade.aviso.solicitado"]);
     // O despachante de eventos exclui todos eles.
     const fonte = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/services/publicidade/orquestracao.ts"), "utf8");
     for (const p of PEDIDOS) assert.ok(fonte.includes(p), p);
@@ -161,4 +161,13 @@ test("leitura da conta (LIVE-0511): concentração, campeões misturados, remane
     assert.equal(l.remanejamento[0].de, "Crescimento"); assert.equal(l.remanejamento[0].para, "Rentabilidade");
     assert.ok(l.remanejamento[0].faturamento_mes_ganho > l.remanejamento[0].faturamento_mes_perdido);
     assert.equal(l.data_sazonal!.nome, "Natal");
+});
+
+test("aviso ao dono: só número privado da lista; grupo e número de fora são recusados", async () => {
+    const { destinoValido, destinosPermitidos } = await import("../src/services/publicidade/avisoDono");
+    const ok = destinosPermitidos({ PUB_AVISO_NUMEROS: "5519971188365, 12345, 120363431301072935@g.us" } as any);
+    assert.deepEqual(ok, ["5519971188365"]);
+    assert.equal(destinoValido("5519971188365", ok), true);
+    assert.equal(destinoValido("120363431301072935@g.us", ok), false);
+    assert.equal(destinoValido("5511999999999", ok), false);
 });

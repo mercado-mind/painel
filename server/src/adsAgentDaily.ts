@@ -71,6 +71,10 @@ export async function runAdsAgentDaily(): Promise<number> {
             await processarEventos(200)
                 .then(r => console.log('[ADS-AGENT] EVENTOS', JSON.stringify(r)))
                 .catch((e: any) => console.error('[ADS-AGENT] Falha nos eventos:', String(e?.message || e).slice(0, 200)));
+            // Aviso do dia no WhatsApp do dono (só os números de PUB_AVISO_NUMEROS; nunca grupo ou cliente).
+            await import('./services/publicidade/avisoDono').then(async m => m.avisarDono(await m.resumoDoDia(new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }))))
+                .then(r => console.log('[ADS-AGENT] AVISO', JSON.stringify(r)))
+                .catch((e: any) => console.error('[ADS-AGENT] Falha no aviso:', String(e?.message || e).slice(0, 200)));
         }
     }
     if (ownerId && summary.accounts === 0) {

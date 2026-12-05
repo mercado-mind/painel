@@ -74,7 +74,7 @@ export async function processarEventos(limite = 60): Promise<{ lidos: number; pr
     const out = { lidos: 0, processados: 0, erros: 0, relatorios: 0, usd: 0 };
     // Pedidos do painel (rodar conta, rodar Aprendiz) são da fila do worker, não do despachante.
     const { data } = await supabase.from("agent_events").select("id,tipo,payload").eq("setor_origem", "publicidade").eq("status", "pendente")
-        .not("tipo", "in", "(publicidade.rodar.solicitado,publicidade.aprendiz.solicitado,publicidade.grupos.solicitado,publicidade.fichas.solicitado)").order("created_at").limit(limite);
+        .not("tipo", "in", "(publicidade.rodar.solicitado,publicidade.aprendiz.solicitado,publicidade.grupos.solicitado,publicidade.fichas.solicitado,publicidade.aviso.solicitado)").order("created_at").limit(limite);
     for (const ev of data || []) {
         // Reserva: só um despachante pega cada evento.
         const { data: res } = await supabase.from("agent_events").update({ status: "processando" }).eq("id", ev.id).eq("status", "pendente").select("id");
