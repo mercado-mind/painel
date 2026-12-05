@@ -37,6 +37,8 @@ export interface AnuncioFlowJobData {
     listId: string;
     traceId: string;
     userId?: string | null;
+    /** owner_id da conta ML onde publicar (vem do mapa AUTOMACAO_CONTAS). */
+    ownerId?: string | null;
 }
 
 export class AnuncioFlowJobService {
@@ -110,7 +112,7 @@ export class AnuncioFlowJobService {
 
         // 7) move para "criação de anúncio" e encadeia a Fase 2 (copy + publicação)
         await ClickUpService.updateTaskStatus(taskId, STATUS_CRIACAO_ANUNCIO);
-        await AnuncioPublishJobService.enqueue({ taskId, traceId, userId: data.userId, imagens: imagensGeradas });
+        await AnuncioPublishJobService.enqueue({ taskId, traceId, userId: data.userId, ownerId: data.ownerId, imagens: imagensGeradas });
         console.log(`[AnuncioFlow] Concluído tarefa ${taskId} — Fase 2 enfileirada (${imagensGeradas.length} imagens).`);
     }
 

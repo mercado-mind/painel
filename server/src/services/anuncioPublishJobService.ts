@@ -28,6 +28,8 @@ export interface AnuncioPublishJobData {
     taskId: string;
     traceId: string;
     userId?: string | null;
+    /** owner_id da conta ML onde publicar (vem do mapa AUTOMACAO_CONTAS). */
+    ownerId?: string | null;
     imagens: { tipo: string; ordem: number; url: string }[];
 }
 
@@ -38,7 +40,8 @@ export class AnuncioPublishJobService {
 
     static async process(data: AnuncioPublishJobData): Promise<void> {
         const { taskId, traceId } = data;
-        console.log(`[AnuncioPublish] Iniciando tarefa ${taskId} (trace ${traceId})`);
+        const ownerId = data.ownerId || DEMO_OWNER_ID; // conta ML onde publicar
+        console.log(`[AnuncioPublish] Iniciando tarefa ${taskId} (trace ${traceId}, owner ${ownerId})`);
 
         const task = await ClickUpService.getTask(taskId);
         const desc = String(task?.markdown_description || task?.description || "");
@@ -77,7 +80,7 @@ export class AnuncioPublishJobService {
 
         let resultado: any;
         try {
-            resultado = await MLListingService.createItemFromZero(DEMO_OWNER_ID, DEMO_OWNER_ID, itemData);
+            resultado = await MLListingService.createItemFromZero(ownerId, ownerId, itemData);
         } catch (e: any) {
             const detalhe = JSON.stringify(e?.response?.data || e?.message || e).slice(0, 900);
             await ClickUpService.postComment(taskId, `⚠️ Publicação do anúncio no ML falhou:\n${detalhe}`).catch(() => {});
