@@ -18,7 +18,8 @@ export const PEDIDO_RODAR = "publicidade.rodar.solicitado";
 export const PEDIDO_APRENDIZ = "publicidade.aprendiz.solicitado";
 export const PEDIDO_GRUPOS = "publicidade.grupos.solicitado";
 export const PEDIDO_FICHAS = "publicidade.fichas.solicitado";
-export const PEDIDOS = [PEDIDO_RODAR, PEDIDO_APRENDIZ, PEDIDO_GRUPOS, PEDIDO_FICHAS];
+export const PEDIDO_AVISO = "publicidade.aviso.solicitado";
+export const PEDIDOS = [PEDIDO_RODAR, PEDIDO_APRENDIZ, PEDIDO_GRUPOS, PEDIDO_FICHAS, PEDIDO_AVISO];
 const curto = (e: unknown) => String((e as any)?.message || e).slice(0, 300);
 
 /** Execução presa (processo cortado no meio) não pode ficar "rodando" para sempre na tela. */
@@ -42,6 +43,13 @@ export async function atenderUmPedido(): Promise<Record<string, unknown> | null>
         if (ev.tipo === PEDIDO_RODAR) {
             const frente: Frente = p.frente === "reestruturacao" ? "reestruturacao" : "otimizacao_semanal";
             r = await decidirConta(String(p.owner_id), { origem: `manual:${p.por || "painel"}`, frente });
+        } else if (ev.tipo === PEDIDO_AVISO) {
+            // Aviso ao dono (só números de PUB_AVISO_NUMEROS): texto pronto no pedido, ou o resumo do dia.
+            const { avisarDono, resumoDoDia } = await import("./avisoDono");
+            const hoje = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+            const texto = typeof p.texto === "string" && p.texto.trim() ? p.texto.trim() : await resumoDoDia(String(p.dia || hoje));
+            const x = await avisarDono(texto);
+            r = { status: x.enviados ? "concluido" : "erro", decisoes: x.enviados, erro: x.falhas.join("; ") || undefined };
         } else if (ev.tipo === PEDIDO_FICHAS) {
             // Refaz a ficha do cliente (uma conta, ou todas as que têm coleta), sem rodar o decisor.
             const owners: string[] = p.owner_id ? [String(p.owner_id)] : [...new Set(((await supabase.from("ads_agent_inbox").select("owner_id").eq("janela", "d1")).data || []).map((x: any) => String(x.owner_id)))];
