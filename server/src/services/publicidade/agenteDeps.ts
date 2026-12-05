@@ -297,7 +297,15 @@ export async function rodarDecisor(agora: Date, ownerId?: string): Promise<{ con
         r.usd += x.usd || 0;
         console.log("[PUB-AGENTE]", JSON.stringify({ owner_id: o, frente, cliente: x.cliente, status: x.status, decisoes: x.decisoes, rejeitadas: x.rejeitadas, erro: x.erro }));
     };
-    for (const o of semanais) conta(await decidirConta(o, { agora, origem: "cron", traceId, frente: "otimizacao_semanal" }).catch(e => ({ status: "erro", erro: curto(e), usd: 0 } as any)), o, "otimizacao_semanal");
+    // Contas em paralelo (padrão 3): uma por vez, 27 contas levavam ~2h30; uma conta grande travava a fila inteira.
+    const paralelo = Math.max(1, Math.min(6, Number(process.env.ADS_AGENT_PARALELO) || 3));
+    const fila = [...semanais];
+    await Promise.all(Array.from({ length: Math.min(paralelo, fila.length) }, async () => {
+        for (let o = fila.shift(); o; o = fila.shift()) {
+            const id = o;
+            conta(await decidirConta(id, { agora, origem: "cron", traceId, frente: "otimizacao_semanal" }).catch(e => ({ status: "erro", erro: curto(e), usd: 0 } as any)), id, "otimizacao_semanal");
+        }
+    }));
     const alertas = await rodarMonitor(agora, contas).catch(e => { console.error("[PUB-AGENTE] Falha no monitor:", curto(e)); return new Map<string, Alerta[]>(); });
     for (const [o, al] of alertas) {
         r.alertas += al.length;
