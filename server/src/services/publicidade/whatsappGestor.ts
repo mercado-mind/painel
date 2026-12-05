@@ -45,7 +45,8 @@ export async function mensagensDoGrupo(ownerId: string, dias = 14): Promise<MsgG
     try {
         const h = { apikey: cfg.key, "Content-Type": "application/json" };
         const inst = await fetch(`${cfg.url}/instance/fetchInstances`, { headers: h, signal: AbortSignal.timeout(15_000) }).then(r => r.json());
-        const instance = pickInstance(cfg.instance, inst);
+        // Os grupos dos clientes ficam na instância de grupos (a mesma das trilhas do SDR).
+        const instance = pickInstance(cfg.instance || (process.env.SDR_GRUPOS_INSTANCE || "MM GROUPS").trim(), inst);
         if (!instance) return null;
         const r = await fetch(`${cfg.url}/chat/findMessages/${encodeURIComponent(instance)}`, {
             method: "POST", headers: h, signal: AbortSignal.timeout(20_000),

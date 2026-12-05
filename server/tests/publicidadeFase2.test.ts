@@ -80,3 +80,21 @@ test("resposta cortada pelo limite: aproveita as decisões completas", () => {
     assert.deepEqual(ds?.map(d => d.alvo_id), ["A", "B"]);
     assert.equal(extrairDecisoes("sem json nenhum"), null);
 });
+
+import { PEDIDOS } from "../src/services/publicidade/filaPublicidade";
+test("fila: os pedidos do painel ficam fora do despachante de eventos", () => {
+    assert.deepEqual(PEDIDOS, ["publicidade.rodar.solicitado", "publicidade.aprendiz.solicitado"]);
+});
+
+import { somarContextos } from "../src/services/publicidade/agente";
+test("item com variações: soma as vendas de todas e fica com a melhor curva", () => {
+    const base = { participacao_ads_pct: null, tendencia_vendas: "estável" as const };
+    const r = somarContextos([
+        { ...base, curva: "B", curva_anterior: "A", unidades_30d: 4, receita_30d: 1464, unidades_7d: 1, receita_7d: 366, unidades_30d_anterior: 6, receita_30d_anterior: 2196 },
+        { ...base, curva: "C", curva_anterior: null, unidades_30d: 2, receita_30d: 732, unidades_7d: 0, receita_7d: 0, unidades_30d_anterior: 0, receita_30d_anterior: 0 },
+    ])!;
+    assert.equal(r.unidades_30d, 6);
+    assert.equal(r.curva, "B");
+    assert.equal(r.curva_anterior, "A");
+    assert.equal(r.variacoes, 2);
+});

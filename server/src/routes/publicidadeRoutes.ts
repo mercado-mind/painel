@@ -43,6 +43,20 @@ router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, ne
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
 
 /** Configuração do agente: estrutura das frentes, valores efetivos, padrões e histórico. */
+/** Versões das instruções que o agente leu (texto exato) e quantas execuções usaram cada uma. */
+router.get("/instrucoes", async (_req, res) => {
+    try {
+        const [vs, rs] = await Promise.all([
+            supabase.from("ads_agent_instrucoes").select("versao,agent_slug,texto,criado_em").order("criado_em", { ascending: false }).limit(10),
+            supabase.from("agent_runs").select("versao:entrada->>versao_instrucoes,iniciado_em").eq("agent_slug", AGENTE_SLUG).not("entrada->>versao_instrucoes", "is", null).order("iniciado_em", { ascending: false }).limit(1000),
+        ]);
+        if (vs.error) throw vs.error;
+        const uso = new Map<string, { n: number; ultima: string }>();
+        for (const r of (rs.data || []) as any[]) { const u = uso.get(r.versao) || { n: 0, ultima: r.iniciado_em }; u.n++; uso.set(r.versao, u); }
+        return res.json({ versoes: (vs.data || []).map(v => ({ ...v, execucoes: uso.get(v.versao)?.n || 0, ultima: uso.get(v.versao)?.ultima || null })) });
+    } catch (e) { falha("instrucoes", e); return res.status(503).json({ error: "Não foi possível ler as instruções." }); }
+});
+
 router.get("/agente", async (_req, res) => {
     try {
         const [salva, hist] = await Promise.all([readCfg<CfgSalva>(CFG_KEY, {}), readCfg<Hist[]>(HIST_KEY, [])]);
@@ -138,7 +152,6 @@ router.get("/mudancas", async (req, res) => {
 /* ───────── Decisões do agente × gestor ───────── */
 
 const VEREDITOS = new Set(["agente_certo", "gestor_certo", "nenhum", "pendente"]);
-const rodando = new Set<string>();
 
 /**
  * Decisões de um dia (padrão: o mais recente), por conta: situação de hoje, sugestão, porquê, números e a avaliação do dono.
@@ -148,38 +161,43 @@ router.get("/decisoes", async (req, res) => {
     const pedido = String(req.query.dia || "");
     if (pedido && !/^\d{4}-\d{2}-\d{2}$/.test(pedido)) return res.status(400).json({ error: "Dia inválido." });
     try {
-        const diasQ = await supabase.from("ads_agent_decisoes").select("dia").order("dia", { ascending: false }).limit(3000);
+        const hojeSP = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+        // Consultas independentes em paralelo.
+        const [diasQ, rodouQ, ligado] = await Promise.all([
+            supabase.from("ads_agent_decisoes").select("dia").order("dia", { ascending: false }).limit(3000),
+            supabase.from("agent_runs").select("id", { count: "exact", head: true }).eq("agent_slug", AGENTE_SLUG).gte("iniciado_em", new Date(`${hojeSP}T00:00:00-03:00`).toISOString()),
+            rodadaLigada(),
+        ]);
         if (diasQ.error) throw diasQ.error;
         const dias = [...new Set((diasQ.data || []).map(d => String(d.dia)))].slice(0, 30);
-        const hojeSP = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+        const rodouHoje = rodouQ.count;
         // Padrão: hoje, se o agente já rodou hoje (mesmo que tenha falhado); senão o último dia com decisões.
-        const { count: rodouHoje } = await supabase.from("agent_runs").select("id", { count: "exact", head: true }).eq("agent_slug", AGENTE_SLUG).gte("iniciado_em", new Date(`${hojeSP}T00:00:00-03:00`).toISOString());
         if ((rodouHoje || 0) > 0 && !dias.includes(hojeSP)) dias.unshift(hojeSP);
         const dia = pedido || ((rodouHoje || 0) > 0 ? hojeSP : dias[0]) || hojeSP;
-        const base = { dia, dias, ligado: await rodadaLigada(), chave: !!pubChave(), modelo: pubModelo() };
+        const base = { dia, dias, ligado, chave: !!pubChave(), modelo: pubModelo() };
         if (!dia) return res.json({ ...base, contas: [], resumo: null });
-        const [dq, cq] = await Promise.all([
+        const [dq, cq, mon] = await Promise.all([
             supabase.from("ads_agent_decisoes").select("id,run_id,owner_id,frente,alvo_tipo,alvo_id,alvo_nome,acao,regra,evidencia,tendencia,confianca,alternativa_descartada,muda_se,decisao,criado_em").eq("dia", dia).eq("status", "registrada").order("criado_em", { ascending: false }).limit(3000),
             supabase.from("ads_agent_comparativos").select("owner_id,alvo_id,veredito,veredito_por,comentario,resultado_d7").eq("dia", dia),
+            // Alertas do monitor do dia (acompanhamento diário), por conta.
+            supabase.from("agent_runs").select("saida").eq("agent_slug", MONITOR_SLUG).eq("entrada->>dia", dia).order("iniciado_em", { ascending: false }).limit(1),
         ]);
         if (dq.error) throw dq.error;
-        // Alertas do monitor do dia (acompanhamento diário), por conta.
-        const mon = await supabase.from("agent_runs").select("saida").eq("agent_slug", MONITOR_SLUG).eq("entrada->>dia", dia).order("iniciado_em", { ascending: false }).limit(1);
         const alertasPor = new Map<string, any[]>(((mon.data?.[0]?.saida as any)?.por_conta || []).map((x: any) => [String(x.owner_id), (x.alertas || []).map((a: any) => ({ ...a, rotulo: (ROTULO_ALERTA as any)[a.tipo] || a.tipo }))]));
         const ultimaRun = new Map<string, string>();
         for (const d of dq.data || []) if (!ultimaRun.has(String(d.owner_id))) ultimaRun.set(String(d.owner_id), String(d.run_id));
         const decs = (dq.data || []).filter(d => ultimaRun.get(String(d.owner_id)) === String(d.run_id));
         const owners = [...ultimaRun.keys()];
         const runIds = [...new Set(ultimaRun.values())].filter(x => x && x !== "null");
-        const [nomes, runs] = await Promise.all([
+        const [nomes, runs, rels, grade] = await Promise.all([
             nomesDasContas(owners),
             runIds.length ? supabase.from("agent_runs").select("id,status,operacao,modelo,usage,duracao_ms,iniciado_em,entrada->estrategia,entrada->origem,cliente:entrada->>cliente,ficha:entrada->fatos->ficha_cliente,validacao").in("id", runIds) : Promise.resolve({ data: [] as any[] }),
+            runIds.length ? supabase.from("agent_runs").select("id,parent_run_id,status,saida,iniciado_em,erros").eq("agent_slug", RELATORIO_SLUG).in("parent_run_id", runIds).order("iniciado_em", { ascending: false }) : Promise.resolve({ data: [] as any[] }),
+            gradeSemanal([...new Set([...owners, ...alertasPor.keys()])]).catch(() => new Map<string, number>()),
         ]);
         const runPor = new Map((runs.data || []).map((r: any) => [String(r.id), r]));
-        const rels = runIds.length ? await supabase.from("agent_runs").select("id,parent_run_id,status,saida,iniciado_em,erros").eq("agent_slug", RELATORIO_SLUG).in("parent_run_id", runIds).order("iniciado_em", { ascending: false }) : { data: [] as any[] };
         const relPor = new Map<string, any>();
         for (const r of rels.data || []) if (!relPor.has(String(r.parent_run_id))) relPor.set(String(r.parent_run_id), r);
-        const grade = await gradeSemanal([...new Set([...owners, ...alertasPor.keys()])]).catch(() => new Map<string, number>());
         const SEMANA = ["", "segunda", "terça", "quarta", "quinta", "sexta"];
         const diaDe = (o: string) => SEMANA[grade.get(o) ?? diaSemanalDaConta(o)];
         const aval = new Map((cq.data || []).map(v => [`${v.owner_id}|${v.alvo_id}`, v]));
@@ -221,7 +239,8 @@ router.get("/decisoes", async (req, res) => {
         const runsDia = rd.data || [];
         const rodada = {
             execucoes: runsDia.length, concluidas: runsDia.filter((r: any) => r.status === "concluido").length, rodando: runsDia.filter((r: any) => r.status === "em_execucao").length,
-            falhas: runsDia.filter((r: any) => r.status === "erro").map((r: any) => ({ cliente: r.cliente, erro: (r.erros || [])[0] || "erro", em: r.iniciado_em, origem: r.origem })),
+            // Falha que já foi refeita com sucesso depois (mesma conta) não é mais pendência.
+            falhas: runsDia.filter((r: any) => r.status === "erro" && !runsDia.some((o: any) => o.cliente === r.cliente && o.status === "concluido" && String(o.iniciado_em) > String(r.iniciado_em))).map((r: any) => ({ cliente: r.cliente, erro: (r.erros || [])[0] || "erro", em: r.iniciado_em, origem: r.origem })),
             usd: Math.round(runsDia.reduce((s: number, r: any) => s + Number(r.usage?.usd || 0), 0) * 100) / 100,
         };
         const totalDecisoes = contas.reduce((s, c: any) => s + (c.decisoes || []).length, 0);
@@ -258,17 +277,17 @@ function manterVivo(p: Promise<unknown>) {
 router.post("/decisoes/rodar", async (req, res) => {
     const ownerId = String(req.body?.owner_id || "");
     if (!UUID.test(ownerId)) return res.status(400).json({ error: "Conta inválida." });
-    if (!pubChave()) return res.status(409).json({ error: "Falta a chave da IA (ANTHROPIC_API_KEY_PUB ou ANTHROPIC_API_KEY) no servidor." });
-    if (rodando.has(ownerId)) return res.status(409).json({ error: "O agente já está rodando nesta conta." });
-    if (rodando.size >= 3) return res.status(429).json({ error: "Já há 3 contas rodando. Espere terminar." });
-    rodando.add(ownerId);
     const frente = req.body?.frente === "reestruturacao" ? "reestruturacao" : "otimizacao_semanal";
-    const tarefa = decidirConta(ownerId, { origem: `manual:${(req as AuthenticatedRequest).user?.email || "admin"}`, frente })
-        .then(async r => { console.log("[PUB-AGENTE] manual", JSON.stringify(r)); await processarEventos(20).catch(() => null); })
-        .catch(e => falha("decisoes/rodar", e))
-        .finally(() => rodando.delete(ownerId));
-    manterVivo(tarefa);
-    return res.status(202).json({ ok: true, mensagem: frente === "reestruturacao" ? "Proposta de reestruturação em preparo. Leva de 2 a 5 minutos." : "Agente rodando. Leva de 1 a 3 minutos (mais o relatório)." });
+    try {
+        // O worker da Railway executa (sem o limite de 5 min da Vercel). Aqui só entra o pedido.
+        const { count } = await supabase.from("agent_events").select("id", { count: "exact", head: true }).eq("tipo", "publicidade.rodar.solicitado").in("status", ["pendente", "processando"]).eq("payload->>owner_id", ownerId);
+        if ((count || 0) > 0) return res.status(409).json({ error: "Já há um pedido para esta conta na fila." });
+        const por = String((req as AuthenticatedRequest).user?.email || "admin");
+        const cliente = (await nomesDasContas([ownerId]).catch(() => new Map())).get(ownerId) || null;
+        const { error } = await supabase.from("agent_events").insert({ tipo: "publicidade.rodar.solicitado", setor_origem: "publicidade", agent_slug: AGENTE_SLUG, payload: { owner_id: ownerId, cliente, frente, por }, status: "pendente" });
+        if (error) throw error;
+        return res.status(202).json({ ok: true, mensagem: frente === "reestruturacao" ? "Pedido na fila. A proposta de reestruturação leva de 3 a 8 minutos." : "Pedido na fila. O agente começa em até 20 s e leva de 2 a 6 minutos." });
+    } catch (e) { falha("decisoes/rodar", e); return res.status(503).json({ error: "Não foi possível colocar o pedido na fila." }); }
 });
 
 /* ───────── Agentes e execuções ───────── */
@@ -416,18 +435,15 @@ router.put("/padroes/:id", async (req, res) => {
     } catch (e) { falha("padroes/id", e); return res.status(503).json({ error: "Não foi possível salvar." }); }
 });
 
-let aprendizRodando = false;
-/** Roda o Aprendiz agora (sem esperar o cron). */
+/** Roda o Aprendiz agora: o pedido vai para a fila do worker. */
 router.post("/aprendizado/rodar", async (req, res) => {
-    if (!pubChave()) return res.status(409).json({ error: "Falta a chave da IA (ANTHROPIC_API_KEY_PUB) no servidor." });
-    if (aprendizRodando) return res.status(409).json({ error: "O Aprendiz já está rodando." });
-    aprendizRodando = true;
-    const tarefa = rodarAprendiz(new Date(), `manual:${(req as AuthenticatedRequest).user?.email || "admin"}`)
-        .then(r => console.log("[PUB-APRENDIZ] manual", JSON.stringify(r)))
-        .catch(e => falha("aprendizado/rodar", e))
-        .finally(() => { aprendizRodando = false; });
-    manterVivo(tarefa);
-    return res.status(202).json({ ok: true, mensagem: "Aprendiz rodando. Leva cerca de 1 minuto." });
+    try {
+        const { count } = await supabase.from("agent_events").select("id", { count: "exact", head: true }).eq("tipo", "publicidade.aprendiz.solicitado").in("status", ["pendente", "processando"]);
+        if ((count || 0) > 0) return res.status(409).json({ error: "O Aprendiz já está na fila." });
+        const { error } = await supabase.from("agent_events").insert({ tipo: "publicidade.aprendiz.solicitado", setor_origem: "publicidade", agent_slug: APRENDIZ_SLUG, payload: { por: String((req as AuthenticatedRequest).user?.email || "admin") }, status: "pendente" });
+        if (error) throw error;
+        return res.status(202).json({ ok: true, mensagem: "Pedido na fila. O Aprendiz começa em até 20 s." });
+    } catch (e) { falha("aprendizado/rodar", e); return res.status(503).json({ error: "Não foi possível colocar o pedido na fila." }); }
 });
 
 export default router;

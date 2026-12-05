@@ -54,17 +54,19 @@ export async function fichaDoCliente(ownerId: string, c: {
     const id = randomUUID(), inicio = Date.now();
     await supabase.from("agent_runs").insert({ id, trace_id: c.traceId || randomUUID(), parent_run_id: c.parentRunId || null, agent_slug: ESTRATEGICO_SLUG, operacao: "ficha_cliente", status: "em_execucao",
         entrada: { owner_id: ownerId, cliente: c.cliente, mensagens: mensagens.length, tarefas: tarefas.length, ficha_anterior: ant?.run_id || null }, modelo, erros: [], iniciado_em: new Date(inicio).toISOString() });
+    let usoFalha: Record<string, number> | null = null;
     try {
-        const r = await chamarModelo(montarSistemaEstrategico(), montarPedidoEstrategico(insumos), chave, modelo, 3000);
+        const r = await chamarModelo(montarSistemaEstrategico(), montarPedidoEstrategico(insumos), chave, modelo, 12000);
         const usd = custoUsd(r.usage, modelo);
+        usoFalha = { ...r.usage, usd };
         const f = extrairFicha(r.texto);
-        if (!f) throw new Error("resposta sem JSON da ficha");
+        if (!f) throw new Error(r.stop === "max_tokens" ? "ficha cortada pelo limite de tamanho" : `resposta sem JSON da ficha (início: ${r.texto.slice(0, 120).replace(/\s+/g, " ")})`);
         const v = validarFicha(f, mensagens);
         await supabase.from("agent_runs").update({ status: "concluido", passou: true, saida: { ficha: v.ficha, removidos: v.removidos }, usage: { ...r.usage, usd }, terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio }).eq("id", id);
         await supabase.from("agent_events").insert({ tipo: "publicidade.ficha.atualizada", setor_origem: "publicidade", agent_slug: ESTRATEGICO_SLUG, payload: { owner_id: ownerId, run_id: id }, status: "pendente" });
         return { ficha: v.ficha, run_id: id, em: new Date(inicio).toISOString(), usd, nova: true };
     } catch (e) {
-        await supabase.from("agent_runs").update({ status: "erro", passou: false, erros: [curto(e)], terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio }).eq("id", id);
-        return ant ? { ...ant, usd: 0, nova: false } : null;
+        await supabase.from("agent_runs").update({ status: "erro", passou: false, erros: [curto(e)], usage: usoFalha, terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio }).eq("id", id);
+        return ant ? { ...ant, usd: Number(usoFalha?.usd || 0), nova: false } : (usoFalha ? { ficha: null as any, run_id: id, em: new Date(inicio).toISOString(), usd: Number(usoFalha.usd || 0), nova: false } : null);
     }
 }

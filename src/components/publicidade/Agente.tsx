@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Loader2, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { apiPut } from "@/lib/api";
+import { apiPut, apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Ajuda } from "@/components/sdr/Ajuda";
 import { Secao, quando, type AgenteCfg, type BlocoDef } from "./shared";
@@ -113,6 +113,7 @@ export function Agente({ cfg }: { cfg: AgenteCfg }) {
           <ul className="-m-4 divide-y divide-slate-100">{cfg.fontes.map((f) => <li key={f.id} className="grid gap-1 px-4 py-2.5 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center">
             <span className="font-semibold text-slate-900">{f.titulo}</span><span className="text-xs text-slate-500">{f.onde}</span><span className="text-xs text-slate-500">{f.status}</span></li>)}</ul>
         </Secao>
+        <Instrucoes />
         <Secao titulo="Histórico de mudanças" sub="Quem mudou o quê, mais recente primeiro.">
           {cfg.historico.length ? <ul className="space-y-1.5 text-sm">{cfg.historico.map((h, i) => <li key={i} className="flex flex-wrap gap-x-2 text-slate-700"><span className="tabular-nums text-slate-500">{quando(h.em)}</span><span className="font-semibold">{h.por}</span><span>{h.rotulos.join(" · ")}</span></li>)}</ul> : <p className="text-sm text-slate-500">Nenhuma mudança ainda: tudo está no padrão.</p>}
         </Secao>
@@ -126,4 +127,17 @@ export function Agente({ cfg }: { cfg: AgenteCfg }) {
       </div>
     </div>}
   </div>;
+}
+
+/** O texto exato que o decisor leu em cada versão: régua, listas desta tela e padrões aprovados. Liga decisão a instrução. */
+function Instrucoes() {
+  const q = useQuery<{ versoes: { versao: string; texto: string; criado_em: string; execucoes: number; ultima: string | null }[] }>({ queryKey: ["publicidade", "instrucoes"], queryFn: () => apiRequest("/api/agente-mm/instrucoes", { noCache: true }) as any, staleTime: 60_000 });
+  const vs = q.data?.versoes || [];
+  return <Secao titulo="O que o agente leu" sub="Texto exato das instruções do decisor em cada versão. Muda quando você edita esta tela ou aprova um padrão no Aprendizado; cada execução guarda a versão que usou.">
+    {q.isLoading ? <p className="text-sm text-slate-500">Lendo…</p> : !vs.length ? <p className="text-sm text-slate-500">Aparece depois da próxima execução do decisor.</p> :
+      <ul className="space-y-2">{vs.map((v, i) => <li key={v.versao}><details className="rounded-md border border-slate-200 bg-white">
+        <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm"><span className="font-mono text-xs font-semibold text-slate-800">{v.versao}</span>{i === 0 && <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700">em uso</span>}<span className="text-xs text-slate-500">desde {quando(v.criado_em)} · {v.execucoes} execuções{v.ultima ? ` · última ${quando(v.ultima)}` : ""}</span></summary>
+        <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap border-t border-slate-100 bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">{v.texto}</pre>
+      </details></li>)}</ul>}
+  </Secao>;
 }

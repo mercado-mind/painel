@@ -7,7 +7,7 @@
  * Chave do modelo: ANTHROPIC_API_KEY_PUB (própria da Publicidade) ou, se não houver, ANTHROPIC_API_KEY.
  * Modelo: PUB_CLAUDE_MODEL (padrão claude-opus-5-5).
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { supabase } from "../../config/supabase";
 import { ClickUpService } from "../clickupService";
 import { analisarConta, nomesDasContas } from "./analiseDeps";
@@ -111,7 +111,8 @@ async function historicoDaConta(ownerId: string) {
 export async function gradeSemanal(contas: string[]): Promise<Map<string, number>> {
     const out = new Map<string, number>();
     const desde = Date.now() - 45 * 86400_000;
-    for (const o of contas) {
+    // Em paralelo (8 por vez): em série eram 2 consultas por conta e a tela Decisões levava ~14 s.
+    const uma = async (o: string) => {
         const listas = await listasDoCliente(o).catch(() => []);
         if (listas.length) {
             const { data } = await supabase.from("clickup_tasks").select("due_date").in("list_id", listas).ilike("name", "Análise semanal da conta%").is("deleted_at", null).not("due_date", "is", null).limit(60);
@@ -121,10 +122,11 @@ export async function gradeSemanal(contas: string[]): Promise<Map<string, number
                 const wd = diaDaSemanaSP(new Date(ms)); if (wd >= 1 && wd <= 5) cont.set(wd, (cont.get(wd) || 0) + 1);
             }
             const melhor = [...cont.entries()].sort((a, b) => b[1] - a[1])[0];
-            if (melhor) { out.set(o, melhor[0]); continue; }
+            if (melhor) { out.set(o, melhor[0]); return; }
         }
         out.set(o, diaSemanalDaConta(o));
-    }
+    };
+    for (let i = 0; i < contas.length; i += 8) await Promise.all(contas.slice(i, i + 8).map(o => uma(o).catch(() => { out.set(o, diaSemanalDaConta(o)); })));
     return out;
 }
 
@@ -169,15 +171,18 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     const fc = frente === "acompanhamento_diario"
         ? await ultimaFicha(ownerId).catch(() => null)
         : await fichaDoCliente(ownerId, { cliente: a.cliente, metas, numeros: { gasto30: est.gasto30, roas30: est.roas30, roas7: est.roas7, pctMeta: est.pctMeta, postura: est.postura }, msgs, listas, agora, traceId: traceId0 }).catch(() => null);
-    if (fc) { fatos.ficha_cliente = fc.ficha; usdFicha = (fc as any).usd || 0; }
+    if (fc) { if (fc.ficha) fatos.ficha_cliente = fc.ficha; usdFicha = (fc as any).usd || 0; }
+    const sistema = montarSistema(a.listas, a.regua, await padroesAprovados().catch(() => ""));
+    // Versão das instruções: cada decisão fica ligada ao texto exato que o agente leu (régua, listas, padrões aprovados).
+    const versaoInstrucoes = createHash("sha256").update(sistema).digest("hex").slice(0, 12);
+    await supabase.from("ads_agent_instrucoes").upsert({ versao: versaoInstrucoes, agent_slug: AGENTE_SLUG, texto: sistema }, { onConflict: "versao", ignoreDuplicates: true }).then(() => null, () => null);
     const runId = randomUUID(), traceId = traceId0, inicio = Date.now();
     await supabase.from("agent_runs").insert({
         id: runId, trace_id: traceId, parent_run_id: opts.parentRunId || null, agent_slug: AGENTE_SLUG, operacao: frente, status: "em_execucao",
-        entrada: { owner_id: ownerId, cliente: a.cliente, dia, origem: opts.origem || "cron", fatos, estrategia: est, nota_gestor: nota, grupo_whatsapp: msgs ? { mensagens: msgs.length, do_gestor: msgs.filter(m => m.doGestor).length } : null, cobertura: a.classificacao.cobertura },
+        entrada: { owner_id: ownerId, cliente: a.cliente, dia, origem: opts.origem || "cron", fatos, estrategia: est, nota_gestor: nota, grupo_whatsapp: msgs ? { mensagens: msgs.length, do_gestor: msgs.filter(m => m.doGestor).length } : null, cobertura: a.classificacao.cobertura, versao_instrucoes: versaoInstrucoes },
         modelo, erros: [], iniciado_em: new Date(inicio).toISOString(),
     });
 
-    const sistema = montarSistema(a.listas, a.regua, await padroesAprovados().catch(() => ""));
     let usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as Record<string, number>;
     const soma = (u: any) => { for (const k of Object.keys(usage)) usage[k] += Number(u?.[k] || 0); };
     let val: Validacao | null = null, decisoes: Decisao[] = [], tentativas = 0, erro: string | null = null;
@@ -292,7 +297,15 @@ export async function rodarDecisor(agora: Date, ownerId?: string): Promise<{ con
         r.usd += x.usd || 0;
         console.log("[PUB-AGENTE]", JSON.stringify({ owner_id: o, frente, cliente: x.cliente, status: x.status, decisoes: x.decisoes, rejeitadas: x.rejeitadas, erro: x.erro }));
     };
-    for (const o of semanais) conta(await decidirConta(o, { agora, origem: "cron", traceId, frente: "otimizacao_semanal" }).catch(e => ({ status: "erro", erro: curto(e), usd: 0 } as any)), o, "otimizacao_semanal");
+    // Contas em paralelo (padrão 3): uma por vez, 27 contas levavam ~2h30; uma conta grande travava a fila inteira.
+    const paralelo = Math.max(1, Math.min(6, Number(process.env.ADS_AGENT_PARALELO) || 3));
+    const fila = [...semanais];
+    await Promise.all(Array.from({ length: Math.min(paralelo, fila.length) }, async () => {
+        for (let o = fila.shift(); o; o = fila.shift()) {
+            const id = o;
+            conta(await decidirConta(id, { agora, origem: "cron", traceId, frente: "otimizacao_semanal" }).catch(e => ({ status: "erro", erro: curto(e), usd: 0 } as any)), id, "otimizacao_semanal");
+        }
+    }));
     const alertas = await rodarMonitor(agora, contas).catch(e => { console.error("[PUB-AGENTE] Falha no monitor:", curto(e)); return new Map<string, Alerta[]>(); });
     for (const [o, al] of alertas) {
         r.alertas += al.length;
