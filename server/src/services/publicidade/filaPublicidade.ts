@@ -12,10 +12,12 @@ import { supabase } from "../../config/supabase";
 import { decidirConta, type Frente } from "./agenteDeps";
 import { rodarAprendiz } from "./aprendizadoDeps";
 import { processarEventos } from "./orquestracao";
+import { atualizarGrupos } from "./whatsappGestor";
 
 export const PEDIDO_RODAR = "publicidade.rodar.solicitado";
 export const PEDIDO_APRENDIZ = "publicidade.aprendiz.solicitado";
-export const PEDIDOS = [PEDIDO_RODAR, PEDIDO_APRENDIZ];
+export const PEDIDO_GRUPOS = "publicidade.grupos.solicitado";
+export const PEDIDOS = [PEDIDO_RODAR, PEDIDO_APRENDIZ, PEDIDO_GRUPOS];
 const curto = (e: unknown) => String((e as any)?.message || e).slice(0, 300);
 
 /** Execução presa (processo cortado no meio) não pode ficar "rodando" para sempre na tela. */
@@ -39,10 +41,12 @@ export async function atenderUmPedido(): Promise<Record<string, unknown> | null>
         if (ev.tipo === PEDIDO_RODAR) {
             const frente: Frente = p.frente === "reestruturacao" ? "reestruturacao" : "otimizacao_semanal";
             r = await decidirConta(String(p.owner_id), { origem: `manual:${p.por || "painel"}`, frente });
+        } else if (ev.tipo === PEDIDO_GRUPOS) {
+            r = { status: "concluido", ...(await atualizarGrupos()) };
         } else {
             r = await rodarAprendiz(new Date(), `manual:${p.por || "painel"}`);
         }
-        await supabase.from("agent_events").update({ status: "processado", processado_em: new Date().toISOString(), payload: { ...p, _resultado: { status: r?.status, decisoes: r?.decisoes, run_id: r?.run_id, erro: r?.erro } } }).eq("id", ev.id);
+        await supabase.from("agent_events").update({ status: "processado", processado_em: new Date().toISOString(), payload: { ...p, _resultado: { status: r?.status, decisoes: r?.decisoes, run_id: r?.run_id, erro: r?.erro, lidas: r?.lidas, com_grupo: r?.com_grupo, falhas: r?.falhas } } }).eq("id", ev.id);
         return { pedido: ev.tipo, ...r };
     } catch (e) {
         await supabase.from("agent_events").update({ status: "erro", processado_em: new Date().toISOString(), payload: { ...p, _erro: curto(e) } }).eq("id", ev.id);

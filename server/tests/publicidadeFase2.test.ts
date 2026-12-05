@@ -83,7 +83,10 @@ test("resposta cortada pelo limite: aproveita as decisões completas", () => {
 
 import { PEDIDOS } from "../src/services/publicidade/filaPublicidade";
 test("fila: os pedidos do painel ficam fora do despachante de eventos", () => {
-    assert.deepEqual(PEDIDOS, ["publicidade.rodar.solicitado", "publicidade.aprendiz.solicitado"]);
+    assert.deepEqual(PEDIDOS, ["publicidade.rodar.solicitado", "publicidade.aprendiz.solicitado", "publicidade.grupos.solicitado"]);
+    // O despachante de eventos exclui todos eles.
+    const fonte = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/services/publicidade/orquestracao.ts"), "utf8");
+    for (const p of PEDIDOS) assert.ok(fonte.includes(p), p);
 });
 
 import { somarContextos } from "../src/services/publicidade/agente";
