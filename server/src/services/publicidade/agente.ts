@@ -10,6 +10,7 @@
  * Testado em server/tests/publicidadeAgente.test.ts.
  */
 import type { Regua } from "./config";
+import type { Ficha } from "./estrategico";
 import type { ClassificacaoConta, Etapa } from "./sinais";
 import { etapaDaCampanha } from "./sinais";
 
@@ -44,6 +45,8 @@ export interface Alvo {
     sinais: string[];
     janelas: Partial<Record<JanelaK, Metricas>>;
     historico_correcoes: { data: string; sem_melhora: boolean; acao?: string; leitura?: string }[];
+    /** Anúncio: grupo do Mercado Ads (é por ele que a API move ou pausa o anúncio). */
+    ad_group_id?: string | null;
     /** Anúncio: a campanha onde está hoje (nome, etapa, ROAS objetivo). */
     campanha_atual?: { id: string; nome: string; etapa: Etapa | null; roas_objetivo: number | null } | null;
     /** Anúncio: o item no painel (todas as vendas, Ads + orgânico), curva ABC e tendência. */
@@ -73,8 +76,12 @@ export interface Fatos {
     /** O que o dono disse das decisões anteriores (discordo + comentário). O agente não repete o erro. */
     correcoes_dono?: { dia: string; conta: string; alvo: string; acao_agente: string; avaliacao: string; comentario: string | null }[];
     alvos: Record<string, Alvo>;
+    /** Conta grande dividida em lotes: o que este lote decide (campanhas ou um grupo de anúncios). */
+    lote?: { n: number; de: number; escopo: "campanhas" | "anuncios" | "tudo" };
+    /** Ficha do cliente montada pelo estratégico (pedidos, o que não mexer, produtos foco, o que acontece fora do Ads). */
+    ficha_cliente?: Ficha;
     /** Frente da execução: análise semanal completa ou acompanhamento diário (só os alvos com alerta). */
-    frente?: "otimizacao_semanal" | "acompanhamento_diario";
+    frente?: "otimizacao_semanal" | "acompanhamento_diario" | "reestruturacao";
     /** Acompanhamento diário: os alertas do monitor que motivaram esta execução. */
     alertas?: { tipo: string; grave: boolean; alvo_id: string; alvo_nome: string; detalhe: string; numeros: Record<string, number | null> }[];
 }
@@ -89,6 +96,8 @@ export interface EntradaFatos {
     itemDe?: (ad: any) => ItemContexto | null;
     /** Acompanhamento diário: só estes alvos (anúncio pelo MLB, campanha como CAMP-<id>), mesmo sem sinal. */
     foco?: Set<string>;
+    /** Reestruturação: todos os anúncios com gasto ou ativos, não só os com sinal. */
+    todos?: boolean;
 }
 
 /**
@@ -118,7 +127,7 @@ export function montarFatos(e: EntradaFatos): Fatos {
     }
     const comSinal = new Map(e.classificacao.anuncios.map(a => [a.chave, a]));
     const anuncios = e.comp.anuncios
-        .filter(a => e.foco ? e.foco.has(a.mlb_id || a.item_id) : comSinal.has(a.mlb_id || a.item_id))
+        .filter(a => e.foco ? e.foco.has(a.mlb_id || a.item_id) : e.todos ? (a.status === "active" || (a.j?.["30d"]?.cost || 0) > 0) : comSinal.has(a.mlb_id || a.item_id))
         .sort((a, b) => ((b.j?.["30d"]?.cost || 0) + (b.j?.["7d"]?.cost || 0)) - ((a.j?.["30d"]?.cost || 0) + (a.j?.["7d"]?.cost || 0)))
         .slice(0, e.maxAnuncios ?? 60);
     for (const a of anuncios) {
@@ -127,7 +136,7 @@ export function montarFatos(e: EntradaFatos): Fatos {
         const item = e.itemDe?.(a) || null;
         if (item && a.j?.["30d"]) item.participacao_ads_pct = item.receita_30d > 0 ? r2(Math.min(100, ((a.j["30d"].revenue || 0) / item.receita_30d) * 100)) : null;
         alvos[k] = {
-            tipo: "anuncio", nome: a.title, etapa: cls.etapa, campanha: a.campaign_name || "", status: a.status,
+            tipo: "anuncio", nome: a.title, etapa: cls.etapa, campanha: a.campaign_name || "", status: a.status, ad_group_id: a.ad_group_id ? String(a.ad_group_id) : null,
             campanha_atual: camp ? { id: String(camp.id), nome: camp.name, etapa: etapaDaCampanha(camp.name || "", camp.roas_target ?? null, e.regua), roas_objetivo: camp.roas_target ?? null } : null,
             item,
             preco: cls.preco, estoque: cls.estoque,
@@ -276,13 +285,14 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua, pa
 - Leia os fatores juntos: CPC com ACOS, conversão com ticket, 30d contra 7d (diverge → vale o 7d). Se já funciona, mantém (P-R00).
 - Respeite o contexto estratégico (postura, restrições). Em contenção, nenhuma decisão aumenta verba.
 - instrucoes_externas são as mensagens do cliente no grupo de WhatsApp (id WA-...). Pedido de meta, teto de gasto, produto ou "não mexer" vale acima da régua: cite o id em instrucao_externa_id e no porquê. Mensagem que não é pedido (dúvida, agradecimento) não é instrução: ignore.
+- ficha_cliente é a leitura do estratégico sobre o cliente: respeite nao_mexer e os pedidos_do_cliente (cite o id WA-... no porquê), priorize produtos_foco e trate fora_do_ads como causa antes de mexer em campanha.
 - historico_correcoes de cada alvo vem das suas decisões anteriores medidas 7 dias depois. sem_melhora=true significa que a correção sugerida antes (tarefa, ajuste) não resolveu: só então pausar passa a ser uma opção.
 - Causa fora do Ads (anúncio parado, estoque, preço) vira aviso ou tarefa, não mudança de campanha.
 - Cite só números que estão nos fatos, exatamente com a métrica e a janela de onde vieram. Números do item (vendas totais, curva) usam janela "item".
 - NUNCA decida no primeiro dado. Toda mudança cruza pelo menos 2 fatores: Ads (30d, 15d, 7d) + o item na aba Métricas (curva ABC atual e anterior, vendas totais de todos os canais, quanto vem do Ads, tendência). Ex.: mover de campanha porque o item virou curva A (antes B), vende todo dia e o ROAS 7d sustenta a etapa seguinte — não só porque o CPC está alto.
 - Conversão baixa só no Ads com o item vendendo bem no orgânico não é problema de oferta: é campanha/lance.
 - correcoes_dono são as avaliações do dono da agência sobre suas decisões anteriores (desta conta e de outras). Elas valem como regra aprendida: não repita o que ele marcou como errado e aplique o que ele explicou. Quando uma correção mudar sua decisão, diga isso no porquê.
-- No máximo 25 decisões, as de maior impacto em investimento primeiro.
+- Decida sobre todos os alvos que pedem ação, os de maior impacto em investimento primeiro. Alvo sem nada a fazer não precisa de decisão. Explique o porquê com o detalhe que a decisão pedir.
 
 ## Saída
 Responda SÓ com um JSON: {"decisoes": [ ... ]}. Cada decisão:
@@ -308,14 +318,45 @@ O SOP manda alterar só no ciclo semanal, salvo estouro. Então:
 - Com estouro: pode conter verba (ajustar_orcamento para MENOS que o orçamento atual, ou subir_roas_objetivo). Nunca aumentar verba.
 - Um dia ruim isolado não é tendência: compare com 7d e 30d antes de pedir qualquer coisa. Ações permitidas: ${[...ACOES_DIARIO].join(", ")}.</frente>\n`;
 
-export function montarPedido(f: Fatos, est: Estrategia, correcao?: string[]): string {
-    const base = `${f.frente === "acompanhamento_diario" ? FRENTE_DIARIA : ""}<contexto_estrategico>\n${JSON.stringify(est)}\n</contexto_estrategico>\n<fatos>\n${JSON.stringify(f)}\n</fatos>`;
+const FRENTE_REESTRUTURACAO = (listas: Record<string, string[]>) => `<frente>REESTRUTURAÇÃO (proposta). A conta inteira está em fatos.alvos (todos os anúncios ativos ou com gasto). Monte o plano de reorganização do funil seguindo os passos e padrões abaixo, na ordem. Nada é executado: a execução depende da autorização do cliente.
+${(listas["ree-decide"] || []).map(x => `- ${x}`).join("\n")}
+Padrões da aula (P-R):
+${(listas["ree-padroes"] || []).map(x => `- ${x}`).join("\n")}
+Cenário sem publicidade:
+${(listas["ree-zero"] || []).map(x => `- ${x}`).join("\n")}
+Use regra P-R.. em cada decisão. Até 50 decisões (o limite de 20 não vale aqui). Comece pelas campanhas (rotular, unir, criar visibilidade) e depois os anúncios, curva C, B e A.</frente>\n`;
+
+/**
+ * Conta com muitos alvos vira lotes: o 1º decide as campanhas; os seguintes decidem grupos de anúncios
+ * (com as campanhas junto, como contexto). Cada lote cabe com folga numa resposta e mantém o detalhe.
+ */
+export function dividirEmLotes(f: Fatos, tamanho = 15): { fatos: Fatos; n: number; de: number }[] {
+    const camps = Object.entries(f.alvos).filter(([, a]) => a.tipo === "campanha");
+    const ads = Object.entries(f.alvos).filter(([, a]) => a.tipo === "anuncio");
+    if (camps.length + ads.length <= tamanho + 3) return [{ fatos: f, n: 1, de: 1 }];
+    const grupos: [string, Alvo][][] = [];
+    for (let i = 0; i < ads.length; i += tamanho) grupos.push(ads.slice(i, i + tamanho));
+    const de = 1 + grupos.length;
+    const out: { fatos: Fatos; n: number; de: number }[] = [{ fatos: { ...f, alvos: Object.fromEntries(camps), lote: { n: 1, de, escopo: "campanhas" } }, n: 1, de }];
+    grupos.forEach((g, i) => out.push({ fatos: { ...f, alvos: Object.fromEntries([...camps, ...g]), lote: { n: i + 2, de, escopo: "anuncios" } }, n: i + 2, de }));
+    return out;
+}
+
+const LOTE = (f: Fatos) => !f.lote || f.lote.de <= 1 ? "" : f.lote.escopo === "campanhas"
+    ? `<lote>Parte ${f.lote.n} de ${f.lote.de}: decida só sobre as CAMPANHAS. Os anúncios vêm nas próximas partes.</lote>\n`
+    : `<lote>Parte ${f.lote.n} de ${f.lote.de}: decida só sobre os ANÚNCIOS desta parte. As campanhas estão aqui como contexto e já foram decididas na parte 1: não repita decisão de campanha.</lote>\n`;
+
+export function montarPedido(f: Fatos, est: Estrategia, correcao?: string[], listas?: Record<string, string[]>): string {
+    const base = `${LOTE(f)}${f.frente === "acompanhamento_diario" ? FRENTE_DIARIA : f.frente === "reestruturacao" ? FRENTE_REESTRUTURACAO(listas || {}) : ""}<contexto_estrategico>\n${JSON.stringify(est)}\n</contexto_estrategico>\n<fatos>\n${JSON.stringify(f)}\n</fatos>`;
     return correcao?.length
         ? `${base}\n\nO validador em código rejeitou parte da sua resposta anterior. Corrija só estes pontos e devolva o JSON completo de novo. Se o número não existe nos fatos, tire a decisão.\n${correcao.map(c => `- ${c}`).join("\n")}`
         : base;
 }
 
-/** Extrai {"decisoes":[...]} do texto do modelo (com ou sem cerca de código). */
+/**
+ * Extrai {"decisoes":[...]} do texto do modelo (com ou sem cerca de código).
+ * Se a resposta veio cortada no meio, aproveita as decisões completas até o corte em vez de perder tudo.
+ */
 export function extrairDecisoes(texto: string): Decisao[] | null {
     const t = String(texto || "").replace(/```(json)?/g, "");
     const i = t.indexOf("{"), j = t.lastIndexOf("}");
@@ -323,8 +364,21 @@ export function extrairDecisoes(texto: string): Decisao[] | null {
     try {
         const o = JSON.parse(t.slice(i, j + 1));
         const arr = Array.isArray(o) ? o : o?.decisoes;
-        return Array.isArray(arr) ? arr : null;
-    } catch { return null; }
+        if (Array.isArray(arr)) return arr;
+    } catch { /* cortada: tenta aproveitar abaixo */ }
+    const a = t.indexOf("[", t.indexOf("decisoes"));
+    if (a < 0) return null;
+    const out: Decisao[] = [];
+    let nivel = 0, ini = -1, str = false, esc = false;
+    for (let k = a + 1; k < t.length; k++) {
+        const c = t[k];
+        if (str) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') str = false; continue; }
+        if (c === '"') { str = true; continue; }
+        if (c === "{") { if (nivel === 0) ini = k; nivel++; }
+        else if (c === "}") { nivel--; if (nivel === 0 && ini >= 0) { try { out.push(JSON.parse(t.slice(ini, k + 1))); } catch { /* ignora */ } ini = -1; } }
+        else if (c === "]" && nivel === 0) break;
+    }
+    return out.length ? out : null;
 }
 
 /* ───────── Validador (conferência por código) ───────── */

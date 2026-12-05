@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { supabase } from "../../config/supabase";
 import { metricas, type Metricas } from "./agente";
 import { analisarConta, nomesDasContas } from "./analiseDeps";
-import { chamarModelo, custoUsd, pubChave, pubModelo } from "./agenteDeps";
+import { chamarModelo, custoUsd, pubChave, pubModelo } from "./modelo";
 import {
     avaliarD7, extrairPadroes, montarPedidoAprendiz, montarSistemaAprendiz, placar, validarPadroes,
     type CasoAvaliado, type MudancaAlvo, type Previsao, type ResultadoD7,

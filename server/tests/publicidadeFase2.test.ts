@@ -1,0 +1,82 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { validarFicha, fichaValida, extrairFicha } from "../src/services/publicidade/estrategico";
+import { validarRelatorio, semanaDe, extrairRelatorio, type InsumosRelatorio } from "../src/services/publicidade/relatorio";
+import { planoDeExecucao, campanhaDaEtapa } from "../src/services/publicidade/execucao";
+import { montarPedido, type Fatos, type Decisao } from "../src/services/publicidade/agente";
+import { REGUA_PADRAO } from "../src/services/publicidade/config";
+
+/* Estratégico */
+test("ficha: pedido sem mensagem do cliente (ou do gestor) sai; listas são cortadas", () => {
+    const msgs = [{ id: "WA-1", autor: "Cliente", texto: "não mexer no chapéu", data: "2026-12-01", doGestor: false }, { id: "WA-2", autor: "Luan", texto: "relatório", data: "2026-12-01", doGestor: true }];
+    const f = extrairFicha(JSON.stringify({ ficha: { resumo: "r", objetivo: "o", pedidos_do_cliente: [{ id: "WA-1", pedido: "não mexer no chapéu", data: "01/12" }, { id: "WA-2", pedido: "x", data: "" }, { id: "WA-9", pedido: "y", data: "" }], nao_mexer: ["Chapéu"], produtos_foco: Array(10).fill("p"), fora_do_ads: [], riscos: [], perguntas_em_aberto: [] } }))!;
+    const v = validarFicha(f, msgs);
+    assert.deepEqual(v.ficha.pedidos_do_cliente.map(p => p.id), ["WA-1"]);
+    assert.equal(v.removidos.length, 2);
+    assert.equal(v.ficha.produtos_foco.length, 6);
+    assert.equal(fichaValida(new Date(Date.now() - 3 * 86400_000).toISOString(), new Date()), true);
+    assert.equal(fichaValida(new Date(Date.now() - 8 * 86400_000).toISOString(), new Date()), false);
+});
+
+/* Relatório */
+const ins: InsumosRelatorio = {
+    conta: "Usedez", semana: semanaDe({ "7d": { custo: 242.83, receita: 4447.44, roas: 18.32, unidades: 116 }, "30d": { custo: 1057.7, receita: 19957.75, roas: 18.87, unidades: 519 } }, "2026-12-05"),
+    metas: { investimento: 1500, roas: 10 }, postura: "crescer", mudancas: [], tarefas: [], pedidos_do_cliente: [], fora_do_ads: [],
+};
+test("relatório: números citados precisam existir; não diz que já executou", () => {
+    assert.deepEqual(validarRelatorio({ mensagem: "Investimento de *R$ 242,83* e ROAS 18,3 na semana. Recomendamos subir o orçamento.", destaques: [], depende_do_cliente: [] }, ins), []);
+    const e = validarRelatorio({ mensagem: "Investimos R$ 999,00 com ROAS 25. Ajustamos as campanhas.", destaques: [], depende_do_cliente: [] }, ins);
+    assert.equal(e.length, 3);
+    assert.equal(ins.semana.media_semanal_30d.investimento, 246.8);
+    assert.equal(extrairRelatorio("sem json"), null);
+});
+
+/* Execução */
+const fatos = (): Fatos => ({
+    conta: "X", owner_id: "o", dia: "2026-12-05", fase: "simulacao", regua: REGUA_PADRAO, totais: {}, metas: null, instrucoes_externas: [], tarefas_recentes: [],
+    alvos: {
+        "CAMP-10": { tipo: "campanha", nome: "Visibilidade", etapa: "visibilidade", status: "active", roas_objetivo: 3, orcamento_diario: 35, sinais: [], janelas: { "30d": { custo: 600 } as any }, historico_correcoes: [] },
+        "CAMP-20": { tipo: "campanha", nome: "Crescimento", etapa: "crescimento", status: "active", roas_objetivo: 8, orcamento_diario: 30, sinais: [], janelas: { "30d": { custo: 300 } as any }, historico_correcoes: [] },
+        "MLB1": { tipo: "anuncio", nome: "Chapéu", etapa: "visibilidade", status: "active", ad_group_id: "555", campanha_atual: { id: "10", nome: "Visibilidade", etapa: "visibilidade", roas_objetivo: 3 }, sinais: [], janelas: {}, historico_correcoes: [] },
+    },
+});
+const dec = (x: Partial<Decisao>): Decisao => ({ alvo_id: "CAMP-10", acao: "manter", regra: "S1", evidencia: [], tendencia: "", confianca: "Provável", alternativa_descartada: "", muda_se: "", executar: false, ...x });
+
+test("plano: subir ROAS gera PUT na campanha com o desfazer", () => {
+    const p = planoDeExecucao(dec({ acao: "subir_roas_objetivo", roas_objetivo_proposto: 3.5 }), fatos());
+    assert.equal(p.tipo, "ads");
+    assert.deepEqual(p.chamadas[0].corpo, { roas_target: 3.5 });
+    assert.deepEqual(p.desfazer[0].corpo, { roas_target: 3 });
+    assert.equal(planoDeExecucao(dec({ acao: "subir_roas_objetivo", roas_objetivo_proposto: 40 }), fatos()).tipo, "bloqueado");
+});
+
+test("plano: mover anúncio usa o grupo e a campanha ativa da etapa de destino", () => {
+    const f = fatos();
+    assert.equal(campanhaDaEtapa(f, "crescimento")?.id, "20");
+    const p = planoDeExecucao(dec({ alvo_id: "MLB1", acao: "mover_campanha", etapa_destino: "crescimento", roas_objetivo_proposto: 8 }), f);
+    assert.deepEqual(p.chamadas[0].corpo, { ad_groups: [555], status: "active", campaign_id: 20 });
+    assert.deepEqual(p.desfazer[0].corpo, { ad_groups: [555], status: "active", campaign_id: 10 });
+    const sem = planoDeExecucao(dec({ alvo_id: "MLB1", acao: "mover_campanha", etapa_destino: "rentabilidade" }), f);
+    assert.equal(sem.chamadas[0].metodo, "POST");
+    assert.match(sem.gate.join(" "), /aprovação humana/);
+});
+
+test("plano: aumento de orçamento acima de 30% pede aprovação humana; tarefa não mexe no Ads", () => {
+    assert.match(planoDeExecucao(dec({ acao: "ajustar_orcamento", orcamento_proposto: 60 }), fatos()).gate.join(" "), /acima de 30%/);
+    assert.equal(planoDeExecucao(dec({ alvo_id: "MLB1", acao: "abrir_tarefa_conversao" }), fatos()).tipo, "tarefa");
+});
+
+test("reestruturação leva os passos e padrões da aba Configuração no pedido", () => {
+    const f = fatos(); f.frente = "reestruturacao";
+    const p = montarPedido(f, { postura: "sem_meta", gasto30: 0, metaInvestimento: null, pctMeta: null, roas30: null, roas7: null, restricoes: [], prioridades: [] }, undefined, { "ree-decide": ["passo A"], "ree-padroes": ["P-R07 rotular"] });
+    assert.match(p, /REESTRUTURAÇÃO/);
+    assert.match(p, /passo A/);
+    assert.match(p, /P-R07/);
+});
+
+import { extrairDecisoes } from "../src/services/publicidade/agente";
+test("resposta cortada pelo limite: aproveita as decisões completas", () => {
+    const ds = extrairDecisoes('{"decisoes": [{"alvo_id":"A","acao":"manter","porque":["x \\"y\\" {z}"]},{"alvo_id":"B","acao":"pausar"},{"alvo_id":"C","acao":"mov');
+    assert.deepEqual(ds?.map(d => d.alvo_id), ["A", "B"]);
+    assert.equal(extrairDecisoes("sem json nenhum"), null);
+});

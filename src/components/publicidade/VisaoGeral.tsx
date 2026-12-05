@@ -9,12 +9,12 @@ import { Delta, Kpi, Pill, STATUS_JANELA, Secao, TOM, Vazio, brl, num, quando, r
 /* Visão geral: se a rotina rodou, quando, quais contas analisou e o estado de cada uma. */
 
 const ETAPAS: { t: string; d: string; estado: "rodando" | "simulacao" | "construir"; icon: React.ElementType }[] = [
-  { t: "Coleta", d: "Todo dia às 10h40, conta por conta, janelas 30/15/7 dias e ontem.", estado: "rodando", icon: Database },
-  { t: "Foto diária", d: "Depois da coleta guarda como cada conta está e lista o que mudou desde ontem.", estado: "rodando", icon: Camera },
-  { t: "Classificação", d: "Régua aplicada por código: só mede, não decide. Separa rotina de exceção (aba Contas › Sinais).", estado: "rodando", icon: Scale },
-  { t: "Decisão do agente", d: "Estratégico (metas e ClickUp) + decisor (IA) no formato padrão, conferido pelo validador. Nada é executado.", estado: "simulacao", icon: Bot },
-  { t: "Sua avaliação", d: "Você marca concordo ou discordo em cada decisão. A comparação com o gestor volta quando ele registrar o que faz.", estado: "simulacao", icon: GitCompare },
-  { t: "Aprendizado", d: "Seus vereditos viram padrões, só com a sua aprovação. Resultado 7 dias depois.", estado: "construir", icon: GraduationCap },
+  { t: "Coleta e foto", d: "Todo dia às 10h40 (hora em que o Mercado Livre atualiza): janelas 30/15/7 dias e ontem, foto diária e o que mudou.", estado: "rodando", icon: Database },
+  { t: "Classificação e monitor", d: "Régua por código (sinais S1 a S12) e monitor diário: estouro, CPC disparado, cliques sem venda.", estado: "rodando", icon: Scale },
+  { t: "Estratégico", d: "Uma vez por semana, a ficha do cliente: pedidos no WhatsApp, o que não mexer, produtos foco, metas.", estado: "simulacao", icon: Camera },
+  { t: "Decisor e validador", d: "Análise completa 1x por semana por conta (dia da grade do gestor) e, nos outros dias, só o que o monitor alertar. Cada decisão traz o plano de execução.", estado: "simulacao", icon: Bot },
+  { t: "Relatório e sua avaliação", d: "Rascunho do relatório para o cliente e o seu concordo/discordo em cada decisão. Nada é enviado nem executado.", estado: "simulacao", icon: GitCompare },
+  { t: "Aprendizado", d: "Resultado 7 dias depois e padrões propostos pelo Aprendiz, que só valem com a sua aprovação.", estado: "simulacao", icon: GraduationCap },
 ];
 
 function proximaRodada() {
