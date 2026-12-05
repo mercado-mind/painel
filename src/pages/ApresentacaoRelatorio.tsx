@@ -28,6 +28,10 @@ const W = 1280, H = 720;
 const brl = (v: number | null | undefined, casas = 0) => v == null ? "—" : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: casas, maximumFractionDigits: casas });
 const n1 = (v: number | null | undefined) => v == null ? "—" : v.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const int = (v: number | null | undefined) => v == null ? "—" : Math.round(v).toLocaleString("pt-BR");
+/** A nota interna de alinhamento vira texto para o cliente. */
+const paraCliente = (t: string) => /Avisar o cliente/i.test(t)
+  ? "Como o retorno ficou abaixo da meta e o investimento está acima do combinado, vamos ajustar as campanhas aos poucos para voltar ao valor acertado sem perder vendas. Seguimos acompanhando semana a semana."
+  : t.replace(/\.?\s*Perguntar ao cliente se /i, ". Queremos confirmar com você se ").replace(/^O resultado/, "O resultado");
 const corta = (t: string, n: number) => t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t;
 const dataBR = (iso: string) => iso ? iso.slice(0, 10).split("-").reverse().join("/") : "";
 const menos = (iso: string, d: number) => { const x = new Date(`${iso}T12:00:00Z`); x.setUTCDate(x.getUTCDate() - d); return x.toISOString().slice(0, 10); };
@@ -142,7 +146,7 @@ function Meta({ d }: { d: Dados }) {
           <Bloco t="Meta combinada" v={brl(meta)} />
         </div>
       </>}
-      {d.insumos.alinhar_com_cliente && <div className="mt-10 rounded-2xl border-l-[6px] p-6 text-[19px] leading-snug" style={{ borderColor: "#F59E0B", background: "#FFFBEB" }}>{d.insumos.alinhar_com_cliente.replace(/^Perguntar ao cliente se /, "Queremos confirmar com você se ")}</div>}
+      {d.insumos.alinhar_com_cliente && <div className="mt-10 rounded-2xl border-l-[6px] p-6 text-[19px] leading-snug" style={{ borderColor: "#F59E0B", background: "#FFFBEB" }}>{paraCliente(d.insumos.alinhar_com_cliente)}</div>}
     </div>
   </div>;
 }
