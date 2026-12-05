@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Bot, Check, ChevronDown, Copy, Play, ThumbsDown, ThumbsUp } from "lucide-react";
 import { apiPost, apiPut, apiRequest } from "@/lib/api";
@@ -28,7 +28,9 @@ type Alerta = { tipo: string; rotulo: string; grave: boolean; alvo_id: string; a
 type Ficha = { resumo: string; objetivo: string; pedidos_do_cliente: { id: string; pedido: string; data: string }[]; nao_mexer: string[]; produtos_foco: string[]; fora_do_ads: string[]; riscos: string[]; perguntas_em_aberto: string[] };
 type Rel = { run_id: string; status: string; em: string; mensagem: string | null; destaques: string[]; depende_do_cliente: string[]; estado: string; erros: string[] };
 type Conta = { owner_id: string; cliente: string; alertas?: Alerta[]; dia_semanal?: string; ficha?: Ficha | null; relatorio?: Rel | null; frente?: string | null; estrategia: Estrategia | null; decisoes: Decisao[]; run: { iniciado_em: string; usd: number | null; rejeitadas: number; origem: string | null } | null };
-type Resp = { dia: string | null; dias: string[]; ligado: boolean; chave: boolean; modelo: string; modo?: string; contas: Conta[]; resumo: null | { contas: number; decisoes: number; mudancas: number; avaliadas: number; concordo: number; alertas?: number } };
+type Rodada = { execucoes: number; concluidas: number; rodando: number; falhas: { cliente: string; erro: string; em: string; origem: string }[]; usd: number };
+type Pend = { avaliar: number; relatorios: number; alertas_graves: number; padroes: number };
+type Resp = { dia: string | null; dias: string[]; ligado: boolean; chave: boolean; modelo: string; modo?: string; contas: Conta[]; rodada?: Rodada; pendencias?: Pend; resumo: null | { contas: number; decisoes: number; mudancas: number; avaliadas: number; concordo: number; alertas?: number } };
 
 const POSTURA: Record<string, [string, string, string]> = {
   crescer: ["Crescer", TOM.ok, "Há espaço de verba na meta do mês e o retorno está bom."],
@@ -46,6 +48,7 @@ const GRUPO = (a: string) => ["manter", "observacao", "dados_insuficientes"].inc
 
 export function Decisoes() {
   const [dia, setDia] = useState("");
+  const [soPendentes, setSoPendentes] = useState(false);
   const q = useQuery<Resp>({ queryKey: ["publicidade", "decisoes", dia], queryFn: () => apiRequest(`/api/agente-mm/decisoes${dia ? `?dia=${dia}` : ""}`, { noCache: true }) as Promise<Resp>, retry: false, refetchOnWindowFocus: false });
   if (q.isLoading) return <Loading texto="Lendo as decisões…" />;
   if (q.error || !q.data) return <Erro error={q.error} />;
@@ -63,6 +66,7 @@ export function Decisoes() {
       </div>
       <RodarAgora />
     </div>
+    <SeuDia d={d} soPendentes={soPendentes} setSoPendentes={setSoPendentes} />
     {!d.contas.length ? <Vazio titulo="Ainda não há decisões do agente." icone={<Bot className="h-5 w-5" />}>Rode o agente numa conta pelo botão acima ou ligue a rodada diária.</Vazio> : <>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi titulo="Contas analisadas" valor={String(r?.contas ?? 0)} sub={d.dia ? d.dia.split("-").reverse().join("/") : ""} />
@@ -70,7 +74,7 @@ export function Decisoes() {
         <Kpi titulo="Você avaliou" valor={String(r?.avaliadas ?? 0)} sub={r?.avaliadas ? `concorda com ${num(((r.concordo || 0) / r.avaliadas) * 100, 0)}%` : "concordo, discordo ou escreva o que está errado"} ajuda="É o placar do treino. O que você escreve volta para o agente na próxima rodada. Quando você concordar com frequência, ele passa para a execução, módulo a módulo." />
         <Kpi titulo="Alertas do monitor" valor={String(r?.alertas ?? 0)} sub="ontem contra os 7 dias: estouro, CPC disparado, cliques sem venda" ajuda={`Modelo do decisor: ${d.modelo}. Cada decisão passa por um validador em código.`} />
       </div>
-      <div className="space-y-4">{d.contas.map((c, i) => <ContaBloco key={c.owner_id} c={c} dia={d.dia!} abertaInicial={i === 0} />)}</div>
+      <div className="space-y-4">{ordenar(d.contas).filter(c => !soPendentes || pendentesDa(c) > 0 || (c.alertas || []).some(a => a.grave)).map((c, i) => <ContaBloco key={c.owner_id} c={soPendentes ? { ...c, decisoes: c.decisoes.filter(x => x.avaliacao === "pendente" && !x.comentario) } : c} dia={d.dia!} abertaInicial={i === 0} />)}</div>
     </>}
   </div>;
 }
@@ -79,9 +83,20 @@ function RodarAgora() {
   const [conta, setConta] = useState(""), [msg, setMsg] = useState<string | null>(null), [frente, setFrente] = useState("otimizacao_semanal");
   const contas = useQuery<{ contas: { owner_id: string; cliente: string }[] }>({ queryKey: ["publicidade", "coleta"], queryFn: () => apiRequest("/api/agente-mm/coleta", { noCache: true }) as any, staleTime: 60_000 });
   const qc = useQueryClient();
+  const [desde, setDesde] = useState<string | null>(null);
+  const nome = contas.data?.contas.find(c => c.owner_id === conta)?.cliente;
+  // Depois de rodar, acompanha a execução daquela conta até terminar (a cada 10 s).
+  const acomp = useQuery<{ execucoes: { agent_slug: string; status: string; cliente: string | null; iniciado_em: string; aprovadas: number; rejeitadas: number; erros: string[] }[] }>({
+    queryKey: ["publicidade", "acompanhar", desde], enabled: !!desde, refetchInterval: 10_000,
+    queryFn: () => apiRequest("/api/agente-mm/execucoes", { noCache: true }) as any,
+  });
+  const minha = desde ? acomp.data?.execucoes.find(e => e.agent_slug === "pub-decisor" && e.cliente === nome && e.iniciado_em >= desde.slice(0, 19)) : null;
+  useEffect(() => {
+    if (minha && minha.status !== "em_execucao") { setDesde(null); setMsg(minha.status === "erro" ? `${nome}: falhou — ${minha.erros?.[0] || "erro"}` : `${nome}: ${minha.aprovadas} decisões prontas${minha.rejeitadas ? ` (${minha.rejeitadas} barradas pelo validador)` : ""}.`); qc.invalidateQueries({ queryKey: ["publicidade", "decisoes"] }); }
+  }, [minha?.status]);
   const rodar = useMutation({
     mutationFn: () => apiPost("/api/agente-mm/decisoes/rodar", { owner_id: conta, frente }),
-    onSuccess: (r: any) => { setMsg(r?.mensagem || "Rodando."); setTimeout(() => qc.invalidateQueries({ queryKey: ["publicidade"] }), 90_000); },
+    onSuccess: (r: any) => { setMsg(r?.mensagem || "Rodando."); setDesde(new Date().toISOString()); },
     onError: (e: any) => setMsg(e?.message || "Não foi possível rodar."),
   });
   return <div className="flex flex-wrap items-center gap-2">
@@ -94,7 +109,38 @@ function RodarAgora() {
       <option value="reestruturacao">Proposta de reestruturação</option>
     </select>
     <button type="button" disabled={!conta || rodar.isPending} onClick={() => { setMsg(null); rodar.mutate(); }} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-blue-700 px-3 text-sm font-semibold text-white disabled:opacity-50"><Play className="h-4 w-4" />Rodar agente agora</button>
-    {msg && <span className="text-xs text-slate-600">{msg}</span>}
+    {msg && <span className="text-xs text-slate-600">{desde ? (minha ? "rodando… " : "iniciando… ") : ""}{msg}</span>}
+  </div>;
+}
+
+const pendentesDa = (c: Conta) => c.decisoes.filter(x => x.avaliacao === "pendente" && !x.comentario).length;
+/** Contas com decisão para avaliar e alerta grave primeiro; depois as já avaliadas. */
+const ordenar = (cs: Conta[]) => [...cs].sort((a, b) => (pendentesDa(b) > 0 ? 1 : 0) - (pendentesDa(a) > 0 ? 1 : 0) || ((b.alertas || []).some(x => x.grave) ? 1 : 0) - ((a.alertas || []).some(x => x.grave) ? 1 : 0) || a.cliente.localeCompare(b.cliente, "pt-BR"));
+
+/** O dia do dono: como foi a rodada e o que espera por ele. */
+function SeuDia({ d, soPendentes, setSoPendentes }: { d: Resp; soPendentes: boolean; setSoPendentes: (v: boolean) => void }) {
+  const r = d.rodada, p = d.pendencias;
+  if (!r && !p) return null;
+  const item = (n: number, t: string, tom: string) => <span className={cn("rounded-md border px-2.5 py-1 text-sm", n ? tom : TOM.mute)}><b>{n}</b> {t}</span>;
+  return <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <p className="text-sm font-bold text-slate-900">Seu dia · {d.dia?.split("-").reverse().join("/")}</p>
+        {r && <p className="mt-0.5 text-xs text-slate-500">{r.rodando ? `Agente rodando agora (${r.rodando}) · ` : ""}{r.concluidas} contas analisadas{r.falhas.length ? ` · ${r.falhas.length} falharam` : ""} · custo da IA US$ {num(r.usd, 2)}</p>}
+      </div>
+      <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={soPendentes} onChange={(e) => setSoPendentes(e.target.checked)} />Mostrar só o que falta avaliar</label>
+    </div>
+    {p && <div className="mt-3 flex flex-wrap gap-2">
+      {item(p.avaliar, "decisões para avaliar", TOM.warn)}
+      {item(p.relatorios, "relatórios para aprovar", TOM.info)}
+      {item(p.alertas_graves, "alertas graves do monitor", TOM.bad)}
+      <a href="?aba=aprendizado">{item(p.padroes, "padrões para aprovar (Aprendizado)", TOM.warn)}</a>
+    </div>}
+    {!!r?.falhas.length && <div className="mt-3 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+      <p className="font-semibold">Execuções que falharam</p>
+      <ul className="mt-1 space-y-0.5">{r.falhas.slice(0, 6).map((f, i) => <li key={i}>{f.cliente || "conta"} · {quando(f.em)}: {f.erro}</li>)}</ul>
+      <p className="mt-1 text-xs">O log completo está na aba Agentes.</p>
+    </div>}
   </div>;
 }
 
@@ -106,7 +152,7 @@ function ContaBloco({ c, dia, abertaInicial }: { c: Conta; dia: string; abertaIn
     <button type="button" onClick={() => setAberta(!aberta)} className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left">
       <div className="min-w-0">
         <p className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">{c.cliente}{post && <Pill className={post[1]} title={post[2]}>{post[0]}</Pill>}</p>
-        <p className="mt-0.5 text-xs text-slate-500">{ads.length} mudanças no Ads · {tarefas.length} tarefas ou avisos · {sem.length} manter/observar{c.alertas?.length ? ` · ${c.alertas.length} alertas do monitor` : ""}{c.run ? ` · rodou ${quando(c.run.iniciado_em)}` : ""}{c.dia_semanal ? ` · análise completa toda ${c.dia_semanal}` : ""}</p>
+        <p className="mt-0.5 text-xs text-slate-500">{c.decisoes.length ? <b className={pendentesDa(c) ? "text-amber-700" : "text-emerald-700"}>{c.decisoes.length - pendentesDa(c)}/{c.decisoes.length} avaliadas · </b> : null}{ads.length} mudanças no Ads · {tarefas.length} tarefas ou avisos · {sem.length} manter/observar{c.alertas?.length ? ` · ${c.alertas.length} alertas do monitor` : ""}{c.run ? ` · rodou ${quando(c.run.iniciado_em)}` : ""}{c.dia_semanal ? ` · análise completa toda ${c.dia_semanal}` : ""}</p>
       </div>
       <ChevronDown className={cn("h-5 w-5 text-slate-400 transition", aberta && "rotate-180")} />
     </button>
@@ -124,7 +170,6 @@ function ContaBloco({ c, dia, abertaInicial }: { c: Conta; dia: string; abertaIn
         {c.ficha && <FichaCliente f={c.ficha} />}
       </div>}
       {c.frente === "reestruturacao" && <p className="rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900"><b>Proposta de reestruturação.</b> Plano de reorganização do funil pelos padrões P-R. Nada é executado: depende da autorização do cliente.</p>}
-      {c.relatorio && <RelatorioCard r={c.relatorio} />}
       {!!c.alertas?.length && <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-4 text-sm">
         <p className="text-xs font-bold uppercase tracking-wide text-amber-800">Monitor diário · ontem contra os 7 dias</p>
         <ul className="mt-2 space-y-1.5">{c.alertas.map((a, i) => <li key={i} className="flex flex-wrap gap-x-2 text-slate-800"><Pill className={a.grave ? TOM.bad : TOM.warn}>{a.rotulo}</Pill><b>{a.alvo_nome}</b><span className="text-slate-600">{a.detalhe}</span></li>)}</ul>
@@ -133,6 +178,7 @@ function ContaBloco({ c, dia, abertaInicial }: { c: Conta; dia: string; abertaIn
       <Grupo titulo="Mudanças no Ads" sub="O que o agente mudaria nas campanhas, se estivesse executando." itens={ads} c={c} dia={dia} />
       <Grupo titulo="Tarefas e avisos" sub="Problema fora do Ads (oferta, preço, estoque): vira tarefa, não mudança de campanha." itens={tarefas} c={c} dia={dia} />
       <Grupo titulo="Manter ou observar" sub="Olhou, tinha sinal, e decidiu não mexer." itens={sem} c={c} dia={dia} />
+      {c.relatorio && <RelatorioCard r={c.relatorio} />}
     </div>}
   </section>;
 }
@@ -175,13 +221,13 @@ function CartaoDecisao({ d, c, dia }: { d: Decisao; c: Conta; dia: string }) {
         <b>7 dias depois ({d.d7.dia_medido.split("-").reverse().join("/")}): {d.d7.previsao === "confirmou" ? "o agente acertou" : d.d7.previsao === "nao_confirmou" ? "o agente errou" : "sem como medir"}.</b> {d.d7.leitura}
       </div>}
     </div>
-    {d.plano && d.plano.tipo !== "nenhum" && <div className="border-t border-slate-100 px-4 py-2 text-xs">
-      <p className="font-semibold text-slate-600">{d.plano.tipo === "ads" ? "Se estivesse executando (fase 2)" : d.plano.tipo === "tarefa" ? "Na execução" : "Não dá para executar pela API"}</p>
+    {d.plano && d.plano.tipo !== "nenhum" && <details className="border-t border-slate-100 px-4 py-2 text-xs">
+      <summary className="cursor-pointer font-semibold text-slate-600">{d.plano.tipo === "ads" ? `Como seria executado: ${d.plano.chamadas.map(c => c.efeito).join("; ")}` : d.plano.tipo === "tarefa" ? "Na execução: vira tarefa no ClickUp" : `Não dá para executar pela API: ${d.plano.nota}`}</summary>
       {d.plano.chamadas.map((ch, i) => <p key={i} className="mt-0.5 font-mono text-[11px] text-slate-700">{ch.metodo} {ch.caminho} <span className="text-slate-500">{JSON.stringify(ch.corpo)}</span> <span className="font-sans text-slate-600">· {ch.efeito}</span></p>)}
       {d.plano.desfazer.length > 0 && <p className="mt-0.5 text-slate-500">Desfazer: {d.plano.desfazer.map(x => x.efeito).join("; ")}</p>}
       {d.plano.nota && <p className="mt-0.5 text-slate-600">{d.plano.nota}</p>}
       {d.plano.tipo === "ads" && <p className="mt-0.5 text-slate-400">Libera quando: {d.plano.gate.join(" · ")}</p>}
-    </div>}
+    </details>}
     {s && <div className="border-t border-slate-100 px-4 py-2">
       <button type="button" onClick={() => setVerNum(!verNum)} className="text-xs font-semibold text-blue-700">{verNum ? "esconder números" : "ver os números (Ads por janela e o item na aba Métricas)"}</button>
       {verNum && <Numeros s={s} />}

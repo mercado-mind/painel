@@ -76,6 +76,8 @@ export interface Fatos {
     /** O que o dono disse das decisões anteriores (discordo + comentário). O agente não repete o erro. */
     correcoes_dono?: { dia: string; conta: string; alvo: string; acao_agente: string; avaliacao: string; comentario: string | null }[];
     alvos: Record<string, Alvo>;
+    /** Conta grande dividida em lotes: o que este lote decide (campanhas ou um grupo de anúncios). */
+    lote?: { n: number; de: number; escopo: "campanhas" | "anuncios" | "tudo" };
     /** Ficha do cliente montada pelo estratégico (pedidos, o que não mexer, produtos foco, o que acontece fora do Ads). */
     ficha_cliente?: Ficha;
     /** Frente da execução: análise semanal completa ou acompanhamento diário (só os alvos com alerta). */
@@ -290,7 +292,7 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua, pa
 - NUNCA decida no primeiro dado. Toda mudança cruza pelo menos 2 fatores: Ads (30d, 15d, 7d) + o item na aba Métricas (curva ABC atual e anterior, vendas totais de todos os canais, quanto vem do Ads, tendência). Ex.: mover de campanha porque o item virou curva A (antes B), vende todo dia e o ROAS 7d sustenta a etapa seguinte — não só porque o CPC está alto.
 - Conversão baixa só no Ads com o item vendendo bem no orgânico não é problema de oferta: é campanha/lance.
 - correcoes_dono são as avaliações do dono da agência sobre suas decisões anteriores (desta conta e de outras). Elas valem como regra aprendida: não repita o que ele marcou como errado e aplique o que ele explicou. Quando uma correção mudar sua decisão, diga isso no porquê.
-- No máximo 20 decisões, as de maior impacto em investimento primeiro. Seja curto: porque com 2 ou 3 itens de até 140 caracteres; situacao e sugestao com até 120 caracteres; motivo em 1 frase. Alvo sem nada a fazer não precisa de decisão.
+- Decida sobre todos os alvos que pedem ação, os de maior impacto em investimento primeiro. Alvo sem nada a fazer não precisa de decisão. Explique o porquê com o detalhe que a decisão pedir.
 
 ## Saída
 Responda SÓ com um JSON: {"decisoes": [ ... ]}. Cada decisão:
@@ -324,8 +326,28 @@ Cenário sem publicidade:
 ${(listas["ree-zero"] || []).map(x => `- ${x}`).join("\n")}
 Use regra P-R.. em cada decisão. Até 50 decisões (o limite de 20 não vale aqui). Comece pelas campanhas (rotular, unir, criar visibilidade) e depois os anúncios, curva C, B e A.</frente>\n`;
 
+/**
+ * Conta com muitos alvos vira lotes: o 1º decide as campanhas; os seguintes decidem grupos de anúncios
+ * (com as campanhas junto, como contexto). Cada lote cabe com folga numa resposta e mantém o detalhe.
+ */
+export function dividirEmLotes(f: Fatos, tamanho = 15): { fatos: Fatos; n: number; de: number }[] {
+    const camps = Object.entries(f.alvos).filter(([, a]) => a.tipo === "campanha");
+    const ads = Object.entries(f.alvos).filter(([, a]) => a.tipo === "anuncio");
+    if (camps.length + ads.length <= tamanho + 3) return [{ fatos: f, n: 1, de: 1 }];
+    const grupos: [string, Alvo][][] = [];
+    for (let i = 0; i < ads.length; i += tamanho) grupos.push(ads.slice(i, i + tamanho));
+    const de = 1 + grupos.length;
+    const out: { fatos: Fatos; n: number; de: number }[] = [{ fatos: { ...f, alvos: Object.fromEntries(camps), lote: { n: 1, de, escopo: "campanhas" } }, n: 1, de }];
+    grupos.forEach((g, i) => out.push({ fatos: { ...f, alvos: Object.fromEntries([...camps, ...g]), lote: { n: i + 2, de, escopo: "anuncios" } }, n: i + 2, de }));
+    return out;
+}
+
+const LOTE = (f: Fatos) => !f.lote || f.lote.de <= 1 ? "" : f.lote.escopo === "campanhas"
+    ? `<lote>Parte ${f.lote.n} de ${f.lote.de}: decida só sobre as CAMPANHAS. Os anúncios vêm nas próximas partes.</lote>\n`
+    : `<lote>Parte ${f.lote.n} de ${f.lote.de}: decida só sobre os ANÚNCIOS desta parte. As campanhas estão aqui como contexto e já foram decididas na parte 1: não repita decisão de campanha.</lote>\n`;
+
 export function montarPedido(f: Fatos, est: Estrategia, correcao?: string[], listas?: Record<string, string[]>): string {
-    const base = `${f.frente === "acompanhamento_diario" ? FRENTE_DIARIA : f.frente === "reestruturacao" ? FRENTE_REESTRUTURACAO(listas || {}) : ""}<contexto_estrategico>\n${JSON.stringify(est)}\n</contexto_estrategico>\n<fatos>\n${JSON.stringify(f)}\n</fatos>`;
+    const base = `${LOTE(f)}${f.frente === "acompanhamento_diario" ? FRENTE_DIARIA : f.frente === "reestruturacao" ? FRENTE_REESTRUTURACAO(listas || {}) : ""}<contexto_estrategico>\n${JSON.stringify(est)}\n</contexto_estrategico>\n<fatos>\n${JSON.stringify(f)}\n</fatos>`;
     return correcao?.length
         ? `${base}\n\nO validador em código rejeitou parte da sua resposta anterior. Corrija só estes pontos e devolva o JSON completo de novo. Se o número não existe nos fatos, tire a decisão.\n${correcao.map(c => `- ${c}`).join("\n")}`
         : base;

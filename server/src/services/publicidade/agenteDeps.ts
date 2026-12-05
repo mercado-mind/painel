@@ -17,7 +17,7 @@ import { planoDeExecucao } from "./execucao";
 import { fichaDoCliente, ultimaFicha } from "./estrategicoDeps";
 import { alertasDaConta, diaDaSemanaSP, diaSemanalDaConta, type Alerta } from "./monitor";
 import {
-    estrategia, extrairDecisoes, historicoDasDecisoes, instrucoesDoGrupo, montarFatos, montarPedido, montarSistema, validar,
+    dividirEmLotes, estrategia, extrairDecisoes, historicoDasDecisoes, instrucoesDoGrupo, montarFatos, montarPedido, montarSistema, validar,
     type Decisao, type Estrategia, type Fatos, type Metas, type TarefaResumo, type Validacao,
 } from "./agente";
 
@@ -182,28 +182,38 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     const soma = (u: any) => { for (const k of Object.keys(usage)) usage[k] += Number(u?.[k] || 0); };
     let val: Validacao | null = null, decisoes: Decisao[] = [], tentativas = 0, erro: string | null = null;
     const stops: string[] = [];
-    try {
-        let pedido = montarPedido(fatos, est, undefined, a.listas);
-        while (tentativas < 2) {
-            tentativas++;
-            const r = await chamarModelo(sistema, pedido, chave, modelo, frente === "reestruturacao" ? 32000 : 24000);
-            stops.push(r.stop);
-            soma(r.usage);
-            const ds = extrairDecisoes(r.texto);
-            if (!ds) { erro = r.stop === "max_tokens" ? "resposta do modelo cortada pelo limite de tamanho, sem nenhuma decisão completa" : `resposta do modelo sem JSON de decisões (início: ${r.texto.slice(0, 120).replace(/\s+/g, " ")})`; pedido = montarPedido(fatos, est, ["Responda só com o JSON {\"decisoes\": [...]}."], a.listas); continue; }
-            decisoes = ds; erro = null;
-            val = validar(ds, fatos, est);
-            if (val.passou) break;
-            pedido = montarPedido(fatos, est, val.rejeitadas.flatMap(x => x.motivos.map(m => `${x.decisao?.alvo_id} (${x.decisao?.acao}): ${m}`)).slice(0, 40), a.listas);
-        }
-    } catch (e) { erro = curto(e); }
+    // Conta grande vai em lotes (campanhas primeiro, depois anúncios em grupos), cada lote com o contexto da conta inteira.
+    const lotes = frente === "reestruturacao" ? [{ fatos, n: 1, de: 1 }] : dividirEmLotes(fatos);
+    const aprovTodas: Decisao[] = [], rejTodas: Validacao["rejeitadas"] = [], errosLote: string[] = [];
+    for (const lote of lotes) {
+        let valL: Validacao | null = null, erroL: string | null = null, t = 0;
+        try {
+            let pedido = montarPedido(lote.fatos, est, undefined, a.listas);
+            while (t < 2) {
+                t++; tentativas++;
+                const r = await chamarModelo(sistema, pedido, chave, modelo, frente === "reestruturacao" ? 32000 : 24000);
+                stops.push(r.stop);
+                soma(r.usage);
+                const ds = extrairDecisoes(r.texto);
+                if (!ds) { erroL = r.stop === "max_tokens" ? "resposta do modelo cortada pelo limite de tamanho, sem nenhuma decisão completa" : `resposta do modelo sem JSON de decisões (início: ${r.texto.slice(0, 120).replace(/\s+/g, " ")})`; pedido = montarPedido(lote.fatos, est, ["Responda só com o JSON {\"decisoes\": [...]}."], a.listas); continue; }
+                decisoes.push(...ds); erroL = null;
+                valL = validar(ds, lote.fatos, est);
+                if (valL.passou) break;
+                pedido = montarPedido(lote.fatos, est, valL.rejeitadas.flatMap(x => x.motivos.map(m => `${x.decisao?.alvo_id} (${x.decisao?.acao}): ${m}`)).slice(0, 40), a.listas);
+            }
+        } catch (e) { erroL = curto(e); }
+        if (valL) { aprovTodas.push(...valL.aprovadas); rejTodas.push(...valL.rejeitadas); }
+        if (erroL) errosLote.push(lotes.length > 1 ? `lote ${lote.n}/${lote.de}: ${erroL}` : erroL);
+    }
+    if (aprovTodas.length || rejTodas.length) val = { aprovadas: aprovTodas, rejeitadas: rejTodas, passou: !rejTodas.length && !errosLote.length };
+    erro = errosLote.length ? errosLote.join(" | ") : null;
 
     const preco = PRECOS[modelo] || PRECOS["claude-opus-5-5"];
     const usd = Math.round(((usage.input_tokens + usage.cache_creation_input_tokens * 1.25 + usage.cache_read_input_tokens * 0.1) * preco[0] + usage.output_tokens * preco[1]) / 1e6 * 1e4) / 1e4;
     const aprovadas = val?.aprovadas || [];
     const status: ResultadoConta["status"] = erro && !val ? "erro" : val?.passou ? "concluido" : "rejeitado";
     await supabase.from("agent_runs").update({
-        status, saida: { decisoes: aprovadas, total_propostas: decisoes.length, tentativas, stop_reason: stops },
+        status, saida: { decisoes: aprovadas, total_propostas: decisoes.length, tentativas, lotes: lotes.length, stop_reason: stops },
         validacao: val ? { aprovadas: aprovadas.length, rejeitadas: val.rejeitadas } : null, passou: val?.passou ?? false,
         erros: erro ? [erro] : [], usage: { ...usage, usd }, terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio,
     }).eq("id", runId);
