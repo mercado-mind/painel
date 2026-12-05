@@ -189,3 +189,17 @@ test("mover de campanha: sobe uma etapa por ciclo (visibilidade não vai direto 
     const passo = { ...salto, etapa_destino: "crescimento", roas_objetivo_proposto: f.regua.cresRoasMin };
     assert.doesNotMatch(JSON.stringify(validar([passo], f).rejeitadas), /salto de etapa/);
 });
+
+test("validador: na contenção, remanejar (cortar de um lado e somar do outro) é permitido", () => {
+    const f = fatos(), est = estrategia(f);
+    const ids = Object.keys(f.alvos).filter(k => k.startsWith("CAMP-") && f.alvos[k].orcamento_diario != null);
+    if (ids.length < 2) return;
+    const [a, b] = ids, oa = f.alvos[a].orcamento_diario!, ob = f.alvos[b].orcamento_diario!;
+    const ev = [{ janela: "7d", metrica: "custo", valor: f.alvos[a].janelas["7d"]?.custo ?? 0 }, { janela: "30d", metrica: "custo", valor: f.alvos[a].janelas["30d"]?.custo ?? 0 }];
+    const corte = base({ alvo_id: a, acao: "ajustar_orcamento", orcamento_proposto: oa - 10, projecao: "x", roas_objetivo_proposto: undefined, evidencia: ev, confianca: "Provável" });
+    const soma = base({ alvo_id: b, acao: "ajustar_orcamento", orcamento_proposto: ob + 10, projecao: "x", roas_objetivo_proposto: undefined, evidencia: ev, confianca: "Provável" });
+    const so = validar([soma], f, est).rejeitadas.flatMap(r => r.motivos).join(" ");
+    assert.match(so, /contenção/);
+    const juntos = validar([corte, soma], f, est).rejeitadas.flatMap(r => r.motivos).join(" ");
+    assert.doesNotMatch(juntos, /contenção/);
+});

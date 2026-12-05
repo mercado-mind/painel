@@ -379,7 +379,7 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua, pa
 - leitura_conta traz contas prontas (LIVE-0511). concentracao: quantos itens fazem 70% do faturamento; com risco=true, proponha diluir (tarefa ou observação na campanha dos campeões). campeoes_misturados: campanha com campeão junto de anúncio novo ou sem venda; proponha separar (mover os fracos, nunca o campeão para a etapa errada). campanhas_7d e remanejamento: antes de aumentar ou cortar verba, use a simulação (valor por dia, faturamento do mês perdido de um lado e ganho do outro com o ROAS 7d) e cite os números. data_sazonal: a menos de 30 dias de uma data, priorize posicionar os anúncios da data (ROAS subindo em degraus, verba e estoque garantidos) e não pause anúncio vendendo; a menos de 7 dias, nenhum corte de verba em campanha que vende.
 - Mudança de orçamento traz em "projecao" a conta com o ROAS 7d: gasto mensal novo × ROAS 7d = faturamento projetado (e o que se perde do outro lado, se for remanejamento).
 - Vá até a última camada antes de decidir e mostre isso em "fatores": o Ads (30d, 15d, 7d), o item (curva, participação no faturamento da conta, recorrência de venda, estoque), o cliente (pedido no grupo, ficha, nao_mexer, produtos_foco), os sinais do painel, a meta e a postura da conta, e o histórico (correções anteriores, avaliações do dono). Um anúncio com CPC alto mas que pesa no faturamento, que o cliente pediu para vender (estoque encalhado) ou que está começando a vender todo dia pede tratamento diferente de um anúncio isolado.
-- Respeite o contexto estratégico (postura, restrições). Em contenção, nenhuma decisão aumenta verba.
+- Respeite o contexto estratégico (postura, restrições). Em contenção, o total de verba não sobe; a ordem é: 1) remanejar (leitura_conta.remanejamento: um ajustar_orcamento para menos na campanha que devolve pouco e outro para mais na que devolve muito e está no teto, com valores que somem zero ou menos); 2) subir o ROAS objetivo das ineficientes; 3) só então cortar. Visibilidade é a última a perder verba (é investimento de giro). Se não usar o remanejamento sugerido, diga por quê.
 - instrucoes_externas são as mensagens do cliente no grupo de WhatsApp (id WA-...). Pedido de meta, teto de gasto, produto ou "não mexer" vale acima da régua: cite o id em instrucao_externa_id e no porquê. Mensagem que não é pedido (dúvida, agradecimento) não é instrução: ignore.
 - ficha_cliente é a leitura do estratégico sobre o cliente: respeite nao_mexer e os pedidos_do_cliente (cite o id WA-... no porquê), priorize produtos_foco e trate fora_do_ads como causa antes de mexer em campanha.
 - historico_correcoes de cada alvo vem das suas decisões anteriores medidas 7 dias depois. sem_melhora=true significa que a correção sugerida antes (tarefa, ajuste) não resolveu: só então pausar passa a ser uma opção.
@@ -611,6 +611,10 @@ export interface Validacao { aprovadas: Decisao[]; rejeitadas: { decisao: Decisa
 /** Confere todas as decisões. Também barra aumento de verba quando a estratégia é de contenção. */
 export function validar(decisoes: Decisao[], f: Fatos, est?: Estrategia): Validacao {
     const aprovadas: Decisao[] = [], rejeitadas: { decisao: Decisao; motivos: string[] }[] = [], vistos = new Set<string>();
+    // Remanejamento (LIVE-0511): na contenção, um aumento é permitido quando o mesmo pacote corta pelo menos o mesmo valor em outra campanha.
+    const delta = (d: Decisao) => d?.acao === "ajustar_orcamento" && f.alvos[d.alvo_id]?.orcamento_diario != null ? Number(d.orcamento_proposto) - Number(f.alvos[d.alvo_id].orcamento_diario) : 0;
+    const cortes = (decisoes || []).reduce((t, d) => t + Math.min(0, delta(d)), 0), aumentos = (decisoes || []).reduce((t, d) => t + Math.max(0, delta(d)), 0);
+    const remaneja = aumentos > 0 && aumentos <= -cortes;
     for (const d of decisoes || []) {
         const mot = validarUma(d, f);
         const k = `${d?.alvo_id}|${d?.acao}`;
@@ -618,7 +622,7 @@ export function validar(decisoes: Decisao[], f: Fatos, est?: Estrategia): Valida
         vistos.add(k);
         if (est?.postura === "contencao" && d?.acao === "ajustar_orcamento") {
             const atual = f.alvos[d.alvo_id]?.orcamento_diario;
-            if (atual != null && Number(d.orcamento_proposto) > atual) mot.push("estratégia de contenção: não pode aumentar orçamento");
+            if (atual != null && Number(d.orcamento_proposto) > atual && !remaneja) mot.push("estratégia de contenção: não pode aumentar orçamento (só remanejar: cortar pelo menos o mesmo valor em outra campanha no mesmo pacote)");
         }
         if (mot.length) rejeitadas.push({ decisao: d, motivos: mot }); else aprovadas.push(d);
     }
