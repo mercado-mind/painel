@@ -18,7 +18,7 @@ type RespostaMudancas = {
 
 const ORIGEM: Record<string, [string, string, string]> = {
   gestor: ["Gestor", TOM.info, "Mudança feita na conta: campanha, ROAS objetivo, orçamento, anúncio movido ou pausado no Ads."],
-  sistema: ["Mercado Livre", TOM.mute, "Mudança que o próprio Mercado Livre faz: anúncio sem estoque, item pausado ou excluído. Não conta como decisão do gestor."],
+  sistema: ["Mercado Livre", TOM.mute, "Mudança que o próprio Mercado Livre faz: anúncio sem sem anúncio ativo, em espera ou excluído. Não conta como decisão do gestor."],
 };
 const FILTROS: [string, string][] = [["todas", "Todas"], ["gestor", "Gestor"], ["sistema", "Mercado Livre"]];
 
@@ -67,7 +67,7 @@ export function MudancasDoDia({ abrirConta }: { abrirConta: (id: string) => void
         <div className="grid gap-2 sm:grid-cols-3">
           <Mini titulo="Contas com mudança" valor={`${r.contasComMudanca} de ${r.contasComparadas || r.contasComFoto}`} />
           <Mini titulo="Feitas na conta (gestor)" valor={String(r.gestor)} />
-          <Mini titulo="Feitas pelo Mercado Livre" valor={String(r.sistema)} sub="estoque, item pausado" />
+          <Mini titulo="Feitas pelo Mercado Livre" valor={String(r.sistema)} sub="sem anúncio ativo, em espera" />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Filtros valor={filtro} set={setFiltro} contagem={{ todas: r.itens.length, gestor: r.gestor, sistema: r.sistema }} />
@@ -95,7 +95,7 @@ export function MudancasDaConta({ mudancas }: { mudancas: Mudanca[] | undefined 
   const lista = (mudancas || []).filter((m) => filtro === "todas" || m.origem === filtro);
   const cont = { todas: mudancas?.length || 0, gestor: (mudancas || []).filter((m) => m.origem === "gestor").length, sistema: (mudancas || []).filter((m) => m.origem === "sistema").length };
   return <Secao titulo="Mudanças na conta" sub="O que mudou de um dia para o outro, do mais recente para o mais antigo."
-    ajuda="Vem da foto diária. Gestor = mudança feita na conta. Mercado Livre = estoque, item pausado ou excluído.">
+    ajuda="Vem da foto diária. Gestor = mudança feita na conta. Mercado Livre = sem anúncio ativo, em espera ou excluído.">
     {!mudancas?.length ? <Vazio titulo="Nenhuma mudança registrada ainda." icone={<History className="h-5 w-5" />}>A foto diária começou agora: as mudanças aparecem a partir do dia seguinte à primeira foto.</Vazio> :
       <div className="space-y-3"><Filtros valor={filtro} set={setFiltro} contagem={cont} />
         <ul className="-mx-4 divide-y divide-slate-100">{lista.map((m, i) => <Linha key={`${m.dia}-${m.entidade_id}-${m.tipo}-${i}`} m={m} comConta={false} />)}</ul></div>}

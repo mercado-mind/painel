@@ -59,14 +59,14 @@ export interface JanelaPayload { janela: string; date_from: string; date_to: str
 /** Junta as 4 janelas de uma conta: uma linha por anúncio e por campanha, com as métricas de cada janela lado a lado. */
 export function comparativo(linhas: JanelaPayload[]) {
     const janelas: Record<string, any> = {};
-    const ads = new Map<string, { item_id: string; mlb_id: string | null; title: string; status: string; campaign_id: string; campaign_name: string; j: Record<string, M> }>();
+    const ads = new Map<string, { item_id: string; mlb_id: string | null; ad_group_id?: string; title: string; status: string; campaign_id: string; campaign_name: string; j: Record<string, M> }>();
     const camps = new Map<string, { id: string; name: string; status: string; strategy: string | null; roas_target: number | null; budget: number | null; j: Record<string, M> }>();
     for (const l of linhas) {
         const p = l.payload || {};
         janelas[l.janela] = { status: l.status, error: l.error, warnings: Array.isArray(l.warnings) ? l.warnings : [], date_from: l.date_from, date_to: l.date_to, collected_at: l.collected_at, totals: p.totals || null, coverage: p.coverage || null };
         for (const a of (p.ads || []) as AdRow[]) {
             const k = a.mlb_id || a.item_id;
-            const cur = ads.get(k) || { item_id: a.item_id, mlb_id: a.mlb_id, title: a.title, status: a.status, campaign_id: a.campaign_id, campaign_name: a.campaign_name, j: {} };
+            const cur = ads.get(k) || { item_id: a.item_id, mlb_id: a.mlb_id, ad_group_id: (a as any).ad_group_id, title: a.title, status: a.status, campaign_id: a.campaign_id, campaign_name: a.campaign_name, j: {} };
             // A janela mais curta é a foto mais recente do status e da campanha.
             if (l.janela === "d1" || l.janela === "7d" || !cur.title) Object.assign(cur, { title: a.title || cur.title, status: a.status, campaign_id: a.campaign_id, campaign_name: a.campaign_name });
             cur.j[l.janela] = a.metrics;
