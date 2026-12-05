@@ -1,0 +1,77 @@
+/**
+ * Relatório semanal (pub-relatorio), lógica pura. Depois da análise semanal, monta a mensagem da conta para o cliente
+ * no formato do SOP: como foi a semana, o que foi feito/recomendado e o que depende do cliente.
+ * Fase 1: fica como RASCUNHO no painel para o dono aprovar ou editar; nada é enviado.
+ * O validador confere que todo valor em R$ e todo ROAS citado existe nos números dados. Testes em publicidadeRelatorio.test.ts.
+ */
+
+export interface InsumosRelatorio {
+    conta: string;
+    semana: { ate: string; investimento_7d: number; receita_7d: number; roas_7d: number | null; vendas_7d: number; media_semanal_30d: { investimento: number; receita: number; roas: number | null; vendas: number } };
+    metas: { investimento: number | null; roas: number | null } | null;
+    postura: string;
+    mudancas: { alvo: string; sugestao: string; porque: string }[];
+    tarefas: { alvo: string; sugestao: string }[];
+    pedidos_do_cliente: { id: string; pedido: string }[];
+    fora_do_ads: string[];
+}
+
+export interface Relatorio { mensagem: string; destaques: string[]; depende_do_cliente: string[] }
+
+export function montarSistemaRelatorio(listas: Record<string, string[]>): string {
+    const l = (t: string, xs?: string[]) => (xs?.length ? `## ${t}\n${xs.map(x => `- ${x}`).join("\n")}\n` : "");
+    return [`Você escreve o relatório semanal de Publicidade (Mercado Livre Ads) que a Mercado Mind manda para o cliente no WhatsApp.
+Fase atual: o agente recomenda e a equipe executa. Então escreva "recomendamos"/"vamos ajustar", nunca "ajustamos" ou "alteramos" (nada foi executado ainda).`,
+        l("Estrutura do relatório", listas["rel-estrutura"]), l("O que considerar", listas["rel-le"]), l("O que entregar", listas["rel-entrega"]),
+        `## Regras
+- Use só os números dados. Valores em R$ com vírgula decimal (R$ 1.234,56). ROAS com uma casa (ROAS 7,3).
+- Curto: no máximo 12 linhas. Tom próximo e profissional, sem jargão. *negrito* do WhatsApp só nos números-chave.
+- Compare a semana com a média semanal dos últimos 30 dias. Não invente causa.
+- Termine com o que depende do cliente (estoque, preço, aprovação), se houver.
+- Sem emoji.
+
+Saída: SÓ um JSON {"mensagem": "...", "destaques": ["..."], "depende_do_cliente": ["..."]}`].filter(Boolean).join("\n");
+}
+
+export function montarPedidoRelatorio(i: InsumosRelatorio): string { return `<dados>\n${JSON.stringify(i)}\n</dados>`; }
+
+export function extrairRelatorio(texto: string): Relatorio | null {
+    const t = String(texto || "").replace(/```(json)?/g, "");
+    const a = t.indexOf("{"), b = t.lastIndexOf("}");
+    if (a < 0 || b <= a) return null;
+    try {
+        const o = JSON.parse(t.slice(a, b + 1));
+        if (typeof o?.mensagem !== "string" || !o.mensagem.trim()) return null;
+        return { mensagem: o.mensagem.trim(), destaques: Array.isArray(o.destaques) ? o.destaques.map(String).slice(0, 6) : [], depende_do_cliente: Array.isArray(o.depende_do_cliente) ? o.depende_do_cliente.map(String).slice(0, 6) : [] };
+    } catch { return null; }
+}
+
+const brNum = (s: string) => Number(s.replace(/\./g, "").replace(",", "."));
+
+/** Todos os números do insumo (para conferir o texto). */
+function numerosDe(v: unknown, out: number[] = []): number[] {
+    if (typeof v === "number" && Number.isFinite(v)) out.push(v);
+    else if (Array.isArray(v)) v.forEach(x => numerosDe(x, out));
+    else if (v && typeof v === "object") Object.values(v).forEach(x => numerosDe(x, out));
+    return out;
+}
+
+/** Confere R$ e ROAS citados contra os números dados (1% de folga, arredondamento). */
+export function validarRelatorio(r: Relatorio, i: InsumosRelatorio): string[] {
+    const ok = numerosDe(i);
+    const bate = (n: number) => ok.some(x => Math.abs(x - n) <= Math.max(0.6, Math.abs(x) * 0.01));
+    const erros: string[] = [];
+    for (const m of r.mensagem.matchAll(/R\$\s*([\d.]+(?:,\d+)?)/g)) { const n = brNum(m[1]); if (!bate(n)) erros.push(`valor R$ ${m[1]} não está nos dados`); }
+    for (const m of r.mensagem.matchAll(/ROAS\s*(?:de\s*)?([\d]+(?:,\d+)?)/gi)) { const n = brNum(m[1]); if (!bate(n)) erros.push(`ROAS ${m[1]} não está nos dados`); }
+    if (/\b(ajustamos|alteramos|pausamos|movemos|subimos|reduzimos)\b/i.test(r.mensagem)) erros.push("fase de recomendação: não diga que algo já foi feito");
+    if (r.mensagem.split("\n").length > 16) erros.push("mensagem longa demais (máximo 12 linhas)");
+    return erros;
+}
+
+/** Números da semana a partir dos totais da conta (janelas 7d e 30d). */
+export function semanaDe(totais: Partial<Record<"30d" | "7d", { custo: number; receita: number; roas: number; unidades: number }>>, ate: string): InsumosRelatorio["semana"] {
+    const s7 = totais["7d"], s30 = totais["30d"];
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    const m = s30 ? { investimento: r2(s30.custo * 7 / 30), receita: r2(s30.receita * 7 / 30), roas: s30.custo > 0 ? r2(s30.receita / s30.custo) : null, vendas: Math.round(s30.unidades * 7 / 30) } : { investimento: 0, receita: 0, roas: null, vendas: 0 };
+    return { ate, investimento_7d: s7?.custo || 0, receita_7d: s7?.receita || 0, roas_7d: s7 && s7.custo > 0 ? s7.roas : null, vendas_7d: s7?.unidades || 0, media_semanal_30d: m };
+}

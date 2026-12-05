@@ -13,6 +13,8 @@ import { ClickUpService } from "../clickupService";
 import { analisarConta, nomesDasContas } from "./analiseDeps";
 import { mensagensDoGrupo, relatorioDoGestor } from "./whatsappGestor";
 import { secaoPadroes } from "./aprendizado";
+import { planoDeExecucao } from "./execucao";
+import { fichaDoCliente, ultimaFicha } from "./estrategicoDeps";
 import { alertasDaConta, diaDaSemanaSP, diaSemanalDaConta, type Alerta } from "./monitor";
 import {
     estrategia, extrairDecisoes, historicoDasDecisoes, instrucoesDoGrupo, montarFatos, montarPedido, montarSistema, validar,
@@ -20,9 +22,8 @@ import {
 } from "./agente";
 
 export const AGENTE_SLUG = "pub-decisor";
-export const PRECOS: Record<string, [number, number]> = { "claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10], "claude-haiku-5-5": [0.1, 0.5] };
-export const pubModelo = () => { const m = process.env.PUB_CLAUDE_MODEL?.trim() || ""; return m in PRECOS ? m : "claude-opus-5-5"; };
-export const pubChave = () => process.env.ANTHROPIC_API_KEY_PUB?.trim() || process.env.ANTHROPIC_API_KEY?.trim() || "";
+export { PRECOS, chamarModelo, custoUsd, pubChave, pubModelo } from "./modelo";
+import { PRECOS, chamarModelo, custoUsd, pubChave, pubModelo } from "./modelo";
 const spDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
 const curto = (e: unknown) => String((e as any)?.message || e).slice(0, 300);
 
@@ -133,27 +134,11 @@ export async function padroesAprovados(): Promise<string> {
     return secaoPadroes((data || []).map(p => ({ id: String(p.id), titulo: String(p.titulo), gatilho: String(p.gatilho), acao: String(p.acao) })));
 }
 
-export function custoUsd(usage: Record<string, number>, modelo: string) {
-    const preco = PRECOS[modelo] || PRECOS["claude-opus-5-5"];
-    return Math.round(((Number(usage.input_tokens || 0) + Number(usage.cache_creation_input_tokens || 0) * 1.25 + Number(usage.cache_read_input_tokens || 0) * 0.1) * preco[0] + Number(usage.output_tokens || 0) * preco[1]) / 1e6 * 1e4) / 1e4;
-}
-
-/* ───────── Modelo ───────── */
-
-export async function chamarModelo(sistema: string, pedido: string, chave: string, modelo: string) {
-    const { default: Anthropic } = await import("@anthropic-ai/sdk");
-    const client = new Anthropic({ apiKey: chave, timeout: 240_000, maxRetries: 1 });
-    const req: any = { model: modelo, max_tokens: 8000, system: [{ type: "text", text: sistema, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: pedido }] };
-    const r: any = await client.messages.create(req);
-    const texto = (r.content || []).map((b: any) => (b.type === "text" ? b.text : "")).join("");
-    return { texto, usage: r.usage || {} };
-}
-
 /* ───────── Uma conta ───────── */
 
 export interface ResultadoConta { owner_id: string; cliente: string; run_id: string | null; status: "concluido" | "rejeitado" | "erro" | "sem_dados"; decisoes: number; rejeitadas: number; erro?: string; usd?: number }
 
-export type Frente = "otimizacao_semanal" | "acompanhamento_diario";
+export type Frente = "otimizacao_semanal" | "acompanhamento_diario" | "reestruturacao";
 export async function decidirConta(ownerId: string, opts: { agora?: Date; origem?: string; parentRunId?: string | null; traceId?: string; frente?: Frente; foco?: Set<string>; alertas?: Alerta[] } = {}): Promise<ResultadoConta> {
     const frente: Frente = opts.frente || "otimizacao_semanal";
     const agora = opts.agora || new Date(), dia = spDay(agora);
@@ -164,13 +149,13 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     if (!a) return { owner_id: ownerId, cliente: nome, run_id: null, status: "sem_dados", decisoes: 0, rejeitadas: 0 };
 
     const listas = await listasDoCliente(ownerId).catch(() => []);
-    const [metas, tarefas, notaClickup, msgs] = await Promise.all([metasDoMes(ownerId, dia).catch(() => null), tarefasRecentes(listas, dia).catch(() => []), notaDoGestor(listas, dia).catch(() => null), mensagensDoGrupo(ownerId).catch(() => null)]);
+    const [metas, tarefas, notaClickup, msgs] = await Promise.all([metasDoMes(ownerId, dia).catch(() => null), tarefasRecentes(listas, dia).catch(() => []), notaDoGestor(listas, dia).catch(() => null), mensagensDoGrupo(ownerId, 30).catch(() => null)]);
     // Lado do gestor: anotação no ClickUp; se vazia, o relatório que ele mandou no grupo de WhatsApp do cliente.
     const rel = msgs ? relatorioDoGestor(msgs) : [];
     const nota = notaClickup?.texto ? { ...notaClickup, fonte: "clickup" } : rel.length
         ? { texto: rel.map(m => `[${new Date(m.em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${m.autor}] ${m.texto}`).join("\n\n").slice(0, 6000), tarefa: notaClickup?.tarefa || null, concluida: rel[0].em, fonte: "whatsapp" }
         : notaClickup ? { ...notaClickup, fonte: msgs ? "clickup+whatsapp_vazio" : "clickup" } : null;
-    const fatos: Fatos = montarFatos({ conta: a.cliente, ownerId, dia, regua: a.regua, comp: a, classificacao: a.classificacao, metas, tarefas, itemDe: a.itemDe, foco: opts.foco });
+    const fatos: Fatos = montarFatos({ conta: a.cliente, ownerId, dia, regua: a.regua, comp: a, classificacao: a.classificacao, metas, tarefas, itemDe: a.itemDe, foco: opts.foco, todos: frente === "reestruturacao", maxAnuncios: frente === "reestruturacao" ? 120 : undefined });
     fatos.frente = frente;
     if (opts.alertas?.length) fatos.alertas = opts.alertas;
     fatos.correcoes_dono = await correcoesDoDono(ownerId).catch(() => []);
@@ -178,7 +163,14 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     const hist = historicoDasDecisoes(await historicoDaConta(ownerId).catch(() => []));
     for (const [k, h] of hist) if (fatos.alvos[k]) fatos.alvos[k].historico_correcoes = h;
     const est: Estrategia = estrategia(fatos);
-    const runId = randomUUID(), traceId = opts.traceId || randomUUID(), inicio = Date.now();
+    // Ficha do cliente (estratégico v1): nova 1x por semana; no acompanhamento diário só reaproveita a última.
+    const traceId0 = opts.traceId || randomUUID();
+    let usdFicha = 0;
+    const fc = frente === "acompanhamento_diario"
+        ? await ultimaFicha(ownerId).catch(() => null)
+        : await fichaDoCliente(ownerId, { cliente: a.cliente, metas, numeros: { gasto30: est.gasto30, roas30: est.roas30, roas7: est.roas7, pctMeta: est.pctMeta, postura: est.postura }, msgs, listas, agora, traceId: traceId0 }).catch(() => null);
+    if (fc) { fatos.ficha_cliente = fc.ficha; usdFicha = (fc as any).usd || 0; }
+    const runId = randomUUID(), traceId = traceId0, inicio = Date.now();
     await supabase.from("agent_runs").insert({
         id: runId, trace_id: traceId, parent_run_id: opts.parentRunId || null, agent_slug: AGENTE_SLUG, operacao: frente, status: "em_execucao",
         entrada: { owner_id: ownerId, cliente: a.cliente, dia, origem: opts.origem || "cron", fatos, estrategia: est, nota_gestor: nota, grupo_whatsapp: msgs ? { mensagens: msgs.length, do_gestor: msgs.filter(m => m.doGestor).length } : null, cobertura: a.classificacao.cobertura },
@@ -190,17 +182,17 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     const soma = (u: any) => { for (const k of Object.keys(usage)) usage[k] += Number(u?.[k] || 0); };
     let val: Validacao | null = null, decisoes: Decisao[] = [], tentativas = 0, erro: string | null = null;
     try {
-        let pedido = montarPedido(fatos, est);
+        let pedido = montarPedido(fatos, est, undefined, a.listas);
         while (tentativas < 2) {
             tentativas++;
-            const r = await chamarModelo(sistema, pedido, chave, modelo);
+            const r = await chamarModelo(sistema, pedido, chave, modelo, frente === "reestruturacao" ? 16000 : 8000);
             soma(r.usage);
             const ds = extrairDecisoes(r.texto);
-            if (!ds) { erro = "resposta do modelo sem JSON de decisões"; pedido = montarPedido(fatos, est, ["Responda só com o JSON {\"decisoes\": [...]}."]); continue; }
+            if (!ds) { erro = "resposta do modelo sem JSON de decisões"; pedido = montarPedido(fatos, est, ["Responda só com o JSON {\"decisoes\": [...]}."], a.listas); continue; }
             decisoes = ds; erro = null;
             val = validar(ds, fatos, est);
             if (val.passou) break;
-            pedido = montarPedido(fatos, est, val.rejeitadas.flatMap(x => x.motivos.map(m => `${x.decisao?.alvo_id} (${x.decisao?.acao}): ${m}`)).slice(0, 40));
+            pedido = montarPedido(fatos, est, val.rejeitadas.flatMap(x => x.motivos.map(m => `${x.decisao?.alvo_id} (${x.decisao?.acao}): ${m}`)).slice(0, 40), a.listas);
         }
     } catch (e) { erro = curto(e); }
 
@@ -222,15 +214,15 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
                 alvo_tipo: alvo?.tipo || "anuncio", alvo_id: d.alvo_id, alvo_nome: alvo?.nome || d.alvo_id, acao: d.acao, regra: String(d.regra).slice(0, 60),
                 evidencia: d.evidencia, tendencia: d.tendencia, confianca: d.confianca, alternativa_descartada: d.alternativa_descartada, muda_se: d.muda_se,
                 // Retrato do alvo no dia da decisão: a tela mostra os números lado a lado sem depender do log.
-                decisao: { ...d, alvo_snapshot: alvo ? { janelas: alvo.janelas, item: alvo.item || null, campanha_atual: alvo.campanha_atual || null, etapa: alvo.etapa, roas_objetivo: alvo.roas_objetivo ?? null, orcamento_diario: alvo.orcamento_diario ?? null, preco: alvo.preco ?? null, estoque: alvo.estoque ?? null } : null },
+                decisao: { ...d, plano_execucao: planoDeExecucao(d, fatos), alvo_snapshot: alvo ? { janelas: alvo.janelas, item: alvo.item || null, campanha_atual: alvo.campanha_atual || null, etapa: alvo.etapa, roas_objetivo: alvo.roas_objetivo ?? null, orcamento_diario: alvo.orcamento_diario ?? null, preco: alvo.preco ?? null, estoque: alvo.estoque ?? null } : null },
                 validacao: { passou: true }, status: "registrada",
             };
         });
         const { error } = await supabase.from("ads_agent_decisoes").insert(linhas);
         if (error) console.error("[PUB-AGENTE] Falha ao gravar decisões:", error.message);
-        await supabase.from("agent_events").insert({ tipo: "publicidade.decisao.registrada", setor_origem: "publicidade", agent_slug: AGENTE_SLUG, trace_id: traceId, payload: { run_id: runId, owner_id: ownerId, dia, frente, decisoes: aprovadas.length }, status: "pendente" });
+        await supabase.from("agent_events").insert({ tipo: "publicidade.decisao.registrada", setor_origem: "publicidade", agent_slug: AGENTE_SLUG, trace_id: traceId, payload: { run_id: runId, owner_id: ownerId, cliente: a.cliente, dia, frente, decisoes: aprovadas.length }, status: "pendente" });
     }
-    return { owner_id: ownerId, cliente: a.cliente, run_id: runId, status, decisoes: aprovadas.length, rejeitadas: val?.rejeitadas.length || 0, erro: erro || undefined, usd };
+    return { owner_id: ownerId, cliente: a.cliente, run_id: runId, status, decisoes: aprovadas.length, rejeitadas: val?.rejeitadas.length || 0, erro: erro || undefined, usd: Math.round((usd + usdFicha) * 1e4) / 1e4 };
 }
 
 /* ───────── Todas as contas (cron) ───────── */

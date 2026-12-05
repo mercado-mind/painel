@@ -1,0 +1,84 @@
+/**
+ * Estratégico (pub-estrategico v1), lógica pura. Monta a FICHA DO CLIENTE: o que o cliente quer, o que não quer,
+ * quais produtos importam e o que está acontecendo fora do Ads. Fontes: grupo de WhatsApp (30 dias), ClickUp
+ * (tarefas e comentários de 30 dias), metas do mês e os números da conta. Roda 1x por semana por conta, antes da
+ * análise semanal; o decisor recebe a ficha junto dos fatos.
+ * A postura (crescer/conter/recuperar) continua em código (estrategia() em agente.ts): a ficha não decide verba,
+ * explica o contexto. Testado em server/tests/publicidadeEstrategico.test.ts.
+ */
+
+export interface Ficha {
+    resumo: string;
+    objetivo: string;
+    pedidos_do_cliente: { id: string; pedido: string; data: string }[];
+    nao_mexer: string[];
+    produtos_foco: string[];
+    fora_do_ads: string[];
+    riscos: string[];
+    perguntas_em_aberto: string[];
+}
+
+export interface InsumosFicha {
+    conta: string;
+    metas: { faturamento: number | null; investimento: number | null; roas: number | null; tacos: number | null } | null;
+    numeros: { gasto30: number; roas30: number | null; roas7: number | null; pctMeta: number | null; postura: string };
+    mensagens: { id: string; autor: string; texto: string; data: string; doGestor: boolean }[];
+    tarefas: { nome: string; status: string; data: string; comentarios: string[] }[];
+    ficha_anterior: Ficha | null;
+}
+
+export function montarSistemaEstrategico(): string {
+    return `Você é o Estratégico do setor de Publicidade (Mercado Livre Ads) da Mercado Mind. Você não decide lance nem verba.
+Seu trabalho: ler o que o cliente falou no grupo de WhatsApp, o que a equipe registrou no ClickUp e as metas do mês, e montar a FICHA DO CLIENTE que o decisor vai ler antes de mexer na conta.
+
+Regras:
+- Só escreva o que está nas fontes. Nada de suposição sobre o negócio do cliente.
+- pedidos_do_cliente: pedidos explícitos do cliente (meta, teto de gasto, produto a priorizar, "não mexer", lançamento). Cite o id da mensagem (WA-...). Mensagem do gestor não é pedido do cliente.
+- nao_mexer: produtos ou campanhas que o cliente pediu para não alterar (com o motivo, se houver).
+- produtos_foco: produtos que o cliente ou a equipe disseram que são prioridade.
+- fora_do_ads: o que afeta o Ads mas não é campanha: estoque, preço, Full, foto, lançamento, sazonalidade (das tarefas e mensagens).
+- riscos: o que pode dar errado nas próximas semanas (estoque acabando, meta estourando, cliente insatisfeito).
+- perguntas_em_aberto: o que falta saber do cliente para decidir melhor.
+- Se a ficha anterior ainda vale, mantenha os itens e só atualize o que mudou.
+- Português simples. Listas curtas (no máximo 6 itens cada). resumo: 2 frases.
+
+Saída: SÓ um JSON {"ficha": {"resumo": "...", "objetivo": "...", "pedidos_do_cliente": [{"id": "WA-...", "pedido": "...", "data": "DD/MM"}], "nao_mexer": [], "produtos_foco": [], "fora_do_ads": [], "riscos": [], "perguntas_em_aberto": []}}`;
+}
+
+export function montarPedidoEstrategico(i: InsumosFicha): string {
+    return `<conta>${i.conta}</conta>\n<metas_do_mes>${JSON.stringify(i.metas)}</metas_do_mes>\n<numeros>${JSON.stringify(i.numeros)}</numeros>\n<ficha_anterior>${JSON.stringify(i.ficha_anterior)}</ficha_anterior>\n<whatsapp_30d>${JSON.stringify(i.mensagens)}</whatsapp_30d>\n<clickup_30d>${JSON.stringify(i.tarefas)}</clickup_30d>`;
+}
+
+export function extrairFicha(texto: string): Ficha | null {
+    const t = String(texto || "").replace(/```(json)?/g, "");
+    const a = t.indexOf("{"), b = t.lastIndexOf("}");
+    if (a < 0 || b <= a) return null;
+    try { const o = JSON.parse(t.slice(a, b + 1)); return o?.ficha && typeof o.ficha === "object" ? o.ficha : null; } catch { return null; }
+}
+
+const lista = (v: unknown, n = 6) => (Array.isArray(v) ? v.map(x => String(x ?? "").trim()).filter(Boolean).slice(0, n) : []);
+
+/** Normaliza a ficha e tira pedido que cita mensagem inexistente ou do gestor (o cliente não disse aquilo). */
+export function validarFicha(f: Ficha, mensagens: InsumosFicha["mensagens"]): { ficha: Ficha; removidos: string[] } {
+    const doCliente = new Set(mensagens.filter(m => !m.doGestor).map(m => m.id));
+    const removidos: string[] = [];
+    const pedidos = (Array.isArray(f?.pedidos_do_cliente) ? f.pedidos_do_cliente : []).filter(p => {
+        const ok = p && doCliente.has(String(p.id));
+        if (!ok) removidos.push(`pedido sem mensagem do cliente: ${p?.id || "?"}`);
+        return ok;
+    }).slice(0, 8).map(p => ({ id: String(p.id), pedido: String(p.pedido || "").slice(0, 300), data: String(p.data || "") }));
+    return {
+        ficha: {
+            resumo: String(f?.resumo || "").slice(0, 400), objetivo: String(f?.objetivo || "").slice(0, 300), pedidos_do_cliente: pedidos,
+            nao_mexer: lista(f?.nao_mexer), produtos_foco: lista(f?.produtos_foco), fora_do_ads: lista(f?.fora_do_ads),
+            riscos: lista(f?.riscos), perguntas_em_aberto: lista(f?.perguntas_em_aberto),
+        },
+        removidos,
+    };
+}
+
+/** Ficha ainda vale? (até 7 dias). */
+export function fichaValida(em: string | null | undefined, agora: Date): boolean {
+    if (!em) return false;
+    return agora.getTime() - new Date(em).getTime() < 7 * 86400_000;
+}
