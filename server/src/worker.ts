@@ -47,6 +47,8 @@ import { PROMOTION_TRANSFER_QUEUE } from "./queues/promotionTransferQueue";
 import { PromotionTransferJobService } from "./services/promotionTransferJobService";
 import { CLICKUP_WEBHOOK_QUEUE } from "./queues/clickupWebhookQueue";
 import { ClickUpWebhookJob, ClickUpWebhookJobService } from "./services/clickupWebhookJobService";
+import { ANUNCIO_FLOW_QUEUE } from "./queues/anuncioFlowQueue";
+import { AnuncioFlowJobService } from "./services/anuncioFlowJobService";
 import { scheduleCommentWebhookSetupOnBoot } from "./services/clickupWebhookCommentSetupRuntime";
 
 dotenv.config();
@@ -297,6 +299,20 @@ async function runWorker() {
             await ClickUpWebhookJobService.process(job.data as ClickUpWebhookJob);
         }, { connection: redisConnection, concurrency: 4 }));
         console.log("[WORKER] Fila persistente de CLICKUP_WEBHOOK ativa.");
+
+        // [Fase 1] Fluxo de anúncio (geração de imagem). Concurrency 1: geração é pesada.
+        const anuncioFlowWorker = manageWorker(new Worker(ANUNCIO_FLOW_QUEUE, async (job: any) => {
+            console.log(`[WORKER] Processando ANUNCIO_FLOW tarefa ${job.data.taskId}`);
+            await AnuncioFlowJobService.process(job.data);
+        }, { connection: redisConnection, concurrency: 1 }));
+        anuncioFlowWorker.on("failed", async (job: any, err: any) => {
+            console.error(`[WORKER] Falha no ANUNCIO_FLOW ${job?.id}:`, err.message);
+            const attempts = Number(job?.opts?.attempts || 1);
+            if (job && job.attemptsMade >= attempts) {
+                await AnuncioFlowJobService.markFailed(job.data.taskId, err.message).catch(() => {});
+            }
+        });
+        console.log("[WORKER] Fila persistente de ANUNCIO_FLOW ativa.");
         // Confere/acrescenta os eventos de comentário no webhook (lock evita execução dupla).
         scheduleCommentWebhookSetupOnBoot();
 

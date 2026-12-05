@@ -125,6 +125,27 @@ export class ClickUpService {
         }
     }
 
+    /** Move a tarefa para um status (nome exato do status na lista). */
+    static async updateTaskStatus(taskId: string, status: string) {
+        return this.requestWithRetry(() => axios.put(
+            `https://api.clickup.com/api/v2/task/${taskId}`,
+            { status },
+            { headers: this.getHeaders() }
+        ));
+    }
+
+    /** Anexa um arquivo (buffer) a uma tarefa existente (mesmo endpoint usado no createTask). */
+    static async attachBufferToTask(taskId: string, buffer: Buffer, filename: string, contentType = "image/png") {
+        const form = new FormData();
+        form.append("attachment", buffer, { filename, contentType });
+        const headers = { Authorization: process.env.CHAVE_CLICKUP!, ...form.getHeaders() };
+        return this.requestWithRetry(() => axios.post(
+            `https://api.clickup.com/api/v2/task/${taskId}/attachment`,
+            form,
+            { headers }
+        ));
+    }
+
     static async getFolders(spaceId: string = CLICKUP_SPACE_ID) {
         try {
             const response = await this.requestWithRetry(() => axios.get(

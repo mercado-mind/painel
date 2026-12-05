@@ -8,6 +8,8 @@ import { isValidClickUpWebhook } from "../utils/clickupWebhookSecurity";
 import { supabase } from "../config/supabase";
 import { getMonthlyContractCycle } from "../utils/contractCycle";
 import { ClickUpWebhookJobService } from "../services/clickupWebhookJobService";
+import { AnuncioFlowJobService, DEMO_LIST_ID } from "../services/anuncioFlowJobService";
+import { randomUUID } from "crypto";
 import { OperationalControlService } from "../services/operationalControlService";
 import { ClickUpComments, taskExistsInMirror } from "../services/clickupCommentRuntime";
 import { addBusinessDaysSaoPaulo } from "../utils/businessDueDate";
@@ -586,6 +588,17 @@ export class ClickUpController {
             // Criar Tarefa Pai (com arquivos), já com "Tipo de entrega" = Criação de anúncio
             const result = await ClickUpService.createTask(listId, taskPayload, files, { deliveryType: "adCreation" });
             const parentTaskId = result.task.id;
+
+            // [Fase 1] Gatilho do fluxo de anúncio — SÓ na lista DEMO. Enfileira a geração de
+            // imagem (BullMQ) e segue; o worker roda o trabalho pesado. Nada de cliente real.
+            if (listId === DEMO_LIST_ID) {
+                void AnuncioFlowJobService.enqueue({
+                    taskId: parentTaskId,
+                    listId,
+                    traceId: randomUUID(),
+                    userId: req.user?.id ?? null,
+                }).catch((e: any) => console.error("[ClickUpController] falha ao enfileirar anuncio-flow:", e?.message));
+            }
 
             // 4. Criar Subtarefas (sem arquivos)
             // Subtarefa 1: Imagem (3 dias)
