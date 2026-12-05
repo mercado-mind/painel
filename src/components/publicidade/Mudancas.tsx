@@ -17,10 +17,10 @@ type RespostaMudancas = {
 };
 
 const ORIGEM: Record<string, [string, string, string]> = {
-  gestor: ["Gestor", TOM.info, "Mudança feita na conta: campanha, ROAS objetivo, orçamento, anúncio movido ou pausado no Ads."],
-  sistema: ["Mercado Livre", TOM.mute, "Mudança que o próprio Mercado Livre faz: anúncio sem sem anúncio ativo, em espera ou excluído. Não conta como decisão do gestor."],
+  gestor: ["Equipe", TOM.info, "Mudança feita por uma pessoa na conta (gestor de tráfego ou cliente): campanha, ROAS objetivo, orçamento, anúncio movido ou pausado. O agente não mexe em nada: está em simulação."],
+  sistema: ["Mercado Livre", TOM.mute, "Mudança automática do próprio Mercado Livre: anúncio sem estoque, em espera, pausado ou excluído pela plataforma. Ninguém da equipe fez."],
 };
-const FILTROS: [string, string][] = [["todas", "Todas"], ["gestor", "Gestor"], ["sistema", "Mercado Livre"]];
+const FILTROS: [string, string][] = [["todas", "Todas"], ["gestor", "Feitas pela equipe"], ["sistema", "Automáticas do Mercado Livre"]];
 
 function Filtros({ valor, set, contagem }: { valor: string; set: (v: string) => void; contagem: Record<string, number> }) {
   return <div className="flex flex-wrap gap-1.5">{FILTROS.map(([k, t]) => <button key={k} type="button" onClick={() => set(k)}
@@ -57,7 +57,7 @@ export function MudancasDoDia({ abrirConta }: { abrirConta: (id: string) => void
     return [...g.entries()];
   }, [itens]);
 
-  const sub = r?.dia && r.diaAnterior ? `Foto de ${dia(r.dia)} comparada com a de ${dia(r.diaAnterior)}.` : "Comparação da foto de hoje com a de ontem.";
+  const sub = `${r?.dia && r.diaAnterior ? `Foto de ${dia(r.dia)} comparada com a de ${dia(r.diaAnterior)}` : "Comparação da foto de hoje com a de ontem"}. O que mudou nas contas de verdade, feito pela equipe ou pelo Mercado Livre. O agente não executa nada (simulação).`;
   return <Secao titulo="Mudanças do dia" sub={sub}
     ajuda="Todo dia, depois da coleta, o painel guarda como cada conta está configurada (campanhas, ROAS objetivo, orçamento, em que campanha cada anúncio está e o status). A lista mostra só o que mudou de um dia para o outro. Mostra o que mudou, não quem mudou: a mensagem do gestor no ClickUp completa essa parte.">
     {q.isLoading ? <Loading /> : q.error || !r ? <Erro error={q.error} /> :
@@ -66,8 +66,8 @@ export function MudancasDoDia({ abrirConta }: { abrirConta: (id: string) => void
       <div className="space-y-3">
         <div className="grid gap-2 sm:grid-cols-3">
           <Mini titulo="Contas com mudança" valor={`${r.contasComMudanca} de ${r.contasComparadas || r.contasComFoto}`} />
-          <Mini titulo="Feitas na conta (gestor)" valor={String(r.gestor)} />
-          <Mini titulo="Feitas pelo Mercado Livre" valor={String(r.sistema)} sub="sem anúncio ativo, em espera" />
+          <Mini titulo="Feitas pela equipe" valor={String(r.gestor)} sub="gestor de tráfego ou cliente" />
+          <Mini titulo="Automáticas do Mercado Livre" valor={String(r.sistema)} sub="sem estoque, em espera, pausado pela plataforma" />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Filtros valor={filtro} set={setFiltro} contagem={{ todas: r.itens.length, gestor: r.gestor, sistema: r.sistema }} />
@@ -95,7 +95,7 @@ export function MudancasDaConta({ mudancas }: { mudancas: Mudanca[] | undefined 
   const lista = (mudancas || []).filter((m) => filtro === "todas" || m.origem === filtro);
   const cont = { todas: mudancas?.length || 0, gestor: (mudancas || []).filter((m) => m.origem === "gestor").length, sistema: (mudancas || []).filter((m) => m.origem === "sistema").length };
   return <Secao titulo="Mudanças na conta" sub="O que mudou de um dia para o outro, do mais recente para o mais antigo."
-    ajuda="Vem da foto diária. Gestor = mudança feita na conta. Mercado Livre = sem anúncio ativo, em espera ou excluído.">
+    ajuda="Vem da foto diária. Equipe = alguém mexeu na conta (gestor de tráfego ou cliente). Mercado Livre = a plataforma mudou sozinha (sem estoque, em espera, excluído). O agente não mexe em nada.">
     {!mudancas?.length ? <Vazio titulo="Nenhuma mudança registrada ainda." icone={<History className="h-5 w-5" />}>A foto diária começou agora: as mudanças aparecem a partir do dia seguinte à primeira foto.</Vazio> :
       <div className="space-y-3"><Filtros valor={filtro} set={setFiltro} contagem={cont} />
         <ul className="-mx-4 divide-y divide-slate-100">{lista.map((m, i) => <Linha key={`${m.dia}-${m.entidade_id}-${m.tipo}-${i}`} m={m} comConta={false} />)}</ul></div>}
