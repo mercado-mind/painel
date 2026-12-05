@@ -42,6 +42,13 @@ export class MLTokenService {
 
         const account = accounts[0] as MLTokenAccount;
 
+        // Conta desconectada: a linha existe (cadastro preservado), mas sem token.
+        // Não tentamos renovar (evita crash em .includes de null) e sinalizamos
+        // de forma distinguível para o chamador abortar de forma limpa.
+        if (!account.access_token || !account.refresh_token) {
+            throw new Error("ML_ACCOUNT_DISCONNECTED");
+        }
+
         // 2. Verificar validade do token
         const expiresAt = new Date(account.expires_at).getTime();
         const now = new Date().getTime();

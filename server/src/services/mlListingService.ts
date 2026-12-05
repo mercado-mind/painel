@@ -700,8 +700,25 @@ export class MLListingService {
         const { logSystemEvent } = await import("../utils/logger");
         await logSystemEvent('info', `Iniciando sincronização de anúncios para conta ${ownerId}`, { ownerId });
 
+        // Checa o token ANTES de marcar "syncing". Se a conta está desconectada
+        // (sem token), aborta de forma limpa: deixa idle e não reagenda — assim um
+        // job zumbi não fica re-marcando "syncing 5%" numa conta já desconectada.
+        let accessToken: string;
+        let mlUserId: string;
+        try {
+            const tok = await MLTokenService.getValidAccessToken(userId, ownerId);
+            accessToken = tok.accessToken;
+            mlUserId = tok.mlUserId;
+        } catch (e: any) {
+            if (String(e?.message || "").includes("ML_ACCOUNT_DISCONNECTED")) {
+                console.log(`[MLListingService] Conta ${ownerId} desconectada — sync abortado (idle, sem retry).`);
+                await this.updateSyncStatus(ownerId, 'idle', 0);
+                return { count: 0, skipped: true } as any;
+            }
+            throw e;
+        }
+
         await this.updateSyncStatus(ownerId, 'syncing', 5);
-        const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
         const statuses = ['active', 'paused', 'closed', 'under_review', 'inactive', 'payment_required'];
         let allItemIdsSet = new Set<string>();

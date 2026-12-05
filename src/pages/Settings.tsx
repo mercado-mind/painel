@@ -252,6 +252,9 @@ export default function Settings() {
             queryClient.removeQueries({ queryKey: ["dashboard"] });
             queryClient.removeQueries({ queryKey: ["ml-accounts"] });
             queryClient.invalidateQueries({ queryKey: ["ml-accounts"] });
+            // O hook useMLAccounts (seletor/AccountSwitcher) usa a chave ["mlAccounts"];
+            // sem invalidar essa, o seletor segue mostrando a conta desconectada (cache).
+            queryClient.invalidateQueries({ queryKey: ["mlAccounts"] });
 
             if (selectedOwnerId === accountToDisconnect.owner_id) {
                 setSelectedAccount(null);
@@ -540,24 +543,45 @@ export default function Settings() {
                                                         <div>
                                                             <p className="font-bold text-slate-900">{getAccountName(account)}</p>
                                                             <div className="flex items-center gap-2">
-                                                                <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                                                                <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest">Conectado</span>
-                                                                <span className="text-[10px] text-slate-400 font-medium ml-2">ID: {account?.ml_user_id}</span>
+                                                                {account?.ml_user_id ? (
+                                                                    <>
+                                                                        <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                                                                        <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest">Conectado</span>
+                                                                        <span className="text-[10px] text-slate-400 font-medium ml-2">ID: {account.ml_user_id}</span>
+                                                                    </>
+                                                                ) : (
+                                                                    <>
+                                                                        <AlertCircle className="h-3 w-3 text-slate-400" />
+                                                                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Desconectado</span>
+                                                                    </>
+                                                                )}
                                                             </div>
                                                         </div>
                                                     </div>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        className="text-slate-400 hover:text-red-600"
-                                                        title="Remover conta"
-                                                        onClick={() => {
-                                                            setAccountToDisconnect(account);
-                                                            setIsDisconnectModalOpen(true);
-                                                        }}
-                                                    >
-                                                        Desconectar
-                                                    </Button>
+                                                    {account?.ml_user_id ? (
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            className="text-slate-400 hover:text-red-600"
+                                                            title="Remover conta"
+                                                            onClick={() => {
+                                                                setAccountToDisconnect(account);
+                                                                setIsDisconnectModalOpen(true);
+                                                            }}
+                                                        >
+                                                            Desconectar
+                                                        </Button>
+                                                    ) : (
+                                                        <Button
+                                                            variant="outline"
+                                                            size="sm"
+                                                            className="text-orange-600 border-orange-200 hover:bg-orange-50"
+                                                            title="Conectar conta do Mercado Livre"
+                                                            onClick={() => window.open('/autorizar-ml', '_blank')}
+                                                        >
+                                                            Conectar
+                                                        </Button>
+                                                    )}
                                                 </div>
 
                                                 <div className="pt-4 border-t border-slate-50 space-y-6">

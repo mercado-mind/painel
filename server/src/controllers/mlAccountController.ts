@@ -196,16 +196,24 @@ export class MLAccountController {
             // Limpar dados DERIVADOS do ML (anúncios, saúde, precificação, alertas).
             // Não são cadastro — são puxados da conta ML e serão repostos no próximo sync
             // após a reconexão. Erros aqui são logados, mas não impedem a desconexão.
-            const [listingsRes, healthRes, pricingRes, alertsRes] = await Promise.all([
+            const [listingsRes, healthRes, pricingRes, alertsRes, syncJobsRes] = await Promise.all([
                 supabase.from('ml_listings').delete().eq('owner_id', owner_id),
                 supabase.from('ml_item_health_cache').delete().eq('owner_id', owner_id),
                 supabase.from('item_pricing').delete().eq('owner_id', owner_id),
                 supabase.from('ml_robot_alerts').delete().eq('owner_id', owner_id),
+                // Encerra jobs de sync pendentes/rodando: sem isso, a view continua
+                // mostrando "Sincronização em Curso" (job queued/processing) e um job
+                // zumbi re-marca "syncing 5%" mesmo após a desconexão.
+                supabase.from('ml_listing_sync_jobs')
+                    .update({ status: 'failed', error_message: 'Conta desconectada pelo usuário', updated_at: new Date().toISOString() })
+                    .eq('owner_id', owner_id)
+                    .in('status', ['queued', 'processing']),
             ]);
             if (listingsRes.error) console.error("[Disconnect] Erro ao limpar ml_listings:", listingsRes.error);
             if (healthRes.error) console.error("[Disconnect] Erro ao limpar ml_item_health_cache:", healthRes.error);
             if (pricingRes.error) console.error("[Disconnect] Erro ao limpar item_pricing:", pricingRes.error);
             if (alertsRes.error) console.error("[Disconnect] Erro ao limpar ml_robot_alerts:", alertsRes.error);
+            if (syncJobsRes.error) console.error("[Disconnect] Erro ao encerrar jobs de sync:", syncJobsRes.error);
 
             console.log(`[Disconnect] Conexão ML da conta ${owner_id} removida (cadastro preservado).`);
             return res.json({ success: true, message: "Conta do Mercado Livre desconectada. O cadastro do cliente foi preservado." });
