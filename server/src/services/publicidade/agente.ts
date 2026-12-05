@@ -290,7 +290,7 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua, pa
 - NUNCA decida no primeiro dado. Toda mudança cruza pelo menos 2 fatores: Ads (30d, 15d, 7d) + o item na aba Métricas (curva ABC atual e anterior, vendas totais de todos os canais, quanto vem do Ads, tendência). Ex.: mover de campanha porque o item virou curva A (antes B), vende todo dia e o ROAS 7d sustenta a etapa seguinte — não só porque o CPC está alto.
 - Conversão baixa só no Ads com o item vendendo bem no orgânico não é problema de oferta: é campanha/lance.
 - correcoes_dono são as avaliações do dono da agência sobre suas decisões anteriores (desta conta e de outras). Elas valem como regra aprendida: não repita o que ele marcou como errado e aplique o que ele explicou. Quando uma correção mudar sua decisão, diga isso no porquê.
-- No máximo 25 decisões, as de maior impacto em investimento primeiro.
+- No máximo 20 decisões, as de maior impacto em investimento primeiro. Seja curto: porque com 2 ou 3 itens de até 140 caracteres; situacao e sugestao com até 120 caracteres; motivo em 1 frase. Alvo sem nada a fazer não precisa de decisão.
 
 ## Saída
 Responda SÓ com um JSON: {"decisoes": [ ... ]}. Cada decisão:
@@ -322,7 +322,7 @@ Padrões da aula (P-R):
 ${(listas["ree-padroes"] || []).map(x => `- ${x}`).join("\n")}
 Cenário sem publicidade:
 ${(listas["ree-zero"] || []).map(x => `- ${x}`).join("\n")}
-Use regra P-R.. em cada decisão. Até 60 decisões (o limite de 25 não vale aqui). Comece pelas campanhas (rotular, unir, criar visibilidade) e depois os anúncios, curva C, B e A.</frente>\n`;
+Use regra P-R.. em cada decisão. Até 50 decisões (o limite de 20 não vale aqui). Comece pelas campanhas (rotular, unir, criar visibilidade) e depois os anúncios, curva C, B e A.</frente>\n`;
 
 export function montarPedido(f: Fatos, est: Estrategia, correcao?: string[], listas?: Record<string, string[]>): string {
     const base = `${f.frente === "acompanhamento_diario" ? FRENTE_DIARIA : f.frente === "reestruturacao" ? FRENTE_REESTRUTURACAO(listas || {}) : ""}<contexto_estrategico>\n${JSON.stringify(est)}\n</contexto_estrategico>\n<fatos>\n${JSON.stringify(f)}\n</fatos>`;
@@ -331,7 +331,10 @@ export function montarPedido(f: Fatos, est: Estrategia, correcao?: string[], lis
         : base;
 }
 
-/** Extrai {"decisoes":[...]} do texto do modelo (com ou sem cerca de código). */
+/**
+ * Extrai {"decisoes":[...]} do texto do modelo (com ou sem cerca de código).
+ * Se a resposta veio cortada no meio, aproveita as decisões completas até o corte em vez de perder tudo.
+ */
 export function extrairDecisoes(texto: string): Decisao[] | null {
     const t = String(texto || "").replace(/```(json)?/g, "");
     const i = t.indexOf("{"), j = t.lastIndexOf("}");
@@ -339,8 +342,21 @@ export function extrairDecisoes(texto: string): Decisao[] | null {
     try {
         const o = JSON.parse(t.slice(i, j + 1));
         const arr = Array.isArray(o) ? o : o?.decisoes;
-        return Array.isArray(arr) ? arr : null;
-    } catch { return null; }
+        if (Array.isArray(arr)) return arr;
+    } catch { /* cortada: tenta aproveitar abaixo */ }
+    const a = t.indexOf("[", t.indexOf("decisoes"));
+    if (a < 0) return null;
+    const out: Decisao[] = [];
+    let nivel = 0, ini = -1, str = false, esc = false;
+    for (let k = a + 1; k < t.length; k++) {
+        const c = t[k];
+        if (str) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') str = false; continue; }
+        if (c === '"') { str = true; continue; }
+        if (c === "{") { if (nivel === 0) ini = k; nivel++; }
+        else if (c === "}") { nivel--; if (nivel === 0 && ini >= 0) { try { out.push(JSON.parse(t.slice(ini, k + 1))); } catch { /* ignora */ } ini = -1; } }
+        else if (c === "]" && nivel === 0) break;
+    }
+    return out.length ? out : null;
 }
 
 /* ───────── Validador (conferência por código) ───────── */

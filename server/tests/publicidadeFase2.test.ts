@@ -73,3 +73,10 @@ test("reestruturação leva os passos e padrões da aba Configuração no pedido
     assert.match(p, /passo A/);
     assert.match(p, /P-R07/);
 });
+
+import { extrairDecisoes } from "../src/services/publicidade/agente";
+test("resposta cortada pelo limite: aproveita as decisões completas", () => {
+    const ds = extrairDecisoes('{"decisoes": [{"alvo_id":"A","acao":"manter","porque":["x \\"y\\" {z}"]},{"alvo_id":"B","acao":"pausar"},{"alvo_id":"C","acao":"mov');
+    assert.deepEqual(ds?.map(d => d.alvo_id), ["A", "B"]);
+    assert.equal(extrairDecisoes("sem json nenhum"), null);
+});

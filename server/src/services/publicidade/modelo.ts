@@ -11,11 +11,15 @@ export function custoUsd(usage: Record<string, number>, modelo: string) {
     return Math.round(((Number(usage.input_tokens || 0) + Number(usage.cache_creation_input_tokens || 0) * 1.25 + Number(usage.cache_read_input_tokens || 0) * 0.1) * preco[0] + Number(usage.output_tokens || 0) * preco[1]) / 1e6 * 1e4) / 1e4;
 }
 
-export async function chamarModelo(sistema: string, pedido: string, chave: string, modelo: string, maxTokens = 8000) {
+/**
+ * Chama o modelo em streaming (sem o limite de tempo das chamadas comuns), com saída grande o bastante para uma
+ * conta inteira. Devolve também stop_reason: "max_tokens" = resposta cortada (o chamador tenta aproveitar o que veio).
+ */
+export async function chamarModelo(sistema: string, pedido: string, chave: string, modelo: string, maxTokens = 24000) {
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
-    const client = new Anthropic({ apiKey: chave, timeout: 240_000, maxRetries: 1 });
+    const client = new Anthropic({ apiKey: chave, timeout: 600_000, maxRetries: 1 });
     const req: any = { model: modelo, max_tokens: maxTokens, system: [{ type: "text", text: sistema, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: pedido }] };
-    const r: any = await client.messages.create(req);
+    const r: any = await client.messages.stream(req).finalMessage();
     const texto = (r.content || []).map((b: any) => (b.type === "text" ? b.text : "")).join("");
-    return { texto, usage: (r.usage || {}) as Record<string, number> };
+    return { texto, usage: (r.usage || {}) as Record<string, number>, stop: String(r.stop_reason || "") };
 }
