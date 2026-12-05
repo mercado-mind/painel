@@ -97,7 +97,7 @@ function Rodadas({ rodadas, contas }: { rodadas: Coleta["rodadas"]; contas: Cont
 }
 
 function DecisoesKpi() {
-  const q = useQuery<{ dia: string | null; placar: { decisoes: number; contas: number } | null }>({ queryKey: ["publicidade", "decisoes", ""], queryFn: () => apiRequest("/api/agente-mm/decisoes", { noCache: true }) as any, retry: false, refetchOnWindowFocus: false });
-  const p = q.data?.placar;
-  return <Kpi titulo="Decisões do agente" valor={p ? String(p.decisoes) : "—"} sub={p && q.data?.dia ? `${p.contas} contas · ${q.data.dia.split("-").reverse().slice(0, 2).join("/")} · simulação` : "nenhuma ainda"} ajuda="Fase 1 (treinamento): o agente decide e registra, mas não executa nada. Avalie cada decisão na aba Decisões." />;
+  const q = useQuery<{ dia: string | null; resumo: { decisoes: number; contas: number; avaliadas: number } | null; pendencias?: { avaliar: number } }>({ queryKey: ["publicidade", "decisoes", ""], queryFn: () => apiRequest("/api/agente-mm/decisoes", { noCache: true }) as any, retry: false, refetchOnWindowFocus: false });
+  const p = q.data?.resumo, falta = q.data?.pendencias?.avaliar ?? 0;
+  return <Kpi titulo="Decisões do agente" valor={p ? String(p.decisoes) : "—"} sub={p && q.data?.dia ? `${p.contas} contas · ${q.data.dia.split("-").reverse().slice(0, 2).join("/")} · ${falta ? `${falta} para você avaliar` : "todas avaliadas"}` : "nenhuma ainda"} ajuda="Fase 1 (treinamento): o agente decide e registra, mas não executa nada. Avalie cada decisão na aba Decisões." />;
 }

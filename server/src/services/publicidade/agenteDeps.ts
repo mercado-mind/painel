@@ -111,7 +111,8 @@ async function historicoDaConta(ownerId: string) {
 export async function gradeSemanal(contas: string[]): Promise<Map<string, number>> {
     const out = new Map<string, number>();
     const desde = Date.now() - 45 * 86400_000;
-    for (const o of contas) {
+    // Em paralelo (8 por vez): em série eram 2 consultas por conta e a tela Decisões levava ~14 s.
+    const uma = async (o: string) => {
         const listas = await listasDoCliente(o).catch(() => []);
         if (listas.length) {
             const { data } = await supabase.from("clickup_tasks").select("due_date").in("list_id", listas).ilike("name", "Análise semanal da conta%").is("deleted_at", null).not("due_date", "is", null).limit(60);
@@ -121,10 +122,11 @@ export async function gradeSemanal(contas: string[]): Promise<Map<string, number
                 const wd = diaDaSemanaSP(new Date(ms)); if (wd >= 1 && wd <= 5) cont.set(wd, (cont.get(wd) || 0) + 1);
             }
             const melhor = [...cont.entries()].sort((a, b) => b[1] - a[1])[0];
-            if (melhor) { out.set(o, melhor[0]); continue; }
+            if (melhor) { out.set(o, melhor[0]); return; }
         }
         out.set(o, diaSemanalDaConta(o));
-    }
+    };
+    for (let i = 0; i < contas.length; i += 8) await Promise.all(contas.slice(i, i + 8).map(o => uma(o).catch(() => { out.set(o, diaSemanalDaConta(o)); })));
     return out;
 }
 

@@ -147,38 +147,43 @@ router.get("/decisoes", async (req, res) => {
     const pedido = String(req.query.dia || "");
     if (pedido && !/^\d{4}-\d{2}-\d{2}$/.test(pedido)) return res.status(400).json({ error: "Dia inválido." });
     try {
-        const diasQ = await supabase.from("ads_agent_decisoes").select("dia").order("dia", { ascending: false }).limit(3000);
+        const hojeSP = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+        // Consultas independentes em paralelo.
+        const [diasQ, rodouQ, ligado] = await Promise.all([
+            supabase.from("ads_agent_decisoes").select("dia").order("dia", { ascending: false }).limit(3000),
+            supabase.from("agent_runs").select("id", { count: "exact", head: true }).eq("agent_slug", AGENTE_SLUG).gte("iniciado_em", new Date(`${hojeSP}T00:00:00-03:00`).toISOString()),
+            rodadaLigada(),
+        ]);
         if (diasQ.error) throw diasQ.error;
         const dias = [...new Set((diasQ.data || []).map(d => String(d.dia)))].slice(0, 30);
-        const hojeSP = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+        const rodouHoje = rodouQ.count;
         // Padrão: hoje, se o agente já rodou hoje (mesmo que tenha falhado); senão o último dia com decisões.
-        const { count: rodouHoje } = await supabase.from("agent_runs").select("id", { count: "exact", head: true }).eq("agent_slug", AGENTE_SLUG).gte("iniciado_em", new Date(`${hojeSP}T00:00:00-03:00`).toISOString());
         if ((rodouHoje || 0) > 0 && !dias.includes(hojeSP)) dias.unshift(hojeSP);
         const dia = pedido || ((rodouHoje || 0) > 0 ? hojeSP : dias[0]) || hojeSP;
-        const base = { dia, dias, ligado: await rodadaLigada(), chave: !!pubChave(), modelo: pubModelo() };
+        const base = { dia, dias, ligado, chave: !!pubChave(), modelo: pubModelo() };
         if (!dia) return res.json({ ...base, contas: [], resumo: null });
-        const [dq, cq] = await Promise.all([
+        const [dq, cq, mon] = await Promise.all([
             supabase.from("ads_agent_decisoes").select("id,run_id,owner_id,frente,alvo_tipo,alvo_id,alvo_nome,acao,regra,evidencia,tendencia,confianca,alternativa_descartada,muda_se,decisao,criado_em").eq("dia", dia).eq("status", "registrada").order("criado_em", { ascending: false }).limit(3000),
             supabase.from("ads_agent_comparativos").select("owner_id,alvo_id,veredito,veredito_por,comentario,resultado_d7").eq("dia", dia),
+            // Alertas do monitor do dia (acompanhamento diário), por conta.
+            supabase.from("agent_runs").select("saida").eq("agent_slug", MONITOR_SLUG).eq("entrada->>dia", dia).order("iniciado_em", { ascending: false }).limit(1),
         ]);
         if (dq.error) throw dq.error;
-        // Alertas do monitor do dia (acompanhamento diário), por conta.
-        const mon = await supabase.from("agent_runs").select("saida").eq("agent_slug", MONITOR_SLUG).eq("entrada->>dia", dia).order("iniciado_em", { ascending: false }).limit(1);
         const alertasPor = new Map<string, any[]>(((mon.data?.[0]?.saida as any)?.por_conta || []).map((x: any) => [String(x.owner_id), (x.alertas || []).map((a: any) => ({ ...a, rotulo: (ROTULO_ALERTA as any)[a.tipo] || a.tipo }))]));
         const ultimaRun = new Map<string, string>();
         for (const d of dq.data || []) if (!ultimaRun.has(String(d.owner_id))) ultimaRun.set(String(d.owner_id), String(d.run_id));
         const decs = (dq.data || []).filter(d => ultimaRun.get(String(d.owner_id)) === String(d.run_id));
         const owners = [...ultimaRun.keys()];
         const runIds = [...new Set(ultimaRun.values())].filter(x => x && x !== "null");
-        const [nomes, runs] = await Promise.all([
+        const [nomes, runs, rels, grade] = await Promise.all([
             nomesDasContas(owners),
             runIds.length ? supabase.from("agent_runs").select("id,status,operacao,modelo,usage,duracao_ms,iniciado_em,entrada->estrategia,entrada->origem,cliente:entrada->>cliente,ficha:entrada->fatos->ficha_cliente,validacao").in("id", runIds) : Promise.resolve({ data: [] as any[] }),
+            runIds.length ? supabase.from("agent_runs").select("id,parent_run_id,status,saida,iniciado_em,erros").eq("agent_slug", RELATORIO_SLUG).in("parent_run_id", runIds).order("iniciado_em", { ascending: false }) : Promise.resolve({ data: [] as any[] }),
+            gradeSemanal([...new Set([...owners, ...alertasPor.keys()])]).catch(() => new Map<string, number>()),
         ]);
         const runPor = new Map((runs.data || []).map((r: any) => [String(r.id), r]));
-        const rels = runIds.length ? await supabase.from("agent_runs").select("id,parent_run_id,status,saida,iniciado_em,erros").eq("agent_slug", RELATORIO_SLUG).in("parent_run_id", runIds).order("iniciado_em", { ascending: false }) : { data: [] as any[] };
         const relPor = new Map<string, any>();
         for (const r of rels.data || []) if (!relPor.has(String(r.parent_run_id))) relPor.set(String(r.parent_run_id), r);
-        const grade = await gradeSemanal([...new Set([...owners, ...alertasPor.keys()])]).catch(() => new Map<string, number>());
         const SEMANA = ["", "segunda", "terça", "quarta", "quinta", "sexta"];
         const diaDe = (o: string) => SEMANA[grade.get(o) ?? diaSemanalDaConta(o)];
         const aval = new Map((cq.data || []).map(v => [`${v.owner_id}|${v.alvo_id}`, v]));
@@ -220,7 +225,8 @@ router.get("/decisoes", async (req, res) => {
         const runsDia = rd.data || [];
         const rodada = {
             execucoes: runsDia.length, concluidas: runsDia.filter((r: any) => r.status === "concluido").length, rodando: runsDia.filter((r: any) => r.status === "em_execucao").length,
-            falhas: runsDia.filter((r: any) => r.status === "erro").map((r: any) => ({ cliente: r.cliente, erro: (r.erros || [])[0] || "erro", em: r.iniciado_em, origem: r.origem })),
+            // Falha que já foi refeita com sucesso depois (mesma conta) não é mais pendência.
+            falhas: runsDia.filter((r: any) => r.status === "erro" && !runsDia.some((o: any) => o.cliente === r.cliente && o.status === "concluido" && String(o.iniciado_em) > String(r.iniciado_em))).map((r: any) => ({ cliente: r.cliente, erro: (r.erros || [])[0] || "erro", em: r.iniciado_em, origem: r.origem })),
             usd: Math.round(runsDia.reduce((s: number, r: any) => s + Number(r.usage?.usd || 0), 0) * 100) / 100,
         };
         const totalDecisoes = contas.reduce((s, c: any) => s + (c.decisoes || []).length, 0);
