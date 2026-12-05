@@ -136,14 +136,17 @@ export function numeroEvo(raw: string): string {
 
 /** Envia texto por uma instância. Devolve o id da mensagem (para o eco do webhook não ser lido como "humano falou"). */
 /** `incerto`: o pedido saiu mas não houve resposta (tempo esgotado/rede): a mensagem PODE ter sido enviada; não reenviar por outro canal. */
-export async function enviarTexto(instance: string, numero: string, texto: string, cfg = evoCfg(), fetcher: typeof fetch = fetch, delayMs?: number): Promise<{ ok: boolean; id?: string; error?: string; incerto?: boolean }> {
+/** Mensagem a citar (responder marcando): id da mensagem do lead e o texto dela. */
+export type Citacao = { id: string; texto: string };
+export async function enviarTexto(instance: string, numero: string, texto: string, cfg = evoCfg(), fetcher: typeof fetch = fetch, delayMs?: number, citar?: Citacao | null): Promise<{ ok: boolean; id?: string; error?: string; incerto?: boolean }> {
   if (!cfg) return { ok: false, error: "Evolution não configurado (EVOLUTION_API_URL/EVOLUTION_API_KEY)." };
   const text = String(texto || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, 4000);
   if (!text) return { ok: false, error: "Mensagem vazia." };
   try {
     const res = await fetcher(`${cfg.url}/message/sendText/${encodeURIComponent(instance)}`, {
       method: "POST", headers: { apikey: cfg.key, "Content-Type": "application/json" },
-      body: JSON.stringify({ number: numeroEvo(numero), text, delay: delayMs ?? digitando(text) }), signal: AbortSignal.timeout(40_000),
+      body: JSON.stringify({ number: numeroEvo(numero), text, delay: delayMs ?? digitando(text),
+        ...(citar?.id ? { quoted: { key: { id: citar.id, fromMe: false, remoteJid: `${numeroEvo(numero)}@s.whatsapp.net` }, message: { conversation: String(citar.texto || "").slice(0, 300) } } } : {}) }), signal: AbortSignal.timeout(40_000),
     });
     if (!res.ok) return { ok: false, error: `Evolution respondeu ${res.status}` };
     const j: any = await res.json().catch(() => ({}));
@@ -252,4 +255,19 @@ export function juntarMensagens(entry: { at?: string; items?: ItemMsg[] } | null
   }
   base.sort((x, y) => Date.parse(x.at) - Date.parse(y.at));
   return { at: entry?.at || wa[0].at, items: base.slice(-60) };
+}
+
+/** 04/12: baixa a mídia de uma mensagem (imagem, áudio) em base64 pelo Evolution. */
+export async function midiaBase64(instance: string, id: string, cfg = evoCfg(), fetcher: typeof fetch = fetch): Promise<{ b64: string; mime: string } | null> {
+  if (!cfg) return null;
+  try {
+    const r = await fetcher(`${cfg.url}/chat/getBase64FromMediaMessage/${encodeURIComponent(instance)}`, {
+      method: "POST", headers: { "Content-Type": "application/json", apikey: cfg.key },
+      body: JSON.stringify({ message: { key: { id } }, convertToMp4: false }), signal: AbortSignal.timeout(30_000),
+    });
+    if (!r.ok) return null;
+    const j: any = await r.json().catch(() => null);
+    const b64 = String(j?.base64 || "").replace(/^data:[^,]+,/, "");
+    return b64 ? { b64, mime: String(j?.mimetype || "application/octet-stream").split(";")[0] } : null;
+  } catch { return null; }
 }

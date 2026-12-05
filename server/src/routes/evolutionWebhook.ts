@@ -43,7 +43,7 @@ router.post("/sdr", async (req, res) => {
     // Modo operador: a última coisa que ele recebeu foi um alerta de lead → o que ele escreve é conversa de dono, não de lead.
     const resto = seus.filter((m) => !comandos.includes(m) && String(m.body || "").trim());
     if (resto.length && await import("../services/sdrOperador").then((o) => o.modoOperador()).catch(() => false)) {
-      try { const q = getSdrRoundQueue(); await q.add("sdr-operador", { body: resto.map((m) => m.body).join("\n") }, { jobId: `operador-${resto[resto.length - 1].id}`, attempts: 1, removeOnComplete: 50, removeOnFail: 50 }); } catch { /* sem fila: ignora */ }
+      try { const q = getSdrRoundQueue(); await q.add("sdr-operador", { body: resto.map((m) => m.body).join("\n"), itens: resto.map((m) => ({ id: m.id, body: m.body })) }, { jobId: `operador-${resto[resto.length - 1].id}`, attempts: 1, removeOnComplete: 50, removeOnFail: 50 }); } catch { /* sem fila: ignora */ }
       msgs = msgs.filter((m) => !resto.includes(m));
     }
   }

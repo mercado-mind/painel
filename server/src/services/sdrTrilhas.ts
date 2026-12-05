@@ -70,9 +70,15 @@ const ROTEIRO_IG: Record<Trilha, [string, number][]> = {
   comunidade: [["G0", 0], ["C2", 2], ["C3", 4], ["C4", 6], ["C5", 7], ["GF", 14]],
   curso: [["G0", 0], ["I2", 2], ["I3", 4], ["I4", 6], ["I5", 7], ["GF", 14]],
 };
-export type Origem = "instagram" | null | undefined;
+/** 04/12: reativação de lead antigo (pedido do Kaue: "preciso vender"). Dois toques; quem responder, a IA conduz no X1. */
+export const PASSOS_REATIVA: Passo[] = [
+  { cod: "RA1", tpl: "mm_reativa_v1", trilha: "comunidade", dia: 0, titulo: "Reativação: como estão as vendas", vars: ["nome"] },
+  { cod: "RA2", tpl: "mm_reativa2_v1", trilha: "comunidade", dia: 3, titulo: "Reativação: faz sentido conversar", vars: ["nome"] },
+];
+export type Origem = "instagram" | "reativacao" | null | undefined;
 /** Passos da trilha na ordem; para o Instagram, o roteiro próprio (com os dias do Instagram). */
 export function passosDa(t: Trilha, origem?: Origem): Passo[] {
+  if (origem === "reativacao") return PASSOS_REATIVA.map((p) => ({ ...p, trilha: t }));
   if (origem !== "instagram") return PASSOS_TRILHA.filter((p) => p.trilha === t);
   return ROTEIRO_IG[t].map(([cod, dia]) => {
     const p = [...PASSOS_IG, ...PASSOS_TRILHA].find((x) => x.cod === cod)!;
@@ -80,7 +86,7 @@ export function passosDa(t: Trilha, origem?: Origem): Passo[] {
   });
 }
 /** Todos os passos que existem (para títulos e para a IA saber qual foi a última mensagem). */
-export const TODOS_PASSOS = (): Passo[] => [...PASSOS_TRILHA, ...PASSOS_IG];
+export const TODOS_PASSOS = (): Passo[] => [...PASSOS_TRILHA, ...PASSOS_IG, ...PASSOS_REATIVA];
 
 export const NOME_TRILHA: Record<Trilha, string> = { publicidade: "Publicidade", comunidade: "Comunidade", curso: "Curso" };
 
