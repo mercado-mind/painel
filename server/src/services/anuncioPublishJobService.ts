@@ -15,8 +15,7 @@
 import { supabase } from "../config/supabase";
 import { ClickUpService } from "./clickupService";
 import { gerarCopy } from "./adCopyAgent";
-import { MLTokenService } from "./mlTokenService";
-import { MLApiClient } from "./mlApiClient";
+import { MLListingService } from "./mlListingService";
 import { getAnuncioPublishQueue } from "../queues/anuncioPublishQueue";
 
 const DEMO_OWNER_ID = "0acfd5f4-c31c-4b8e-a453-4512195df153";
@@ -58,14 +57,12 @@ export class AnuncioPublishJobService {
         if (!ficha?.category_id) throw new Error("Tarefa sem category_id na ficha (FICHA_JSON) — não dá para publicar.");
         if (!data.imagens?.length) throw new Error("Nenhuma imagem gerada para publicar.");
 
-        // 2) Token do ML + modo da conta (catalog usa family_name)
-        const { accessToken } = await MLTokenService.getValidAccessToken(DEMO_OWNER_ID, DEMO_OWNER_ID);
-        const me = await MLApiClient.get("/users/me", { headers: { Authorization: `Bearer ${accessToken}` } });
-        const isCatalog = Array.isArray(me.data?.tags) && me.data.tags.includes("user_product_seller");
-
-        // 3) Payload do item
+        // 2) Monta o `data` e publica pelo MESMO caminho comprovado do painel:
+        //    createItemFromZero ("criar do zero"). Ele detecta catálogo (family_name x title),
+        //    sanitiza/remove atributos inválidos com retry, posta a descrição e persiste no banco.
         const pictures = [...data.imagens].sort((a, b) => a.ordem - b.ordem).map((i) => ({ source: i.url }));
-        const payload: any = {
+        const itemData: any = {
+            title: titulo,                 // createItemFromZero converte p/ family_name se a conta for catálogo
             category_id: ficha.category_id,
             price: PRECO_FIXO,
             currency_id: "BRL",
@@ -75,31 +72,32 @@ export class AnuncioPublishJobService {
             condition: "new",
             pictures,
             attributes: mapAtributos(ficha.attributes),
+            description_text: descricaoAnuncio || undefined,
         };
-        if (isCatalog) payload.family_name = titulo; else payload.title = titulo;
 
-        // 4) Valida ANTES de publicar (não publica errado)
+        let resultado: any;
         try {
-            await MLApiClient.post("/items/validate", payload, { headers: { Authorization: `Bearer ${accessToken}` } });
+            resultado = await MLListingService.createItemFromZero(DEMO_OWNER_ID, DEMO_OWNER_ID, itemData);
         } catch (e: any) {
             const detalhe = JSON.stringify(e?.response?.data || e?.message || e).slice(0, 900);
-            await ClickUpService.postComment(taskId, `⚠️ Validação do anúncio no ML falhou:\n${detalhe}`).catch(() => {});
-            throw new Error(`ML /items/validate recusou: ${detalhe}`);
+            await ClickUpService.postComment(taskId, `⚠️ Publicação do anúncio no ML falhou:\n${detalhe}`).catch(() => {});
+            throw new Error(`ML createItemFromZero recusou: ${detalhe}`);
         }
 
-        // 5) Publica
-        const criado = await MLApiClient.post("/items", payload, { headers: { Authorization: `Bearer ${accessToken}` } });
-        const itemId = criado.data?.id;
-        const permalink = criado.data?.permalink;
+        // 3) Lê o item criado (primeiro resultado com sucesso) e reporta
+        const rows: any[] = Array.isArray(resultado?.results) ? resultado.results : [];
+        const ok = rows.find((r) => r?.success) || rows[0];
+        const itemId = ok?.item_id;
+        const permalink = ok?.permalink;
 
-        // 6) Descrição do anúncio
-        if (itemId && descricaoAnuncio) {
-            await MLApiClient.post(`/items/${itemId}/description`, { plain_text: descricaoAnuncio }, { headers: { Authorization: `Bearer ${accessToken}` } })
-                .catch((e: any) => console.error("[AnuncioPublish] descrição:", e?.message));
+        if (!itemId) {
+            const detalhe = JSON.stringify(rows?.[0]?.error || resultado || {}).slice(0, 900);
+            await ClickUpService.postComment(taskId, `⚠️ Anúncio não foi criado:\n${detalhe}`).catch(() => {});
+            throw new Error(`createItemFromZero não retornou item_id: ${detalhe}`);
         }
 
-        // 7) Comentário na tarefa + move para precificação
-        await ClickUpService.postComment(taskId, `✅ Anúncio publicado no Mercado Livre (DEMO): ${permalink || itemId || "(sem id)"}`).catch(() => {});
+        // 4) Comentário na tarefa + move para precificação
+        await ClickUpService.postComment(taskId, `✅ Anúncio publicado no Mercado Livre (DEMO): ${permalink || itemId}`).catch(() => {});
         await ClickUpService.updateTaskStatus(taskId, STATUS_PRECIFICACAO);
         console.log(`[AnuncioPublish] Publicado ${itemId} — tarefa ${taskId} em precificação.`);
     }
