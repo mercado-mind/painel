@@ -177,16 +177,24 @@ function ContaBloco({ c, dia, abertaInicial }: { c: Conta; dia: string; abertaIn
       </div>}
       <Grupo titulo="Mudanças no Ads" sub="O que o agente mudaria nas campanhas, se estivesse executando." itens={ads} c={c} dia={dia} />
       <Grupo titulo="Tarefas e avisos" sub="Problema fora do Ads (oferta, preço, estoque): vira tarefa, não mudança de campanha." itens={tarefas} c={c} dia={dia} />
-      <Grupo titulo="Manter ou observar" sub="Olhou, tinha sinal, e decidiu não mexer." itens={sem} c={c} dia={dia} />
+      <Grupo titulo="Manter ou observar" sub="Olhou, tinha sinal, e decidiu não mexer." itens={sem} c={c} dia={dia} emLote />
       {c.relatorio && <RelatorioCard r={c.relatorio} />}
     </div>}
   </section>;
 }
 
-function Grupo({ titulo, sub, itens, c, dia }: { titulo: string; sub: string; itens: Decisao[]; c: Conta; dia: string }) {
+function Grupo({ titulo, sub, itens, c, dia, emLote }: { titulo: string; sub: string; itens: Decisao[]; c: Conta; dia: string; emLote?: boolean }) {
+  const qc = useQueryClient();
+  const pend = itens.filter(x => x.avaliacao === "pendente" && !x.comentario);
+  // "Manter/observar" costuma ser a maioria: concordar com todos de uma vez, e discordar só do que estiver errado.
+  const lote = useMutation({
+    mutationFn: async () => { for (const d of pend) await apiPut("/api/agente-mm/decisoes/veredito", { owner_id: c.owner_id, dia, alvo_id: d.alvo_id, decisao_id: d.id, acao_agente: d.acao, veredito: "agente_certo", comentario: "" }); },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["publicidade", "decisoes"] }),
+  });
   if (!itens.length) return null;
-  return <div><p className="text-sm font-bold text-slate-900">{titulo} <span className="font-normal text-slate-500">· {sub}</span></p>
-    <div className="mt-2 space-y-3">{itens.map((d) => <CartaoDecisao key={d.id} d={d} c={c} dia={dia} />)}</div></div>;
+  return <div><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold text-slate-900">{titulo} <span className="font-normal text-slate-500">· {sub}</span></p>
+      {emLote && pend.length > 1 && <button type="button" disabled={lote.isPending} onClick={() => lote.mutate()} className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"><ThumbsUp className="h-3.5 w-3.5" />{lote.isPending ? "Salvando…" : `Concordo com os ${pend.length} pendentes`}</button>}</div>
+    <div className="mt-2 space-y-3">{itens.map((d) => <CartaoDecisao key={`${d.id}-${d.avaliacao}`} d={d} c={c} dia={dia} />)}</div></div>;
 }
 
 function CartaoDecisao({ d, c, dia }: { d: Decisao; c: Conta; dia: string }) {
