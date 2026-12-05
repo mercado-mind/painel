@@ -39,6 +39,10 @@ export async function runAdsAgentDaily(): Promise<number> {
                 .then(r => console.log('[ADS-AGENT] ITENS', JSON.stringify(r)))
                 .catch((e: any) => console.error('[ADS-AGENT] Falha nos itens dos grupos:', String(e?.message || e).slice(0, 200)));
         }
+        // Mensagens dos grupos de WhatsApp de todos os clientes: guardadas todo dia (memória da ficha e aba Fontes do cliente).
+        await import('./services/publicidade/whatsappGestor').then(m => m.atualizarGrupos())
+            .then(r => console.log('[ADS-AGENT] GRUPOS', JSON.stringify(r)))
+            .catch((e: any) => console.error('[ADS-AGENT] Falha ao ler os grupos:', String(e?.message || e).slice(0, 200)));
         // Agente de Publicidade em simulação (fase 1): decide e registra, não executa nada. Liga com ADS_AGENT_DECISOR_ENABLED=true.
         if (decisorLigado()) {
             await rodarDecisor(new Date(), ownerId)

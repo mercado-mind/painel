@@ -64,3 +64,15 @@ export async function mensagensDoGrupo(ownerId: string, dias = 14): Promise<MsgG
         return novas.filter(m => new Date(m.em).getTime() >= Date.now() - dias * 86400_000);
     } catch { return null; }
 }
+
+/** Lê o grupo de todas as contas e guarda as mensagens novas (todo dia, depois da coleta). Só leitura, nada é enviado. */
+export async function atualizarGrupos(): Promise<{ contas: number; com_grupo: number; lidas: number; falhas: number }> {
+    const { data } = await supabase.from("ml_tokens").select("owner_id").not("whatsapp_group_jid", "is", null);
+    const owners = [...new Set((data || []).map(r => String(r.owner_id)))];
+    const out = { contas: owners.length, com_grupo: 0, lidas: 0, falhas: 0 };
+    for (const o of owners) {
+        const m = await mensagensDoGrupo(o, 30).catch(() => null);
+        if (m == null) out.falhas++; else { out.com_grupo++; out.lidas += m.length; }
+    }
+    return out;
+}
