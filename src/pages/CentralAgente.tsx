@@ -3,15 +3,16 @@ import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Agente } from "@/components/publicidade/Agente";
+import { Aprendizado } from "@/components/publicidade/Aprendizado";
 import { Contas } from "@/components/publicidade/Contas";
 import { Decisoes } from "@/components/publicidade/Decisoes";
 import { Execucoes } from "@/components/publicidade/Execucoes";
 import { VisaoGeral } from "@/components/publicidade/VisaoGeral";
 import { Erro, Loading, quando, type AgenteCfg, type Coleta } from "@/components/publicidade/shared";
 
-/* Publicidade (somente admin): um item no menu, cinco abas. Mesmo molde da Operação SDR. */
+/* Publicidade (somente admin): um item no menu, seis abas. Mesmo molde da Operação SDR. */
 
-const ABAS: [string, string][] = [["visao", "Visão geral"], ["contas", "Contas"], ["decisoes", "Decisões"], ["agentes", "Agentes"], ["agente", "Configuração"]];
+const ABAS: [string, string][] = [["visao", "Visão geral"], ["contas", "Contas"], ["decisoes", "Decisões"], ["aprendizado", "Aprendizado"], ["agentes", "Agentes"], ["agente", "Configuração"]];
 
 export default function Publicidade() {
   const [params, setParams] = useSearchParams();
@@ -42,6 +43,7 @@ export default function Publicidade() {
 
     {aba === "agente" ? (agente.isLoading ? <Loading /> : agente.error || !agente.data ? <Erro error={agente.error} /> : <Agente cfg={agente.data} />)
       : aba === "decisoes" ? <Decisoes />
+      : aba === "aprendizado" ? <Aprendizado />
       : aba === "agentes" ? <Execucoes />
       : coleta.isLoading ? <Loading /> : coleta.error || !coleta.data ? <Erro error={coleta.error} />
       : aba === "contas" ? <Contas coleta={coleta.data} conta={conta} setConta={(id) => ir("contas", { conta: id })} regua={agente.data?.regua} />

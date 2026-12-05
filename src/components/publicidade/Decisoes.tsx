@@ -19,6 +19,7 @@ type Decisao = {
   id: string; alvo_id: string; alvo: string; alvo_tipo: string; acao: string; rotulo: string; situacao: string | null; sugestao: string | null; porque: string[]; motivo: string;
   regra: string; confianca: string; tendencia: string; alternativa: string; muda_se: string;
   extra: { roas: number | null; etapa: string | null; orcamento: number | null }; snapshot: Snapshot | null; avaliacao: string; comentario: string | null;
+  d7: { previsao: "confirmou" | "nao_confirmou" | "inconclusivo"; leitura: string; dia_medido: string; seguiu_sugestao: boolean } | null;
 };
 type Estrategia = { postura: string; gasto30: number; metaInvestimento: number | null; pctMeta: number | null; roas30: number | null; roas7: number | null; restricoes: string[]; prioridades: string[] };
 type Conta = { owner_id: string; cliente: string; estrategia: Estrategia | null; decisoes: Decisao[]; run: { iniciado_em: string; usd: number | null; rejeitadas: number; origem: string | null } | null };
@@ -153,6 +154,9 @@ function CartaoDecisao({ d, c, dia }: { d: Decisao; c: Conta; dia: string }) {
       <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Por quê</p>
       <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-slate-800">{porque.map((p) => <li key={p}>{p}</li>)}</ul>
       <p className="mt-2 text-xs text-slate-500">Não fez: {d.alternativa} · Muda se: {d.muda_se} · Confiança: {d.confianca} · Regra {d.regra}</p>
+      {d.d7 && <div className={cn("mt-2 rounded-md border px-3 py-2 text-sm", d.d7.previsao === "confirmou" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : d.d7.previsao === "nao_confirmou" ? "border-rose-200 bg-rose-50 text-rose-900" : "border-slate-200 bg-slate-50 text-slate-700")}>
+        <b>7 dias depois ({d.d7.dia_medido.split("-").reverse().join("/")}): {d.d7.previsao === "confirmou" ? "o agente acertou" : d.d7.previsao === "nao_confirmou" ? "o agente errou" : "sem como medir"}.</b> {d.d7.leitura}
+      </div>}
     </div>
     {s && <div className="border-t border-slate-100 px-4 py-2">
       <button type="button" onClick={() => setVerNum(!verNum)} className="text-xs font-semibold text-blue-700">{verNum ? "esconder números" : "ver os números (Ads por janela e o item na aba Métricas)"}</button>
