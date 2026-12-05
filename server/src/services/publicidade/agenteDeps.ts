@@ -141,20 +141,21 @@ export async function padroesAprovados(): Promise<string> {
 export interface ResultadoConta { owner_id: string; cliente: string; run_id: string | null; status: "concluido" | "rejeitado" | "erro" | "sem_dados"; decisoes: number; rejeitadas: number; erro?: string; usd?: number }
 
 export type Frente = "otimizacao_semanal" | "acompanhamento_diario" | "reestruturacao";
-export async function decidirConta(ownerId: string, opts: { agora?: Date; origem?: string; parentRunId?: string | null; traceId?: string; frente?: Frente; foco?: Set<string>; alertas?: Alerta[] } = {}): Promise<ResultadoConta> {
+export async function decidirConta(ownerId: string, opts: { agora?: Date; origem?: string; parentRunId?: string | null; traceId?: string; frente?: Frente; foco?: Set<string>; alertas?: Alerta[]; forcarFicha?: boolean; soFicha?: boolean } = {}): Promise<ResultadoConta> {
     const frente: Frente = opts.frente || "otimizacao_semanal";
     const agora = opts.agora || new Date(), dia = spDay(agora);
     const chave = pubChave(), modelo = pubModelo();
     const nome = (await nomesDasContas([ownerId]).catch(() => new Map())).get(ownerId) || "Conta sem nome";
     if (!chave) return { owner_id: ownerId, cliente: nome, run_id: null, status: "erro", decisoes: 0, rejeitadas: 0, erro: "Falta a chave da IA (ANTHROPIC_API_KEY_PUB ou ANTHROPIC_API_KEY) no servidor." };
-    const a = await analisarConta(ownerId);
+    const metasAntes = await metasDoMes(ownerId, dia).catch(() => null);
+    const a = await analisarConta(ownerId, { roasMeta: metasAntes?.roas ?? null });
     if (!a) return { owner_id: ownerId, cliente: nome, run_id: null, status: "sem_dados", decisoes: 0, rejeitadas: 0 };
     // Conta sem publicidade rodando (nenhuma campanha ativa e nada gasto em 30 dias): não é erro e não gasta IA.
     const ativa = (a.campanhas as any[]).some(c => String(c.status).toLowerCase() === "active") || (a.campanhas as any[]).some(c => (c.j?.["30d"]?.cost || 0) > 0);
     if (!ativa) return { owner_id: ownerId, cliente: a.cliente || nome, run_id: null, status: "sem_dados", decisoes: 0, rejeitadas: 0, erro: "sem publicidade ativa" };
 
     const listas = await listasDoCliente(ownerId).catch(() => []);
-    const [metas, tarefas, notaClickup, msgs] = await Promise.all([metasDoMes(ownerId, dia).catch(() => null), tarefasRecentes(listas, dia).catch(() => []), notaDoGestor(listas, dia).catch(() => null), mensagensDoGrupo(ownerId, 30).catch(() => null)]);
+    const [metas, tarefas, notaClickup, msgs] = await Promise.all([Promise.resolve(metasAntes), tarefasRecentes(listas, dia).catch(() => []), notaDoGestor(listas, dia).catch(() => null), mensagensDoGrupo(ownerId, 30).catch(() => null)]);
     // Lado do gestor: anotação no ClickUp; se vazia, o relatório que ele mandou no grupo de WhatsApp do cliente.
     const rel = msgs ? relatorioDoGestor(msgs) : [];
     const nota = notaClickup?.texto ? { ...notaClickup, fonte: "clickup" } : rel.length
@@ -176,8 +177,10 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     let usdFicha = 0;
     const fc = frente === "acompanhamento_diario"
         ? await ultimaFicha(ownerId).catch(() => null)
-        : await fichaDoCliente(ownerId, { cliente: a.cliente, metas, numeros: { gasto30: est.gasto30, roas30: est.roas30, roas7: est.roas7, pctMeta: est.pctMeta, postura: est.postura, projecaoMes: est.projecaoMes, pctProjecao: est.pctProjecao }, msgs, listas, agora, traceId: traceId0 }).catch(() => null);
+        : await fichaDoCliente(ownerId, { cliente: a.cliente, metas, numeros: { gasto30: est.gasto30, roas30: est.roas30, roas7: est.roas7, pctMeta: est.pctMeta, postura: est.postura, projecaoMes: est.projecaoMes, pctProjecao: est.pctProjecao }, msgs, listas, agora, traceId: traceId0, forcar: !!opts.forcarFicha }).catch(() => null);
     if (fc) { if (fc.ficha) fatos.ficha_cliente = fc.ficha; usdFicha = (fc as any).usd || 0; }
+    // Só refazer a ficha (ex.: depois de mudar o que o estratégico lê), sem rodar o decisor.
+    if (opts.soFicha) return { owner_id: ownerId, cliente: a.cliente, run_id: fc?.run_id || null, status: fc ? "concluido" : "erro", decisoes: 0, rejeitadas: 0, usd: usdFicha, ...(fc ? {} : { erro: "ficha não saiu" }) };
     const sistema = montarSistema(a.listas, a.regua, await padroesAprovados().catch(() => ""));
     // Versão das instruções: cada decisão fica ligada ao texto exato que o agente leu (régua, listas, padrões aprovados).
     const versaoInstrucoes = createHash("sha256").update(sistema).digest("hex").slice(0, 12);

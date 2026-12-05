@@ -16,6 +16,12 @@ export interface Ficha {
     fora_do_ads: string[];
     riscos: string[];
     perguntas_em_aberto: string[];
+    /** A conversa no grupo organizada: para onde está indo, os pontos principais e os anúncios citados. */
+    conversa?: {
+        direcao: string;
+        pontos: { id: string; data: string; quem: "cliente" | "agencia"; assunto: string; detalhe: string; anuncios: string[] }[];
+        anuncios_citados: { anuncio: string; o_que: string; id: string }[];
+    };
 }
 
 export interface InsumosFicha {
@@ -44,10 +50,11 @@ Regras:
 - riscos: o que pode dar errado nas próximas semanas (estoque acabando, meta estourando, cliente insatisfeito).
 - perguntas_em_aberto: o que falta saber do cliente para decidir melhor.
 - analise_semanal é a tarefa que o gestor recebe toda semana com os números da conta: ruptura, quedas por item com a causa provável, parados, anúncios com sinais cruzados (preço acima do competitivo, promoção, divergência de preço, experiência de compra) e as melhorias enviadas. Use para fora_do_ads e riscos, citando item e número.
+- conversa: organize o grupo para o dono da agência ver de relance. direcao = para onde a conversa está indo em 1 ou 2 frases (ex.: "cliente cobrando reposição e querendo vender mais o kit X"). pontos = os principais assuntos, do mais recente para o mais antigo, cada um com o id da mensagem (WA-...), data DD/MM, quem falou (cliente ou agencia), assunto curto (estoque, preço, meta, anúncio, campanha, relatório, financeiro, outro), detalhe em 1 frase e os anúncios citados. anuncios_citados = cada anúncio ou produto mencionado no grupo e o que foi dito dele, com o id. Mantenha os pontos da ficha anterior que ainda importam.
 - Se a ficha anterior ainda vale, mantenha os itens e só atualize o que mudou. Com so_novidades_desde, as mensagens e tarefas são só as novas desde essa data: a ficha anterior é a memória do período antes dela; não apague pedido ou "não mexer" antigo só porque não reaparece.
 - Português simples. Listas curtas (no máximo 6 itens cada). resumo: 2 frases.
 
-Saída: SÓ um JSON {"ficha": {"resumo": "...", "objetivo": "...", "pedidos_do_cliente": [{"id": "WA-...", "pedido": "...", "data": "DD/MM"}], "nao_mexer": [], "produtos_foco": [], "fora_do_ads": [], "riscos": [], "perguntas_em_aberto": []}}`;
+Saída: SÓ um JSON {"ficha": {"resumo": "...", "objetivo": "...", "pedidos_do_cliente": [{"id": "WA-...", "pedido": "...", "data": "DD/MM"}], "nao_mexer": [], "produtos_foco": [], "fora_do_ads": [], "riscos": [], "perguntas_em_aberto": [], "conversa": {"direcao": "...", "pontos": [{"id": "WA-...", "data": "DD/MM", "quem": "cliente|agencia", "assunto": "...", "detalhe": "...", "anuncios": ["..."]}], "anuncios_citados": [{"anuncio": "...", "o_que": "...", "id": "WA-..."}]}}}`;
 }
 
 export function montarPedidoEstrategico(i: InsumosFicha): string {
@@ -64,8 +71,10 @@ export function extrairFicha(texto: string): Ficha | null {
 const lista = (v: unknown, n = 6) => (Array.isArray(v) ? v.map(x => String(x ?? "").trim()).filter(Boolean).slice(0, n) : []);
 
 /** Normaliza a ficha e tira pedido que cita mensagem inexistente ou do gestor (o cliente não disse aquilo). */
-export function validarFicha(f: Ficha, mensagens: InsumosFicha["mensagens"]): { ficha: Ficha; removidos: string[] } {
-    const doCliente = new Set(mensagens.filter(m => !m.doGestor).map(m => m.id));
+export function validarFicha(f: Ficha, mensagens: InsumosFicha["mensagens"], anterior?: Ficha | null): { ficha: Ficha; removidos: string[] } {
+    // Pedido vale se a mensagem está nesta leitura ou se já estava na ficha anterior (ficha incremental guarda a memória).
+    const doCliente = new Set([...mensagens.filter(m => !m.doGestor).map(m => m.id), ...((anterior?.pedidos_do_cliente || []).map(p => String(p.id)))]);
+    const ids = new Set([...mensagens.map(m => m.id), ...((anterior?.conversa?.pontos || []).map(p => String(p.id))), ...((anterior?.conversa?.anuncios_citados || []).map(p => String(p.id)))]);
     const removidos: string[] = [];
     const pedidos = (Array.isArray(f?.pedidos_do_cliente) ? f.pedidos_do_cliente : []).filter(p => {
         const ok = p && doCliente.has(String(p.id));
@@ -77,6 +86,14 @@ export function validarFicha(f: Ficha, mensagens: InsumosFicha["mensagens"]): { 
             resumo: String(f?.resumo || "").slice(0, 400), objetivo: String(f?.objetivo || "").slice(0, 300), pedidos_do_cliente: pedidos,
             nao_mexer: lista(f?.nao_mexer), produtos_foco: lista(f?.produtos_foco), fora_do_ads: lista(f?.fora_do_ads),
             riscos: lista(f?.riscos), perguntas_em_aberto: lista(f?.perguntas_em_aberto),
+            ...(f?.conversa ? { conversa: {
+                direcao: String(f.conversa.direcao || "").slice(0, 400),
+                pontos: (Array.isArray(f.conversa.pontos) ? f.conversa.pontos : []).filter(p => p && ids.has(String(p.id))).slice(0, 12).map(p => ({
+                    id: String(p.id), data: String(p.data || ""), quem: p.quem === "agencia" ? "agencia" as const : "cliente" as const,
+                    assunto: String(p.assunto || "").slice(0, 80), detalhe: String(p.detalhe || "").slice(0, 300), anuncios: lista(p.anuncios, 4) })),
+                anuncios_citados: (Array.isArray(f.conversa.anuncios_citados) ? f.conversa.anuncios_citados : []).filter(a => a && ids.has(String(a.id))).slice(0, 10).map(a => ({
+                    anuncio: String(a.anuncio || "").slice(0, 120), o_que: String(a.o_que || "").slice(0, 200), id: String(a.id) })),
+            } } : {}),
         },
         removidos,
     };

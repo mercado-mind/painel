@@ -33,6 +33,8 @@ export async function gerarRelatorio(decisorRunId: string, origem = "evento"): P
         conta: ent.cliente, semana: semanaDe(ent.fatos?.totais || {}, ent.dia),
         metas: ent.fatos?.metas ? { investimento: ent.fatos.metas.investimento ?? null, roas: ent.fatos.metas.roas ?? null } : null,
         postura: String(est.postura || ""),
+        alinhar_com_cliente: est.conversaCliente || null,
+        ritmo_mes: ent.fatos?.ritmo_mes ? { gasto_mes: ent.fatos.ritmo_mes.gasto_mes, projecao_mes: ent.fatos.ritmo_mes.projecao_mes, meta_investimento: ent.fatos.ritmo_mes.meta_investimento, pct_projecao: ent.fatos.ritmo_mes.pct_projecao } : null,
         mudancas: (decs || []).filter(d => !SEM_MUDANCA.has(d.acao) && !TAREFA.has(d.acao)).slice(0, 8).map(d => ({ alvo: String(d.alvo_nome || "").slice(0, 80), sugestao: String((d.decisao as any)?.sugestao || d.acao), porque: String(((d.decisao as any)?.porque || [])[0] || "") })),
         tarefas: (decs || []).filter(d => TAREFA.has(d.acao)).slice(0, 6).map(d => ({ alvo: String(d.alvo_nome || "").slice(0, 80), sugestao: String((d.decisao as any)?.sugestao || d.acao) })),
         pedidos_do_cliente: (ficha?.pedidos_do_cliente || []).slice(0, 4).map((p: any) => ({ id: p.id, pedido: p.pedido })),
@@ -70,7 +72,7 @@ export async function processarEventos(limite = 60): Promise<{ lidos: number; pr
     const out = { lidos: 0, processados: 0, erros: 0, relatorios: 0, usd: 0 };
     // Pedidos do painel (rodar conta, rodar Aprendiz) são da fila do worker, não do despachante.
     const { data } = await supabase.from("agent_events").select("id,tipo,payload").eq("setor_origem", "publicidade").eq("status", "pendente")
-        .not("tipo", "in", "(publicidade.rodar.solicitado,publicidade.aprendiz.solicitado,publicidade.grupos.solicitado)").order("created_at").limit(limite);
+        .not("tipo", "in", "(publicidade.rodar.solicitado,publicidade.aprendiz.solicitado,publicidade.grupos.solicitado,publicidade.fichas.solicitado)").order("created_at").limit(limite);
     for (const ev of data || []) {
         // Reserva: só um despachante pega cada evento.
         const { data: res } = await supabase.from("agent_events").update({ status: "processando" }).eq("id", ev.id).eq("status", "pendente").select("id");

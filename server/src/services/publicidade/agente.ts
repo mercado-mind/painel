@@ -66,6 +66,8 @@ export interface ItemContexto {
     dias_com_venda_7d?: number; dias_com_venda_14d?: number;
     /** Dias seguidos vendendo até ontem. "Vende todo dia" = 7 ou mais. */
     dias_seguidos_vendendo?: number;
+    /** Quanto o item representa no faturamento da conta em 30 dias (todos os canais), em %. */
+    participacao_faturamento_pct?: number;
     /** Quantas variações (MLBs) do grupo do Ads foram somadas. */
     variacoes?: number;
 }
@@ -293,8 +295,8 @@ export function somarContextos(cs: ItemContexto[]): ItemContexto | null {
 
 /* ───────── Estratégico (v0, por código) ───────── */
 
-export type Postura = "crescer" | "dentro_do_plano" | "contencao" | "recuperar" | "sem_meta";
-export interface Estrategia { postura: Postura; gasto30: number; metaInvestimento: number | null; pctMeta: number | null; roas30: number | null; roas7: number | null; restricoes: string[]; prioridades: string[]; projecaoMes?: number | null; pctProjecao?: number | null }
+export type Postura = "crescer" | "dentro_do_plano" | "acima_do_ritmo" | "contencao" | "recuperar" | "sem_meta";
+export interface Estrategia { postura: Postura; gasto30: number; metaInvestimento: number | null; pctMeta: number | null; roas30: number | null; roas7: number | null; restricoes: string[]; prioridades: string[]; projecaoMes?: number | null; pctProjecao?: number | null; conversaCliente?: string | null }
 
 /**
  * Leitura estratégica da conta a partir das metas do mês e da tendência.
@@ -310,17 +312,30 @@ export function estrategia(f: Fatos): Estrategia {
     // Com o livro do mês, vale a projeção (gasto até ontem + ritmo de 7 dias × dias que faltam); sem ele, o gasto de 30 dias.
     const rm = f.ritmo_mes && meta ? f.ritmo_mes : null, pp = rm?.pct_projecao ?? null;
     let postura: Postura = meta ? "dentro_do_plano" : "sem_meta";
-    if (pp != null ? pp > 105 : pct != null && pct > 110) postura = "contencao";
+    const resultadoBom = r7 != null && r7 >= metaRoas * 0.9 && !(r30 != null && r7 < r30 * queda);
+    const acima = pp != null ? pp > 105 : pct != null && pct > 110;
+    // Gasto acima do combinado NÃO é corte automático: cortar verba pode derrubar o faturamento.
+    // Resultado bom → acima_do_ritmo (manter, remanejar, alinhar com o cliente). Resultado ruim também → contenção.
+    if (acima && resultadoBom) postura = "acima_do_ritmo";
+    else if (acima) postura = "contencao";
     else if (r7 != null && r30 != null && r7 < r30 * queda) postura = "recuperar";
     else if ((pp != null ? pp < 80 : pct != null && pct < 70) && r7 != null && r7 >= metaRoas) postura = "crescer";
     const restricoes: string[] = [], prioridades: string[] = [];
     const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-    if (postura === "contencao" && rm) restricoes.push(`Projeção do mês estoura a meta: gasto até ontem ${brl(rm.gasto_mes)} em ${rm.dias_passados} dias${rm.dias_estimados ? ` (${rm.dias_estimados} estimados)` : ""}, ritmo de ${brl(rm.ritmo_dia_7d)}/dia nos últimos 7 dias × ${rm.dias_restantes} dias que faltam = ${brl(rm.projecao_mes)}, ${pp}% da meta de ${brl(meta!)}. Nenhuma decisão aumenta verba; reduzir o ritmo para caber em ${brl(Math.max(0, (meta! - rm.gasto_mes) / Math.max(1, rm.dias_restantes)))}/dia.`);
-    else if (postura === "contencao") restricoes.push(`Gasto de 30 dias em ${pct}% da meta mensal de investimento: nenhuma decisão pode aumentar verba.`);
+    const ritmoTxt = rm ? `gasto até ontem ${brl(rm.gasto_mes)} em ${rm.dias_passados} dias${rm.dias_estimados ? ` (${rm.dias_estimados} estimados pelo ritmo, o livro diário ainda está enchendo)` : ""}, ritmo de ${brl(rm.ritmo_dia_7d)}/dia nos últimos 7 dias × ${rm.dias_restantes} dias que faltam = ${brl(rm.projecao_mes)}, ${pp}% da meta de ${brl(meta!)}` : `gasto de 30 dias em ${pct}% da meta mensal de investimento`;
+    let conversaCliente: string | null = null;
+    if (postura === "acima_do_ritmo") {
+        prioridades.push(`Gasto acima do combinado, mas com resultado na meta (ROAS 7d ${r7} contra meta ${metaRoas}): ${ritmoTxt}. NÃO cortar orçamento por causa disso. Manter o que funciona; se precisar, remanejar verba das campanhas de pior ROAS para as de melhor, sem aumentar o total. A decisão de seguir acima do combinado é do cliente.`);
+        conversaCliente = `O resultado está bom (ROAS ${r7} nos últimos 7 dias, meta ${metaRoas}), mas o ritmo leva o investimento do mês a ${rm ? brl(rm.projecao_mes) : `${pct}% da meta`} contra ${brl(meta!)} combinados. Perguntar ao cliente se seguimos nesse ritmo ou se ajustamos para caber no valor combinado.`;
+    }
+    if (postura === "contencao") {
+        restricoes.push(`Gasto acima do combinado e resultado abaixo da meta (ROAS 7d ${r7 ?? "—"} contra meta ${metaRoas}): ${ritmoTxt}. Nenhuma decisão aumenta verba. Antes de cortar: remanejar verba das campanhas de pior ROAS para as de melhor e subir o ROAS objetivo das ineficientes. Corte de orçamento só em campanha com ROAS abaixo da meta nos últimos 7 dias, no máximo 30% por ciclo, comparando de novo depois de 7 dias.`);
+        conversaCliente = `O investimento está acima do combinado (${rm ? `projeção de ${brl(rm.projecao_mes)}` : `${pct}% da meta`} contra ${brl(meta!)}) e o resultado abaixo da meta. Avisar o cliente do ajuste gradual que vamos fazer.`;
+    }
     if (postura === "recuperar") restricoes.push("Conta piorando: não aumentar verba antes de entender a queda; checar estoque, preço e anúncios parados.");
     if (postura === "crescer") prioridades.push(rm ? `Há espaço de verba (projeção do mês em ${pp}% da meta): aumentar em degraus só onde o ROAS passa de ${metaRoas}.` : `Há espaço de verba (${pct}% da meta): aumentar em degraus só onde o ROAS passa de ${metaRoas}.`);
     if (postura === "sem_meta") restricoes.push("Conta sem meta do mês no painel: seguir a régua padrão e não aumentar verba.");
-    return { postura, gasto30: g30, metaInvestimento: meta, pctMeta: pct, roas30: r30, roas7: r7, restricoes, prioridades, projecaoMes: rm?.projecao_mes ?? null, pctProjecao: pp };
+    return { postura, gasto30: g30, metaInvestimento: meta, pctMeta: pct, roas30: r30, roas7: r7, restricoes, prioridades, projecaoMes: rm?.projecao_mes ?? null, pctProjecao: pp, conversaCliente };
 }
 
 /* ───────── Instruções (vêm da aba Agente) ───────── */
@@ -351,6 +366,9 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua, pa
         `## Como trabalhar
 - Decida só sobre alvos que têm sinal ou que o contexto estratégico manda olhar. Alvo sem sinal é rotina: não decida.
 - Leia os fatores juntos: CPC com ACOS, conversão com ticket, 30d contra 7d (diverge → vale o 7d). Se já funciona, mantém (P-R00).
+- A meta do cliente manda na régua: a régua vigente já usa a meta de ROAS do mês do cliente quando ela existe (ACOS aceitável = 100 / meta de ROAS). Se o cliente pediu no grupo um ROAS mais agressivo (aceita retorno menor para faturar mais), é esse o corte que vale: cite o id WA-... e não trate como ineficiente o que está dentro do combinado.
+- Gasto acima do combinado não se resolve cortando orçamento de cara: corte pode derrubar o faturamento. Com resultado bom, mantém e remaneja; com resultado ruim, remaneja e sobe ROAS objetivo antes de cortar, e corte é no máximo 30% por ciclo.
+- Vá até a última camada antes de decidir e mostre isso em "fatores": o Ads (30d, 15d, 7d), o item (curva, participação no faturamento da conta, recorrência de venda, estoque), o cliente (pedido no grupo, ficha, nao_mexer, produtos_foco), os sinais do painel, a meta e a postura da conta, e o histórico (correções anteriores, avaliações do dono). Um anúncio com CPC alto mas que pesa no faturamento, que o cliente pediu para vender (estoque encalhado) ou que está começando a vender todo dia pede tratamento diferente de um anúncio isolado.
 - Respeite o contexto estratégico (postura, restrições). Em contenção, nenhuma decisão aumenta verba.
 - instrucoes_externas são as mensagens do cliente no grupo de WhatsApp (id WA-...). Pedido de meta, teto de gasto, produto ou "não mexer" vale acima da régua: cite o id em instrucao_externa_id e no porquê. Mensagem que não é pedido (dúvida, agradecimento) não é instrução: ignore.
 - ficha_cliente é a leitura do estratégico sobre o cliente: respeite nao_mexer e os pedidos_do_cliente (cite o id WA-... no porquê), priorize produtos_foco e trate fora_do_ads como causa antes de mexer em campanha.
@@ -369,19 +387,21 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua, pa
 ## Saída
 Responda SÓ com um JSON: {"decisoes": [ ... ]}. Cada decisão:
 {"alvo_id": "<chave do alvo nos fatos>", "acao": "<uma de: ${ACOES.join(", ")}>", "regra": "<S1..S12, P-R00..P-R20, AP-000 (padrão aprendido) ou id da regra>",
- "evidencia": [{"janela": "30d|15d|7d|d1|item", "metrica": "custo|cliques|unidades|receita|roas|acos|cpc|conversao|ticket_medio (ou, com janela item: unidades_30d|receita_30d|unidades_7d|receita_7d|unidades_30d_anterior|receita_30d_anterior|participacao_ads_pct|dias_seguidos_vendendo|dias_com_venda_7d|dias_com_venda_14d)", "valor": <número>}],
+ "evidencia": [{"janela": "30d|15d|7d|d1|item", "metrica": "custo|cliques|unidades|receita|roas|acos|cpc|conversao|ticket_medio (ou, com janela item: unidades_30d|receita_30d|unidades_7d|receita_7d|unidades_30d_anterior|receita_30d_anterior|participacao_ads_pct|participacao_faturamento_pct|dias_seguidos_vendendo|dias_com_venda_7d|dias_com_venda_14d)", "valor": <número>}],
  "tendencia": "<subindo|estável|caindo + 1 frase>", "confianca": "Seguro|Provável|Suposição",
  "situacao": "<como está hoje, em linguagem simples: campanha, etapa, ROAS objetivo, curva do item. Ex.: Na Campanha Black (ROAS obj. 5); item curva A, antes B>",
  "sugestao": "<o que mudar, de → para. Ex.: Mover para Rentabilidade com ROAS obj. 12>",
  "porque": ["<fator 1 com número>", "<fator 2 com número>", "<fator 3, opcional>"],
  "motivo": "<1 frase resumindo a decisão para o dono da agência>",
- "alternativa_descartada": "<o que não fazer e por quê>", "muda_se": "<o que mudaria a decisão>", "proximo_passo": "<o que vem no próximo ciclo se der certo; obrigatório em mover_campanha>", "executar": false,
+ "alternativa_descartada": "<o que não fazer e por quê>", "muda_se": "<o que mudaria a decisão>", "fatores": [{"fonte": "ads|item|cliente|painel|meta|historico", "leitura": "<o que esse fator mostra, com número ou id WA-...>", "peso": "a_favor|contra|neutro"}], "proximo_passo": "<o que vem no próximo ciclo se der certo; obrigatório em mover_campanha>", "executar": false,
  "roas_objetivo_proposto": <número, só para subir/descer ROAS e opcional para mover>, "etapa_destino": "<só para mover_campanha>",
  "orcamento_proposto": <número, só para ajustar_orcamento>, "checagens_pausa": {"conversao_natural": true, "cpc": true, "acos": true} (só para pausar),
  "instrucao_externa_id": "<só para desligar_visibilidade>", "falta": ["<só para dados_insuficientes>"]}
 Confiança Seguro exige pelo menos 2 evidências.`,
     ].filter(Boolean).join("\n");
 }
+
+export const FONTES_FATOR = new Set(["ads", "item", "cliente", "painel", "meta", "historico"]);
 
 /** Funil de etapas: visibilidade → crescimento → rentabilidade. Incubadora e catálogo ficam fora da escada. */
 export const ORDEM_ETAPA: Record<string, number> = { visibilidade: 0, crescimento: 1, rentabilidade: 2 };
@@ -464,11 +484,12 @@ export interface Decisao {
     motivo?: string; alternativa_descartada: string; muda_se: string; executar: boolean;
     situacao?: string; sugestao?: string; porque?: string[];
     roas_objetivo_proposto?: number; etapa_destino?: string; orcamento_proposto?: number; proximo_passo?: string;
+    fatores?: { fonte: string; leitura: string; peso: string }[];
     checagens_pausa?: Record<string, boolean>; instrucao_externa_id?: string; falta?: string[];
 }
 const OBRIG = ["alvo_id", "acao", "regra", "evidencia", "tendencia", "confianca", "alternativa_descartada", "muda_se", "executar", "situacao", "sugestao", "porque"] as const;
 const SEM_MUDANCA = new Set(["manter", "observacao", "dados_insuficientes"]);
-const METRICAS_ITEM = ["unidades_30d", "receita_30d", "unidades_7d", "receita_7d", "unidades_30d_anterior", "receita_30d_anterior", "participacao_ads_pct", "dias_seguidos_vendendo", "dias_com_venda_7d", "dias_com_venda_14d"];
+const METRICAS_ITEM = ["unidades_30d", "receita_30d", "unidades_7d", "receita_7d", "unidades_30d_anterior", "receita_30d_anterior", "participacao_ads_pct", "participacao_faturamento_pct", "dias_seguidos_vendendo", "dias_com_venda_7d", "dias_com_venda_14d"];
 const CONF = new Set(["Seguro", "Provável", "Suposição"]);
 
 function bate(dec: unknown, real: number) {
@@ -529,6 +550,18 @@ export function validarUma(d: Decisao, f: Fatos): string[] {
         if (alvo.etapa !== "visibilidade") mot.push("desligar_visibilidade só vale para campanha de visibilidade");
         if (!f.instrucoes_externas.some(i => i.id === d.instrucao_externa_id)) mot.push("desligar visibilidade exige instrução externa registrada");
     }
+    // Fatores considerados: mudança no Ads cruza pelo menos 3 fontes; tarefa, pelo menos 2.
+    const MUDA = ["mover_campanha", "subir_roas_objetivo", "descer_roas_objetivo", "ajustar_orcamento", "pausar", "desligar_visibilidade"];
+    const TAREFA = ["abrir_tarefa_conversao", "abrir_tarefa_revisao", "aviso_reposicao"];
+    if (MUDA.includes(d.acao) || TAREFA.includes(d.acao)) {
+        const fs = Array.isArray(d.fatores) ? d.fatores.filter(x => x && FONTES_FATOR.has(String(x.fonte)) && String(x.leitura || "").trim()) : [];
+        const fontes = new Set(fs.map(x => String(x.fonte)));
+        // Acompanhamento diário (contenção de estouro) é mais urgente: 2 fontes bastam.
+        const min = MUDA.includes(d.acao) && f.frente !== "acompanhamento_diario" ? 3 : 2;
+        if (fontes.size < min) mot.push(`fatores: ${MUDA.includes(d.acao) ? "mudança no Ads" : "tarefa"} precisa cruzar pelo menos ${min} fontes (ads, item, cliente, painel, meta, historico); veio ${fontes.size}`);
+    }
+    if (d.acao === "ajustar_orcamento" && alvo.orcamento_diario != null && Number(d.orcamento_proposto) > 0 && Number(d.orcamento_proposto) < Number(alvo.orcamento_diario) * 0.7)
+        mot.push(`corte de orçamento acima de 30% num ciclo (${alvo.orcamento_diario} → ${d.orcamento_proposto}): corte em degraus e compare depois de 7 dias`);
     if (d.acao === "mover_campanha") {
         // Funil sobe uma etapa por ciclo (visibilidade → crescimento → rentabilidade). Descer pode pular (matriz: boa conversão sem visitas volta para visibilidade).
         const deE = ORDEM_ETAPA[String(alvo.etapa || "")], paraE = ORDEM_ETAPA[String(d.etapa_destino || "")];

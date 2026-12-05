@@ -14,6 +14,10 @@ export interface InsumosRelatorio {
     tarefas: { alvo: string; sugestao: string }[];
     pedidos_do_cliente: { id: string; pedido: string }[];
     fora_do_ads: string[];
+    /** Conversa a ter com o cliente sobre o ritmo de investimento (gasto acima do combinado). */
+    alinhar_com_cliente?: string | null;
+    /** Ritmo do mês: gasto até ontem e projeção contra a meta de investimento. */
+    ritmo_mes?: { gasto_mes: number; projecao_mes: number; meta_investimento: number | null; pct_projecao: number | null } | null;
 }
 
 export interface Relatorio { mensagem: string; destaques: string[]; depende_do_cliente: string[] }
@@ -27,7 +31,7 @@ Fase atual: o agente recomenda e a equipe executa. Então escreva "recomendamos"
 - Use só os números dados. Valores em R$ com vírgula decimal (R$ 1.234,56). ROAS com uma casa (ROAS 7,3).
 - Curto: no máximo 12 linhas. Tom próximo e profissional, sem jargão. *negrito* do WhatsApp só nos números-chave.
 - Compare a semana com a média semanal dos últimos 30 dias. Não invente causa.
-- Termine com o que depende do cliente (estoque, preço, aprovação), se houver.
+- Termine com o que depende do cliente (estoque, preço, aprovação), se houver. Se houver alinhar_com_cliente, faça essa pergunta ao cliente com os números dados, de forma direta e sem alarme.
 - Sem emoji.
 
 Saída: SÓ um JSON {"mensagem": "...", "destaques": ["..."], "depende_do_cliente": ["..."]}`].filter(Boolean).join("\n");

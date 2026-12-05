@@ -34,6 +34,7 @@ const CentralMarketing = lazy(() => import("./pages/CentralMarketing"));
 const MarketingMetricas = lazy(() => import("./pages/CentralMarketing").then((m) => ({ default: m.MarketingMetricas })));
 const Comercial = lazy(() => import("./pages/Comercial"));
 const Publicidade = lazy(() => import("./pages/CentralAgente"));
+const ApresentacaoRelatorio = lazy(() => import("./pages/ApresentacaoRelatorio"));
 const ComercialTrafego = lazy(() => import("./pages/ComercialTrafego"));
 const Goals = lazy(() => import("./pages/Goals"));
 const SettingsCentral = lazy(() => import("./pages/SettingsCentral"));
@@ -138,6 +139,7 @@ const App = () => (
                 <Route path="/comercial/:view" element={<ProtectedRoute section="comercial"><Comercial /></ProtectedRoute>} />
                 <Route path="/comercial" element={<Navigate to="/comercial/visao-geral" replace />} />
                 <Route path="/publicidade/agente" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Publicidade /></ProtectedRoute>} />
+                <Route path="/publicidade/relatorio/:id" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><ApresentacaoRelatorio /></ProtectedRoute>} />
                 <Route path="/publicidade/*" element={<Navigate to="/publicidade/agente" replace />} />
                 <Route path="/publicidade" element={<Navigate to="/publicidade/agente" replace />} />
                 <Route path="/meta/visao-geral" element={<ProtectedRoute goals><Goals /></ProtectedRoute>} />

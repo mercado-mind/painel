@@ -80,7 +80,7 @@ export async function fichaDoCliente(ownerId: string, c: {
         usoFalha = { ...r.usage, usd };
         const f = extrairFicha(r.texto);
         if (!f) throw new Error(r.stop === "max_tokens" ? "ficha cortada pelo limite de tamanho" : `resposta sem JSON da ficha (início: ${r.texto.slice(0, 120).replace(/\s+/g, " ")})`);
-        const v = validarFicha(f, mensagens);
+        const v = validarFicha(f, mensagens, ant?.ficha || null);
         await supabase.from("agent_runs").update({ status: "concluido", passou: true, saida: { ficha: v.ficha, removidos: v.removidos }, usage: { ...r.usage, usd }, terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio }).eq("id", id);
         await supabase.from("agent_events").insert({ tipo: "publicidade.ficha.atualizada", setor_origem: "publicidade", agent_slug: ESTRATEGICO_SLUG, payload: { owner_id: ownerId, run_id: id }, status: "pendente" });
         return { ficha: v.ficha, run_id: id, em: new Date(inicio).toISOString(), usd, nova: true };

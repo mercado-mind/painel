@@ -4,6 +4,7 @@ import { ClipboardList, MessageCircle, Target } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Erro, Kpi, Loading, Pill, TOM, quando } from "./shared";
+import { ConversaGrupo, type Conversa } from "./Decisoes";
 
 /*
  * Fontes do cliente: o que o agente tem de cada conta antes de decidir.
@@ -16,12 +17,12 @@ type Conta = {
   owner_id: string; cliente: string;
   whatsapp: { grupo: boolean; jid: string | null; mensagens_30d: number; do_cliente_30d: number; ultima: Msg; ultima_do_cliente: Msg };
   clickup: { pasta: boolean; listas: number; tarefas_30d: number; analise_semanal: { nome: string; em: string; status: string } | null };
-  ficha: { em: string; mensagens: number; tarefas: number; analise_semanal: boolean; incremental: boolean; desde: string | null; resumo: string | null; pedidos: number; nao_mexer: number; perguntas: string[] } | null;
+  ficha: { em: string; mensagens: number; tarefas: number; analise_semanal: boolean; incremental: boolean; desde: string | null; resumo: string | null; pedidos: number; nao_mexer: number; perguntas: string[]; conversa?: Conversa | null } | null;
   ritmo: Ritmo; postura: string | null; ultima_analise: string | null;
 };
 
 const brl = (v: number | null | undefined) => v == null ? "—" : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
-const POSTURA: Record<string, string> = { contencao: "Contenção", recuperar: "Recuperar", crescer: "Crescer", dentro_do_plano: "Dentro do plano", sem_meta: "Sem meta" };
+const POSTURA: Record<string, string> = { acima_do_ritmo: "Acima do ritmo", contencao: "Contenção", recuperar: "Recuperar", crescer: "Crescer", dentro_do_plano: "Dentro do plano", sem_meta: "Sem meta" };
 
 export function Fontes() {
   const q = useQuery<{ contas: Conta[] }>({ queryKey: ["publicidade", "fontes"], queryFn: () => apiRequest("/api/agente-mm/fontes", { noCache: true }) as Promise<{ contas: Conta[] }>, retry: false, refetchOnWindowFocus: false });
@@ -84,6 +85,7 @@ function CartaoConta({ c }: { c: Conta }) {
       {!c.ficha ? <p className="text-slate-500">Ainda sem ficha do cliente.</p> : <>
         <p className="font-semibold text-slate-700">Ficha do cliente · {quando(c.ficha.em)} · leu {c.ficha.mensagens} mensagens, {c.ficha.tarefas} tarefas{c.ficha.analise_semanal ? " e a análise semanal" : ""}{c.ficha.incremental && c.ficha.desde ? ` (só as novidades desde ${quando(c.ficha.desde)})` : ""}</p>
         {c.ficha.resumo && <p className="mt-1 text-slate-600">{c.ficha.resumo}</p>}
+        {c.ficha.conversa && <ConversaGrupo c={c.ficha.conversa} />}
         <p className="mt-1 text-slate-500">{c.ficha.pedidos} pedidos do cliente · {c.ficha.nao_mexer} “não mexer”{c.ficha.perguntas.length ? ` · em aberto: ${c.ficha.perguntas.join(" · ")}` : ""}</p>
       </>}
     </div>
