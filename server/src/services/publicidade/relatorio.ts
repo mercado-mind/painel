@@ -20,7 +20,7 @@ export interface InsumosRelatorio {
     ritmo_mes?: { gasto_mes: number; projecao_mes: number; meta_investimento: number | null; pct_projecao: number | null } | null;
 }
 
-export interface Relatorio { mensagem: string; destaques: string[]; depende_do_cliente: string[]; leitura_cliente?: string[] }
+export interface Relatorio { mensagem: string; destaques: string[]; depende_do_cliente: string[]; leitura_cliente?: string[]; fora_do_ads_cliente?: { item: string; o_que_fazemos: string }[] }
 
 export function montarSistemaRelatorio(listas: Record<string, string[]>): string {
     const l = (t: string, xs?: string[]) => (xs?.length ? `## ${t}\n${xs.map(x => `- ${x}`).join("\n")}\n` : "");
@@ -34,9 +34,10 @@ Fase atual: o agente recomenda e a equipe executa. Então escreva "recomendamos"
 - Termine com o que depende do cliente (estoque, preço, aprovação), se houver. Se houver alinhar_com_cliente, faça essa pergunta ao cliente com os números dados, de forma direta e sem alarme.
 - Sem emoji.
 
+- fora_do_ads_cliente: até 6 pontos fora da publicidade (preço, estoque, promoção, fotos, experiência de compra), um por produto, escritos para o cliente: o que vimos e o que estamos fazendo ou precisamos dele, em 1 frase. Sem termos internos (tarefa, HOLD, stand by, robô, curva, etapa, nome de campanha, ROAS objetivo).
 - leitura_cliente: 3 frases curtas para a apresentação ao cliente (o que a semana mostrou, em linguagem de cliente, com número): sem jargão interno (contenção, régua, postura, ACOS, curva), sem nomes de regra.
 
-Saída: SÓ um JSON {"mensagem": "...", "destaques": ["..."], "depende_do_cliente": ["..."], "leitura_cliente": ["...", "...", "..."]}`].filter(Boolean).join("\n");
+Saída: SÓ um JSON {"mensagem": "...", "destaques": ["..."], "depende_do_cliente": ["..."], "leitura_cliente": ["...", "...", "..."], "fora_do_ads_cliente": [{"item": "<produto>", "o_que_fazemos": "<1 frase para o cliente>"}]}`].filter(Boolean).join("\n");
 }
 
 export function montarPedidoRelatorio(i: InsumosRelatorio): string { return `<dados>\n${JSON.stringify(i)}\n</dados>`; }
@@ -48,7 +49,8 @@ export function extrairRelatorio(texto: string): Relatorio | null {
     try {
         const o = JSON.parse(t.slice(a, b + 1));
         if (typeof o?.mensagem !== "string" || !o.mensagem.trim()) return null;
-        return { mensagem: o.mensagem.trim(), destaques: Array.isArray(o.destaques) ? o.destaques.map(String).slice(0, 6) : [], depende_do_cliente: Array.isArray(o.depende_do_cliente) ? o.depende_do_cliente.map(String).slice(0, 6) : [], leitura_cliente: Array.isArray(o.leitura_cliente) ? o.leitura_cliente.map(String).slice(0, 4) : [] };
+        return { mensagem: o.mensagem.trim(), destaques: Array.isArray(o.destaques) ? o.destaques.map(String).slice(0, 6) : [], depende_do_cliente: Array.isArray(o.depende_do_cliente) ? o.depende_do_cliente.map(String).slice(0, 6) : [], leitura_cliente: Array.isArray(o.leitura_cliente) ? o.leitura_cliente.map(String).slice(0, 4) : [],
+            fora_do_ads_cliente: Array.isArray(o.fora_do_ads_cliente) ? o.fora_do_ads_cliente.filter((x: any) => x && x.item && x.o_que_fazemos).slice(0, 6).map((x: any) => ({ item: String(x.item).slice(0, 90), o_que_fazemos: String(x.o_que_fazemos).slice(0, 220) })) : [] };
     } catch { return null; }
 }
 
@@ -69,7 +71,7 @@ export function validarRelatorio(r: Relatorio, i: InsumosRelatorio): string[] {
     const ok = numerosDe(i);
     const bate = (n: number) => ok.some(x => Math.abs(x - n) <= Math.max(0.6, Math.abs(x) * 0.01));
     const erros: string[] = [];
-    const comNumeros = [r.mensagem, ...(r.leitura_cliente || [])].join("\n");
+    const comNumeros = [r.mensagem, ...(r.leitura_cliente || []), ...(r.fora_do_ads_cliente || []).map(x => x.o_que_fazemos)].join("\n");
     for (const m of comNumeros.matchAll(/R\$\s*([\d.]+(?:,\d+)?)/g)) { const n = brNum(m[1]); if (!bate(n)) erros.push(`valor R$ ${m[1]} não está nos dados`); }
     for (const m of comNumeros.matchAll(/ROAS\s*(?:de\s*)?([\d]+(?:,\d+)?)/gi)) { const n = brNum(m[1]); if (!bate(n)) erros.push(`ROAS ${m[1]} não está nos dados`); }
     if (/\b(ajustamos|alteramos|pausamos|movemos|subimos|reduzimos)\b/i.test(r.mensagem)) erros.push("fase de recomendação: não diga que algo já foi feito");

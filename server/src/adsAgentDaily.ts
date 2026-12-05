@@ -23,6 +23,12 @@ export async function runAdsAgentDaily(): Promise<number> {
         return 0;
     }
     const ownerId = process.env.ADS_AGENT_OWNER_ID || undefined;
+    // Só o gasto exato do mês (sem coleta nem decisor): ADS_AGENT_SO_GASTO_MES=true.
+    if (process.env.ADS_AGENT_SO_GASTO_MES === 'true') {
+        const r = await import('./services/publicidade/gastoMes').then(m => m.atualizarGastoDoMes(new Date(), ownerId));
+        console.log('[ADS-AGENT] GASTO-MES', JSON.stringify(r));
+        return 0;
+    }
     const inicio = new Date();
     const summary = await runAdsAgentCollection(productionDeps(), { ownerId });
     console.log('[ADS-AGENT] RESUMO', JSON.stringify({ ...summary, porConta: undefined }));
@@ -39,6 +45,10 @@ export async function runAdsAgentDaily(): Promise<number> {
                 .then(r => console.log('[ADS-AGENT] ITENS', JSON.stringify(r)))
                 .catch((e: any) => console.error('[ADS-AGENT] Falha nos itens dos grupos:', String(e?.message || e).slice(0, 200)));
         }
+        // Gasto exato do mês até ontem (uma leitura das campanhas por conta): base da projeção da meta.
+        await import('./services/publicidade/gastoMes').then(m => m.atualizarGastoDoMes(new Date(), ownerId))
+            .then(r => console.log('[ADS-AGENT] GASTO-MES', JSON.stringify(r)))
+            .catch((e: any) => console.error('[ADS-AGENT] Falha no gasto do mês:', String(e?.message || e).slice(0, 200)));
         // Mensagens dos grupos de WhatsApp de todos os clientes: guardadas todo dia (memória da ficha e aba Fontes do cliente).
         await import('./services/publicidade/whatsappGestor').then(m => m.atualizarGrupos())
             .then(r => console.log('[ADS-AGENT] GRUPOS', JSON.stringify(r)))

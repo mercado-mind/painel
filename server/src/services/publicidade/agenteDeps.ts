@@ -170,7 +170,8 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     for (const [k, h] of hist) if (fatos.alvos[k]) fatos.alvos[k].historico_correcoes = h;
     // Ritmo do mês (livro do gasto diário) para projetar a meta de investimento.
     const livro = await supabase.from("ads_agent_gasto_dia").select("dia,custo").eq("owner_id", ownerId).gte("dia", `${dia.slice(0, 7)}-01`).lt("dia", dia).then(r => r.data || [], () => []);
-    fatos.ritmo_mes = ritmoDoMes(livro as any[], fatos.totais["7d"]?.custo || 0, dia, metas?.investimento || null);
+    const exato = await supabase.from("ads_agent_gasto_mes").select("ate,custo").eq("owner_id", ownerId).eq("mes", dia.slice(0, 7)).maybeSingle().then(r => r.data as any, () => null);
+    fatos.ritmo_mes = ritmoDoMes(livro as any[], fatos.totais["7d"]?.custo || 0, dia, metas?.investimento || null, exato);
     const est: Estrategia = estrategia(fatos);
     // Ficha do cliente (estratégico v1): nova 1x por semana; no acompanhamento diário só reaproveita a última.
     const traceId0 = opts.traceId || randomUUID();
