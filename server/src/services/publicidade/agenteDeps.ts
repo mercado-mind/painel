@@ -181,14 +181,16 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     let usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as Record<string, number>;
     const soma = (u: any) => { for (const k of Object.keys(usage)) usage[k] += Number(u?.[k] || 0); };
     let val: Validacao | null = null, decisoes: Decisao[] = [], tentativas = 0, erro: string | null = null;
+    const stops: string[] = [];
     try {
         let pedido = montarPedido(fatos, est, undefined, a.listas);
         while (tentativas < 2) {
             tentativas++;
-            const r = await chamarModelo(sistema, pedido, chave, modelo, frente === "reestruturacao" ? 16000 : 8000);
+            const r = await chamarModelo(sistema, pedido, chave, modelo, frente === "reestruturacao" ? 32000 : 24000);
+            stops.push(r.stop);
             soma(r.usage);
             const ds = extrairDecisoes(r.texto);
-            if (!ds) { erro = "resposta do modelo sem JSON de decisões"; pedido = montarPedido(fatos, est, ["Responda só com o JSON {\"decisoes\": [...]}."], a.listas); continue; }
+            if (!ds) { erro = r.stop === "max_tokens" ? "resposta do modelo cortada pelo limite de tamanho, sem nenhuma decisão completa" : `resposta do modelo sem JSON de decisões (início: ${r.texto.slice(0, 120).replace(/\s+/g, " ")})`; pedido = montarPedido(fatos, est, ["Responda só com o JSON {\"decisoes\": [...]}."], a.listas); continue; }
             decisoes = ds; erro = null;
             val = validar(ds, fatos, est);
             if (val.passou) break;
@@ -201,7 +203,7 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     const aprovadas = val?.aprovadas || [];
     const status: ResultadoConta["status"] = erro && !val ? "erro" : val?.passou ? "concluido" : "rejeitado";
     await supabase.from("agent_runs").update({
-        status, saida: { decisoes: aprovadas, total_propostas: decisoes.length, tentativas },
+        status, saida: { decisoes: aprovadas, total_propostas: decisoes.length, tentativas, stop_reason: stops },
         validacao: val ? { aprovadas: aprovadas.length, rejeitadas: val.rejeitadas } : null, passou: val?.passou ?? false,
         erros: erro ? [erro] : [], usage: { ...usage, usd }, terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio,
     }).eq("id", runId);
