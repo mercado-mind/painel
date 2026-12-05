@@ -16,13 +16,15 @@ type M = { custo: number; cliques: number; unidades: number; receita: number; ro
 type Item = { curva: string | null; curva_anterior: string | null; unidades_30d: number; receita_30d: number; unidades_7d: number; receita_7d: number; unidades_30d_anterior: number; receita_30d_anterior: number; participacao_ads_pct: number | null; tendencia_vendas: string };
 type Snapshot = { janelas: Partial<Record<"30d" | "15d" | "7d" | "d1", Partial<M>>>; item: Item | null; campanha_atual: { nome: string; etapa: string | null; roas_objetivo: number | null } | null; etapa: string | null; roas_objetivo: number | null; orcamento_diario: number | null; preco: number | null; estoque: number | null };
 type Decisao = {
-  id: string; alvo_id: string; alvo: string; alvo_tipo: string; acao: string; rotulo: string; situacao: string | null; sugestao: string | null; porque: string[]; motivo: string;
+  id: string; frente?: string; alvo_id: string; alvo: string; alvo_tipo: string; acao: string; rotulo: string; situacao: string | null; sugestao: string | null; porque: string[]; motivo: string;
   regra: string; confianca: string; tendencia: string; alternativa: string; muda_se: string;
   extra: { roas: number | null; etapa: string | null; orcamento: number | null }; snapshot: Snapshot | null; avaliacao: string; comentario: string | null;
+  d7: { previsao: "confirmou" | "nao_confirmou" | "inconclusivo"; leitura: string; dia_medido: string; seguiu_sugestao: boolean } | null;
 };
 type Estrategia = { postura: string; gasto30: number; metaInvestimento: number | null; pctMeta: number | null; roas30: number | null; roas7: number | null; restricoes: string[]; prioridades: string[] };
-type Conta = { owner_id: string; cliente: string; estrategia: Estrategia | null; decisoes: Decisao[]; run: { iniciado_em: string; usd: number | null; rejeitadas: number; origem: string | null } | null };
-type Resp = { dia: string | null; dias: string[]; ligado: boolean; chave: boolean; modelo: string; contas: Conta[]; resumo: null | { contas: number; decisoes: number; mudancas: number; avaliadas: number; concordo: number } };
+type Alerta = { tipo: string; rotulo: string; grave: boolean; alvo_id: string; alvo_nome: string; detalhe: string };
+type Conta = { owner_id: string; cliente: string; alertas?: Alerta[]; dia_semanal?: string; estrategia: Estrategia | null; decisoes: Decisao[]; run: { iniciado_em: string; usd: number | null; rejeitadas: number; origem: string | null } | null };
+type Resp = { dia: string | null; dias: string[]; ligado: boolean; chave: boolean; modelo: string; modo?: string; contas: Conta[]; resumo: null | { contas: number; decisoes: number; mudancas: number; avaliadas: number; concordo: number; alertas?: number } };
 
 const POSTURA: Record<string, [string, string, string]> = {
   crescer: ["Crescer", TOM.ok, "Há espaço de verba na meta do mês e o retorno está bom."],
@@ -52,7 +54,7 @@ export function Decisoes() {
           {d.dias.map((x) => <option key={x} value={x}>{x.split("-").reverse().join("/")}</option>)}
         </select>
         <Pill className={TOM.info}>Simulação: nada é executado</Pill>
-        <Pill className={d.ligado ? TOM.ok : TOM.mute} title="Roda todo dia depois da coleta das 10h40 quando ligado no servidor.">{d.ligado ? "Rodada diária ligada" : "Rodada diária desligada"}</Pill>
+        <Pill className={d.ligado ? TOM.ok : TOM.mute} title="Roda todo dia depois da coleta das 10h40 quando ligado no servidor. Análise completa de cada conta uma vez por semana (dia fixo); nos outros dias, o monitor alerta e o decisor olha só o alvo do alerta.">{d.ligado ? (d.modo === "diario" ? "Análise completa todo dia" : "Semanal por conta + monitor diário") : "Rodada diária desligada"}</Pill>
         {!d.chave && <Pill className={TOM.bad}>Falta a chave da IA neste ambiente</Pill>}
       </div>
       <RodarAgora />
@@ -62,7 +64,7 @@ export function Decisoes() {
         <Kpi titulo="Contas analisadas" valor={String(r?.contas ?? 0)} sub={d.dia ? d.dia.split("-").reverse().join("/") : ""} />
         <Kpi titulo="Mudanças sugeridas" valor={String(r?.mudancas ?? 0)} sub={`de ${r?.decisoes ?? 0} decisões (o resto é tarefa, manter ou observar)`} />
         <Kpi titulo="Você avaliou" valor={String(r?.avaliadas ?? 0)} sub={r?.avaliadas ? `concorda com ${num(((r.concordo || 0) / r.avaliadas) * 100, 0)}%` : "concordo, discordo ou escreva o que está errado"} ajuda="É o placar do treino. O que você escreve volta para o agente na próxima rodada. Quando você concordar com frequência, ele passa para a execução, módulo a módulo." />
-        <Kpi titulo="Modelo" valor={d.modelo} sub="cada decisão passa por um validador em código" />
+        <Kpi titulo="Alertas do monitor" valor={String(r?.alertas ?? 0)} sub="ontem contra os 7 dias: estouro, CPC disparado, cliques sem venda" ajuda={`Modelo do decisor: ${d.modelo}. Cada decisão passa por um validador em código.`} />
       </div>
       <div className="space-y-4">{d.contas.map((c, i) => <ContaBloco key={c.owner_id} c={c} dia={d.dia!} abertaInicial={i === 0} />)}</div>
     </>}
@@ -96,7 +98,7 @@ function ContaBloco({ c, dia, abertaInicial }: { c: Conta; dia: string; abertaIn
     <button type="button" onClick={() => setAberta(!aberta)} className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left">
       <div className="min-w-0">
         <p className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">{c.cliente}{post && <Pill className={post[1]} title={post[2]}>{post[0]}</Pill>}</p>
-        <p className="mt-0.5 text-xs text-slate-500">{ads.length} mudanças no Ads · {tarefas.length} tarefas ou avisos · {sem.length} manter/observar{c.run ? ` · rodou ${quando(c.run.iniciado_em)}` : ""}</p>
+        <p className="mt-0.5 text-xs text-slate-500">{ads.length} mudanças no Ads · {tarefas.length} tarefas ou avisos · {sem.length} manter/observar{c.alertas?.length ? ` · ${c.alertas.length} alertas do monitor` : ""}{c.run ? ` · rodou ${quando(c.run.iniciado_em)}` : ""}{c.dia_semanal ? ` · análise completa toda ${c.dia_semanal}` : ""}</p>
       </div>
       <ChevronDown className={cn("h-5 w-5 text-slate-400 transition", aberta && "rotate-180")} />
     </button>
@@ -111,6 +113,11 @@ function ContaBloco({ c, dia, abertaInicial }: { c: Conta; dia: string; abertaIn
           </div>
           <ul className="list-disc space-y-1 pl-4 text-slate-700">{[...e.restricoes, ...e.prioridades].map((x) => <li key={x}>{x}</li>)}</ul>
         </div>
+      </div>}
+      {!!c.alertas?.length && <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-4 text-sm">
+        <p className="text-xs font-bold uppercase tracking-wide text-amber-800">Monitor diário · ontem contra os 7 dias</p>
+        <ul className="mt-2 space-y-1.5">{c.alertas.map((a, i) => <li key={i} className="flex flex-wrap gap-x-2 text-slate-800"><Pill className={a.grave ? TOM.bad : TOM.warn}>{a.rotulo}</Pill><b>{a.alvo_nome}</b><span className="text-slate-600">{a.detalhe}</span></li>)}</ul>
+        {c.alertas.some(a => a.grave) && !c.decisoes.some(x => x.frente === "acompanhamento_diario") && !c.decisoes.length && <p className="mt-2 text-xs text-amber-800">Alerta grave sem decisão ainda: o decisor olha esses alvos na rodada do dia.</p>}
       </div>}
       <Grupo titulo="Mudanças no Ads" sub="O que o agente mudaria nas campanhas, se estivesse executando." itens={ads} c={c} dia={dia} />
       <Grupo titulo="Tarefas e avisos" sub="Problema fora do Ads (oferta, preço, estoque): vira tarefa, não mudança de campanha." itens={tarefas} c={c} dia={dia} />
@@ -142,7 +149,7 @@ function CartaoDecisao({ d, c, dia }: { d: Decisao; c: Conta; dia: string }) {
   return <article className="rounded-lg border border-slate-200">
     <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
       <div className="min-w-0"><p className="font-semibold text-slate-900">{d.alvo}</p><p className="text-[11px] text-slate-400">{d.alvo_tipo === "campanha" ? "Campanha" : "Anúncio"} · {d.alvo_id.replace("CAMP-", "")}</p></div>
-      <span className={cn("rounded-full px-2.5 py-1 text-xs font-bold text-white", COR_ACAO[d.acao] || "bg-slate-500")}>{d.rotulo}</span>
+      <div className="flex items-center gap-1.5">{d.frente === "acompanhamento_diario" && <Pill className={TOM.warn} title="Decisão do acompanhamento diário: o monitor alertou este alvo. Fora do ciclo semanal, só alerta, tarefa ou contenção em estouro.">alerta do dia</Pill>}<span className={cn("rounded-full px-2.5 py-1 text-xs font-bold text-white", COR_ACAO[d.acao] || "bg-slate-500")}>{d.rotulo}</span></div>
     </header>
     <div className="grid gap-3 px-4 py-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-center">
       <div className="rounded-md bg-slate-50 p-3"><p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Hoje</p><p className="mt-0.5 text-sm text-slate-800">{hoje || "—"}</p></div>
@@ -153,6 +160,9 @@ function CartaoDecisao({ d, c, dia }: { d: Decisao; c: Conta; dia: string }) {
       <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Por quê</p>
       <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-slate-800">{porque.map((p) => <li key={p}>{p}</li>)}</ul>
       <p className="mt-2 text-xs text-slate-500">Não fez: {d.alternativa} · Muda se: {d.muda_se} · Confiança: {d.confianca} · Regra {d.regra}</p>
+      {d.d7 && <div className={cn("mt-2 rounded-md border px-3 py-2 text-sm", d.d7.previsao === "confirmou" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : d.d7.previsao === "nao_confirmou" ? "border-rose-200 bg-rose-50 text-rose-900" : "border-slate-200 bg-slate-50 text-slate-700")}>
+        <b>7 dias depois ({d.d7.dia_medido.split("-").reverse().join("/")}): {d.d7.previsao === "confirmou" ? "o agente acertou" : d.d7.previsao === "nao_confirmou" ? "o agente errou" : "sem como medir"}.</b> {d.d7.leitura}
+      </div>}
     </div>
     {s && <div className="border-t border-slate-100 px-4 py-2">
       <button type="button" onClick={() => setVerNum(!verNum)} className="text-xs font-semibold text-blue-700">{verNum ? "esconder números" : "ver os números (Ads por janela e o item na aba Métricas)"}</button>

@@ -11,7 +11,10 @@ import { resumoDaColeta, rodadasValidas } from "../services/publicidade/coleta";
 import { analisarConta, nomesDasContas } from "../services/publicidade/analiseDeps";
 import { ROTULO_TIPO } from "../services/publicidade/foto";
 import { ROTULO_ACAO } from "../services/publicidade/agente";
-import { AGENTE_SLUG, decidirConta, decisorLigado, pubChave, pubModelo } from "../services/publicidade/agenteDeps";
+import { AGENTE_SLUG, MONITOR_SLUG, decidirConta, decisorLigado, pubChave, pubModelo } from "../services/publicidade/agenteDeps";
+import { ROTULO_ALERTA, diaSemanalDaConta } from "../services/publicidade/monitor";
+import { APRENDIZ_SLUG, MEDIDOR_SLUG, rodarAprendiz } from "../services/publicidade/aprendizadoDeps";
+import { placar } from "../services/publicidade/aprendizado";
 
 /**
  * Publicidade (somente admin): configuração do Agente de Publicidade, coleta diária do Mercado Ads e rodadas.
@@ -139,10 +142,13 @@ router.get("/decisoes", async (req, res) => {
         const base = { dia, dias, ligado: decisorLigado(), chave: !!pubChave(), modelo: pubModelo() };
         if (!dia) return res.json({ ...base, contas: [], resumo: null });
         const [dq, cq] = await Promise.all([
-            supabase.from("ads_agent_decisoes").select("id,run_id,owner_id,alvo_tipo,alvo_id,alvo_nome,acao,regra,evidencia,tendencia,confianca,alternativa_descartada,muda_se,decisao,criado_em").eq("dia", dia).eq("status", "registrada").order("criado_em", { ascending: false }).limit(3000),
-            supabase.from("ads_agent_comparativos").select("owner_id,alvo_id,veredito,veredito_por,comentario").eq("dia", dia),
+            supabase.from("ads_agent_decisoes").select("id,run_id,owner_id,frente,alvo_tipo,alvo_id,alvo_nome,acao,regra,evidencia,tendencia,confianca,alternativa_descartada,muda_se,decisao,criado_em").eq("dia", dia).eq("status", "registrada").order("criado_em", { ascending: false }).limit(3000),
+            supabase.from("ads_agent_comparativos").select("owner_id,alvo_id,veredito,veredito_por,comentario,resultado_d7").eq("dia", dia),
         ]);
         if (dq.error) throw dq.error;
+        // Alertas do monitor do dia (acompanhamento diário), por conta.
+        const mon = await supabase.from("agent_runs").select("saida").eq("agent_slug", MONITOR_SLUG).eq("entrada->>dia", dia).order("iniciado_em", { ascending: false }).limit(1);
+        const alertasPor = new Map<string, any[]>(((mon.data?.[0]?.saida as any)?.por_conta || []).map((x: any) => [String(x.owner_id), (x.alertas || []).map((a: any) => ({ ...a, rotulo: (ROTULO_ALERTA as any)[a.tipo] || a.tipo }))]));
         const ultimaRun = new Map<string, string>();
         for (const d of dq.data || []) if (!ultimaRun.has(String(d.owner_id))) ultimaRun.set(String(d.owner_id), String(d.run_id));
         const decs = (dq.data || []).filter(d => ultimaRun.get(String(d.owner_id)) === String(d.run_id));
@@ -164,18 +170,25 @@ router.get("/decisoes", async (req, res) => {
                 if (!["manter", "observacao", "dados_insuficientes"].includes(String(d.acao))) mudancas++;
                 if (v && (v.veredito !== "pendente" || (v as any).comentario)) { avaliadas++; if (v.veredito === "agente_certo") concordo++; }
                 return {
-                    id: d.id, alvo_id: d.alvo_id, alvo: d.alvo_nome, alvo_tipo: d.alvo_tipo, acao: d.acao, rotulo: (ROTULO_ACAO as any)[d.acao] || d.acao,
+                    id: d.id, frente: (d as any).frente, alvo_id: d.alvo_id, alvo: d.alvo_nome, alvo_tipo: d.alvo_tipo, acao: d.acao, rotulo: (ROTULO_ACAO as any)[d.acao] || d.acao,
                     situacao: x.situacao || null, sugestao: x.sugestao || null, porque: Array.isArray(x.porque) ? x.porque : [], motivo: x.motivo || "",
                     regra: d.regra, confianca: d.confianca, tendencia: d.tendencia, evidencia: d.evidencia, alternativa: d.alternativa_descartada, muda_se: d.muda_se,
                     extra: { roas: x.roas_objetivo_proposto ?? null, etapa: x.etapa_destino ?? null, orcamento: x.orcamento_proposto ?? null },
                     snapshot: x.alvo_snapshot || null, avaliacao: v?.veredito || "pendente", avaliado_por: v?.veredito_por || null, comentario: (v as any)?.comentario || null,
+                    d7: (v as any)?.resultado_d7 || null,
                 };
             }).sort((a, b) => ORDEM_ACAO.indexOf(a.acao) - ORDEM_ACAO.indexOf(b.acao));
             return { owner_id: o, cliente: nomes.get(o) || run?.cliente || "Conta sem nome", run_id: ultimaRun.get(o), estrategia: run?.estrategia || null,
+                alertas: alertasPor.get(o) || [], dia_semanal: ["", "segunda", "terça", "quarta", "quinta", "sexta"][diaSemanalDaConta(o)],
                 run: run ? { status: run.status, modelo: run.modelo, usd: run.usage?.usd ?? null, duracao_ms: run.duracao_ms, iniciado_em: run.iniciado_em, origem: run.origem, rejeitadas: run.validacao?.rejeitadas?.length || 0 } : null,
                 decisoes };
         }).sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
-        return res.json({ ...base, contas, resumo: { contas: contas.length, decisoes: decs.length, mudancas, avaliadas, concordo } });
+        // Contas só com alerta (sem decisão no dia) também aparecem, para o dono ver o que o monitor viu.
+        for (const [o, al] of alertasPor) if (!owners.includes(o)) contas.push({ owner_id: o, cliente: "", run_id: undefined, estrategia: null, alertas: al, dia_semanal: ["", "segunda", "terça", "quarta", "quinta", "sexta"][diaSemanalDaConta(o)], run: null, decisoes: [] } as any);
+        if (contas.some(c => !c.cliente)) { const n = await nomesDasContas(contas.filter(c => !c.cliente).map(c => c.owner_id)); for (const c of contas) if (!c.cliente) c.cliente = n.get(c.owner_id) || "Conta sem nome"; }
+        contas.sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
+        const alertas = [...alertasPor.values()].reduce((s, a) => s + a.length, 0);
+        return res.json({ ...base, modo: process.env.ADS_AGENT_DECISOR_MODO === "diario" ? "diario" : "semanal", contas, resumo: { contas: contas.length, decisoes: decs.length, mudancas, avaliadas, concordo, alertas } });
     } catch (e) { falha("decisoes", e); return res.status(503).json({ error: "Não foi possível ler as decisões." }); }
 });
 
@@ -225,8 +238,11 @@ const AGENTES = [
     { slug: "pub-coletor", nome: "Coletor", tipo: "código", papel: "Lê o Mercado Ads de cada conta todo dia às 10h40 (janelas 30, 15, 7 dias e ontem) e guarda a foto diária." },
     { slug: "pub-classificador", nome: "Classificador", tipo: "código", papel: "Aplica a régua por anúncio e campanha (sinais S1 a S12). Só mede, não decide." },
     { slug: "pub-estrategico", nome: "Estratégico", tipo: "código (v0)", papel: "Lê metas do mês e tarefas do ClickUp e define a postura da conta: crescer, dentro do plano, contenção ou recuperar." },
-    { slug: AGENTE_SLUG, nome: "Decisor", tipo: "agente (IA)", papel: "Decide só o que tem sinal e exige julgamento, no formato padrão. Fase 1: simulação, nada é executado." },
+    { slug: MONITOR_SLUG, nome: "Monitor diário", tipo: "código", papel: "Todo dia compara ontem com os 7 dias: estouro de orçamento, CPC disparado, cliques sem venda, campanha que parou. Alerta grave chama o decisor só naquele alvo." },
+    { slug: AGENTE_SLUG, nome: "Decisor", tipo: "agente (IA)", papel: "Análise completa de cada conta uma vez por semana (dia fixo por conta) e, nos outros dias, só o que o monitor alertou. Fase 1: simulação, nada é executado." },
     { slug: "pub-validador", nome: "Validador", tipo: "código", papel: "Confere cada decisão: números citados existem, pausar e desligar visibilidade seguem as regras, ROAS dentro da faixa, nada executa." },
+    { slug: MEDIDOR_SLUG, nome: "Medidor D+7", tipo: "código", papel: "Sete dias depois, mede de novo cada decisão: o problema que o agente apontou continuou? A oportunidade se manteve? Alguém mexeu?" },
+    { slug: APRENDIZ_SLUG, nome: "Aprendiz", tipo: "agente (IA)", papel: "Lê suas avaliações e o resultado D+7 e propõe padrões. Padrão só vira regra do decisor depois que você aprova." },
     { slug: "pub-comparador", nome: "Comparador", tipo: "código (desligado)", papel: "Cruza a decisão do agente com o que o gestor fez. Desligado até o gestor registrar o que faz." },
 ];
 
@@ -250,6 +266,15 @@ router.get("/execucoes", async (_req, res) => {
                     : a.slug === "pub-estrategico" ? `${deHoje.length} contas lidas hoje` : `${deHoje.length} execuções hoje · US$ ${deHoje.reduce((s, r) => s + (r.usd || 0), 0).toFixed(2)}`;
                 return { ...a, estado: !u ? (decisorLigado() ? "aguardando" : "desligado") : u.status === "erro" ? "com_erro" : "ok", ultima: u?.iniciado_em || null, resumo };
             }
+            if (a.slug === MONITOR_SLUG) {
+                const u = lista.find(r => r.agent_slug === a.slug);
+                return { ...a, estado: !u ? (decisorLigado() ? "aguardando" : "desligado") : u.status === "erro" ? "com_erro" : "ok", ultima: u?.iniciado_em || null, resumo: u ? "veja os alertas na aba Decisões" : "roda junto do decisor, depois da coleta" };
+            }
+            if (a.slug === MEDIDOR_SLUG || a.slug === APRENDIZ_SLUG) {
+                const u = lista.find(r => r.agent_slug === a.slug);
+                const resumo = !u ? (a.slug === MEDIDOR_SLUG ? "começa 7 dias depois da primeira decisão" : "roda quando houver avaliação nova sua") : a.slug === APRENDIZ_SLUG ? `${u.aprovadas} padrões propostos na última execução` : `última medição em ${String(u.iniciado_em).slice(0, 10)}`;
+                return { ...a, estado: !u ? (decisorLigado() ? "aguardando" : "desligado") : u.status === "erro" ? "com_erro" : "ok", ultima: u?.iniciado_em || null, resumo };
+            }
             return a.slug === "pub-comparador" ? { ...a, estado: "desligado", ultima: null, resumo: "religa quando houver registro do gestor" } : { ...a, estado: rod[0] ? "ok" : "sem_execucao", ultima: rod[0]?.inicio || null, resumo: "roda junto da tela Contas e do decisor" };
         });
         return res.json({ agentes, execucoes: lista, rodadas: rod.slice(0, 10), ligado: decisorLigado(), chave: !!pubChave(), modelo: pubModelo() });
@@ -265,6 +290,64 @@ router.get("/execucoes/:id", async (req, res) => {
         if (!data) return res.status(404).json({ error: "Execução não encontrada." });
         return res.json(data);
     } catch (e) { falha("execucoes/id", e); return res.status(503).json({ error: "Não foi possível ler a execução." }); }
+});
+
+/* ───────── Aprendizado ───────── */
+
+/** Placar D+7 (últimos 60 dias), padrões (propostos, aprovados, rejeitados) e a última execução do Aprendiz. */
+router.get("/aprendizado", async (_req, res) => {
+    try {
+        const desde = new Date(Date.now() - 60 * 86400_000).toISOString().slice(0, 10);
+        const [d7, pads, ult, aval] = await Promise.all([
+            supabase.from("ads_agent_comparativos").select("acao_agente,resultado_d7").gte("dia", desde).not("resultado_d7", "is", null).limit(5000),
+            supabase.from("ads_agent_padroes").select("*").order("criado_em", { ascending: false }).limit(200),
+            supabase.from("agent_runs").select("id,status,iniciado_em,usage,erros").eq("agent_slug", APRENDIZ_SLUG).order("iniciado_em", { ascending: false }).limit(1),
+            supabase.from("ads_agent_comparativos").select("veredito,comentario").gte("dia", desde).limit(5000),
+        ]);
+        if (d7.error) throw d7.error;
+        if (pads.error) throw pads.error;
+        const pl = placar((d7.data || []).map(r => ({ acao: String(r.acao_agente || ""), previsao: (r.resultado_d7 as any)?.previsao })).filter(r => r.previsao));
+        const av = aval.data || [];
+        return res.json({
+            placar: pl,
+            avaliacoes: { total: av.filter(a => a.veredito !== "pendente" || a.comentario).length, concordo: av.filter(a => a.veredito === "agente_certo").length, discordo: av.filter(a => a.veredito === "nenhum").length, comentarios: av.filter(a => a.comentario).length },
+            padroes: (pads.data || []).map((p: any) => ({ ...p, por_que: p.criterio_promocao?.por_que || "", confianca: p.criterio_promocao?.confianca || "", revisa: p.criterio_promocao?.revisa || null, decidido_por: p.criterio_promocao?.decidido_por || null })),
+            aprendiz: ult.data?.[0] ? { status: ult.data[0].status, em: ult.data[0].iniciado_em, usd: (ult.data[0] as any).usage?.usd ?? null, erro: (ult.data[0] as any).erros?.[0] || null } : null,
+            chave: !!pubChave(),
+        });
+    } catch (e) { falha("aprendizado", e); return res.status(503).json({ error: "Não foi possível ler o aprendizado." }); }
+});
+
+/** Dono aprova ou rejeita um padrão. Aprovado entra nas instruções do decisor na próxima rodada. */
+router.put("/padroes/:id", async (req, res) => {
+    const id = String(req.params.id || ""), status = String(req.body?.status || "");
+    if (!/^AP-\d{3}$/.test(id) || !["aprovado", "rejeitado", "proposto"].includes(status)) return res.status(400).json({ error: "Padrão ou decisão inválida." });
+    try {
+        const { data: atual, error: e1 } = await supabase.from("ads_agent_padroes").select("criterio_promocao").eq("id", id).maybeSingle();
+        if (e1) throw e1;
+        if (!atual) return res.status(404).json({ error: "Padrão não encontrado." });
+        const por = String((req as AuthenticatedRequest).user?.email || "admin");
+        const nota = typeof req.body?.nota === "string" ? req.body.nota.trim().slice(0, 1000) : null;
+        const crit = { ...((atual as any).criterio_promocao || {}), decidido_por: por, decidido_em: new Date().toISOString(), nota_dono: nota };
+        const { error } = await supabase.from("ads_agent_padroes").update({ status, criterio_promocao: crit }).eq("id", id);
+        if (error) throw error;
+        await supabase.from("agent_events").insert({ tipo: `publicidade.padrao.${status}`, setor_origem: "publicidade", agent_slug: APRENDIZ_SLUG, payload: { id, por }, status: "pendente" });
+        return res.json({ ok: true });
+    } catch (e) { falha("padroes/id", e); return res.status(503).json({ error: "Não foi possível salvar." }); }
+});
+
+let aprendizRodando = false;
+/** Roda o Aprendiz agora (sem esperar o cron). */
+router.post("/aprendizado/rodar", async (req, res) => {
+    if (!pubChave()) return res.status(409).json({ error: "Falta a chave da IA (ANTHROPIC_API_KEY_PUB) no servidor." });
+    if (aprendizRodando) return res.status(409).json({ error: "O Aprendiz já está rodando." });
+    aprendizRodando = true;
+    const tarefa = rodarAprendiz(new Date(), `manual:${(req as AuthenticatedRequest).user?.email || "admin"}`)
+        .then(r => console.log("[PUB-APRENDIZ] manual", JSON.stringify(r)))
+        .catch(e => falha("aprendizado/rodar", e))
+        .finally(() => { aprendizRodando = false; });
+    manterVivo(tarefa);
+    return res.status(202).json({ ok: true, mensagem: "Aprendiz rodando. Leva cerca de 1 minuto." });
 });
 
 export default router;

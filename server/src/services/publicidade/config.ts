@@ -23,6 +23,7 @@ export interface Regua {
     catalogoRoasMin: number; anunciosMin: number; anunciosMax: number;
     verbaRent: number; verbaCres: number; verbaVis: number;
     excluirSemVendaDias: number; ciclosAntesDeTirar: number;
+    estouroOrcPct: number; cpcDisparadoPct: number; cliquesSemVendaDia: number;
 }
 
 export const REGUA_PADRAO: Regua = {
@@ -34,6 +35,7 @@ export const REGUA_PADRAO: Regua = {
     catalogoRoasMin: 20, anunciosMin: 5, anunciosMax: 20,
     verbaRent: 70, verbaCres: 20, verbaVis: 10,
     excluirSemVendaDias: 45, ciclosAntesDeTirar: 2,
+    estouroOrcPct: 20, cpcDisparadoPct: 100, cliquesSemVendaDia: 50,
 };
 
 /** Rótulo, unidade, limites e explicação de cada número da régua (a tela monta os campos daqui). */
@@ -68,6 +70,11 @@ export const REGUA_CAMPOS: { grupo: string; ajuda: string; campos: { k: keyof Re
         { k: "incubRoasMin", rotulo: "ROAS objetivo de", un: "x", min: 1, max: 100, passo: 0.5, ajuda: "" },
         { k: "incubRoasMax", rotulo: "ROAS objetivo até", un: "x", min: 1, max: 100, passo: 0.5, ajuda: "" },
         { k: "incubDias", rotulo: "Duração", un: "dias", min: 1, max: 60, passo: 1, ajuda: "" },
+    ] },
+    { grupo: "Acompanhamento diário", ajuda: "O monitor olha o dia anterior contra os 7 dias e só alerta. Mudança fora do ciclo semanal só em estouro. CPC e cliques: valores da reunião de 04/12. Estouro de orçamento: proposta do sistema até o Pedro definir.", campos: [
+        { k: "estouroOrcPct", rotulo: "Estouro de orçamento acima de", un: "% do orçamento diário", min: 1, max: 300, passo: 1, ajuda: "Gasto de ontem acima do orçamento diário da campanha em mais que isso = estouro. 20% é proposta: o Mercado Livre pode passar do orçamento num dia e compensar no mês." },
+        { k: "cpcDisparadoPct", rotulo: "CPC disparado acima de", un: "% do CPC de 7 dias", min: 5, max: 500, passo: 5, ajuda: "CPC de ontem acima do CPC médio de 7 dias em mais que isso (com pelo menos 10 cliques ontem). 100% = o dobro do parâmetro (reunião de 04/12)." },
+        { k: "cliquesSemVendaDia", rotulo: "Cliques sem venda num dia", un: "cliques", min: 5, max: 500, passo: 1, ajuda: "Anúncio com esse número de cliques ontem e nenhuma venda. 50 = valor da reunião de 04/12 (o dobro dos 25:1)." },
     ] },
     { grupo: "Estrutura e prazos", ajuda: "Tamanho das campanhas, divisão de verba de referência e quanto esperar antes de tirar um anúncio.", campos: [
         { k: "anunciosMin", rotulo: "Anúncios por campanha, de", un: "", min: 1, max: 100, passo: 1, ajuda: "Nunca uma campanha por SKU." },

@@ -73,6 +73,10 @@ export interface Fatos {
     /** O que o dono disse das decisões anteriores (discordo + comentário). O agente não repete o erro. */
     correcoes_dono?: { dia: string; conta: string; alvo: string; acao_agente: string; avaliacao: string; comentario: string | null }[];
     alvos: Record<string, Alvo>;
+    /** Frente da execução: análise semanal completa ou acompanhamento diário (só os alvos com alerta). */
+    frente?: "otimizacao_semanal" | "acompanhamento_diario";
+    /** Acompanhamento diário: os alertas do monitor que motivaram esta execução. */
+    alertas?: { tipo: string; grave: boolean; alvo_id: string; alvo_nome: string; detalhe: string; numeros: Record<string, number | null> }[];
 }
 
 export interface EntradaFatos {
@@ -83,6 +87,8 @@ export interface EntradaFatos {
     tarefas: TarefaResumo[];
     maxAnuncios?: number;
     itemDe?: (ad: any) => ItemContexto | null;
+    /** Acompanhamento diário: só estes alvos (anúncio pelo MLB, campanha como CAMP-<id>), mesmo sem sinal. */
+    foco?: Set<string>;
 }
 
 /**
@@ -100,6 +106,7 @@ export function montarFatos(e: EntradaFatos): Fatos {
         }
         const gasto = (c.j?.["30d"]?.cost || 0) + (c.j?.["7d"]?.cost || 0);
         if (c.status !== "active" && gasto <= 0) continue;
+        if (e.foco && !e.foco.has(`CAMP-${c.id}`) && !e.comp.anuncios.some((a: any) => e.foco!.has(a.mlb_id || a.item_id) && String(a.campaign_id) === String(c.id))) continue;
         const sinaisCamp = e.classificacao.campanhas.find(x => x.id === c.id)?.sinais || [];
         alvos[`CAMP-${c.id}`] = {
             tipo: "campanha", nome: c.name, etapa: etapaDaCampanha(c.name || "", c.roas_target ?? null, e.regua), status: c.status,
@@ -111,11 +118,11 @@ export function montarFatos(e: EntradaFatos): Fatos {
     }
     const comSinal = new Map(e.classificacao.anuncios.map(a => [a.chave, a]));
     const anuncios = e.comp.anuncios
-        .filter(a => comSinal.has(a.mlb_id || a.item_id))
+        .filter(a => e.foco ? e.foco.has(a.mlb_id || a.item_id) : comSinal.has(a.mlb_id || a.item_id))
         .sort((a, b) => ((b.j?.["30d"]?.cost || 0) + (b.j?.["7d"]?.cost || 0)) - ((a.j?.["30d"]?.cost || 0) + (a.j?.["7d"]?.cost || 0)))
         .slice(0, e.maxAnuncios ?? 60);
     for (const a of anuncios) {
-        const k = a.mlb_id || a.item_id, cls = comSinal.get(k)!;
+        const k = a.mlb_id || a.item_id, cls = comSinal.get(k) || { etapa: null, preco: null, estoque: null, sinais: [] as { id: string; rotulo: string; detalhe: string }[] } as any;
         const camp = e.comp.campanhas.find((c: any) => String(c.id) === String(a.campaign_id));
         const item = e.itemDe?.(a) || null;
         if (item && a.j?.["30d"]) item.participacao_ads_pct = item.receita_30d > 0 ? r2(Math.min(100, ((a.j["30d"].revenue || 0) / item.receita_30d) * 100)) : null;
@@ -225,13 +232,14 @@ export const ROTULO_ACAO: Record<Acao, string> = {
 
 const lista = (titulo: string, itens: string[] | undefined) => (itens?.length ? `## ${titulo}\n${itens.map(i => `- ${i}`).join("\n")}\n` : "");
 
-export function montarSistema(listas: Record<string, string[]>, regua: Regua): string {
+export function montarSistema(listas: Record<string, string[]>, regua: Regua, padroesAprovados = ""): string {
     return [
-        "Você é o decisor de Publicidade (Mercado Livre Ads) da Mercado Mind. Fase 1: SIMULAÇÃO. Você decide e registra; nada é executado e nada vai ao cliente. Suas decisões são comparadas com as do gestor e com o resultado 7 dias depois.",
+        "Você é o decisor de Publicidade (Mercado Livre Ads) da Mercado Mind. Fase 1: SIMULAÇÃO. Você decide e registra; nada é executado e nada vai ao cliente. Suas decisões são avaliadas pelo dono da agência e medidas 7 dias depois.",
         lista("Papel", listas["gerais-papel"]),
         lista("Regras invioláveis", listas["gerais-inviolaveis"]),
         lista("Como decidir (otimização semanal)", listas["otm-decide"]),
         lista("Matriz de causa-raiz", listas["otm-matriz"]),
+        padroesAprovados,
         `## Régua vigente\n${JSON.stringify(regua)}\nFaixas de ROAS objetivo: visibilidade ${regua.visRoasMin} a ${regua.visRoasMax}; crescimento ${regua.cresRoasMin} a ${regua.cresRoasMax}; rentabilidade ${regua.rentRoasMin} ou mais; incubadora ${regua.incubRoasMin} a ${regua.incubRoasMax}; catálogo ${regua.catalogoRoasMin} ou mais.\n`,
         `## Como trabalhar
 - Decida só sobre alvos que têm sinal ou que o contexto estratégico manda olhar. Alvo sem sinal é rotina: não decida.
@@ -247,7 +255,7 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua): s
 
 ## Saída
 Responda SÓ com um JSON: {"decisoes": [ ... ]}. Cada decisão:
-{"alvo_id": "<chave do alvo nos fatos>", "acao": "<uma de: ${ACOES.join(", ")}>", "regra": "<S1..S12, P-R00..P-R20 ou id da regra>",
+{"alvo_id": "<chave do alvo nos fatos>", "acao": "<uma de: ${ACOES.join(", ")}>", "regra": "<S1..S12, P-R00..P-R20, AP-000 (padrão aprendido) ou id da regra>",
  "evidencia": [{"janela": "30d|15d|7d|d1|item", "metrica": "custo|cliques|unidades|receita|roas|acos|cpc|conversao|ticket_medio (ou, com janela item: unidades_30d|receita_30d|unidades_7d|receita_7d|unidades_30d_anterior|receita_30d_anterior|participacao_ads_pct)", "valor": <número>}],
  "tendencia": "<subindo|estável|caindo + 1 frase>", "confianca": "Seguro|Provável|Suposição",
  "situacao": "<como está hoje, em linguagem simples: campanha, etapa, ROAS objetivo, curva do item. Ex.: Na Campanha Black (ROAS obj. 5); item curva A, antes B>",
@@ -262,8 +270,15 @@ Confiança Seguro exige pelo menos 2 evidências.`,
     ].filter(Boolean).join("\n");
 }
 
+export const ACOES_DIARIO = new Set(["observacao", "abrir_tarefa_conversao", "abrir_tarefa_revisao", "aviso_reposicao", "subir_roas_objetivo", "ajustar_orcamento", "manter", "dados_insuficientes"]);
+const FRENTE_DIARIA = `<frente>ACOMPANHAMENTO DIÁRIO. O monitor encontrou os alertas em fatos.alertas. Decida só sobre os alvos desses alertas.
+O SOP manda alterar só no ciclo semanal, salvo estouro. Então:
+- Sem estouro (estouro_orcamento ou meta_mes_estourando): só observacao, tarefa ou aviso — nenhuma mudança de campanha.
+- Com estouro: pode conter verba (ajustar_orcamento para MENOS que o orçamento atual, ou subir_roas_objetivo). Nunca aumentar verba.
+- Um dia ruim isolado não é tendência: compare com 7d e 30d antes de pedir qualquer coisa. Ações permitidas: ${[...ACOES_DIARIO].join(", ")}.</frente>\n`;
+
 export function montarPedido(f: Fatos, est: Estrategia, correcao?: string[]): string {
-    const base = `<contexto_estrategico>\n${JSON.stringify(est)}\n</contexto_estrategico>\n<fatos>\n${JSON.stringify(f)}\n</fatos>`;
+    const base = `${f.frente === "acompanhamento_diario" ? FRENTE_DIARIA : ""}<contexto_estrategico>\n${JSON.stringify(est)}\n</contexto_estrategico>\n<fatos>\n${JSON.stringify(f)}\n</fatos>`;
     return correcao?.length
         ? `${base}\n\nO validador em código rejeitou parte da sua resposta anterior. Corrija só estes pontos e devolva o JSON completo de novo. Se o número não existe nos fatos, tire a decisão.\n${correcao.map(c => `- ${c}`).join("\n")}`
         : base;
@@ -365,6 +380,13 @@ export function validarUma(d: Decisao, f: Fatos): string[] {
         }
     }
     if (d.acao === "ajustar_orcamento" && !(Number(d.orcamento_proposto) > 0)) mot.push("ajustar_orcamento exige orcamento_proposto");
+    // Acompanhamento diário: SOP altera só no ciclo semanal, salvo estouro (e estouro só contém verba).
+    if (f.frente === "acompanhamento_diario") {
+        if (!ACOES_DIARIO.has(d.acao)) mot.push(`no acompanhamento diário a ação ${d.acao} não é permitida (só no ciclo semanal)`);
+        const estouro = (f.alertas || []).some(a => (a.tipo === "estouro_orcamento" && a.alvo_id === d.alvo_id) || a.tipo === "meta_mes_estourando");
+        if (["subir_roas_objetivo", "ajustar_orcamento"].includes(d.acao) && !estouro) mot.push("no acompanhamento diário, mudar ROAS ou orçamento só com estouro");
+        if (d.acao === "ajustar_orcamento" && alvo.orcamento_diario != null && Number(d.orcamento_proposto) >= alvo.orcamento_diario) mot.push("no acompanhamento diário, orçamento só pode diminuir");
+    }
     return mot;
 }
 
