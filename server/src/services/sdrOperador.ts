@@ -31,9 +31,26 @@ export async function modoOperador(): Promise<boolean> {
 }
 
 /** Responde o dono: explica quem é o lead, registra "falei"/"não atendeu" com resumo. */
-export async function responderOperador(body: string, now = Date.now()): Promise<{ ok: boolean; summary: string }> {
+export async function responderOperador(body: string, now = Date.now(), itens: { id: string; body: string }[] = []): Promise<{ ok: boolean; summary: string }> {
   const numero = alertaNumero(), inst = alertaInstance(), apiKey = sdrApiKey();
   if (!numero || !inst || !evoCfg() || !apiKey) return { ok: false, summary: "operador: sem número, Evolution ou chave" };
+  // 04/12: áudio do Kaue vira texto antes de tudo (antes chegava só "[áudio]").
+  if (itens.some((m) => /^\[áudio\]\s*$/.test(String(m.body || "")))) {
+    const { transcrever, transcricaoAtiva } = await import("./sdrAudio");
+    const daSdr = sdrInstance() || inst;
+    const partes: string[] = [];
+    let falhou = 0;
+    for (const m of itens) {
+      if (!/^\[áudio\]\s*$/.test(String(m.body || ""))) { partes.push(m.body); continue; }
+      const t = transcricaoAtiva() ? await transcrever(daSdr, m.id).catch(() => null) ?? (daSdr !== inst ? await transcrever(inst, m.id).catch(() => null) : null) : null;
+      if (t) partes.push(t); else falhou++;
+    }
+    if (falhou && !partes.join("").trim()) {
+      const o = await enviarTexto(inst, numero, transcricaoAtiva() ? "não consegui transcrever esse áudio agora (a OpenAI recusou ou o arquivo não baixou). Me manda por escrito que eu já resolvo" : "sem a chave da OpenAI no servidor eu não consigo ouvir áudio. Me manda por escrito");
+      return { ok: o.ok, summary: "operador: áudio não transcrito" };
+    }
+    body = partes.join("\n");
+  }
   // "sem aula" / "vai ter aula": marca a próxima aula do calendário sem passar pela IA.
   const cmd = String(body || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
   const semAula = /^(sem aula|nao vai ter aula|nao (tem|tera|vai ter) aula|cancela(r)? (a )?aula)\b/.test(cmd), vaiTer = /^(vai ter aula|tem aula|confirma(r|do)? (a )?aula|aula confirmada)\b/.test(cmd);
