@@ -4,9 +4,9 @@
  * de dono com o sistema: perguntar sobre o lead, contar o resultado da ligação. Não é lead: a IA não qualifica nem oferece horário.
  */
 import { supabase } from "../config/supabase";
-import { readCfg } from "./comercialData";
+import { readCfg, writeCfg } from "./comercialData";
 import { PRICES, sdrApiKey } from "./sdrRobot";
-import { alertaInstance, alertaNumero, enviarTexto, evoCfg } from "./sdrEvolution";
+import { alertaInstance, alertaNumero, enviarTexto, evoCfg, sdrInstance, instanciaConectada } from "./sdrEvolution";
 import { extrairJson, cleanIaCfg, SDR_IA_CFG_KEY, IA_CFG_PADRAO, type IaCfg } from "./sdrIa";
 
 const finais8 = (s: string | null | undefined) => String(s || "").replace(/\D/g, "").slice(-8);
@@ -53,50 +53,204 @@ export async function responderOperador(body: string, now = Date.now()): Promise
     const o = await enviarTexto(inst, numero, rel);
     return { ok: o.ok, summary: o.ok ? "operador: relatório enviado" : `operador: relatório não enviado (${o.error})` };
   }
-  // Pergunta solta sobre números (quanto, gasto, leads, vendas...): a IA recebe os números de hoje, 7 dias e do mês.
-  const querNumeros = /\b(quant[oa]s?|gast\w*|tr[aá]fego|leads?|vend\w*|reuni\w*|cust\w*|cpl|convers\w*|liga[cç]\w*|semana|m[eê]s|ontem)\b/i.test(cmd);
-  const numeros = querNumeros ? await import("./sdrRelatorioDono").then((m) => m.numerosParaIa(now)).catch(() => "") : "";
-  const al = await alertasRecentes(now);
-  const ids = al.map((a) => a.lead_id);
-  const [leads, notas, trilhas] = await Promise.all([
-    supabase.from("crm_leads").select("id, name, phone_key, revenue, commercial, created_at").in("id", ids),
-    supabase.from("sdr_lead_notas").select("lead_id, body, created_at").in("lead_id", ids).order("created_at", { ascending: false }).limit(20),
-    supabase.from("sdr_trilhas").select("lead_id, trilha, saiu_em, motivo_saida, pausado_em").in("lead_id", ids),
+  return conversarComDono(body, now, numero, inst, apiKey);
+
+}
+
+/* ---------- 04/12: conversa de verdade com o dono (memória, leads por nome/final, comandos) ---------- */
+export const OPERADOR_CONVERSA_KEY = "sdr_operador_conversa";
+export const OPERADOR_PENDENTE_KEY = "sdr_operador_pendente";
+type Fala = { de: "kaue" | "sistema"; texto: string; at: string };
+export type AcaoDono =
+  | { tipo: "registrar_ligacao"; codigo?: string | null; resultado: "falei" | "naoatendeu"; resumo?: string }
+  | { tipo: "enviar_mensagem_lead"; lead_id: string; texto: string }
+  | { tipo: "pausar_ia_lead" | "retomar_ia_lead"; lead_id: string }
+  | { tipo: "tirar_da_trilha"; lead_id: string; motivo?: string }
+  | { tipo: "ligar_ia" | "desligar_ia" }
+  | { tipo: "horario_ia"; fim: string };
+type Pendente = { acoes: AcaoDono[]; at: string; resumo: string };
+const semAc = (t: string) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+/** Nome "pelo som" (Oséias = Ozeias, Thiago = Tiago, Luiz = Luis). */
+export const fon = (t: string) => semAc(t).replace(/[^a-z]/g, "").replace(/ph/g, "f").replace(/th/g, "t").replace(/y/g, "i").replace(/w/g, "v").replace(/z/g, "s").replace(/c(?=[ei])/g, "s").replace(/qu/g, "k").replace(/c/g, "k").replace(/h/g, "").replace(/(.)\1+/g, "$1");
+
+/** Confirmação curta de uma ação pendente ("manda", "pode", "sim"). */
+export function ehConfirmacao(t: string): "sim" | "nao" | null {
+  const x = semAc(t).replace(/[.!👍🙏]+/gu, "").trim();
+  if (/^(sim|s|manda|pode mandar|pode|manda ai|manda sim|confirmo|confirma|isso|ok|okay|beleza|blz|bora|vai|fechado|pode sim|pode enviar|envia|enviar)$/.test(x)) return "sim";
+  if (/^(nao|n|cancela|cancelar|deixa|deixa quieto|esquece|nao manda|para)$/.test(x)) return "nao";
+  return null;
+}
+
+/** Leads citados pelo dono: final do telefone (4 dígitos) ou primeiro nome de quem conversou com a gente nos últimos 21 dias. */
+export async function leadsCitados(textos: string[], now: number): Promise<any[]> {
+  const t = textos.join(" \n ");
+  const finais = [...new Set([...t.matchAll(/(?<!\d)(\d{4})(?!\d)/g)].map((m) => m[1]))].slice(0, 4);
+  const achados = new Map<string, any>();
+  for (const f of finais) {
+    const { data } = await supabase.from("crm_leads").select("id, name, phone_key, revenue, commercial, created_at, tags").like("phone_key", `%${f}`).order("created_at", { ascending: false }).limit(2);
+    for (const l of (data || []) as any[]) achados.set(String(l.id), l);
+  }
+  const { data: rec } = await supabase.from("sdr_wa_messages").select("lead_id").not("lead_id", "is", null).gte("at", new Date(now - 21 * 86_400_000).toISOString()).limit(3000);
+  const ids = [...new Set(((rec || []) as any[]).map((r) => String(r.lead_id)))].slice(0, 300);
+  if (ids.length) {
+    const { data: ls } = await supabase.from("crm_leads").select("id, name, phone_key, revenue, commercial, created_at, tags").in("id", ids);
+    const IGNORA = new Set(["lead", "leads", "ele", "ela", "cara", "mano", "manda", "mensagem", "conversa", "hoje", "ontem", "quanto", "porque", "para", "pra", "com", "que", "nao", "sim", "ver", "fala", "falei", "liga", "ligar", "kaue"]);
+    const palavras = new Set(semAc(t).split(/[^a-z]+/).filter((w) => w.length >= 3 && !IGNORA.has(w)).map(fon));
+    for (const l of (ls || []) as any[]) {
+      const primeiro = fon(semAc(l.name || "").split(/[^a-z]+/).find((w) => w.length >= 3) || "");
+      if (primeiro.length >= 3 && palavras.has(primeiro)) achados.set(String(l.id), l);
+    }
+  }
+  return [...achados.values()].slice(0, 4);
+}
+
+async function fichaCompleta(l: any, now: number): Promise<string> {
+  const [msgs, trilha, agenda, notas] = await Promise.all([
+    supabase.from("sdr_wa_messages").select("from_me, source, body, at").eq("phone_key", l.phone_key).order("at", { ascending: false }).limit(18),
+    supabase.from("sdr_trilhas").select("trilha, enviados, saiu_em, motivo_saida, pausado_em, proximo_cod, proximo_em").eq("lead_id", l.id).maybeSingle(),
+    supabase.from("sdr_agenda").select("at, status, note").eq("lead_id", l.id).order("at", { ascending: false }).limit(2),
+    supabase.from("sdr_lead_notas").select("body, created_at").eq("lead_id", l.id).order("created_at", { ascending: false }).limit(3),
   ]);
-  const ficha = al.map((a, i) => {
-    const l: any = ((leads.data || []) as any[]).find((x) => String(x.id) === a.lead_id);
-    const quiz = (Array.isArray(l?.commercial) ? l.commercial : []).map((f: any) => `${String(f?.label || "").slice(0, 40)}: ${String(f?.value ?? "").slice(0, 80)}`).filter((x: string) => x.length > 3).slice(0, 8).join("; ");
-    const ns = ((notas.data || []) as any[]).filter((n) => n.lead_id === a.lead_id).map((n) => String(n.body).slice(0, 120)).slice(0, 3).join(" | ");
-    const t: any = ((trilhas.data || []) as any[]).find((x) => x.lead_id === a.lead_id);
-    return `${i === 0 ? "ALERTA MAIS RECENTE" : "alerta anterior"} · código ${a.codigo || "----"} · ${a.lead_name || "sem nome"} · telefone final ${finais8(l?.phone_key).slice(-4) || "?"} · alerta enviado ${a.sent_at}\n  faturamento: ${a.revenue || l?.revenue || "NÃO INFORMADO (não terminou o formulário)"}\n  formulário: ${quiz || "sem respostas (começou e não terminou)"}\n  trilha: ${t ? `${t.trilha}${t.saiu_em ? ` (saiu: ${t.motivo_saida || "?"})` : t.pausado_em ? " (pausada, conversando com a IA)" : " (ativa)"}` : "nenhuma"}\n  anotações: ${ns || "nenhuma"}`;
-  }).join("\n") || "nenhum alerta de lead nos últimos 2 dias";
-  const system = `Você é o sistema de atendimento da Mercado Mind falando com o KAUE, o dono, pelo WhatsApp dele. Ele NÃO é lead: nunca qualifique, nunca ofereça horário, análise ou reunião para ele. Ele está respondendo aos alertas de lead que você mandou, ou perguntando números do comercial.
-Responda curto (1 a 3 linhas), direto, em português, sem enrolar. Use só os dados abaixo; se não souber, diga que não tem esse dado.
-Se ele contar o resultado de uma ligação, registre: "falei" (conseguiu falar; guarde o resumo do que ele contou) ou "naoatendeu" (ligou e não atendeu / não conseguiu falar / "não falei com ele"). Se não disser de qual lead, é o do ALERTA MAIS RECENTE.
+  const est = (await readCfg<Record<string, { parou?: boolean }>>("sdr_ia_evo_estado", {}))[String(l.phone_key)] || {};
+  const quiz = (Array.isArray(l.commercial) ? l.commercial : []).map((f: any) => `${String(f?.label || "").slice(0, 40)}: ${String(f?.value ?? "").slice(0, 80)}`).filter((x: string) => x.length > 3 && !/utm|fbclid/i.test(x)).slice(0, 8).join("; ");
+  const br = (iso: string) => new Date(Date.parse(iso) - 3 * 3600_000).toISOString().slice(5, 16).replace("T", " ").replace(/^(\d\d)-(\d\d)/, "$2/$1");
+  const conv = ((msgs.data || []) as any[]).reverse().map((m) => `    ${br(m.at)} ${!m.from_me ? "LEAD" : m.source === "ia" ? "IA" : m.body === "[template]" ? "TEMPLATE" : "TIME"}: ${String(m.body).replace(/\s+/g, " ").slice(0, 220)}`).join("\n");
+  const tr: any = trilha.data;
+  return [
+    `LEAD id=${l.id} · ${l.name || "sem nome"} · telefone final ${String(l.phone_key || "").slice(-4)} · entrou ${br(l.created_at)}`,
+    `  faturamento: ${l.revenue || "não informado"} · formulário: ${quiz || "sem respostas"}`,
+    `  trilha: ${tr ? `${tr.trilha}${tr.saiu_em ? ` (saiu: ${tr.motivo_saida || "?"})` : tr.pausado_em ? " (pausada: em conversa)" : ` (ativa, próximo ${tr.proximo_cod || "-"} em ${tr.proximo_em ? br(tr.proximo_em) : "-"})`}` : "nenhuma"}`,
+    `  IA com este lead: ${est.parou ? "PARADA" : "ativa"}`,
+    `  agenda: ${((agenda.data || []) as any[]).map((a) => `${br(a.at)} ${a.status}`).join(", ") || "nada marcado"}`,
+    `  anotações: ${((notas.data || []) as any[]).map((n) => String(n.body).slice(0, 120)).join(" | ") || "nenhuma"}`,
+    `  conversa no WhatsApp do atendimento (mais antiga → mais recente):\n${conv || "    (nenhuma mensagem)"}`,
+  ].join("\n");
+}
+
+async function estadoGeral(): Promise<string> {
+  const cfg = cleanIaCfg(await readCfg<IaCfg>(SDR_IA_CFG_KEY, IA_CFG_PADRAO));
+  const tr = await readCfg<any>("sdr_trilhas_cfg", {});
+  const inst = sdrInstance();
+  const con = inst ? await instanciaConectada(inst).catch(() => false) : false;
+  return `IA de atendimento: ${cfg.ativa ? "LIGADA" : "DESLIGADA"} (${cfg.escopo === "todos" ? "todos os leads" : "só telefones de teste"}), responde das ${cfg.horario.ini} às ${cfg.horario.fim}, retomadas das ${cfg.retomadas.ini} às ${cfg.retomadas.fim} · cadência por trilha: ${tr?.ativa ? "ligada" : "desligada"} · número do atendimento: ${con ? "conectado" : "DESCONECTADO"}`;
+}
+
+/** Executa as ações (já confirmadas quando precisam). Devolve uma linha por ação. */
+export async function executarAcoes(acoes: AcaoDono[], now: number): Promise<string[]> {
+  const out: string[] = [];
+  for (const a of acoes) {
+    try {
+      if (a.tipo === "registrar_ligacao") {
+        const { responderAlerta } = await import("./sdrAlerta");
+        const cod = /^\d{4}$/.test(String(a.codigo || "")) ? String(a.codigo) : (await alertasRecentes(now))[0]?.codigo;
+        if (!cod) { out.push("não achei o alerta para registrar a ligação"); continue; }
+        const r = await responderAlerta(`${cod} ${a.resultado === "falei" ? "falei" : "não atendeu"} ${String(a.resumo || "").slice(0, 400)}`.trim(), null, now);
+        out.push(r.ok ? "ligação registrada" : `não registrei a ligação (${r.summary})`);
+      } else if (a.tipo === "enviar_mensagem_lead") {
+        const { data: l } = await supabase.from("crm_leads").select("id, name, phone_key").eq("id", a.lead_id).maybeSingle();
+        const inst = sdrInstance();
+        if (!l?.phone_key || !inst) { out.push("não achei o telefone do lead"); continue; }
+        const { data: ult } = await supabase.from("sdr_wa_messages").select("phone").eq("phone_key", l.phone_key).not("phone", "is", null).order("at", { ascending: false }).limit(1);
+        const tel = (ult as any)?.[0]?.phone || `55${String(l.phone_key).slice(0, 2)}9${String(l.phone_key).slice(2)}`;
+        const o = await enviarTexto(inst, tel, String(a.texto || "").slice(0, 1500));
+        if (o.ok) {
+          const { gravarSaida } = await import("./sdrIaEvo");
+          // Como mensagem do time: a IA fica quieta 3 h nessa conversa para não falar por cima.
+          await gravarSaida({ id: o.id || `dono-${l.id}-${now}`, instance: inst, phone_key: String(l.phone_key), phone: tel, lead_id: String(l.id), from_me: true, source: "whatsapp", body: String(a.texto).slice(0, 1500), at: new Date(now).toISOString() });
+        }
+        out.push(o.ok ? `mensagem enviada para ${l.name || "o lead"}` : `não enviei para ${l.name || "o lead"} (${o.error})`);
+      } else if (a.tipo === "pausar_ia_lead" || a.tipo === "retomar_ia_lead") {
+        const { data: l } = await supabase.from("crm_leads").select("name, phone_key").eq("id", a.lead_id).maybeSingle();
+        if (!l?.phone_key) { out.push("não achei o lead"); continue; }
+        const e = await readCfg<Record<string, any>>("sdr_ia_evo_estado", {});
+        const pk = String(l.phone_key);
+        e[pk] = { ...(e[pk] || { ate: "", n: 0 }), parou: a.tipo === "pausar_ia_lead" ? true : undefined };
+        await writeCfg("sdr_ia_evo_estado", e);
+        out.push(a.tipo === "pausar_ia_lead" ? `IA parada para ${l.name || "o lead"}` : `IA de volta para ${l.name || "o lead"}`);
+      } else if (a.tipo === "tirar_da_trilha") {
+        const { tirarDaTrilha } = await import("./sdrTrilhasRunner");
+        await tirarDaTrilha(a.lead_id, `pelo Kaue no WhatsApp: ${String(a.motivo || "").slice(0, 80)}`, now);
+        out.push("tirado da cadência");
+      } else if (a.tipo === "ligar_ia" || a.tipo === "desligar_ia") {
+        const raw = await readCfg<any>(SDR_IA_CFG_KEY, IA_CFG_PADRAO);
+        await writeCfg(SDR_IA_CFG_KEY, { ...raw, ativa: a.tipo === "ligar_ia" });
+        out.push(a.tipo === "ligar_ia" ? "IA ligada" : "IA desligada");
+      } else if (a.tipo === "horario_ia") {
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(a.fim))) { out.push("horário inválido"); continue; }
+        const raw = await readCfg<any>(SDR_IA_CFG_KEY, IA_CFG_PADRAO);
+        await writeCfg(SDR_IA_CFG_KEY, { ...raw, horario: { ...(raw.horario || IA_CFG_PADRAO.horario), fim: a.fim } });
+        out.push(`IA responde até ${a.fim}`);
+      }
+    } catch (e: any) { out.push(`erro em ${a.tipo}: ${String(e?.message || e).slice(0, 60)}`); }
+  }
+  return out;
+}
+/** Ações que mexem com o lead pedem confirmação ("manda?") antes. */
+export const precisaConfirmar = (a: AcaoDono) => a.tipo === "enviar_mensagem_lead";
+
+export async function conversarComDono(body: string, now: number, numero: string, inst: string, apiKey: string): Promise<{ ok: boolean; summary: string }> {
+  const iso = new Date(now).toISOString();
+  const hist = (await readCfg<Fala[]>(OPERADOR_CONVERSA_KEY, [])).filter((f) => now - Date.parse(f.at) < 24 * 3600_000).slice(-16);
+  const guardar = async (resp: string) => writeCfg(OPERADOR_CONVERSA_KEY, [...hist, { de: "kaue", texto: String(body).slice(0, 1200), at: iso }, { de: "sistema", texto: resp.slice(0, 1500), at: new Date(now + 1).toISOString() } as Fala].slice(-20));
+  const responder = async (txt: string, summary: string) => { const o = await enviarTexto(inst, numero, txt); await guardar(txt); return { ok: o.ok, summary: o.ok ? summary : `operador: não enviado (${o.error})` }; };
+
+  // Confirmação de algo pendente ("manda").
+  const pend = await readCfg<Pendente | null>(OPERADOR_PENDENTE_KEY, null);
+  const conf = ehConfirmacao(body);
+  if (pend && now - Date.parse(pend.at) < 30 * 60_000 && conf) {
+    await writeCfg(OPERADOR_PENDENTE_KEY, null);
+    if (conf === "nao") return responder("beleza, não mandei nada", "operador: ação cancelada");
+    const r = await executarAcoes(pend.acoes, now);
+    return responder(r.join("\n") || "feito", `operador: ${r.join("; ")}`);
+  }
+
+  const leads = await leadsCitados([body, ...hist.slice(-4).map((f) => f.texto)], now);
+  const fichas = (await Promise.all(leads.map((l) => fichaCompleta(l, now)))).join("\n\n");
+  const al = await alertasRecentes(now);
+  const alertas = al.map((a, i) => `${i === 0 ? "ALERTA MAIS RECENTE" : "alerta"} · código ${a.codigo || "----"} · ${a.lead_name || "sem nome"} · lead_id ${a.lead_id} · faturamento ${a.revenue || "não informado"} · enviado ${a.sent_at}`).join("\n") || "nenhum alerta nos últimos 2 dias";
+  const numeros = await import("./sdrRelatorioDono").then((m) => m.numerosParaIa(now)).catch(() => "");
+  const geral = await estadoGeral().catch(() => "");
+
+  const system = `Você é o braço direito do Kaue, dono da Mercado Mind, no WhatsApp dele. Ele NÃO é lead. Você cuida do comercial com ele: os leads, a IA que atende os leads, a cadência, os números.
+JEITO DE FALAR: como um sócio de confiança conversando no WhatsApp, não como sistema. Natural, direto, com opinião quando ajuda ("eu ligaria pra ele hoje ainda, tá quente"). Responda do tamanho que a pergunta pede: uma linha para coisa simples, um parágrafo curto quando precisa explicar. Pode usar "kkk" se ele rir, "show", "fechou", "tranquilo". Sem listas longas, sem formalidade, sem emoji no começo de toda mensagem. Se não tem o dado, fala que não tem.
+O QUE VOCÊ VÊ: o estado da operação, os alertas recentes, os números do comercial e, quando ele cita um lead pelo nome ou pelo final do telefone, a ficha e a conversa inteira desse lead. Use isso para responder de verdade (ex.: "por que a IA não respondeu o Ozeias?" = olhe a conversa e explique).
+O QUE VOCÊ FAZ (campo "acoes"; só quando ele pedir claramente):
+- registrar_ligacao {codigo, resultado: "falei"|"naoatendeu", resumo}: quando ele conta como foi a ligação de um alerta (sem código = o alerta mais recente).
+- enviar_mensagem_lead {lead_id, texto}: quando ele pede para mandar algo para um lead. Escreva o texto no jeito do time (curto, humano, sem formalidade). NÃO é enviado na hora: na "resposta" mostre o texto e pergunte se pode mandar.
+- pausar_ia_lead / retomar_ia_lead {lead_id}: parar ou voltar a IA com aquele lead.
+- tirar_da_trilha {lead_id, motivo}: tirar o lead da cadência de templates.
+- ligar_ia / desligar_ia: a IA de atendimento inteira.
+- horario_ia {fim: "HH:MM"}: até que horas a IA responde.
+Use só lead_id que aparece nos dados abaixo. Se ele pedir algo que você não consegue fazer daqui, diga o que dá para fazer e onde (painel).
+Relatório completo de um período: ele pode mandar "relatório de hoje", "da semana", "do mês", "últimos 15 dias".
 Agora: ${new Date(now - 3 * 3600_000).toISOString().slice(0, 16).replace("T", " ")} (Brasília).
-LEADS DOS ALERTAS:
-${ficha}${numeros ? `\nNÚMEROS DO COMERCIAL (use para perguntas de números; se pedir outro período, diga que ele pode mandar "relatório de ontem", "da semana", "do mês" ou "últimos 15 dias"):\n${numeros}` : ""}
-Responda SOMENTE com JSON: {"resposta": "texto para o Kaue", "acao": "falei" | "naoatendeu" | "nenhuma", "codigo": "código de 4 dígitos do lead da ação ou null", "resumo": "resumo do que ele contou ou vazio"}`;
+ESTADO DA OPERAÇÃO: ${geral}
+ALERTAS DE LIGAÇÃO RECENTES:
+${alertas}
+${numeros ? `NÚMEROS DO COMERCIAL:\n${numeros}\n` : ""}${fichas ? `LEADS CITADOS NA CONVERSA:\n${fichas}\n` : ""}Responda SOMENTE com JSON: {"resposta": "texto para o Kaue", "acoes": [ ... ] }`;
   const wanted = process.env.SDR_IA_MODEL?.trim() || "claude-sonnet-5-5", model = wanted in PRICES ? wanted : "claude-sonnet-5-5";
   const { default: Anthropic } = await import("@anthropic-ai/sdk");
-  const client = new Anthropic({ apiKey, timeout: 45_000, maxRetries: 1 });
-  const req: any = { model, max_tokens: 600, system, messages: [{ role: "user", content: String(body).slice(0, 1200) }] };
-  const r: any = await client.messages.create(req);
+  const client = new Anthropic({ apiKey, timeout: 60_000, maxRetries: 1 });
+  const messages: any[] = [];
+  for (const f of hist) { const role = f.de === "kaue" ? "user" : "assistant"; if (messages.at(-1)?.role === role) messages.at(-1).content += `\n${f.texto}`; else messages.push({ role, content: f.texto }); }
+  if (messages[0]?.role === "assistant") messages.shift();
+  if (messages.at(-1)?.role === "user") messages.at(-1).content += `\n${String(body).slice(0, 1200)}`; else messages.push({ role: "user", content: String(body).slice(0, 1200) });
+  const r: any = await client.messages.create({ model, max_tokens: 1200, system, messages });
   try {
     const u = r?.usage || {}, pr = PRICES[model];
     const usd = ((u.input_tokens || 0) * pr[0] + (u.output_tokens || 0) * pr[1]) / 1e6;
     await import("./sdrCustos").then((c) => c.registrarUsoIa("operador", (u.input_tokens || 0) + (u.output_tokens || 0), usd, now));
   } catch { /* só estatística */ }
   const j = extrairJson(r.content.map((b: any) => (b.type === "text" ? b.text : "")).join(""));
-  const acao = j?.acao === "falei" || j?.acao === "naoatendeu" ? j.acao : "nenhuma";
-  const cod = /^\d{4}$/.test(String(j?.codigo || "")) ? String(j.codigo) : al[0]?.codigo;
-  if (acao !== "nenhuma" && cod) {
-    const { responderAlerta } = await import("./sdrAlerta");
-    const out = await responderAlerta(`${cod} ${acao === "falei" ? "falei" : "não atendeu"} ${String(j?.resumo || "").slice(0, 400)}`.trim(), null, now);
-    return { ok: out.ok, summary: `operador: ${out.summary}` };
-  }
-  const texto = String(j?.resposta || "").trim().slice(0, 700);
+  const ids = new Set([...leads.map((l) => String(l.id)), ...al.map((a) => a.lead_id)]);
+  const acoes: AcaoDono[] = (Array.isArray(j?.acoes) ? j.acoes : []).filter((a: any) => a && typeof a.tipo === "string" && (!("lead_id" in a) || ids.has(String(a.lead_id)))).slice(0, 4);
+  // Formato antigo ({acao: "falei"}) continua valendo.
+  if (!acoes.length && (j?.acao === "falei" || j?.acao === "naoatendeu")) acoes.push({ tipo: "registrar_ligacao", codigo: j.codigo, resultado: j.acao, resumo: j.resumo });
+  const agora = acoes.filter((a) => !precisaConfirmar(a)), depois = acoes.filter(precisaConfirmar);
+  const feitos = agora.length ? await executarAcoes(agora, now) : [];
+  if (depois.length) await writeCfg(OPERADOR_PENDENTE_KEY, { acoes: depois, at: iso, resumo: depois.map((a) => a.tipo).join(",") } as Pendente);
+  let texto = String(j?.resposta || "").trim().slice(0, 1500);
+  if (feitos.length && !texto) texto = feitos.join("\n");
   if (!texto) return { ok: true, summary: "operador: sem resposta" };
-  const o = await enviarTexto(inst, numero, `✅ ${texto}`);
-  return { ok: o.ok, summary: o.ok ? "operador: respondido" : `operador: não enviado (${o.error})` };
+  return responder(texto, `operador: respondido${feitos.length ? ` (${feitos.join("; ")})` : ""}${depois.length ? " (aguardando confirmação)" : ""}`);
 }

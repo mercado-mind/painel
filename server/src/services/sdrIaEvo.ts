@@ -16,7 +16,7 @@ import { formRevenue } from "./comercialSdr";
 import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg, type TurnoIa } from "./sdrIa";
 import { SDR_IA_LOG_KEY, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
 import { agendaGoogleAtiva, horariosLivres, marcarMeet, moverEvento, cancelarEvento, resumoLivres, janelasLivres, rotuloHorario, emailDoLead, convidarNoMeet, type Marcado } from "./sdrGoogleAgenda";
-import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, mostrarDigitando, digitando, type EvoMsg } from "./sdrEvolution";
+import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, mostrarDigitando, digitando, midiaBase64, type EvoMsg } from "./sdrEvolution";
 
 /** Fila só quando precisa (abrir no import prenderia o processo nos testes). */
 const fila = async () => (await import("../queues/comercialQueue")).getSdrRoundQueue();
@@ -112,9 +112,29 @@ export function humanoAssumiu(falas: Fala[], now: number): boolean {
   return ord.some((m, i) => m.nossa && m.humana && now - ms(m.at) < HUMANO_MS && ord.slice(0, i).some((p) => !p.nossa && ms(m.at) - ms(p.at) < 24 * 3600_000));
 }
 
+/**
+ * 04/12 (Ozeias, Ferdinando): mensagem automática do WhatsApp Business do lead ("Olá! Você está em contato com a V-tec",
+ * "não estamos disponíveis no momento"). Chega segundos depois da nossa, ou tem cara de automático. Não é o lead falando.
+ */
+const AUTO_RE = /(agradecemos (o seu |seu |a sua |sua |pelo )?(contato|mensagem)|n[ãa]o estamos dispon[ií]ve(l|is)|responderemos (assim que|o mais|em breve|logo)|retornaremos (assim que|o mais|em breve|logo)|hor[áa]rio de (atendimento|funcionamento)|mensagem autom[áa]tica|resposta autom[áa]tica|em que (podemos|posso) (te )?ajudar|como (podemos|posso) (te )?ajudar|obrigad[oa] por (entrar em contato|nos contatar|sua mensagem|seu contato)|seja bem[- ]?vind[oa]|voc[êe] est[áa] (falando|em contato) com|no momento (n[ãa]o|estamos)|fora do (nosso )?hor[áa]rio)/i;
+export function automaticasDoLead<T extends { id?: string; from_me: boolean; at: string; body?: string | null }>(ord: T[]): Set<T> {
+  const auto = new Set<T>();
+  let ultimaNossa = 0;
+  for (const m of ord) {
+    if (m.from_me) { ultimaNossa = ms(m.at); continue; }
+    const rapida = ultimaNossa && ms(m.at) - ultimaNossa >= 0 && ms(m.at) - ultimaNossa < 8_000;
+    if (AUTO_RE.test(String(m.body || "")) || (rapida && String(m.body || "").length > 25)) auto.add(m);
+  }
+  return auto;
+}
+
 /** Responder agora? Só quando o lead foi o último a falar, há menos de 23 h, e nenhum humano assumiu (fora do escopo de teste). */
-export function decidir(msgs: WaRow[], now: number, escopoTeste: boolean): { ok: boolean; ultima?: WaRow; motivo?: string } {
-  const ord = [...msgs].sort((a, b) => ms(a.at) - ms(b.at));
+export function decidir(msgs: WaRow[], now: number, escopoTeste: boolean): { ok: boolean; ultima?: WaRow; motivo?: string; automatica?: WaRow } {
+  const todas = [...msgs].sort((a, b) => ms(a.at) - ms(b.at));
+  const auto = automaticasDoLead(todas);
+  const ord = todas.filter((m) => !auto.has(m));
+  // Só o automático dele falou depois da nossa mensagem: não é conversa (nada a responder).
+  if (todas.at(-1) && auto.has(todas.at(-1)!) && (!ord.at(-1) || ord.at(-1)!.from_me)) return { ok: false, motivo: "só a resposta automática do WhatsApp do lead", automatica: todas.at(-1) };
   const ultima = ord.at(-1);
   if (!ultima || ultima.from_me) return { ok: false, motivo: "o último a falar não foi o lead" };
   if (now - ms(ultima.at) > JANELA_MS) return { ok: false, motivo: "mensagem com mais de 23 h" };
@@ -123,9 +143,12 @@ export function decidir(msgs: WaRow[], now: number, escopoTeste: boolean): { ok:
   return { ok: true, ultima };
 }
 
-/** Histórico para a IA: as últimas 12 mensagens com texto (o lead e o nosso número). */
-export const historico = (msgs: WaRow[]): Msg[] =>
-  [...msgs].sort((a, b) => ms(a.at) - ms(b.at)).filter((m) => m.body.trim()).slice(-12).map((m) => ({ de: m.from_me ? "ia" : "lead", texto: m.body }));
+/** Histórico para a IA: as últimas 12 mensagens com texto (o lead e o nosso número). O automático do lead vai marcado. */
+export const historico = (msgs: WaRow[]): Msg[] => {
+  const ord = [...msgs].sort((a, b) => ms(a.at) - ms(b.at)).filter((m) => m.body.trim());
+  const auto = automaticasDoLead(ord);
+  return ord.slice(-12).map((m) => ({ de: m.from_me ? "ia" : "lead", texto: auto.has(m) ? `(resposta automática do WhatsApp dele, não foi ele quem escreveu) ${m.body}` : m.body }));
+};
 
 /**
  * Confere a caixa do DataCrazy (Cloud API), que pode não aparecer no Evolution, antes de a IA falar:
@@ -370,7 +393,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   const { data: rows } = await supabase.from("sdr_wa_messages").select("id, phone_key, phone, lead_id, from_me, source, body, at, push_name").eq("phone_key", pk).eq("instance", instance).order("at", { ascending: false }).limit(30);
   const msgs = (rows || []) as WaRow[];
   const d = decidir(msgs, now, cfg.escopo === "teste");
-  if (!d.ok) return { ok: true, summary: String(d.motivo) };
+  if (!d.ok) { if (d.automatica) await marcarAte(pk, d.automatica.at); return { ok: true, summary: String(d.motivo) }; }
   const ultima = d.ultima!;
   if (msgId && ultima.id !== msgId) return { ok: true, summary: "o lead mandou outra mensagem depois (responde no aviso dela)" };
   if (now - ms(ultima.at) < SILENCIO_MS - 1_000) return { ok: true, summary: "o lead ainda está escrevendo (responde no aviso da última mensagem)" };
@@ -399,7 +422,11 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (!teste && await iaDesde(RAJADA_MS) >= MAX_RAJADA) { await marcarAte(pk, ultima.at); return { ok: true, summary: `parece outra automação respondendo (${MAX_RAJADA} respostas da IA em 15 min): pausada para este número` }; }
   if (!teste && await iaDesde(DIA_MS) >= MAX_POR_DIA) { await marcarAte(pk, ultima.at); return { ok: true, summary: `limite de ${MAX_POR_DIA} respostas da IA em 24h para este número` }; }
 
-  const corpo = msgs.filter((m) => !m.from_me && (!st.ate || ms(m.at) > ms(st.ate))).sort((a, b) => ms(a.at) - ms(b.at)).map((m) => m.body).join("\n").trim() || ultima.body;
+  const autosAgora = automaticasDoLead([...msgs].sort((a, b) => ms(a.at) - ms(b.at)));
+  const ultNossaAt = Math.max(0, ...msgs.filter((m) => m.from_me).map((m) => ms(m.at)));
+  // Bloco que ele mandou agora (depois da nossa última mensagem): para responder marcando uma específica e ver as imagens.
+  const bloco = msgs.filter((m) => !m.from_me && !autosAgora.has(m) && ms(m.at) > ultNossaAt).sort((a, b) => ms(a.at) - ms(b.at)).slice(-8);
+  const corpo = msgs.filter((m) => !m.from_me && !autosAgora.has(m) && (!st.ate || ms(m.at) > ms(st.ate))).sort((a, b) => ms(a.at) - ms(b.at)).map((m) => m.body).join("\n").trim() || ultima.body;
   if (lead) {
     const textosIa = msgs.filter((m) => m.source.startsWith("ia")).map((m) => m.body);
     let dcr: Conferencia;
@@ -470,9 +497,14 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
       avisoReserva = `\n- ELE JÁ TEM ${ehM ? "REUNIÃO por Google Meet" : "LIGAÇÃO"} MARCADA E CONFIRMADA para ${rotuloHorario(Date.parse(res[0].at))}${link ? ` (link válido: ${link})` : ""}. Esse horário está reservado para ele, por isso não aparece na lista de livres. Nunca diga que não ficou fechado nem que o link não vale. Não ofereça horários de novo: só se ELE pedir para mudar ou cancelar. Se perguntar, confirme dia e hora.`;
     }
   }
+  // Várias mensagens seguidas: numeradas, para a IA poder responder marcando uma específica.
+  const numeradas = bloco.length >= 2 ? `\n- MENSAGENS QUE ELE MANDOU AGORA (numeradas; se sua resposta for sobre uma específica que não é a última, diga o número em "responde_a"):\n${bloco.map((m, i) => `  [${i + 1}] ${m.body.slice(0, 200)}`).join("\n")}` : "";
+  // Imagens que ele mandou agora: o modelo vê (até 3).
+  const imagens: { b64: string; mime: string }[] = [];
+  if (!textoFixo) for (const m of bloco.filter((x) => /^\[imagem\]/.test(x.body)).slice(-3)) { const b = await midiaBase64(instance, m.id).catch(() => null); if (b && /^image\//.test(b.mime)) imagens.push(b); }
   const t: TurnoIa = textoFixo
     ? { resposta: textoFixo, bloqueada: false, motivos: [convite ? "e-mail do convite (resposta por regra)" : `botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
-    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva + avisoAceite, meet);
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva + avisoAceite + numeradas, meet, imagens);
   const ehMeet = meet && t.caminho === "publicidade";
   // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
   let google: Marcado | null = null;
@@ -524,7 +556,8 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (conectada) {
     for (let i = 0; i < partes.length; i++) {
       if (i > 0) { await mostrarDigitando(instance, ultima.phone || ultima.phone_key, Math.min(2500, 600 + partes[i].length * 15)); }
-      const o = await enviarTexto(instance, ultima.phone || ultima.phone_key, partes[i], undefined, undefined, 0);
+      const cit = i === 0 && t.respondeA && bloco[t.respondeA - 1] && bloco[t.respondeA - 1].id !== ultima.id ? { id: bloco[t.respondeA - 1].id, texto: bloco[t.respondeA - 1].body } : null;
+      const o = await enviarTexto(instance, ultima.phone || ultima.phone_key, partes[i], undefined, undefined, 0, cit);
       if (o.ok) await gravarSaida({ id: o.id || `ia-${pk}-${now}-${i}`, instance, phone_key: pk, phone: ultima.phone ?? null, lead_id: lead?.id ?? null, from_me: true, source: "ia", body: partes[i], at: new Date(Date.now()).toISOString() });
       if (i === 0 || !o.ok) out = o.ok && i > 0 ? out : o;
       if (!o.ok) break;
@@ -668,7 +701,9 @@ export function candidatosRetomada(msgs: { phone_key: string; from_me: boolean; 
   for (const m of msgs) (por.get(m.phone_key) || por.set(m.phone_key, []).get(m.phone_key)!).push(m);
   const out: { pk: string; n: number; base: string; doTime: boolean }[] = [];
   for (const [pk, l] of por) {
-    const ord = [...l].sort((a, b) => ms(a.at) - ms(b.at)).filter((m) => !(m.from_me && ehAvisoDoSistema(m.body)));
+    const ord0 = [...l].sort((a, b) => ms(a.at) - ms(b.at)).filter((m) => !(m.from_me && ehAvisoDoSistema(m.body)));
+    // O automático do WhatsApp dele não é ele respondendo: não abre nem reinicia retomada (Ozeias, 04/12).
+    const autos = automaticasDoLead(ord0), ord = ord0.filter((m) => !autos.has(m));
     const ult = ord.at(-1);
     if (!ult || !ult.from_me) continue;
     const doTime = ult.source !== "ia";
@@ -744,6 +779,7 @@ async function retomarUm(pk: string, n: number, cfg: IaCfg, instance: string, ap
   const ultNossa = ord.filter((m) => m.from_me).at(-1);
   const horas = ultNossa ? Math.round((now - ms(ultNossa.at)) / 3600_000) : 0;
   const contexto = (await contextoDoLead(lead)) + await livresParaIa(meet, now, emailDoLead(msgs.filter((m) => !m.from_me).map((m) => m.body)))
+    + `\n- RETOMADA: não jogue preço nem produto que ainda não apareceu na conversa; retome o assunto dele (a última pergunta, o que ele contou). Preço só se já foi falado antes.`
     + `\n- ${doTime ? `${APOS_TIME} ` : ""}${pediuTempo(ord.filter((m) => !m.from_me).at(-1)?.body) ? "ELE TINHA PEDIDO UM TEMPO (ia ver, avisar depois). Agora é UMA mensagem curtíssima e leve perguntando se conseguiu ver, sem pressionar, e já facilitando o próximo passo (2 horários ou o link). Não mande outra depois disso." : instrucaoRetomada(n, total)} Faz ${horas} h que ele não responde. Mensagem curta, no máximo 2 balões, no mesmo tom da conversa.`;
   const hist = [...historico(msgs), { de: "lead" as const, texto: "(o lead não respondeu a sua última mensagem; faça a retomada conforme as instruções)" }];
   const t = await turnoSimulado(hist, apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(formRevenue(lead) || lead.revenue), contexto, meet);
