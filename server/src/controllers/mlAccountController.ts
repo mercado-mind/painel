@@ -169,49 +169,46 @@ export class MLAccountController {
                 return res.status(403).json({ error: "Sem permissão para desconectar esta conta" });
             }
 
-            console.log(`[Disconnect] Removendo dados da conta ${owner_id} (solicitado por ${userId})`);
+            console.log(`[Disconnect] Limpando conexão ML da conta ${owner_id} (solicitado por ${userId})`);
 
-            // Desvincular tabelas que referenciam ml_tokens(id) com FK NO ACTION
-            // (contracts, client_links, client_onboarding_links). Sem isso, o delete de
-            // ml_tokens falha por violação de FK (23503) e devolve 500. Desvinculamos
-            // (ml_token_id = null) em vez de apagar, pra preservar contrato e histórico.
-            const { data: tokenRows } = await supabase
-                .from('ml_tokens')
-                .select('id')
-                .eq('owner_id', owner_id);
-            const tokenIds = (tokenRows || []).map((t: any) => t.id).filter(Boolean);
-            if (tokenIds.length > 0) {
-                const [contractsRes, linksRes, onboardingRes] = await Promise.all([
-                    supabase.from('contracts').update({ ml_token_id: null }).in('ml_token_id', tokenIds),
-                    supabase.from('client_links').update({ ml_token_id: null }).in('ml_token_id', tokenIds),
-                    supabase.from('client_onboarding_links').update({ ml_token_id: null }).in('ml_token_id', tokenIds),
-                ]);
-                if (contractsRes.error) console.error("[Disconnect] Erro ao desvincular contracts:", contractsRes.error);
-                if (linksRes.error) console.error("[Disconnect] Erro ao desvincular client_links:", linksRes.error);
-                if (onboardingRes.error) console.error("[Disconnect] Erro ao desvincular client_onboarding_links:", onboardingRes.error);
+            // Desconectar = limpar SÓ a conexão com o Mercado Livre, PRESERVANDO o cadastro.
+            // A linha de ml_tokens guarda o cadastro do cliente (client_name, plano, list_id,
+            // tax_rate, limiares, metas, grupo de WhatsApp), então NÃO apagamos a linha —
+            // apenas zeramos os campos da conexão ML. Como a linha permanece, não há violação
+            // de FK, e contracts/client_links/client_onboarding_links ficam intactos.
+            const tokenUpdate = await supabase.from('ml_tokens').update({
+                access_token: null,
+                refresh_token: null,
+                expires_at: null,
+                ml_user_id: null,
+                ml_user_data: null,
+                refresh_fail_count: 0,
+                sync_status: 'idle',
+                sync_progress: 0,
+                updated_at: new Date().toISOString(),
+            }).eq('owner_id', owner_id);
+
+            if (tokenUpdate.error) {
+                console.error("[Disconnect] Erro ao limpar conexão em ml_tokens:", tokenUpdate.error);
+                return res.status(500).json({ error: "Erro ao desconectar conta. Tente novamente." });
             }
 
-            // Excluir em paralelo todas as tabelas vinculadas
-            const [listingsRes, healthRes, pricingRes, alertsRes, tokenRes] = await Promise.all([
+            // Limpar dados DERIVADOS do ML (anúncios, saúde, precificação, alertas).
+            // Não são cadastro — são puxados da conta ML e serão repostos no próximo sync
+            // após a reconexão. Erros aqui são logados, mas não impedem a desconexão.
+            const [listingsRes, healthRes, pricingRes, alertsRes] = await Promise.all([
                 supabase.from('ml_listings').delete().eq('owner_id', owner_id),
                 supabase.from('ml_item_health_cache').delete().eq('owner_id', owner_id),
                 supabase.from('item_pricing').delete().eq('owner_id', owner_id),
                 supabase.from('ml_robot_alerts').delete().eq('owner_id', owner_id),
-                supabase.from('ml_tokens').delete().eq('owner_id', owner_id),
             ]);
-
-            // Log de erros individuais (não fatais, mas queremos saber)
             if (listingsRes.error) console.error("[Disconnect] Erro ao limpar ml_listings:", listingsRes.error);
             if (healthRes.error) console.error("[Disconnect] Erro ao limpar ml_item_health_cache:", healthRes.error);
             if (pricingRes.error) console.error("[Disconnect] Erro ao limpar item_pricing:", pricingRes.error);
             if (alertsRes.error) console.error("[Disconnect] Erro ao limpar ml_robot_alerts:", alertsRes.error);
-            if (tokenRes.error) {
-                console.error("[Disconnect] Erro ao remover ml_tokens:", tokenRes.error);
-                return res.status(500).json({ error: "Erro ao desconectar conta. Tente novamente." });
-            }
 
-            console.log(`[Disconnect] Conta ${owner_id} desconectada com sucesso.`);
-            return res.json({ success: true, message: "Conta desconectada e dados removidos com sucesso" });
+            console.log(`[Disconnect] Conexão ML da conta ${owner_id} removida (cadastro preservado).`);
+            return res.json({ success: true, message: "Conta do Mercado Livre desconectada. O cadastro do cliente foi preservado." });
 
         } catch (error: unknown) {
             console.error("Erro ao desconectar conta ML:", error);
