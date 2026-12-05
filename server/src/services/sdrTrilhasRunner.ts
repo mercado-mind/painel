@@ -23,7 +23,7 @@ export type TrilhaRow = {
 };
 /** Config das trilhas com o tema e o horário da aula da semana (calendário de aulas), quando cadastrada. */
 export const trilhasCfg = async (): Promise<TrilhasCfg> => (await import("./sdrAulas")).comAulaDaSemana(cleanTrilhasCfg(await readCfg(TRILHAS_CFG_KEY, {})));
-const estadoDe = (r: TrilhaRow): EstadoTrilha => ({ trilha: r.trilha, entrouEm: Date.parse(r.entrou_em), enviados: r.enviados || [], prazoAt: r.prazo_at ? Date.parse(r.prazo_at) : null, origem: r.origem === "instagram" ? "instagram" : null });
+const estadoDe = (r: TrilhaRow): EstadoTrilha => ({ trilha: r.trilha, entrouEm: Date.parse(r.entrou_em), enviados: r.enviados || [], prazoAt: r.prazo_at ? Date.parse(r.prazo_at) : null, origem: r.origem === "instagram" || r.origem === "reativacao" ? r.origem : null });
 const tel = (pk: string | null) => String(pk || "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
 
 /* ---------- Grupo da comunidade (só leitura, pelo número dos grupos) ---------- */
@@ -525,6 +525,8 @@ export async function rodarTrilhas(now = Date.now()): Promise<{ ok: boolean; sum
     catch (e: any) { res.push(`${r.nome || r.lead_id}: erro ${String(e?.message || e).slice(0, 80)}`); }
   }
   res.push(...(await rodarPos(cfg, now).catch((e) => [`pós-trilha: erro ${String(e?.message || e).slice(0, 60)}`])));
+  const rea = await reativarLote(cfg, now).catch((e) => `reativação: erro ${String(e?.message || e).slice(0, 60)}`);
+  if (rea) res.push(rea);
   return { ok: true, summary: `${rows.length} na trilha${grupo.erro ? ` · grupo: ${grupo.erro}` : ""}${res.length ? ` · ${res.slice(0, 8).join("; ")}` : ""}` };
 }
 
@@ -534,6 +536,7 @@ async function rodarPos(cfg: TrilhasCfg, now: number): Promise<string[]> {
   const { data } = await supabase.from("sdr_trilhas").select("*").not("saiu_em", "is", null).gte("saiu_em", ini).lte("saiu_em", fim).limit(300);
   const res: string[] = [];
   for (const r of (data || []) as TrilhaRow[]) {
+    if (r.origem === "reativacao") continue; // reativação: dois toques e só (o resto é conversa com a IA)
     const p = PASSOS_POS.find((x) => x.motivo.test(r.motivo_saida || ""));
     if (!p || (r.enviados || []).some((x) => x.cod === p.cod && !x.erro)) continue;
     if (now - Date.parse(r.saiu_em!) < p.diasDepois * 86_400_000) continue;
@@ -605,4 +608,64 @@ export async function inscreverAntigos(dias: number, previa: boolean, now = Date
     if (!error) await rodarLead({ ...row, prazo_at: null, proximo_cod: null, proximo_em: null, saiu_em: null, motivo_saida: null } as TrilhaRow, cfg, now, null).catch(() => undefined);
   }
   return out;
+}
+
+/* ---------- 04/12: reativação de leads antigos (lote diário, à noite) ---------- */
+export const REATIVA_KEY = "sdr_reativacao_cfg";
+export type ReativaCfg = { ativa: boolean; porDia: number; hora: string; feitoEm?: string; total?: number };
+/** Ordem de prioridade: quem já vende (até 30 mil), depois quem não informou, depois quem não fatura. Mais recentes primeiro. */
+export function prioridadeReativa(revenue: string | null | undefined): number {
+  const r = String(revenue || "").toLowerCase();
+  if (/10\s*[–-]\s*30|at[ée]\s*10/.test(r)) return 0;
+  if (/30\s*[–-]|50\s*[–-]|100/.test(r)) return 1;
+  if (!r || /n[ãa]o informad/.test(r)) return 2;
+  return 3; // não fatura
+}
+/**
+ * Uma vez por dia, a partir da hora configurada (padrão 18:30, quando o pessoal está online), coloca N leads antigos na
+ * trilha de reativação (RA1 sai na hora; RA2 três dias depois). Nunca quem: já esteve em trilha, tem tag que bloqueia,
+ * pediu para parar, falou com a gente nos últimos 7 dias. O teto do mês das trilhas vale também aqui.
+ */
+export async function reativarLote(cfg: TrilhasCfg, now = Date.now()): Promise<string> {
+  const rc = await readCfg<ReativaCfg>(REATIVA_KEY, { ativa: false, porDia: 40, hora: "18:30" });
+  if (!rc.ativa || cfg.modo !== "real") return "";
+  const p = new Date(now - 3 * 3600_000), dia = p.toISOString().slice(0, 10);
+  const min = p.getUTCHours() * 60 + p.getUTCMinutes(), [hh, mm] = String(rc.hora || "18:30").split(":").map(Number);
+  if (rc.feitoEm === dia || min < hh * 60 + mm || min >= 21 * 60 + 30) return "";
+  if (!(await dentroDoOrcamento(cfg, now))) return "reativação: teto do mês atingido";
+  const { isInternalLead } = await import("./comercialSdr");
+  const { TAGS_BLOQUEIAM } = await import("./sdrCadencia");
+  const bloq = TAGS_BLOQUEIAM.map((t) => t.toLowerCase());
+  const [{ data: leads }, { data: ja }, { data: falou }] = await Promise.all([
+    supabase.from("crm_leads").select("id, name, phone_key, tags, revenue, commercial, created_at").not("phone_key", "is", null).lt("created_at", new Date(now - 3 * 86_400_000).toISOString()).order("created_at", { ascending: false }).limit(3000),
+    supabase.from("sdr_trilhas").select("lead_id, phone_key"),
+    supabase.from("sdr_wa_messages").select("phone_key").gte("at", new Date(now - 7 * 86_400_000).toISOString()).limit(5000),
+  ]);
+  const estado = await readCfg<Record<string, { parou?: boolean }>>("sdr_ia_evo_estado", {});
+  const jaLead = new Set((ja || []).map((x: any) => x.lead_id)), jaTel = new Set((ja || []).map((x: any) => finais(tel(x.phone_key))));
+  const falouTel = new Set((falou || []).map((x: any) => finais(tel(x.phone_key))));
+  const vistos = new Set<string>();
+  const pool = ((leads || []) as any[]).filter((l) => {
+    const f = finais(tel(l.phone_key));
+    if (f.length < 8 || vistos.has(f) || jaLead.has(l.id) || jaTel.has(f) || falouTel.has(f) || estado[String(l.phone_key)]?.parou) return false;
+    if (isInternalLead(l)) return false;
+    const tags = (Array.isArray(l.tags) ? l.tags : []).map((t: any) => String(t?.name ?? t).toLowerCase());
+    if (tags.some((t: string) => bloq.includes(t) || /n[aã]o contatar/.test(t))) return false;
+    vistos.add(f); return true;
+  }).sort((a, b) => prioridadeReativa(a.revenue) - prioridadeReativa(b.revenue));
+  const lote = pool.slice(0, Math.max(1, Math.min(150, rc.porDia || 40)));
+  let ok = 0, erro = 0;
+  for (const l of lote) {
+    const { formRevenue } = await import("./comercialSdr");
+    const fat = formRevenue(l) || l.revenue || null;
+    const ads = (Array.isArray(l.commercial) ? l.commercial : []).find((c: any) => /investe|ads/i.test(String(c?.label || "")))?.value ?? null;
+    const at = new Date(now).toISOString();
+    const row = { lead_id: l.id, phone_key: l.phone_key, nome: l.name, trilha: trilhaDoQuiz(fat), faturamento: fat ? String(fat) : null, ads: ads ? String(ads) : null, entrou_em: at, enviados: [] as Envio[], origem: "reativacao" };
+    const { error } = await supabase.from("sdr_trilhas").insert(row);
+    if (error) { erro++; continue; }
+    const r = await rodarLead({ ...row, prazo_at: null, proximo_cod: null, proximo_em: null, saiu_em: null, motivo_saida: null, material: null } as any, cfg, now, null).catch(() => "erro");
+    if (/RA1 enviado/.test(r)) ok++; else erro++;
+  }
+  await writeCfg(REATIVA_KEY, { ...rc, feitoEm: dia, total: (rc.total || 0) + ok });
+  return `reativação: ${ok} de ${lote.length} enviados (sobram ${pool.length - lote.length})`;
 }
