@@ -105,3 +105,29 @@ test("relatório: número citado dentro do texto de uma decisão passa no valida
     assert.deepEqual(validarRelatorio({ mensagem: "Filme Pvc (ROAS 20,9 na semana)" } as any, insumos), []);
     assert.equal(validarRelatorio({ mensagem: "Filme Pvc (ROAS 33,4 na semana)" } as any, insumos).length, 1);
 });
+
+test("recorrência: dias seguidos vendendo, dias com venda e soma de variações", async () => {
+    const { recorrencia, somarContextos } = await import("../src/services/publicidade/agente");
+    const r = recorrencia([0, 0, 0, 0, 0, 2, 0, 1, 1, 1, 2, 1, 1, 3]);
+    assert.equal(r.dias_seguidos_vendendo, 7);
+    assert.equal(r.dias_com_venda_7d, 7);
+    assert.equal(r.dias_com_venda_14d, 8);
+    const espigada = recorrencia([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0]);
+    assert.equal(espigada.dias_seguidos_vendendo, 0);
+    assert.equal(espigada.dias_com_venda_7d, 1);
+    const base: any = { curva: "B", curva_anterior: "C", unidades_30d: 3, receita_30d: 10, unidades_7d: 2, receita_7d: 5, unidades_30d_anterior: 0, receita_30d_anterior: 0, participacao_ads_pct: null, tendencia_vendas: "subindo" };
+    const s = somarContextos([{ ...base, ...recorrencia([0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1]) }, { ...base, ...recorrencia([0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0]) }])!;
+    assert.equal(s.dias_seguidos_vendendo, 7);
+});
+
+test("ritmo do mês: projeta o gasto com os dias que faltam e estima os dias sem registro", async () => {
+    const { ritmoDoMes } = await import("../src/services/publicidade/agente");
+    // Meta de R$ 4.000; dia 15 de um mês de 30 dias; 14 dias registrados somando R$ 2.800; ritmo de 7 dias R$ 1.400 (R$ 200/dia).
+    const g = Array.from({ length: 14 }, (_, i) => ({ dia: `2026-11-${String(i + 1).padStart(2, "0")}`, custo: 200 }));
+    const r = ritmoDoMes(g, 1400, "2026-11-15", 4000);
+    assert.equal(r.dias_passados, 14); assert.equal(r.dias_restantes, 16); assert.equal(r.gasto_mes, 2800);
+    assert.equal(r.projecao_mes, 6000); assert.equal(r.pct_projecao, 150);
+    // Sem nenhum registro: estima os 4 dias passados pelo ritmo.
+    const e = ritmoDoMes([], 700, "2026-12-05", 5000);
+    assert.equal(e.dias_estimados, 4); assert.equal(e.gasto_mes, 400); assert.equal(e.projecao_mes, 3100);
+});

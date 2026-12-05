@@ -74,5 +74,51 @@ export async function analisarConta(ownerId: string) {
         const t = ctx.porTitulo.get(normalizarTitulo(ad.title || ""));
         return t ? { ...t } : null;
     };
-    return { owner_id: ownerId, cliente: nomes.get(ownerId) || "Conta sem nome", ...comp, mudancas, classificacao, regua: ef.regua, listas: ef.listas, itemDe };
+    const sinaisDe = await sinaisDoPainel(ownerId, [...new Set([...(grp.data || []).map(g => String(g.item_id).toUpperCase()), ...(comp.anuncios as any[]).map(a => String(a.mlb_id || a.item_id || "").toUpperCase())])].filter(x => /^MLB/.test(x)), itensPorGrupo).catch(() => null);
+    return { owner_id: ownerId, cliente: nomes.get(ownerId) || "Conta sem nome", ...comp, mudancas, classificacao, regua: ef.regua, listas: ef.listas, itemDe, sinaisDe: sinaisDe || undefined };
+}
+
+/** Pendências de saúde do Mercado Livre que pesam na conversão (as genéricas, como vídeo e parcelamento, ficam de fora). */
+const PENDENCIA_RELEVANTE = /pre[çc]o|promo|cat[áa]logo|estoque|fotos|caracter[íi]stic|frete gr[áa]tis/i;
+
+/**
+ * Sinais do painel por anúncio, os mesmos da "Análise semanal da conta" do gestor: experiência de compra e pendências
+ * de saúde (ml_item_health_cache) e as tarefas do robô por MLB no ClickUp (subtarefas "MLB: ..." de "[ROBÔ] ...").
+ * Anúncio de catálogo junta as variações do grupo do Ads.
+ */
+export async function sinaisDoPainel(ownerId: string, mlbs: string[], itensPorGrupo: Map<string, { item_id: string }[]>) {
+    const saude = new Map<string, { cor: string | null; resumo: string | null; pend: string[] }>();
+    const robo = new Map<string, string[]>();
+    for (let i = 0; i < mlbs.length; i += 300) {
+        const lote = mlbs.slice(i, i + 300);
+        const [h, t] = await Promise.all([
+            supabase.from("ml_item_health_cache").select("item_id,experience_color,experience_summary,health_pending_titles").eq("owner_id", ownerId).in("item_id", lote),
+            supabase.from("clickup_tasks").select("name,status,parent_id").in("name", lote.map(m => `MLB: ${m}`)).is("deleted_at", null).not("status", "in", "(concluido,complete,closed,Closed,concluído)").limit(2000),
+        ]);
+        for (const r of h.data || []) {
+            const pend = (Array.isArray(r.health_pending_titles) ? r.health_pending_titles : []).map(String).filter(x => PENDENCIA_RELEVANTE.test(x));
+            saude.set(String(r.item_id).toUpperCase(), { cor: r.experience_color ? String(r.experience_color) : null, resumo: r.experience_summary ? String(r.experience_summary).slice(0, 160) : null, pend });
+        }
+        const pais = [...new Set((t.data || []).map(x => String(x.parent_id || "")).filter(Boolean))];
+        const nomes = new Map<string, string>();
+        if (pais.length) for (const p of (await supabase.from("clickup_tasks").select("task_id,name").in("task_id", pais)).data || []) nomes.set(String(p.task_id), String(p.name).replace(/^\[ROB[ÔO]\]\s*/i, ""));
+        for (const x of t.data || []) {
+            const mlb = String(x.name).replace(/^MLB:\s*/, "").toUpperCase();
+            robo.set(mlb, [...(robo.get(mlb) || []), `${nomes.get(String(x.parent_id)) || "tarefa do robô"} (${x.status})`]);
+        }
+    }
+    const COR: Record<string, string> = { red: "ruim", orange: "em alerta", green: "boa" };
+    return (ad: any) => {
+        const ids = new Set<string>([String(ad.mlb_id || ad.item_id || "").toUpperCase()]);
+        for (const it of itensPorGrupo.get(String(ad.ad_group_id || "")) || []) ids.add(String(it.item_id).toUpperCase());
+        const exp: string[] = [], pend = new Set<string>(), rb = new Set<string>();
+        for (const id of ids) {
+            const s = saude.get(id);
+            if (s?.cor && COR[s.cor] && s.cor !== "green") exp.push(`${COR[s.cor]}${s.resumo ? `: ${s.resumo}` : ""}`);
+            s?.pend.forEach(x => pend.add(x));
+            robo.get(id)?.forEach(x => rb.add(x));
+        }
+        if (!exp.length && !pend.size && !rb.size) return null;
+        return { experiencia_de_compra: exp[0] || null, pendencias_ml: [...pend].slice(0, 5), tarefas_do_robo: [...rb].slice(0, 5) };
+    };
 }
