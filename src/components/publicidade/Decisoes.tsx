@@ -21,7 +21,7 @@ type Linha = {
 type Estrategia = { postura: string; gasto30: number; metaInvestimento: number | null; pctMeta: number | null; roas30: number | null; roas7: number | null; restricoes: string[]; prioridades: string[] };
 type Conta = {
   owner_id: string; cliente: string; run_id: string; foto_seguinte: string | null; linhas: Linha[]; estrategia: Estrategia | null;
-  nota_gestor: { texto: string | null; tarefa: string | null; concluida: string | null } | null;
+  nota_gestor: { texto: string | null; tarefa: string | null; concluida: string | null; fonte?: string } | null;
   run: { status: string; modelo: string | null; usd: number | null; duracao_ms: number | null; iniciado_em: string; origem: string | null; rejeitadas: number } | null;
 };
 type Resp = { dia: string | null; dias: string[]; ligado: boolean; chave: boolean; modelo: string; contas: Conta[]; placar: null | Record<Lado | "decisoes" | "contas", number> };
@@ -127,9 +127,9 @@ function ContaCard({ c, dia, aberta, toggle }: { c: Conta; dia: string; aberta: 
           </> : <p className="mt-1 text-xs text-slate-500">Sem contexto estratégico nesta rodada.</p>}
         </div>
         <div className="rounded-lg border border-violet-200 bg-violet-50/50 p-3 text-sm">
-          <p className="flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-violet-700"><User className="h-3.5 w-3.5" />O que o gestor registrou</p>
+          <p className="flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-violet-700"><User className="h-3.5 w-3.5" />O que o gestor registrou{c.nota_gestor?.fonte === "whatsapp" ? " · relatório no grupo do cliente" : c.nota_gestor?.texto ? " · ClickUp" : ""}</p>
           {c.nota_gestor?.texto ? <p className="mt-1 whitespace-pre-line text-slate-800">{c.nota_gestor.texto}</p>
-            : <p className="mt-1 text-slate-600">{c.nota_gestor?.tarefa ? "\"O que foi feito\" está em branco na análise semanal." : "Nenhuma análise semanal encontrada para esta conta."}</p>}
+            : <p className="mt-1 text-slate-600">{c.nota_gestor?.fonte === "clickup+whatsapp_vazio" ? "Em branco no ClickUp e nenhum relatório dele no grupo de WhatsApp nos últimos 14 dias." : c.nota_gestor?.tarefa ? "\"O que foi feito\" está em branco na análise semanal (grupo de WhatsApp não lido nesta rodada)." : "Nenhuma análise semanal encontrada para esta conta."}</p>}
           <p className="mt-2 text-xs text-slate-500">{c.foto_seguinte && c.foto_seguinte !== "sem mudanças" ? `Mudanças da foto de ${c.foto_seguinte.split("-").reverse().join("/")}` : c.foto_seguinte === "sem mudanças" ? "A foto seguinte não mostra mudanças do gestor." : "Foto do dia seguinte ainda não existe (coleta às 10h40)."}</p>
         </div>
       </div>

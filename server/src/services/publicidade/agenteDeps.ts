@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { supabase } from "../../config/supabase";
 import { ClickUpService } from "../clickupService";
 import { analisarConta, nomesDasContas } from "./analiseDeps";
+import { mensagensDoGrupo, relatorioDoGestor } from "./whatsappGestor";
 import {
     estrategia, extrairDecisoes, montarFatos, montarPedido, montarSistema, validar,
     type Decisao, type Estrategia, type Fatos, type Metas, type TarefaResumo, type Validacao,
@@ -101,13 +102,19 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     if (!a) return { owner_id: ownerId, cliente: nome, run_id: null, status: "sem_dados", decisoes: 0, rejeitadas: 0 };
 
     const listas = await listasDoCliente(ownerId).catch(() => []);
-    const [metas, tarefas, nota] = await Promise.all([metasDoMes(ownerId, dia).catch(() => null), tarefasRecentes(listas, dia).catch(() => []), notaDoGestor(listas, dia).catch(() => null)]);
+    const [metas, tarefas, notaClickup, msgs] = await Promise.all([metasDoMes(ownerId, dia).catch(() => null), tarefasRecentes(listas, dia).catch(() => []), notaDoGestor(listas, dia).catch(() => null), mensagensDoGrupo(ownerId).catch(() => null)]);
+    // Lado do gestor: anotação no ClickUp; se vazia, o relatório que ele mandou no grupo de WhatsApp do cliente.
+    const rel = msgs ? relatorioDoGestor(msgs) : [];
+    const nota = notaClickup?.texto ? { ...notaClickup, fonte: "clickup" } : rel.length
+        ? { texto: rel.map(m => `[${new Date(m.em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${m.autor}] ${m.texto}`).join("\n\n").slice(0, 6000), tarefa: notaClickup?.tarefa || null, concluida: rel[0].em, fonte: "whatsapp" }
+        : notaClickup ? { ...notaClickup, fonte: msgs ? "clickup+whatsapp_vazio" : "clickup" } : null;
     const fatos: Fatos = montarFatos({ conta: a.cliente, ownerId, dia, regua: a.regua, comp: a, classificacao: a.classificacao, metas, tarefas });
+    if (msgs?.length) fatos.mensagens_cliente = msgs.filter(m => !m.doGestor).slice(-20).map(m => ({ autor: m.autor, texto: m.texto.slice(0, 400), em: m.em.slice(0, 16) }));
     const est: Estrategia = estrategia(fatos);
     const runId = randomUUID(), traceId = opts.traceId || randomUUID(), inicio = Date.now();
     await supabase.from("agent_runs").insert({
         id: runId, trace_id: traceId, parent_run_id: opts.parentRunId || null, agent_slug: AGENTE_SLUG, operacao: "otimizacao_semanal", status: "em_execucao",
-        entrada: { owner_id: ownerId, cliente: a.cliente, dia, origem: opts.origem || "cron", fatos, estrategia: est, nota_gestor: nota, cobertura: a.classificacao.cobertura },
+        entrada: { owner_id: ownerId, cliente: a.cliente, dia, origem: opts.origem || "cron", fatos, estrategia: est, nota_gestor: nota, grupo_whatsapp: msgs ? { mensagens: msgs.length, do_gestor: msgs.filter(m => m.doGestor).length } : null, cobertura: a.classificacao.cobertura },
         modelo, erros: [], iniciado_em: new Date(inicio).toISOString(),
     });
 

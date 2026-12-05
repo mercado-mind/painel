@@ -57,6 +57,7 @@ export interface Fatos {
     metas: Metas | null;
     instrucoes_externas: { id: string; texto: string; fonte: string }[];
     tarefas_recentes: TarefaResumo[];
+    mensagens_cliente?: { autor: string; texto: string; em: string }[];
     alvos: Record<string, Alvo>;
 }
 
@@ -171,6 +172,7 @@ export function montarSistema(listas: Record<string, string[]>, regua: Regua): s
 - Decida só sobre alvos que têm sinal ou que o contexto estratégico manda olhar. Alvo sem sinal é rotina: não decida.
 - Leia os fatores juntos: CPC com ACOS, conversão com ticket, 30d contra 7d (diverge → vale o 7d). Se já funciona, mantém (P-R00).
 - Respeite o contexto estratégico (postura, restrições). Em contenção, nenhuma decisão aumenta verba.
+- mensagens_cliente são do grupo de WhatsApp do cliente: pedidos de meta, teto de gasto ou produto valem acima da régua. Cite a data da mensagem no motivo.
 - Causa fora do Ads (anúncio parado, estoque, preço) vira aviso ou tarefa, não mudança de campanha.
 - Cite só números que estão nos fatos, exatamente com a métrica e a janela de onde vieram.
 - No máximo 25 decisões, as de maior impacto em investimento primeiro.

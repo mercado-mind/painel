@@ -118,3 +118,19 @@ test("comparação nos quatro lados, e aguardando sem foto seguinte", () => {
     assert.deepEqual(lado, { "CAMP-1": "os_dois", "CAMP-2": "diferente", MLB1: "os_dois", "CAMP-9": "so_agente", "CAMP-7": "so_gestor" });
     assert.ok(compararLinhas(decs, null).every(l => l.lado === "aguardando"));
 });
+
+import { normalizarMensagens, relatorioDoGestor } from "../src/services/publicidade/whatsappGestor";
+
+test("WhatsApp: separa o relatório do gestor das mensagens do cliente", () => {
+    const agora = Date.now() / 1000;
+    const raw = { messages: { records: [
+        { pushName: "Luan Carvalho", messageTimestamp: agora - 3600, message: { conversation: "Relatório semanal: ".padEnd(200, "x") } },
+        { pushName: "Luan Carvalho", messageTimestamp: agora - 3000, message: { conversation: "bom dia" } },
+        { pushName: "Cliente", messageTimestamp: agora - 2000, message: { extendedTextMessage: { text: "Quero gastar no máximo 1000 no mês" } } },
+        { pushName: "Cliente", messageTimestamp: agora - 40 * 86400, message: { conversation: "antiga" } },
+    ] } };
+    const msgs = normalizarMensagens(raw, ["Luan"], Date.now() - 14 * 86400_000);
+    assert.equal(msgs.length, 3);
+    assert.equal(relatorioDoGestor(msgs).length, 1);
+    assert.equal(msgs.filter(m => !m.doGestor)[0].texto, "Quero gastar no máximo 1000 no mês");
+});
