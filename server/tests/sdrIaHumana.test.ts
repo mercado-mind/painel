@@ -56,3 +56,12 @@ test("prompt: curso/comunidade não abre dispensando e confirma antes do link", 
   assert.match(s, /você já consegue fazer o pagamento/);
   assert.doesNotMatch(s, /Explique com cuidado que a gestão de publicidade é para contas que já faturam/);
 });
+
+test("reativação: roteiro de 2 toques e prioridade de quem já vende", async () => {
+  const { passosDa } = await import("../src/services/sdrTrilhas");
+  const { prioridadeReativa } = await import("../src/services/sdrTrilhasRunner");
+  assert.deepEqual(passosDa("publicidade", "reativacao").map((p) => [p.cod, p.dia, p.tpl]), [["RA1", 0, "mm_reativa_v1"], ["RA2", 3, "mm_reativa2_v1"]]);
+  assert.ok(prioridadeReativa("Até 10k") < prioridadeReativa("Não informado"));
+  assert.ok(prioridadeReativa("10–30k") < prioridadeReativa("Não fatura"));
+  assert.ok(prioridadeReativa("Não informado") < prioridadeReativa("Não fatura"));
+});

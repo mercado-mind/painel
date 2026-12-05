@@ -49,6 +49,7 @@ export async function contextoDoLead(lead: { id: string; commercial?: any }): Pr
       const ult = env[env.length - 1], passo = ult ? [...TODOS_PASSOS(), PASSO_AULA, ...PASSOS_POS].find((p) => p.cod === ult.cod) : null;
       linhas.push(`- Trilha: ${NOME_TRILHA[tr.trilha as keyof typeof NOME_TRILHA] || tr.trilha}${passo ? ` (última mensagem recebida: ${passo.titulo})` : ""}`);
       if ((tr as any).origem === "instagram") linhas.push(await contextoInstagram((tr as any).material, tr.trilha));
+      if ((tr as any).origem === "reativacao") linhas.push(CONTEXTO_REATIVACAO);
     }
   } catch { /* sem trilha */ }
   const fat = quiz.find((f: { l: string }) => /fatur/i.test(f.l))?.v, ads = quiz.find((f: { l: string }) => /investe|ads|an[uú]ncio/i.test(f.l))?.v;
@@ -78,6 +79,13 @@ async function contextoInstagram(chave: string | null, trilha: string): Promise<
     `- Biblioteca (pode mandar 1 material por dia, o que combinar com a dúvida dele, sempre com o link):\n${bibliotecaParaIa()}`,
   ].filter(Boolean).join("\n");
 }
+
+/** 04/12: lead antigo que recebeu a mensagem de reativação ("lembrei de você, como estão as vendas?"). */
+export const CONTEXTO_REATIVACAO = `- ORIGEM: REATIVAÇÃO. Ele deixou contato com a gente há um tempo e não avançou. Agora recebeu "lembrei de você, como estão as vendas por aí hoje?". Não fale do formulário antigo como se fosse ontem; trate como retomada de contato, leve, de quem lembrou dele.
+- O que ele contar AGORA vale mais que o formulário antigo. Descubra primeiro, uma pergunta por mensagem: se já vende no Mercado Livre, há quanto tempo, quantas vendas por mês, o que trava.
+- Já vende (mesmo pouco, ex.: 10 vendas): o caminho é a gestão 360 da conta. Este mês a gente abriu para contas menores. Qualifique com calma (é o momento dele? é isso que ele quer?), eleve a consciência mostrando o que trava o crescimento, explique a gestão em 1 ou 2 frases e só então convide para a reunião por Google Meet com o Kaue, com 2 horários. Nunca fale valor da gestão.
+- Ainda não vende: o caminho é o curso, com a mesma calma (entender o momento antes de oferecer).
+- Se ele sumir no meio, as retomadas são cutucadas leves de quem quer ajudar ("e aí, conseguiu ver?"), nunca cobrança.`;
 
 /** Faixa em reais a partir do texto do quiz ("R$ 50.000 - R$ 100.000", "R$ 2 mil a 5 mil", "Acima de R$ 100 mil"). */
 export function faixaReais(txt: string | undefined | null): [number, number] | null {
