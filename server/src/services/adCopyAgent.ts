@@ -50,7 +50,7 @@ Geração do Conteúdo do Anúncio
   - Chamada para ação incentivando a compra
 
 Use sempre um tom acolhedor, profissional e orientado para conversões, respeitando os limites de caracteres estabelecidos.
-Obrigatoriamente escolha 10 palavras-chave do produto baseado no que é mais procurado para melhorar o SEO, e insira essas palavras-chave na descrição do anúncio.
+Obrigatoriamente escolha 10 palavras-chave do produto baseado no que é mais procurado para melhorar o SEO. Escolha SOMENTE palavras-chave coerentes com o produto informado (não inclua material, variação ou característica que o produto não tem — ex.: não use "silicone" se o produto é de inox). GARANTA que TODAS as 10 palavras-chave apareçam LITERALMENTE dentro da descrição: distribua-as no texto e, ao final da descrição, inclua uma linha única com as 10 palavras-chave separadas por vírgula. Confira antes de responder que nenhuma das 10 ficou de fora da descrição.
 Não adicione HTML e não use emojis.
 
 FORMATO DE SAÍDA: responda SOMENTE com um objeto JSON válido, sem crases e sem nenhum texto antes ou depois, com exatamente estas chaves: "titulos" (array de 3 strings), "caldas_longas" (array de 3 strings), "descricao" (string), "palavras_chave" (array de 10 strings). Dentro das strings, escape as aspas (") e use \\n para quebras de linha — nunca deixe uma quebra de linha literal dentro de uma string.`;
@@ -72,8 +72,10 @@ export function validar(c: Copy): { ok: boolean; itens: Validacao[] } {
   });
   const kw = c.palavras_chave || [];
   itens.push({ campo: "Palavras-chave", ok: kw.length === 10, detalhe: `${kw.length} de 10` });
-  const descLower = (c.descricao || "").toLowerCase();
-  const faltando = kw.filter((k) => !descLower.includes(String(k).toLowerCase().trim())).length;
+  // Normaliza acento e caixa para não acusar falso-negativo por "pão" vs "pao".
+  const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+  const descNorm = norm(c.descricao || "");
+  const faltando = kw.filter((k) => !descNorm.includes(norm(String(k)))).length;
   itens.push({ campo: "Palavras-chave na descrição", ok: faltando === 0, detalhe: faltando === 0 ? "todas presentes" : `${faltando} fora da descrição` });
 
   return { ok: itens.every((i) => i.ok), itens };
