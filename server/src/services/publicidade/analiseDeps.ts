@@ -9,7 +9,7 @@ import { JANELAS_VALIDAS, comparativo } from "./coleta";
 import { ROTULO_TIPO } from "./foto";
 import { precoEstoqueDoGrupo } from "./itens";
 import { classificar, normalizarTitulo, type Listing } from "./sinais";
-import { contextoDosItens, type ItemContexto } from "./agente";
+import { contextoDosItens, somarContextos, type ItemContexto } from "./agente";
 
 export async function nomesDasContas(owners: string[]) {
     const nomes = new Map<string, string>();
@@ -62,11 +62,15 @@ export async function analisarConta(ownerId: string) {
         ad => porId.get(String(ad.mlb_id || ad.item_id).toUpperCase()) || precoDoGrupo(String((ad as any).ad_group_id || "")) || porTitulo.get(normalizarTitulo(ad.title)) || null,
         { fat30: com.data?.length ? soma(d(30)) : null, fat7: com.data?.length ? soma(d(7)) : null });
     const ctx = contextoDosItens((ven.data || []) as any[], d(1));
+    // Item do anúncio: todas as variações do grupo do Ads somadas (catálogo traz o código do produto, não do anúncio);
+    // sem grupo, o MLB direto; por último o título.
     const itemDe = (ad: any): ItemContexto | null => {
-        const id = String(ad.mlb_id || ad.item_id || "").toUpperCase();
-        const direto = ctx.porId.get(id);
-        if (direto) return { ...direto };
-        for (const it of itensPorGrupo.get(String(ad.ad_group_id || "")) || []) { const c = ctx.porId.get(String(it.item_id).toUpperCase()); if (c) return { ...c }; }
+        const ids = new Set<string>();
+        for (const it of itensPorGrupo.get(String(ad.ad_group_id || "")) || []) ids.add(String(it.item_id).toUpperCase());
+        const direto = String(ad.mlb_id || ad.item_id || "").toUpperCase();
+        if (direto) ids.add(direto);
+        const achados = [...ids].map(i => ctx.porId.get(i)).filter(Boolean) as ItemContexto[];
+        if (achados.length) return somarContextos(achados);
         const t = ctx.porTitulo.get(normalizarTitulo(ad.title || ""));
         return t ? { ...t } : null;
     };

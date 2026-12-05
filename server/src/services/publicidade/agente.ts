@@ -59,6 +59,8 @@ export interface ItemContexto {
     unidades_30d_anterior: number; receita_30d_anterior: number;
     participacao_ads_pct: number | null;
     tendencia_vendas: "subindo" | "estável" | "caindo" | "sem venda";
+    /** Quantas variações (MLBs) do grupo do Ads foram somadas. */
+    variacoes?: number;
 }
 export interface Metas { faturamento: number | null; investimento: number | null; roas: number | null; tacos: number | null }
 export interface TarefaResumo { id: string; nome: string; status: string; responsavel: string; data: string }
@@ -225,6 +227,26 @@ export function contextoDosItens(vendas: VendaDia[], ontem: string): { porId: Ma
         if (t) porTitulo.set(t, porTitulo.has(t) ? null : ctx);
     }
     return { porId, porTitulo };
+}
+
+/**
+ * Anúncio com várias variações (catálogo, grupo do Ads) = um item só para a análise: soma as vendas de todas
+ * e fica com a melhor curva. Antes pegava só a 1ª variação e os números não batiam com o Ads.
+ */
+export function somarContextos(cs: ItemContexto[]): ItemContexto | null {
+    if (!cs.length) return null;
+    if (cs.length === 1) return { ...cs[0] };
+    const ord = (c: ItemContexto["curva"]) => (c === "A" ? 0 : c === "B" ? 1 : c === "C" ? 2 : 3);
+    const melhor = (k: "curva" | "curva_anterior") => cs.map(c => c[k]).sort((a, b) => ord(a) - ord(b))[0] ?? null;
+    const soma = (k: keyof ItemContexto) => cs.reduce((t, c) => t + (Number(c[k]) || 0), 0);
+    const u30 = soma("unidades_30d"), u7 = soma("unidades_7d"), semana = u30 / (30 / 7);
+    return {
+        curva: melhor("curva"), curva_anterior: melhor("curva_anterior"),
+        unidades_30d: u30, receita_30d: r2(soma("receita_30d")), unidades_7d: u7, receita_7d: r2(soma("receita_7d")),
+        unidades_30d_anterior: soma("unidades_30d_anterior"), receita_30d_anterior: r2(soma("receita_30d_anterior")),
+        participacao_ads_pct: null, tendencia_vendas: u30 === 0 ? "sem venda" : u7 > semana * 1.15 ? "subindo" : u7 < semana * 0.85 ? "caindo" : "estável",
+        variacoes: cs.length,
+    } as ItemContexto;
 }
 
 /* ───────── Estratégico (v0, por código) ───────── */
