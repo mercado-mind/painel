@@ -23,6 +23,8 @@ const STATUS_PRECIFICACAO = "precificação";
 const PRECO_FIXO = Number(process.env.AD_PRECO_FIXO || 200);
 const LISTING_TYPE = (process.env.AD_LISTING_TYPE || "gold_special").trim();
 const QUANTIDADE = Number(process.env.AD_QUANTIDADE || 1);
+/** Quantos anúncios gerar por produto (1 original + cópias). Pedro: "um produto vira 3". */
+const MULTIPLICAR = Math.max(1, Number(process.env.AD_MULTIPLICAR || 3));
 
 export interface AnuncioPublishJobData {
     taskId: string;
@@ -54,7 +56,13 @@ export class AnuncioPublishJobService {
         const copy = await gerarCopy({ titulo: undefined, ficha: fichaTexto, descricao: desc, descricaoTarefa });
         await registrar(data, copy.error, copy.usage?.usd, copy.model, t0);
         if (!copy.copy) throw new Error(copy.error || "Copy não gerado.");
-        const titulo = (copy.copy.titulos?.[0] || "Anúncio").slice(0, 60);
+
+        // 3 títulos + 3 caudas longas (o agente gera os três). Um produto vira N anúncios:
+        // muda SÓ título e cauda longa; imagem e descrição são iguais para todos.
+        const titulos = (copy.copy.titulos || []).map((t) => String(t).slice(0, 60)).filter(Boolean);
+        const caudas = (copy.copy.caldas_longas || []).map((c) => String(c).trim()).filter(Boolean);
+        const tituloPrincipal = (titulos[0] || "Anúncio").slice(0, 60);
+        const caudaPrincipal = caudas[0] || "";
         const descricaoAnuncio = copy.copy.descricao || "";
 
         if (!ficha?.category_id) throw new Error("Tarefa sem category_id na ficha (FICHA_JSON) — não dá para publicar.");
@@ -64,8 +72,26 @@ export class AnuncioPublishJobService {
         //    createItemFromZero ("criar do zero"). Ele detecta catálogo (family_name x title),
         //    sanitiza/remove atributos inválidos com retry, posta a descrição e persiste no banco.
         const pictures = [...data.imagens].sort((a, b) => a.ordem - b.ordem).map((i) => ({ source: i.url }));
+
+        // Atributos do item ORIGINAL (anúncio 1) + sua cauda longa no MODEL/LINE.
+        const attributesPrincipal = mapAtributos(ficha.attributes);
+        aplicarCaudaLonga(attributesPrincipal, caudaPrincipal);
+
+        // Cópias (anúncios 2..N): mesmo produto, muda só título + cauda longa.
+        // createItemFromZero clona o payload, troca título/SKU, gera GTIN novo e põe a
+        // cauda longa no MODEL (clonePayloadForScaling), e posta a MESMA descrição.
+        const totalAnuncios = Math.max(1, Math.min(MULTIPLICAR, titulos.length || 1));
+        const copias: { title: string; long_tail: string; description_text?: string }[] = [];
+        for (let i = 1; i < totalAnuncios; i++) {
+            copias.push({
+                title: (titulos[i] || tituloPrincipal).slice(0, 60),
+                long_tail: caudas[i] || caudaPrincipal,
+                description_text: descricaoAnuncio || undefined,
+            });
+        }
+
         const itemData: any = {
-            title: titulo,                 // createItemFromZero converte p/ family_name se a conta for catálogo
+            title: tituloPrincipal,        // createItemFromZero converte p/ family_name se a conta for catálogo
             category_id: ficha.category_id,
             price: PRECO_FIXO,
             currency_id: "BRL",
@@ -74,8 +100,9 @@ export class AnuncioPublishJobService {
             listing_type_id: LISTING_TYPE,
             condition: "new",
             pictures,
-            attributes: mapAtributos(ficha.attributes),
+            attributes: attributesPrincipal,
             description_text: descricaoAnuncio || undefined,
+            scaling: copias.length ? { quantity: copias.length, items: copias } : null,
         };
 
         let resultado: any;
@@ -87,11 +114,12 @@ export class AnuncioPublishJobService {
             throw new Error(`ML createItemFromZero recusou: ${detalhe}`);
         }
 
-        // 3) Lê o item criado (primeiro resultado com sucesso) e reporta
+        // 3) Lê os itens criados (original + cópias) e reporta todos
         const rows: any[] = Array.isArray(resultado?.results) ? resultado.results : [];
-        const ok = rows.find((r) => r?.success) || rows[0];
-        const itemId = ok?.item_id;
-        const permalink = ok?.permalink;
+        const sucessos = rows.filter((r) => r?.success && r?.item_id);
+        const falhas = rows.filter((r) => !r?.success);
+        const principal = sucessos[0];
+        const itemId = principal?.item_id;
 
         if (!itemId) {
             const detalhe = JSON.stringify(rows?.[0]?.error || resultado || {}).slice(0, 900);
@@ -99,10 +127,16 @@ export class AnuncioPublishJobService {
             throw new Error(`createItemFromZero não retornou item_id: ${detalhe}`);
         }
 
-        // 4) Comentário na tarefa + move para precificação
-        await ClickUpService.postComment(taskId, `✅ Anúncio publicado no Mercado Livre (DEMO): ${permalink || itemId}`).catch(() => {});
+        // 4) Comentário na tarefa (lista os N anúncios) + move para precificação
+        const linhas = sucessos.map((r, i) => `  ${i + 1}. ${r.permalink || r.item_id} — ${r.title || ""}`.trimEnd());
+        let comentario = `✅ ${sucessos.length} anúncio(s) publicado(s) no Mercado Livre:\n${linhas.join("\n")}`;
+        if (falhas.length) {
+            const motivo = JSON.stringify(falhas[0]?.error || {}).slice(0, 300);
+            comentario += `\n\n⚠️ ${falhas.length} cópia(s) falharam (ex.: ${motivo}).`;
+        }
+        await ClickUpService.postComment(taskId, comentario).catch(() => {});
         await ClickUpService.updateTaskStatus(taskId, STATUS_PRECIFICACAO);
-        console.log(`[AnuncioPublish] Publicado ${itemId} — tarefa ${taskId} em precificação.`);
+        console.log(`[AnuncioPublish] ${sucessos.length} publicado(s) (${falhas.length} falha(s)) — tarefa ${taskId} em precificação.`);
     }
 
     static async markFailed(taskId: string, message: string): Promise<void> {
@@ -152,6 +186,27 @@ function mapAtributos(attrs: any[] | undefined): any[] {
         .filter((a) => a?.id)
         .map((a) => (a.value_id ? { id: a.id, value_id: String(a.value_id) } : { id: a.id, value_name: String(a.value_name ?? "") }))
         .filter((a) => a.value_id || a.value_name);
+}
+
+/**
+ * Coloca a cauda longa no anúncio ORIGINAL, no atributo MODEL (prioridade) ou LINE.
+ * Mesma técnica/lógica do clonePayloadForScaling (que trata as cópias): o ML indexa
+ * MODEL/LINE na busca, então é onde a cauda longa de palavras-chave entra.
+ * Muta o array recebido. No-op se a cauda vier vazia.
+ */
+function aplicarCaudaLonga(attributes: any[], caudaLonga: string): void {
+    if (!caudaLonga?.trim() || !Array.isArray(attributes)) return;
+    const modelAttr = attributes.find((a) => a?.id === "MODEL");
+    const lineAttr = attributes.find((a) => a?.id === "LINE");
+    if (modelAttr) {
+        modelAttr.value_name = caudaLonga;
+        delete modelAttr.value_id;
+    } else if (lineAttr) {
+        lineAttr.value_name = caudaLonga;
+        delete lineAttr.value_id;
+    } else {
+        attributes.push({ id: "MODEL", value_name: caudaLonga });
+    }
 }
 
 /** O pedido do cliente (texto antes da ficha). */
