@@ -203,3 +203,14 @@ test("validador: na contenção, remanejar (cortar de um lado e somar do outro) 
     const juntos = validar([corte, soma], f, est).rejeitadas.flatMap(r => r.motivos).join(" ");
     assert.doesNotMatch(juntos, /contenção/);
 });
+
+test("forma curta: manter sem redação passa; mudança continua exigindo tudo", () => {
+    const curta = { alvo_id: "CAMP-1", acao: "manter", regra: "S1", evidencia: [{ janela: "7d", metrica: "cliques", valor: 173 }], confianca: "Provável", porque: ["173 cliques em 7d, ainda dentro do esperado"], executar: false } as any;
+    assert.equal(validar([curta], fatos()).passou, true);
+    assert.equal(validar([{ ...curta, porque: [] }], fatos()).passou, false);
+    const semRedacao = { ...curta, acao: "subir_roas_objetivo", roas_objetivo_proposto: 5 };
+    const v = validar([semRedacao], fatos());
+    assert.equal(v.passou, false);
+    assert.match(v.rejeitadas[0].motivos.join(" "), /campos obrigatórios ausentes/);
+    assert.equal(validar([base()], fatos()).passou, true);
+});

@@ -233,7 +233,7 @@ function CartaoDecisao({ d, c, dia }: { d: Decisao; c: Conta; dia: string }) {
       {!!d.fatores?.length && <Fatores fs={d.fatores} />}
       {d.projecao && <p className="mt-2 rounded-md bg-violet-50 px-2.5 py-1.5 text-xs text-violet-900"><span className="font-semibold">Projeção:</span> {d.projecao}</p>}
       {d.proximo_passo && <p className="mt-2 rounded-md bg-sky-50 px-2.5 py-1.5 text-xs text-sky-900"><span className="font-semibold">Próximo passo:</span> {d.proximo_passo}</p>}
-      <p className="mt-2 text-xs text-slate-500">Não fez: {d.alternativa} · Muda se: {d.muda_se} · Confiança: {d.confianca} · Regra {d.regra}</p>
+      <p className="mt-2 text-xs text-slate-500">{[d.alternativa ? `Não fez: ${d.alternativa}` : "", d.muda_se ? `Muda se: ${d.muda_se}` : "", `Confiança: ${d.confianca}`, `Regra ${d.regra}`].filter(Boolean).join(" · ")}</p>
       {d.d7 && <div className={cn("mt-2 rounded-md border px-3 py-2 text-sm", d.d7.previsao === "confirmou" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : d.d7.previsao === "nao_confirmou" ? "border-rose-200 bg-rose-50 text-rose-900" : "border-slate-200 bg-slate-50 text-slate-700")}>
         <b>7 dias depois ({d.d7.dia_medido.split("-").reverse().join("/")}): {d.d7.previsao === "confirmou" ? "o agente acertou" : d.d7.previsao === "nao_confirmou" ? "o agente errou" : "sem como medir"}.</b> {d.d7.leitura}
       </div>}

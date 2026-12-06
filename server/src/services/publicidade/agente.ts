@@ -407,7 +407,8 @@ Responda SÓ com um JSON: {"decisoes": [ ... ]}. Cada decisão:
  "roas_objetivo_proposto": <número, só para subir/descer ROAS e opcional para mover>, "etapa_destino": "<só para mover_campanha>",
  "orcamento_proposto": <número, só para ajustar_orcamento>, "projecao": "<só para ajustar_orcamento: gasto mensal novo × ROAS 7d = faturamento projetado>", "checagens_pausa": {"conversao_natural": true, "cpc": true, "acos": true} (só para pausar),
  "instrucao_externa_id": "<só para desligar_visibilidade>", "falta": ["<só para dados_insuficientes>"]}
-Confiança Seguro exige pelo menos 2 evidências.`,
+Confiança Seguro exige pelo menos 2 evidências.
+FORMA CURTA para manter, observacao e dados_insuficientes (não há mudança, então não escreva redação): só {"alvo_id", "acao", "regra", "evidencia" (1 ou 2 números), "confianca", "porque": ["<1 frase com número>"], "executar": false} e, em dados_insuficientes, "falta". Não preencha tendencia, situacao, sugestao, motivo, alternativa_descartada, muda_se nem fatores nessas três ações.`,
     ].filter(Boolean).join("\n");
 }
 
@@ -454,7 +455,7 @@ const LOTE = (f: Fatos) => !f.lote || f.lote.de <= 1 ? "" : f.lote.escopo === "c
 export function montarPedido(f: Fatos, est: Estrategia, correcao?: string[], listas?: Record<string, string[]>): string {
     const base = `${LOTE(f)}${f.frente === "acompanhamento_diario" ? FRENTE_DIARIA : f.frente === "reestruturacao" ? FRENTE_REESTRUTURACAO(listas || {}) : ""}<contexto_estrategico>\n${JSON.stringify(est)}\n</contexto_estrategico>\n<fatos>\n${JSON.stringify(f)}\n</fatos>`;
     return correcao?.length
-        ? `${base}\n\nO validador em código rejeitou parte da sua resposta anterior. Corrija só estes pontos e devolva o JSON completo de novo. Se o número não existe nos fatos, tire a decisão.\n${correcao.map(c => `- ${c}`).join("\n")}`
+        ? `${base}\n\nO validador em código rejeitou parte da sua resposta anterior. As outras decisões já foram aceitas: NÃO as repita. Devolva {"decisoes": [...]} SÓ com as decisões corrigidas destes alvos (ou sem elas, se o número não existe nos fatos).\n${correcao.map(c => `- ${c}`).join("\n")}`
         : base;
 }
 
@@ -498,7 +499,9 @@ export interface Decisao {
     checagens_pausa?: Record<string, boolean>; instrucao_externa_id?: string; falta?: string[];
 }
 const OBRIG = ["alvo_id", "acao", "regra", "evidencia", "tendencia", "confianca", "alternativa_descartada", "muda_se", "executar", "situacao", "sugestao", "porque"] as const;
-const SEM_MUDANCA = new Set(["manter", "observacao", "dados_insuficientes"]);
+/** Forma curta (sem mudança: manter, observação, dados insuficientes): sem redação de alternativa/muda_se/tendência/situação/sugestão. */
+const OBRIG_CURTA = ["alvo_id", "acao", "regra", "evidencia", "confianca", "executar", "porque"] as const;
+export const SEM_MUDANCA = new Set(["manter", "observacao", "dados_insuficientes"]);
 const METRICAS_ITEM = ["unidades_30d", "receita_30d", "unidades_7d", "receita_7d", "unidades_30d_anterior", "receita_30d_anterior", "participacao_ads_pct", "participacao_faturamento_pct", "dias_seguidos_vendendo", "dias_com_venda_7d", "dias_com_venda_14d"];
 const CONF = new Set(["Seguro", "Provável", "Suposição"]);
 
@@ -519,7 +522,8 @@ export function faixaRoas(etapa: string | null | undefined, r: Regua): [number, 
 }
 
 export function validarUma(d: Decisao, f: Fatos): string[] {
-    const faltando = OBRIG.filter(c => !(c in (d || {})));
+    const curta = SEM_MUDANCA.has(String(d?.acao));
+    const faltando = (curta ? OBRIG_CURTA : OBRIG).filter(c => !(c in (d || {})));
     if (faltando.length) return [`campos obrigatórios ausentes: ${faltando.join(", ")}`];
     const mot: string[] = [];
     if (!(ACOES as readonly string[]).includes(d.acao)) mot.push(`ação desconhecida: ${d.acao}`);
@@ -550,7 +554,8 @@ export function validarUma(d: Decisao, f: Fatos): string[] {
         if (fontes.size < 2) mot.push("mudança exige evidência de mais de uma janela (ou do item), não um dado só");
         if (d.acao === "mover_campanha" && !d.evidencia.some(e => e?.janela === "item") && alvo.item) mot.push("mover de campanha exige olhar o item (curva e vendas totais), não só o Ads");
     }
-    if (!String(d.situacao || "").trim() || !String(d.sugestao || "").trim()) mot.push("situação de hoje e sugestão são obrigatórias");
+    if (curta) { if (!Array.isArray(d.porque) || !d.porque.some(p => String(p).trim())) mot.push("sem mudança: diga em 1 frase o porquê"); }
+    else if (!String(d.situacao || "").trim() || !String(d.sugestao || "").trim()) mot.push("situação de hoje e sugestão são obrigatórias");
     if (d.acao === "dados_insuficientes" && !d.falta?.length) mot.push("dados_insuficientes exige a lista do que falta");
     if (d.acao === "pausar") {
         for (const c of ["conversao_natural", "cpc", "acos"]) if (d.checagens_pausa?.[c] !== true) mot.push(`pausar exige checagem de ${c}`);
