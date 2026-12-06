@@ -74,7 +74,25 @@ export class AnuncioPublishJobService {
         // 2) Monta o `data` e publica pelo MESMO caminho comprovado do painel:
         //    createItemFromZero ("criar do zero"). Ele detecta catálogo (family_name x title),
         //    sanitiza/remove atributos inválidos com retry, posta a descrição e persiste no banco.
-        const pictures = [...data.imagens].sort((a, b) => a.ordem - b.ordem).map((i) => ({ source: i.url }));
+        // Pré-upload das imagens para o ML (como no fluxo manual): sobe 1x e reusa o
+        // MESMO picture_id nos 3 anúncios (o clone das cópias herda os ids). Anúncio
+        // sobe mais rápido. Se o upload de alguma falhar, cai no source (ML baixa da URL).
+        const imagensOrdenadas = [...data.imagens].sort((a, b) => a.ordem - b.ordem);
+        const pictures: Array<{ id: string } | { source: string }> = [];
+        for (const img of imagensOrdenadas) {
+            try {
+                const resp = await fetch(img.url);
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const buf = Buffer.from(await resp.arrayBuffer());
+                const ct = resp.headers.get("content-type") || "image/png";
+                const up = await MLListingService.uploadPicture(ownerId, ownerId, buf, `${img.tipo || "img"}.png`, ct);
+                if (up?.id) { pictures.push({ id: String(up.id) }); continue; }
+                pictures.push({ source: img.url });
+            } catch (e: any) {
+                console.warn(`[AnuncioPublish] upload da imagem ${img.tipo} falhou, usando source: ${e?.message}`);
+                pictures.push({ source: img.url });
+            }
+        }
 
         // Atributos do item ORIGINAL (anúncio 1) + sua cauda longa no MODEL/LINE + SKU.
         const attributesPrincipal = mapAtributos(ficha.attributes);
