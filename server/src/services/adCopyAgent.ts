@@ -22,7 +22,7 @@ const getClient = () => (client ??= new Anthropic({ apiKey: apiKey(), timeout: 6
 export const CopySchema = z.object({
   titulos: z.array(z.string()).length(3).describe("3 títulos otimizados para o Mercado Livre, no MÁXIMO 60 caracteres cada, com palavras-chave e diferenciais. Sem símbolos (!! && -), sem emoji, sem HTML."),
   caldas_longas: z.array(z.string()).length(3).describe("3 caudas longas de 100 a 120 caracteres cada. APENAS palavras-chave separadas por espaço (cor, tamanho, uso, variações). Sem frases completas, sem conectivos, sem pontuação."),
-  descricao: z.string().describe("Descrição completa e persuasiva, estruturada: introdução, características técnicas, dicas de uso, conteúdo da embalagem (se houver), garantia (se houver), 4 a 5 perguntas frequentes (P:/R:) e chamada para ação. Sem HTML e sem emoji. As 10 palavras-chave devem aparecer naturalmente no texto."),
+  descricao: z.string().describe("Descrição completa e persuasiva em TEXTO CORRIDO e natural: introdução, características técnicas, dicas de uso, conteúdo da embalagem (se houver), garantia (se houver), 4 a 5 perguntas frequentes (P:/R:) e uma frase final de chamada para ação. Sem HTML e sem emoji. SEM rótulos/títulos de seção em maiúsculas (nada de 'CHAMADA PARA AÇÃO', 'KITS', 'CARACTERÍSTICAS' ou 'Palavras-chave'). As 10 palavras-chave aparecem de forma natural no texto — NUNCA como lista ou linha rotulada."),
   palavras_chave: z.array(z.string()).length(10).describe("As 10 palavras-chave de SEO mais buscadas para este produto no Mercado Livre."),
 });
 export type Copy = z.infer<typeof CopySchema>;
@@ -35,6 +35,12 @@ export type Copy = z.infer<typeof CopySchema>;
 const SYSTEM = `MODO AUTOMÁTICO (sem humano no meio): NÃO faça perguntas e NÃO cumprimente. Trabalhe SOMENTE com os dados entre <produto></produto>. As fontes são: Descrição da tarefa (escrita pelo cliente), Título do anúncio, Ficha técnica e Descrição do anúncio.
 
 FONTE QUE MANDA: a Descrição da tarefa é a palavra final do cliente e tem PRIORIDADE MÁXIMA. Se a Ficha técnica ou a Descrição do anúncio contradisserem a Descrição da tarefa (ex.: a tarefa diz "pedal grosso" e o anúncio diz "fino"), vale SEMPRE a Descrição da tarefa, e o atributo conflitante é descartado. Quando não houver Descrição da tarefa, use as demais fontes normalmente. O Título é apenas complemento.
+
+ENTENDA O CONTEXTO — NÃO EXECUTE AO PÉ DA LETRA: a Descrição da tarefa traz a INTENÇÃO, a ESTRATÉGIA e SUGESTÕES do cliente; ela NÃO é um roteiro para copiar dentro do anúncio. Antes de escrever, separe o que você lê em três grupos e trate cada um do seu jeito:
+(1) FATOS do produto que está sendo criado AGORA (o que ele é e seus atributos reais) → isso entra no anúncio.
+(2) SUGESTÕES ou possibilidades FUTURAS — frases como "podemos criar", "poderíamos", "futuramente", "se vocês acharem melhor", "dá para fazer também" (ex.: "podemos criar kits de 2 e 3 jogos") → NÃO entram no anúncio. NUNCA anuncie kit, jogo, combo, variação, versão ou brinde que não está sendo efetivamente criado NESTA tarefa.
+(3) ESTRATÉGIA INTERNA e operacional — margem, preço, concorrência, "girar rápido", metas, prazos, instruções para a equipe → NUNCA aparece no anúncio, em hipótese nenhuma.
+Anuncie SOMENTE o produto desta tarefa, exatamente como ele é. Na dúvida se algo é fato do produto ou sugestão/estratégia, trate como sugestão e OMITA.
 
 NUNCA INVENTAR: afirme apenas o que está nas fontes. Proibido criar ou supor material, medida, variação, compatibilidade, certificação, resultado, garantia, preço ou qualquer atributo que não esteja escrito. Se o dado não existe nas fontes, omita a alegação — nunca chute para preencher.
 
@@ -58,7 +64,8 @@ Geração do Conteúdo do Anúncio
   - Chamada para ação incentivando a compra
 
 Use sempre um tom acolhedor, profissional e orientado para conversões, respeitando os limites de caracteres estabelecidos.
-Obrigatoriamente escolha 10 palavras-chave do produto baseado no que é mais procurado para melhorar o SEO. Escolha SOMENTE palavras-chave coerentes com o produto informado (não inclua material, variação ou característica que o produto não tem — ex.: não use "silicone" se o produto é de inox). GARANTA que TODAS as 10 palavras-chave apareçam LITERALMENTE dentro da descrição: distribua-as no texto e, ao final da descrição, inclua uma linha única com as 10 palavras-chave separadas por vírgula. Confira antes de responder que nenhuma das 10 ficou de fora da descrição.
+A descrição é um TEXTO CORRIDO e natural: use os blocos acima como roteiro mental, mas NÃO escreva títulos nem rótulos de seção em maiúsculas (nada de "CHAMADA PARA AÇÃO", "KITS", "CARACTERÍSTICAS TÉCNICAS" ou "PALAVRAS-CHAVE"). A chamada para ação é apenas a frase final que convida à compra, sem título.
+Obrigatoriamente escolha 10 palavras-chave do produto baseado no que é mais procurado para melhorar o SEO. Escolha SOMENTE palavras-chave coerentes com o produto informado (não inclua material, variação ou característica que o produto não tem — ex.: não use "silicone" se o produto é de inox). Distribua essas palavras-chave de forma NATURAL ao longo do texto da descrição (ajuda no SEO), sem nunca listá-las nem criar uma linha ou seção de "Palavras-chave". A lista das 10 vai SOMENTE no campo palavras_chave da saída — JAMAIS dentro da descrição.
 Não adicione HTML e não use emojis.
 
 FORMATO DE SAÍDA: responda SOMENTE com um objeto JSON válido, sem crases e sem nenhum texto antes ou depois, com exatamente estas chaves: "titulos" (array de 3 strings), "caldas_longas" (array de 3 strings), "descricao" (string), "palavras_chave" (array de 10 strings). Dentro das strings, escape as aspas (") e use \\n para quebras de linha — nunca deixe uma quebra de linha literal dentro de uma string.`;
@@ -83,8 +90,10 @@ export function validar(c: Copy): { ok: boolean; itens: Validacao[] } {
   // Normaliza acento e caixa para não acusar falso-negativo por "pão" vs "pao".
   const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
   const descNorm = norm(c.descricao || "");
+  // Com a copy em texto natural (sem linha rotulada de palavras-chave), aceita até 2 fora:
+  // o importante é SEO natural, não forçar todas literalmente.
   const faltando = kw.filter((k) => !descNorm.includes(norm(String(k)))).length;
-  itens.push({ campo: "Palavras-chave na descrição", ok: faltando === 0, detalhe: faltando === 0 ? "todas presentes" : `${faltando} fora da descrição` });
+  itens.push({ campo: "Palavras-chave na descrição", ok: faltando <= 2, detalhe: faltando === 0 ? "todas presentes" : `${faltando} fora da descrição` });
 
   return { ok: itens.every((i) => i.ok), itens };
 }
