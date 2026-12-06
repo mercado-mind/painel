@@ -95,7 +95,7 @@ export class AnuncioPublishJobService {
             category_id: ficha.category_id,
             price: PRECO_FIXO,
             currency_id: "BRL",
-            available_quantity: QUANTIDADE,
+            available_quantity: (ficha.available_quantity && ficha.available_quantity > 0) ? ficha.available_quantity : QUANTIDADE,
             buying_mode: "buy_it_now",
             listing_type_id: LISTING_TYPE,
             condition: "new",
@@ -169,7 +169,7 @@ async function registrar(data: AnuncioPublishJobData, erro: string | undefined, 
 /* ---------------- parsing da ficha / descrição ---------------- */
 
 /** Des-escapa o markdown e extrai o objeto FICHA_JSON (category_id + attributes). */
-function parseFichaJson(desc: string): { category_id?: string; attributes?: any[] } | null {
+function parseFichaJson(desc: string): { category_id?: string; attributes?: any[]; available_quantity?: number | null } | null {
     const clean = desc.replace(/\\([_\[\]<>])/g, "$1");
     const m = clean.match(/FICHA_JSON([\s\S]*?)FICHA_JSON/);
     if (!m) return null;

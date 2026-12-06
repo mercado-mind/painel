@@ -552,9 +552,15 @@ export class ClickUpController {
                         const v = String(f?.value ?? "").trim();
                         return v && v.toLowerCase() !== "não se aplica";
                     });
+                    // Estoque informado pelo cliente → vai no JSON para a automação publicar
+                    // com a quantidade certa (sem isto, a Fase 2 caía no default de 1).
+                    const estoqueNum = qntdEstoque != null && String(qntdEstoque).trim() !== ""
+                        ? Math.trunc(Number(qntdEstoque))
+                        : null;
                     const jsonPayload = JSON.stringify({
                         category_id: categoriaId ?? null,
                         category_path: categoriaPath ?? null,
+                        available_quantity: Number.isFinite(estoqueNum as number) && (estoqueNum as number) > 0 ? estoqueNum : null,
                         attributes: attrsValidos.map((f: any) => ({ id: f?.id ?? null, name: f?.name ?? null, value_name: f?.value ?? null, value_id: f?.valueId ?? null })),
                     });
                     fichaBlock = [
