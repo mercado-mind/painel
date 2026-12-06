@@ -34,13 +34,15 @@ export function respostasDeRobo(msgs: { at: string; source: string; from_me: boo
 }
 
 /** Contexto para a IA: respostas do quiz e a trilha com o último template que o lead recebeu (27/11). */
-export async function contextoDoLead(lead: { id: string; commercial?: any }): Promise<string> {
+export async function contextoDoLead(lead: { id: string; commercial?: any; source?: string | null }): Promise<string> {
   const quiz = (Array.isArray(lead.commercial) ? lead.commercial : [])
     .map((f: any) => ({ l: String(f?.label || "").replace(/\s+/g, " ").trim().slice(0, 60), v: String(f?.value ?? "").replace(/\s+/g, " ").trim().slice(0, 120) }))
     .filter((f: { l: string; v: string }) => f.l && f.v && !/^meta\b|controle|utm|fbclid|gclid/i.test(f.l)).slice(0, 12);
   const linhas = quiz.map((f: { l: string; v: string }) => `- ${f.l}: ${f.v}`);
   // Começou o formulário e não terminou: a IA retoma e coleta (uma pergunta por vez) antes de decidir o caminho.
-  if (!quiz.some((f: { l: string }) => /fatur/i.test(f.l))) linhas.push('- FORMULÁRIO INCOMPLETO: ele começou e não terminou; não temos faturamento nem investimento em anúncios. Ele recebeu a mensagem "vi que você começou o nosso quiz e não chegou ao final". Retome leve ("vi que você começou o formulário e não finalizou, me conta rapidinho") e descubra, UMA pergunta por mensagem: o que ele vende no Mercado Livre, quanto fatura por mês e se já investe em anúncios. Não ofereça reunião, comunidade ou curso antes de saber o faturamento. Com o faturamento, siga o caminho normal.');
+  // Contato que chegou direto no WhatsApp (sem formulário): não falar de formulário nenhum.
+  if (lead.source === "whatsapp-direto") linhas.push("- CHEGOU DIRETO NO WHATSAPP: não preencheu formulário nenhum (anúncio, indicação ou Instagram). Nunca diga que ele preencheu ou começou formulário. Cumprimente, diga que é do comercial da Mercado Mind e descubra, uma pergunta por mensagem: como chegou até a gente, se vende no Mercado Livre, quanto fatura e o que precisa. Com isso, siga o caminho normal.");
+  else if (!quiz.some((f: { l: string }) => /fatur/i.test(f.l))) linhas.push('- FORMULÁRIO INCOMPLETO: ele começou e não terminou; não temos faturamento nem investimento em anúncios. Ele recebeu a mensagem "vi que você começou o nosso quiz e não chegou ao final". Retome leve ("vi que você começou o formulário e não finalizou, me conta rapidinho") e descubra, UMA pergunta por mensagem: o que ele vende no Mercado Livre, quanto fatura por mês e se já investe em anúncios. Não ofereça reunião, comunidade ou curso antes de saber o faturamento. Com o faturamento, siga o caminho normal.');
   try {
     const { data: tr } = await supabase.from("sdr_trilhas").select("trilha, enviados, origem, material").eq("lead_id", lead.id).maybeSingle();
     if (tr) {
@@ -313,11 +315,11 @@ async function faturamentoDaConversa(pk: string, instance: string): Promise<numb
 const ALIAS_KEY = "sdr_tel_alias";
 /** Cadastros do telefone; se o número não está no CRM, usa o lead ligado a ele (escreveu de outro número). */
 export async function cadastrosDoTelefone(pk: string): Promise<any[]> {
-  const { data } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at, phone_masked").eq("phone_key", pk).order("created_at", { ascending: false }).limit(10);
+  const { data } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at, phone_masked, source").eq("phone_key", pk).order("created_at", { ascending: false }).limit(10);
   if (data?.length) return data as any[];
   const alias = (await readCfg<Record<string, string>>(ALIAS_KEY, {}))[pk];
   if (!alias) return [];
-  const { data: l } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at, phone_masked").eq("id", alias).limit(1);
+  const { data: l } = await supabase.from("crm_leads").select("id, name, tags, revenue, commercial, created_at, phone_masked, source").eq("id", alias).limit(1);
   return (l || []) as any[];
 }
 /** Todos os números de um lead: o do formulário e os que ele usou para escrever. */
