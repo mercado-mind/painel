@@ -13,7 +13,7 @@ import { readCfg, writeCfg } from "./comercialData";
 import { PRICES, sdrApiKey } from "./sdrRobot";
 import { dcGet, listOf, leadRow, messageRow, phoneKey } from "./comercialSync";
 import { formRevenue } from "./comercialSdr";
-import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg, type TurnoIa } from "./sdrIa";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, gestaoCompletaAtiva, type IaCfg, type Msg, type TurnoIa } from "./sdrIa";
 import { SDR_IA_LOG_KEY, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
 import { agendaGoogleAtiva, horariosLivres, marcarMeet, moverEvento, cancelarEvento, resumoLivres, janelasLivres, rotuloHorario, emailDoLead, convidarNoMeet, type Marcado } from "./sdrGoogleAgenda";
 import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, mostrarDigitando, digitando, midiaBase64, type EvoMsg } from "./sdrEvolution";
@@ -84,7 +84,7 @@ async function contextoInstagram(chave: string | null, trilha: string): Promise<
 export const CONTEXTO_REATIVACAO = `- ORIGEM: REATIVAÇÃO. Ele deixou contato com a gente há um tempo e não avançou. Agora recebeu "lembrei de você, como estão as vendas por aí hoje?". Não fale do formulário antigo como se fosse ontem; trate como retomada de contato, leve, de quem lembrou dele.
 - O que ele contar AGORA vale mais que o formulário antigo. Descubra primeiro, uma pergunta por mensagem: se já vende no Mercado Livre, há quanto tempo, quantas vendas por mês, o que trava.
 - Fatura a partir de 30 mil: gestão de publicidade (o diagnóstico do TACOS e a reunião, como no CAMINHO DO LEAD).
-- Já vende, mas abaixo de 30 mil: veja se tem perfil para a gestão 360 (quer que alguém cuide, tem produto e estoque, é fabricante ou tem boa margem, quer crescer). Com perfil e interesse, qualifique com calma, eleve a consciência e leve para a reunião por Google Meet com o Kaue (marque "qualificado_gestao"). Sem esse perfil, comunidade. Nunca fale valor da gestão.
+- Já vende, mas abaixo de 30 mil: comunidade; se a GESTÃO COMPLETA estiver ligada em PRODUTOS E SERVIÇOS, antes veja se ele tem perfil para ela (como descrito lá). Nunca fale valor da gestão.
 - Ainda não vende: o caminho é o curso, com a mesma calma (entender o momento antes de oferecer).
 - Se ele sumir no meio, as retomadas são cutucadas leves de quem quer ajudar ("e aí, conseguiu ver?"), nunca cobrança.`;
 
@@ -522,7 +522,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (!textoFixo) for (const m of bloco.filter((x) => /^\[imagem\]/.test(x.body)).slice(-3)) { const b = await midiaBase64(instance, m.id).catch(() => null); if (b && /^image\//.test(b.mime)) imagens.push(b); }
   const t: TurnoIa = textoFixo
     ? { resposta: textoFixo, bloqueada: false, motivos: [convite ? "e-mail do convite (resposta por regra)" : `botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
-    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva + avisoAceite + numeradas + (st.gestao ? "\n- JÁ QUALIFICADO PARA A GESTÃO 360 numa conversa anterior (fatura menos de 30 mil, mas tem perfil e quer o serviço): siga levando para a reunião." : ""), meet, imagens, !!st.gestao);
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva + avisoAceite + numeradas + (st.gestao && gestaoCompletaAtiva(cfg.produtos) ? "\n- JÁ QUALIFICADO PARA A GESTÃO COMPLETA numa conversa anterior (tem perfil e quer o serviço): siga levando para a reunião." : ""), meet, imagens, !!st.gestao && gestaoCompletaAtiva(cfg.produtos));
   const ehMeet = meet && t.caminho === "publicidade";
   // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
   let google: Marcado | null = null;
