@@ -251,7 +251,8 @@ export async function livresParaIa(meet: boolean, now: number, email: string | n
     const oferta = ja ? `agora mesmo (ligacao = ${rotuloHorario(ja)})${todos[0] ? ` ou ${fala(todos[0])}` : ""}` : todos.slice(0, 2).map(fala).join(" ou ");
     const base = `\n- AGENDA DO KAUE para ${oque}. CONFIDENCIAL: só para você escolher; nada desta lista (nem regras de horário) vai para o lead. Os horários que você ofereceu antes nesta conversa podem estar errados: vale SÓ o que está aqui agora.\n- OFERTA PADRÃO (os mais próximos de agora, sempre a preferência): ${oferta}. Sempre que for oferecer horário (inclusive quando ele perguntar "quais horários?" ou "não tem outro?"), ofereça exatamente esses dois. Se a ÚLTIMA mensagem dele pedir OUTRO DIA ("e amanhã?", "quinta", "semana que vem"), ofereça os dois mais cedo daquele dia, desta lista pronta: ${doisPorDia}. Se pedir um HORÁRIO específico que ESTÁ nas horas livres abaixo, aceite esse horário (não ofereça outros). Se pedir um que não dá ("só consigo às 19h"), ofereça os 2 livres mais próximos daquele horário no mesmo dia. Pedido de horário antigo não vale para outro dia e, se ele aceitar outro depois, tudo bem. Um pedido antigo dele não vale mais se ele voltou a perguntar.\n- Horas livres (uso interno): ${janelasLivres(todos, 10, 60 * 60_000).join(" | ")}.\n- COMO FALAR: direto e comercial, como uma pessoa ocupada que achou um encaixe: "Tenho hoje às 13h ou às 14h, qual fica melhor pra você?". No máximo 2 horários por mensagem. Nunca liste a agenda, nunca diga quantos horários tem, nunca explique regras (horas cheias, até que horas o Kaue liga), nunca narre o que está fazendo ("vou te passar", "pra ficar mais simples", "pra facilitar"). Se errou antes, não peça desculpas nem fale em confusão: só ofereça o certo. Diga "o Kaue, nosso especialista" só na primeira vez; depois é só "o Kaue". A data vai no campo ligacao.`;
     if (!meet) return base;
-    return base + (email ? `\n- O e-mail dele já está aqui (${email}): o convite vai para ele automaticamente ao marcar. Não peça o e-mail de novo.` : "\n- Peça o e-mail dele para mandar o convite da agenda, mas não espere o e-mail para marcar.");
+    // 06/12: o link da reunião não vai agora; quem manda é o lembrete, 10 min antes.
+    return base + "\n- Ao marcar, diga que você confirma com ele 1 hora antes e manda o link da reunião por aqui uns minutos antes. NUNCA invente nem mande link agora." + (email ? `\n- O e-mail dele já está aqui (${email}): o convite vai para ele automaticamente ao marcar. Não peça o e-mail de novo.` : "");
   } catch { return ""; }
 }
 
@@ -544,7 +545,8 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   const linkMeet = ehMeet ? (google?.ok ? google.link : cfg.meetLink || null) : null;
   // 06/12 (final 6791): o link vai UMA vez. Se já está na conversa, não repete a cada resposta.
   const linkJaFoi = !!linkMeet && msgs.some((m) => m.from_me && String(m.body || "").includes(linkMeet));
-  const comLink = ehMeet && !!linkMeet && !!t.ligacao && !t.ligacaoInvalida && !ocupado && !linkJaFoi;
+  // 06/12: o link não vai na hora de marcar; vai 10 min antes da reunião (lembrete da agenda). Fica desligado aqui.
+  const comLink = false && ehMeet && !!linkMeet && !!t.ligacao && !t.ligacaoInvalida && !ocupado && !linkJaFoi;
   let resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
   if (ocupado) {
     const outros = await horariosLivres(now, fetch, ehMeet).then((l) => l.filter((x) => x !== t.ligacao?.at && cheio(x)).slice(0, 2).map(rotuloHorario)).catch(() => [] as string[]);
