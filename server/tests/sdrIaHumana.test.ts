@@ -75,3 +75,12 @@ test("template logo depois da mensagem do lead não conta como resposta (Pedro, 
   const d = decidir(msgs, Date.parse("2026-12-05T11:05:00Z"), false);
   assert.equal(d.ok, true); assert.equal(d.ultima?.id, "l");
 });
+
+test("gestão completa: produto liga e desliga a investigação para reunião", async () => {
+  const { montarSistema, IA_CFG_PADRAO, gestaoCompletaAtiva } = await import("../src/services/sdrIa");
+  assert.ok(gestaoCompletaAtiva(IA_CFG_PADRAO.produtos));
+  assert.match(montarSistema(IA_CFG_PADRAO, "comunidade", 15000), /GESTÃO COMPLETA \(ligada\)/);
+  assert.doesNotMatch(montarSistema(IA_CFG_PADRAO, "curso", 0), /GESTÃO COMPLETA \(ligada\)/);
+  const off = { ...IA_CFG_PADRAO, produtos: IA_CFG_PADRAO.produtos.map((p) => p.id === "gestao-completa" ? { ...p, ativo: false } : p) };
+  assert.doesNotMatch(montarSistema(off, "comunidade", 15000), /GESTÃO COMPLETA \(ligada\)/);
+});

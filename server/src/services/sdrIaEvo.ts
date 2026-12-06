@@ -13,7 +13,7 @@ import { readCfg, writeCfg } from "./comercialData";
 import { PRICES, sdrApiKey } from "./sdrRobot";
 import { dcGet, listOf, leadRow, messageRow, phoneKey } from "./comercialSync";
 import { formRevenue } from "./comercialSdr";
-import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, type IaCfg, type Msg, type TurnoIa } from "./sdrIa";
+import { SDR_IA_CFG_KEY, SDR_IA_USO_KEY, IA_CFG_PADRAO, cleanIaCfg, dentroDoHorario, respostasFixas, turnoSimulado, faturamentoDoQuiz, gestaoCompletaAtiva, type IaCfg, type Msg, type TurnoIa } from "./sdrIa";
 import { SDR_IA_LOG_KEY, HUMANO_MS, norm, bloqueadoPorTag, marcarLigacao, type IaLog } from "./sdrIaRunner";
 import { agendaGoogleAtiva, horariosLivres, marcarMeet, moverEvento, cancelarEvento, resumoLivres, janelasLivres, rotuloHorario, emailDoLead, convidarNoMeet, type Marcado } from "./sdrGoogleAgenda";
 import { enviarTexto, instanciaConectada, sdrInstance, evoCfg, mostrarDigitando, digitando, midiaBase64, type EvoMsg } from "./sdrEvolution";
@@ -84,7 +84,7 @@ async function contextoInstagram(chave: string | null, trilha: string): Promise<
 export const CONTEXTO_REATIVACAO = `- ORIGEM: REATIVAÇÃO. Ele deixou contato com a gente há um tempo e não avançou. Agora recebeu "lembrei de você, como estão as vendas por aí hoje?". Não fale do formulário antigo como se fosse ontem; trate como retomada de contato, leve, de quem lembrou dele.
 - O que ele contar AGORA vale mais que o formulário antigo. Descubra primeiro, uma pergunta por mensagem: se já vende no Mercado Livre, há quanto tempo, quantas vendas por mês, o que trava.
 - Fatura a partir de 30 mil: gestão de publicidade (o diagnóstico do TACOS e a reunião, como no CAMINHO DO LEAD).
-- Já vende, mas abaixo de 30 mil: veja se tem perfil para a gestão 360 (quer que alguém cuide, tem produto e estoque, é fabricante ou tem boa margem, quer crescer). Com perfil e interesse, qualifique com calma, eleve a consciência e leve para a reunião por Google Meet com o Kaue (marque "qualificado_gestao"). Sem esse perfil, comunidade. Nunca fale valor da gestão.
+- Já vende, mas abaixo de 30 mil: comunidade; se a GESTÃO COMPLETA estiver ligada em PRODUTOS E SERVIÇOS, antes veja se ele tem perfil para ela (como descrito lá). Nunca fale valor da gestão.
 - Ainda não vende: o caminho é o curso, com a mesma calma (entender o momento antes de oferecer).
 - Se ele sumir no meio, as retomadas são cutucadas leves de quem quer ajudar ("e aí, conseguiu ver?"), nunca cobrança.`;
 
@@ -165,7 +165,8 @@ export function decidir(msgs: WaRow[], now: number, escopoTeste: boolean): { ok:
 export const historico = (msgs: WaRow[]): Msg[] => {
   const ord = [...msgs].sort((a, b) => ms(a.at) - ms(b.at)).filter((m) => m.body.trim());
   const auto = automaticasDoLead(ord);
-  return ord.slice(-12).map((m) => ({ de: m.from_me ? "ia" : "lead", texto: auto.has(m) ? `(resposta automática do WhatsApp dele, não foi ele quem escreveu) ${m.body}` : m.body }));
+  const doTime = (m: WaRow) => m.from_me && m.source !== "ia" && m.body !== "[template]" && !ehAvisoDoSistema(m.body);
+  return ord.slice(-12).map((m) => ({ de: m.from_me ? "ia" : "lead", texto: auto.has(m) ? `(resposta automática do WhatsApp dele, não foi ele quem escreveu) ${m.body}` : doTime(m) ? `(mensagem do TIME, escrita à mão por alguém do comercial) ${m.body}` : m.body }));
 };
 
 /**
@@ -248,7 +249,7 @@ export async function livresParaIa(meet: boolean, now: number, email: string | n
     const porDia = new Map<string, number[]>(); for (const x of todos) { const d = rotuloHorario(x).slice(0, 9); (porDia.get(d) || porDia.set(d, []).get(d)!).push(x); }
     const doisPorDia = [...porDia.values()].slice(0, 10).map((v) => v.slice(0, 2).map(fala).join(" ou ")).join(" | ");
     const oferta = ja ? `agora mesmo (ligacao = ${rotuloHorario(ja)})${todos[0] ? ` ou ${fala(todos[0])}` : ""}` : todos.slice(0, 2).map(fala).join(" ou ");
-    const base = `\n- AGENDA DO KAUE para ${oque}. CONFIDENCIAL: só para você escolher; nada desta lista (nem regras de horário) vai para o lead. Os horários que você ofereceu antes nesta conversa podem estar errados: vale SÓ o que está aqui agora.\n- OFERTA PADRÃO (os mais próximos de agora, sempre a preferência): ${oferta}. Sempre que for oferecer horário (inclusive quando ele perguntar "quais horários?" ou "não tem outro?"), ofereça exatamente esses dois. Se a ÚLTIMA mensagem dele pedir OUTRO DIA ("e amanhã?", "quinta", "semana que vem"), ofereça os dois mais cedo daquele dia, desta lista pronta: ${doisPorDia}. Se pedir um HORÁRIO específico que não dá ("só consigo às 19h"), ofereça os 2 livres mais próximos daquele horário no mesmo dia. Pedido de horário antigo não vale para outro dia e, se ele aceitar outro depois, tudo bem. Um pedido antigo dele não vale mais se ele voltou a perguntar.\n- Horas livres (uso interno): ${janelasLivres(todos, 10, 60 * 60_000).join(" | ")}.\n- COMO FALAR: direto e comercial, como uma pessoa ocupada que achou um encaixe: "Tenho hoje às 13h ou às 14h, qual fica melhor pra você?". No máximo 2 horários por mensagem. Nunca liste a agenda, nunca diga quantos horários tem, nunca explique regras (horas cheias, até que horas o Kaue liga), nunca narre o que está fazendo ("vou te passar", "pra ficar mais simples", "pra facilitar"). Se errou antes, não peça desculpas nem fale em confusão: só ofereça o certo. Diga "o Kaue, nosso especialista" só na primeira vez; depois é só "o Kaue". A data vai no campo ligacao.`;
+    const base = `\n- AGENDA DO KAUE para ${oque}. CONFIDENCIAL: só para você escolher; nada desta lista (nem regras de horário) vai para o lead. Os horários que você ofereceu antes nesta conversa podem estar errados: vale SÓ o que está aqui agora.\n- OFERTA PADRÃO (os mais próximos de agora, sempre a preferência): ${oferta}. Sempre que for oferecer horário (inclusive quando ele perguntar "quais horários?" ou "não tem outro?"), ofereça exatamente esses dois. Se a ÚLTIMA mensagem dele pedir OUTRO DIA ("e amanhã?", "quinta", "semana que vem"), ofereça os dois mais cedo daquele dia, desta lista pronta: ${doisPorDia}. Se pedir um HORÁRIO específico que ESTÁ nas horas livres abaixo, aceite esse horário (não ofereça outros). Se pedir um que não dá ("só consigo às 19h"), ofereça os 2 livres mais próximos daquele horário no mesmo dia. Pedido de horário antigo não vale para outro dia e, se ele aceitar outro depois, tudo bem. Um pedido antigo dele não vale mais se ele voltou a perguntar.\n- Horas livres (uso interno): ${janelasLivres(todos, 10, 60 * 60_000).join(" | ")}.\n- COMO FALAR: direto e comercial, como uma pessoa ocupada que achou um encaixe: "Tenho hoje às 13h ou às 14h, qual fica melhor pra você?". No máximo 2 horários por mensagem. Nunca liste a agenda, nunca diga quantos horários tem, nunca explique regras (horas cheias, até que horas o Kaue liga), nunca narre o que está fazendo ("vou te passar", "pra ficar mais simples", "pra facilitar"). Se errou antes, não peça desculpas nem fale em confusão: só ofereça o certo. Diga "o Kaue, nosso especialista" só na primeira vez; depois é só "o Kaue". A data vai no campo ligacao.`;
     if (!meet) return base;
     return base + (email ? `\n- O e-mail dele já está aqui (${email}): o convite vai para ele automaticamente ao marcar. Não peça o e-mail de novo.` : "\n- Peça o e-mail dele para mandar o convite da agenda, mas não espere o e-mail para marcar.");
   } catch { return ""; }
@@ -522,7 +523,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   if (!textoFixo) for (const m of bloco.filter((x) => /^\[imagem\]/.test(x.body)).slice(-3)) { const b = await midiaBase64(instance, m.id).catch(() => null); if (b && /^image\//.test(b.mime)) imagens.push(b); }
   const t: TurnoIa = textoFixo
     ? { resposta: textoFixo, bloqueada: false, motivos: [convite ? "e-mail do convite (resposta por regra)" : `botão "${corpo.slice(0, 30)}" (resposta por regra)`], origem: "regra", intencao: botao === "ligar" ? "quer_ligacao" : "outro", faturamento: null, caminho: "descobrir", horario: null, tokens: 0, usd: 0, ligacao: null, ligacaoInvalida: false }
-    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva + avisoAceite + numeradas + (st.gestao ? "\n- JÁ QUALIFICADO PARA A GESTÃO 360 numa conversa anterior (fatura menos de 30 mil, mas tem perfil e quer o serviço): siga levando para a reunião." : ""), meet, imagens, !!st.gestao);
+    : await turnoSimulado(historico(msgs), apiKey, model, PRICES[model], now, cfg, (await faturamentoDaConversa(pk, instance)) ?? faturamentoDoQuiz(lead ? formRevenue(lead) || lead.revenue : null), (lead ? await contextoDoLead(lead) : "") + await livresParaIa(meet, now, emailLead) + avisoCancel + avisoReserva + avisoAceite + numeradas + (st.gestao && gestaoCompletaAtiva(cfg.produtos) ? "\n- JÁ QUALIFICADO PARA A GESTÃO COMPLETA numa conversa anterior (tem perfil e quer o serviço): siga levando para a reunião." : ""), meet, imagens, !!st.gestao && gestaoCompletaAtiva(cfg.produtos));
   const ehMeet = meet && t.caminho === "publicidade";
   // Meet com a agenda do Google ligada: cria o evento ANTES de responder (o link e o convite vão na mesma mensagem).
   let google: Marcado | null = null;
@@ -541,7 +542,9 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
   }
   const ocupado = !!google && !google.ok;
   const linkMeet = ehMeet ? (google?.ok ? google.link : cfg.meetLink || null) : null;
-  const comLink = ehMeet && !!linkMeet && !!t.ligacao && !t.ligacaoInvalida && !ocupado;
+  // 06/12 (final 6791): o link vai UMA vez. Se já está na conversa, não repete a cada resposta.
+  const linkJaFoi = !!linkMeet && msgs.some((m) => m.from_me && String(m.body || "").includes(linkMeet));
+  const comLink = ehMeet && !!linkMeet && !!t.ligacao && !t.ligacaoInvalida && !ocupado && !linkJaFoi;
   let resposta = t.ligacaoInvalida ? respostasFixas(cfg).horarioInvalido : t.resposta;
   if (ocupado) {
     const outros = await horariosLivres(now, fetch, ehMeet).then((l) => l.filter((x) => x !== t.ligacao?.at && cheio(x)).slice(0, 2).map(rotuloHorario)).catch(() => [] as string[]);
