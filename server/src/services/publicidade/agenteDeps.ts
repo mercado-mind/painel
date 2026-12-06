@@ -203,7 +203,7 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     const lotes = frente === "reestruturacao" ? [{ fatos, n: 1, de: 1 }] : dividirEmLotes(fatos);
     const aprovTodas: Decisao[] = [], rejTodas: Validacao["rejeitadas"] = [], errosLote: string[] = [];
     for (const lote of lotes) {
-        let valL: Validacao | null = null, erroL: string | null = null, t = 0;
+        let valL: Validacao | null = null, erroL: string | null = null, t = 0, aceitasL: Decisao[] = [];
         try {
             let pedido = montarPedido(lote.fatos, est, undefined, a.listas);
             while (t < 2) {
@@ -213,8 +213,13 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
                 soma(r.usage);
                 const ds = extrairDecisoes(r.texto);
                 if (!ds) { erroL = r.stop === "max_tokens" ? "resposta do modelo cortada pelo limite de tamanho, sem nenhuma decisão completa" : `resposta do modelo sem JSON de decisões (início: ${r.texto.slice(0, 120).replace(/\s+/g, " ")})`; pedido = montarPedido(lote.fatos, est, ["Responda só com o JSON {\"decisoes\": [...]}."], a.listas); continue; }
-                decisoes.push(...ds); erroL = null;
-                valL = validar(ds, lote.fatos, est);
+                // Na correção o modelo devolve só as decisões barradas: as já aceitas ficam, sem refazer (e sem pagar) o lote inteiro.
+                const chaveDec = (d: any) => `${d?.alvo_id}|${d?.acao}`;
+                const jaAceitas = new Set(aceitasL.map(chaveDec));
+                const novas = ds.filter(d => !jaAceitas.has(chaveDec(d)));
+                decisoes.push(...novas); erroL = null;
+                valL = validar([...aceitasL, ...novas], lote.fatos, est);
+                aceitasL = valL.aprovadas;
                 if (valL.passou) break;
                 pedido = montarPedido(lote.fatos, est, valL.rejeitadas.flatMap(x => x.motivos.map(m => `${x.decisao?.alvo_id} (${x.decisao?.acao}): ${m}`)).slice(0, 40), a.listas);
             }
