@@ -112,12 +112,13 @@ async function lembreteMeet(r: Row, min: number, now: number): Promise<"ok" | "n
   const link = /https:\/\/meet\.google\.com\/[a-z0-9-]+/i.exec(String(r.note || ""))?.[0] || null;
   const hora = new Date(Date.parse(r.at) - 3 * 3600_000).toISOString().slice(11, 16).replace(/:00$/, "h").replace(":", "h");
   let campo: "remind30_at" | "calling_at" | null = null, texto = "";
-  if (!r.calling_at && min <= 1 && min > -15) {
+  // 06/12 (Kaue): confirma 1 h antes (dá tempo de remarcar) e manda o link 10 min antes, para o lead e para o Kaue.
+  if (!r.calling_at && min <= 10 && min > -15) {
     campo = "calling_at";
-    texto = link ? `${first(r.lead_name)}, já tô na sala te esperando\n${link}` : `${first(r.lead_name)}, tá na hora da nossa conversa, o link chega por aqui em instantes`;
-  } else if (!r.remind30_at && min <= 30 && min > 6) {
+    texto = link ? `${first(r.lead_name)}, daqui a pouquinho começamos! Segue o link da reunião:\n${link}` : `${first(r.lead_name)}, daqui a pouquinho começamos, o link chega por aqui em instantes`;
+  } else if (!r.remind30_at && min <= 60 && min > 15) {
     campo = "remind30_at";
-    texto = `opa ${first(r.lead_name)}, tudo certo pra nossa conversa hoje às ${hora}?`;
+    texto = `opa ${first(r.lead_name)}, tudo certo pra nossa conversa hoje às ${hora}? o link eu te mando aqui uns minutinhos antes`;
   }
   if (!campo) return "nada";
   const iso = new Date(now).toISOString();
@@ -137,7 +138,7 @@ async function lembreteMeet(r: Row, min: number, now: number): Promise<"ok" | "n
       const { codigoDe } = await import("./sdrAlerta");
       const { alertaNumero, alertaInstance } = await import("./sdrEvolution");
       const numero = alertaNumero(), ai = alertaInstance();
-      if (numero && ai) await enviarTexto(ai, numero, `📹 *Agora:* Google Meet com *${r.lead_name || "o lead"}* · *#${await codigoDe(r.lead_id, now)}*${(lead as any)?.revenue ? ` · fatura ${(lead as any).revenue}` : ""}\n${link ? `Link: ${link}` : "⚠️ Sem link na agenda: mande o link para ele agora."}\nDepois, responda com o código: *falei* + resumo, ou *não atendeu*.`);
+      if (numero && ai) await enviarTexto(ai, numero, `📹 *Em 10 minutos:* Google Meet com *${r.lead_name || "o lead"}* · *#${await codigoDe(r.lead_id, now)}*${(lead as any)?.revenue ? ` · fatura ${(lead as any).revenue}` : ""}\n${link ? `Link: ${link}` : "⚠️ Sem link na agenda: mande o link para ele agora."}\nDepois, responda com o código: *falei* + resumo, ou *não atendeu*.`);
     } catch { /* o lembrete do lead já foi */ }
   }
   return out.ok ? "ok" : "erro";
@@ -149,7 +150,7 @@ export async function runSdrAgenda(now = Date.now()): Promise<{ ok: boolean; sum
   if (!key) return { ok: false, summary: "sem chave do DataCrazy" };
   let sent = 0, created = 0, errors = 0;
   // 1) Lembretes.
-  const from = new Date(now - 20 * 60_000).toISOString(), to = new Date(now + 31 * 60_000).toISOString();
+  const from = new Date(now - 20 * 60_000).toISOString(), to = new Date(now + 61 * 60_000).toISOString();
   const { data: rows } = await supabase.from("sdr_agenda").select("id, lead_id, lead_name, at, status, remind30_at, remind5_at, calling_at, approx, note").eq("status", "agendada").gte("at", from).lte("at", to);
   for (const r of (rows || []) as Row[]) {
     if (r.approx) continue; // horário só por período ("à tarde"): nenhum aviso automático até o Henrique confirmar a hora exata
