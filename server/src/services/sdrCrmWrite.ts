@@ -67,7 +67,7 @@ export function withResultLine(description: string, line: string): string | null
   return out.length > MAX_DESC ? null : out;
 }
 
-async function dcSend(method: "POST" | "PATCH", path: string, body: unknown, key: string): Promise<any> {
+export async function dcSend(method: "POST" | "PATCH", path: string, body: unknown, key: string): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30_000);
   try {

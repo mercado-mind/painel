@@ -599,6 +599,7 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
  * Mensagem de um telefone que ainda não está no espelho do CRM (lead que entrou hoje: o espelho atualiza às 06:30).
  * Relê os leads dos últimos 3 dias no DataCrazy (no máximo uma leitura a cada 3 min), grava no espelho e, se for lead, guarda a mensagem.
  */
+const crmEscrita = () => process.env.SDR_CRM_WRITE?.trim() === "true";
 export async function runEvoDesconhecido(msg: EvoMsg, now = Date.now()): Promise<{ ok: boolean; summary: string }> {
   if (!msg?.phone_key || !msg.id) return { ok: false, summary: "mensagem inválida" };
   // Com a IA desligada, não gasta leitura do DataCrazy com contato desconhecido.
@@ -639,7 +640,20 @@ export async function runEvoDesconhecido(msg: EvoMsg, now = Date.now()): Promise
         const n = alertaNumero(), ai = alertaInstance();
         if (n && ai) await enviarTexto(ai, n, `📩 *${msg.push_name || "Contato"}* (+${msg.phone}) escreveu pelo site e não está no CRM com este número:\n"${msg.body.slice(0, 200)}"\nProvavelmente preencheu o formulário com outro telefone. Responda pelo celular do atendimento.`).catch(() => undefined);
         return { ok: true, summary: "veio do site, não achei o lead: alerta ao Kaue" };
-      } else return { ok: true, summary: "telefone não é lead: mensagem descartada" };
+      } else {
+        // 05/12 (Raimundo): contato novo que nunca falou com a gente (anúncio de WhatsApp, indicação, Instagram) é um lead:
+        // cria no DataCrazy e a IA atende. Quem já tem histórico neste número (cliente, fornecedor) continua de fora.
+        const { count } = await supabase.from("sdr_wa_messages").select("id", { count: "exact", head: true }).eq("phone_key", msg.phone_key);
+        if ((count || 0) > 0 || !crmEscrita()) return { ok: true, summary: "telefone não é lead: mensagem descartada" };
+        const { dcSend } = await import("./sdrCrmWrite");
+        const novo: any = await dcSend("POST", "leads", { name: msg.push_name || `WhatsApp ${msg.phone.slice(-4)}`, phone: `+${msg.phone}` }, key).catch(() => null);
+        if (!novo?.id) return { ok: true, summary: "contato novo: não consegui criar o lead" };
+        await supabase.from("crm_leads").upsert({ id: novo.id, name: novo.name || msg.push_name, created_at: novo.createdAt || new Date(now).toISOString(), source: "whatsapp-direto", phone_key: msg.phone_key, phone_masked: `•••• ${msg.phone_key.slice(-4)}` }, { onConflict: "id" });
+        leadId = String(novo.id);
+        const { alertaNumero, alertaInstance } = await import("./sdrEvolution");
+        const n = alertaNumero(), ai = alertaInstance();
+        if (n && ai) await enviarTexto(ai, n, `📩 Contato novo direto no WhatsApp: *${msg.push_name || "sem nome"}* (+${msg.phone}): "${msg.body.slice(0, 150)}". Criei o lead e a IA está atendendo.`).catch(() => undefined);
+      }
     }
   }
   await supabase.from("sdr_wa_messages").upsert({ id: msg.id, instance: msg.instance, phone_key: msg.phone_key, phone: msg.phone, lead_id: leadId, from_me: false, source: "whatsapp", body: msg.body, at: msg.at, push_name: msg.push_name }, { onConflict: "id", ignoreDuplicates: true });
