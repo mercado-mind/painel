@@ -65,3 +65,13 @@ test("reativação: roteiro de 2 toques e prioridade de quem já vende", async (
   assert.ok(prioridadeReativa("10–30k") < prioridadeReativa("Não fatura"));
   assert.ok(prioridadeReativa("Não informado") < prioridadeReativa("Não fatura"));
 });
+
+test("template logo depois da mensagem do lead não conta como resposta (Pedro, 05/12)", async () => {
+  const { decidir } = await import("../src/services/sdrIaEvo");
+  const msgs: any[] = [
+    { id: "l", phone_key: "1", lead_id: "x", from_me: false, source: "whatsapp", body: "Olá, vim atraves do site pois tenho interesse na gestão de publicidade de vocês", at: "2026-12-05T10:57:48Z" },
+    { id: "t", phone_key: "1", lead_id: "x", from_me: true, source: "whatsapp", body: "[template]", at: "2026-12-05T10:57:58Z" },
+  ];
+  const d = decidir(msgs, Date.parse("2026-12-05T11:05:00Z"), false);
+  assert.equal(d.ok, true); assert.equal(d.ultima?.id, "l");
+});

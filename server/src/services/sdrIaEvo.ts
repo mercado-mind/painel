@@ -141,7 +141,16 @@ export function automaticasDoLead<T extends { id?: string; from_me: boolean; at:
 export function decidir(msgs: WaRow[], now: number, escopoTeste: boolean): { ok: boolean; ultima?: WaRow; motivo?: string; automatica?: WaRow } {
   const todas = [...msgs].sort((a, b) => ms(a.at) - ms(b.at));
   const auto = automaticasDoLead(todas);
-  const ord = todas.filter((m) => !auto.has(m));
+  // 05/12 (Pedro): o lead mandou "vim através do site" e o template de boas-vindas saiu 10 s depois. O template não é
+  // resposta: o lead continua esperando a gente.
+  const ord = todas.filter((m, i) => {
+    if (auto.has(m)) return false;
+    if (m.from_me && m.body === "[template]") {
+      const antes = todas.slice(0, i).reverse().find((x) => !auto.has(x));
+      if (antes && !antes.from_me && ms(m.at) - ms(antes.at) < 10 * 60_000) return false;
+    }
+    return true;
+  });
   // Só o automático dele falou depois da nossa mensagem: não é conversa (nada a responder).
   if (todas.at(-1) && auto.has(todas.at(-1)!) && (!ord.at(-1) || ord.at(-1)!.from_me)) return { ok: false, motivo: "só a resposta automática do WhatsApp do lead", automatica: todas.at(-1) };
   const ultima = ord.at(-1);
