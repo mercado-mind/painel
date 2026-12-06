@@ -21,5 +21,7 @@ export async function chamarModelo(sistema: string, pedido: string, chave: strin
     const req: any = { model: modelo, max_tokens: maxTokens, system: [{ type: "text", text: sistema, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: pedido }] };
     const r: any = await client.messages.stream(req).finalMessage();
     const texto = (r.content || []).map((b: any) => (b.type === "text" ? b.text : "")).join("");
-    return { texto, usage: (r.usage || {}) as Record<string, number>, stop: String(r.stop_reason || "") };
+    // Diagnóstico de custo: que tipos de bloco vieram e quanto texto (para ver se há raciocínio cobrado como saída fora do JSON).
+    const blocos = (r.content || []).map((b: any) => `${b.type}:${String(b.text ?? b.thinking ?? "").length}`);
+    return { texto, usage: (r.usage || {}) as Record<string, number>, stop: String(r.stop_reason || ""), blocos };
 }

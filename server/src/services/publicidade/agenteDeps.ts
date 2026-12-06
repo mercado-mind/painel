@@ -198,7 +198,7 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     let usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as Record<string, number>;
     const soma = (u: any) => { for (const k of Object.keys(usage)) usage[k] += Number(u?.[k] || 0); };
     let val: Validacao | null = null, decisoes: Decisao[] = [], tentativas = 0, erro: string | null = null;
-    const stops: string[] = [];
+    const stops: string[] = [], diag: any[] = [];
     // Conta grande vai em lotes (campanhas primeiro, depois anúncios em grupos), cada lote com o contexto da conta inteira.
     const lotes = frente === "reestruturacao" ? [{ fatos, n: 1, de: 1 }] : dividirEmLotes(fatos);
     const aprovTodas: Decisao[] = [], rejTodas: Validacao["rejeitadas"] = [], errosLote: string[] = [];
@@ -209,7 +209,7 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
             while (t < 2) {
                 t++; tentativas++;
                 const r = await chamarModelo(sistema, pedido, chave, modelo, frente === "reestruturacao" ? 32000 : 24000);
-                stops.push(r.stop);
+                stops.push(r.stop); diag.push({ blocos: r.blocos, saida_tokens: Number(r.usage?.output_tokens || 0), chars_texto: r.texto.length });
                 soma(r.usage);
                 const ds = extrairDecisoes(r.texto);
                 if (!ds) { erroL = r.stop === "max_tokens" ? "resposta do modelo cortada pelo limite de tamanho, sem nenhuma decisão completa" : `resposta do modelo sem JSON de decisões (início: ${r.texto.slice(0, 120).replace(/\s+/g, " ")})`; pedido = montarPedido(lote.fatos, est, ["Responda só com o JSON {\"decisoes\": [...]}."], a.listas); continue; }
@@ -236,7 +236,7 @@ export async function decidirConta(ownerId: string, opts: { agora?: Date; origem
     // Concluído quando sai pelo menos uma decisão válida; as barradas pelo validador ficam registradas à parte (não derrubam a conta).
     const status: ResultadoConta["status"] = erro && !val ? "erro" : val?.passou || aprovadas.length ? "concluido" : "rejeitado";
     await supabase.from("agent_runs").update({
-        status, saida: { decisoes: aprovadas, total_propostas: decisoes.length, tentativas, lotes: lotes.length, stop_reason: stops },
+        status, saida: { decisoes: aprovadas, total_propostas: decisoes.length, tentativas, lotes: lotes.length, stop_reason: stops, diag },
         validacao: val ? { aprovadas: aprovadas.length, rejeitadas: val.rejeitadas } : null, passou: val?.passou ?? false,
         erros: erro ? [erro] : [], usage: { ...usage, usd }, terminado_em: new Date().toISOString(), duracao_ms: Date.now() - inicio,
     }).eq("id", runId);
