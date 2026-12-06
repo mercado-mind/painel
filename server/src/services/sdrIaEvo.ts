@@ -260,6 +260,19 @@ export async function livresParaIa(meet: boolean, now: number, email: string | n
   } catch { return ""; }
 }
 
+/** Palavras de uma frase, sem acento, pontuação, emoji e palavras curtas. */
+const VAZIAS = new Set(["com", "que", "pra", "para", "por", "uma", "voce", "aqui", "ele", "ela", "mais", "isso", "esse", "essa", "dos", "das", "nos", "nas", "tem", "tah", "sim", "nao", "seu", "sua", "show", "beleza", "entao"]);
+const palavrasDe = (t: string) => new Set(String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/https?:\/\/\S+/g, " link ").split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !VAZIAS.has(w)));
+/** Tira as partes que repetem (≥ 75% das palavras da menor iguais) algo que a IA já mandou há pouco. Partes curtas ("show", "beleza") passam. */
+export function semRepetir(partes: string[], anteriores: string[]): string[] {
+  const ant = anteriores.map(palavrasDe);
+  return partes.filter((p) => {
+    const w = palavrasDe(p);
+    if (w.size < 4) return true;
+    return !ant.some((a) => { if (a.size < 4) return false; let c = 0; for (const x of w) if (a.has(x)) c++; return c / Math.min(w.size, a.size) >= 0.75; });
+  });
+}
+
 /** Divide a resposta em até 3 mensagens (linha em branco = nova mensagem); o resto vai junto na última. */
 export function partesDaResposta(texto: string): string[] {
   // Quebra como gente no WhatsApp: cada parágrafo/linha vira uma mensagem; parte longa (> 140) quebra nas frases. Até 4 balões.
@@ -578,7 +591,10 @@ export async function runSdrIaEvo(pkRaw: string, now = Date.now(), msgId?: strin
 
   // Envio: só pelo Evolution. Desconectado ou recusado = não responde (a próxima mensagem do lead, ou a reconexão + rotina de 15 min, tenta de novo).
   // Como gente escreve no WhatsApp: até 3 mensagens curtas (separadas por linha em branco), com um "digitando…" curto entre elas.
-  const partes = partesDaResposta(resposta);
+  // 06/12 (Giselle): trava contra repetição. Corta a parte que é praticamente a mesma frase de uma das últimas 6 nossas.
+  const nossas = [...msgs].filter((m) => m.from_me && m.source === "ia").sort((a, b) => ms(a.at) - ms(b.at)).slice(-6).map((m) => m.body);
+  const partes0 = partesDaResposta(resposta), partes = semRepetir(partes0, nossas);
+  if (partes0.length && !partes.length) partes.push(partes0.at(-1)!); // nunca deixa sem resposta: fica a última parte
   let out: { ok: boolean; id?: string; error?: string; incerto?: boolean } = { ok: false, error: "número do atendimento desconectado" };
   if (conectada) {
     for (let i = 0; i < partes.length; i++) {
@@ -653,10 +669,30 @@ export async function runEvoDesconhecido(msg: EvoMsg, now = Date.now()): Promise
         const n = alertaNumero(), ai = alertaInstance();
         if (n && ai) await enviarTexto(ai, n, `📩 *${l?.name || msg.push_name}* escreveu de um número diferente do formulário (form: ${l?.phone_masked || "?"} · WhatsApp: +${msg.phone}). Liguei os dois e a IA está respondendo por este número.`).catch(() => undefined);
       } else if (veioDoSite(msg.body)) {
+        // 06/12 (Elon): o texto do botão do site é lead, mesmo de outro número. Quem preencheu o formulário nos últimos 20 min
+        // e ainda não falou no WhatsApp é ele; sem ninguém, cria o lead. A IA atende nos dois casos e o Kaue só é avisado.
         const { alertaNumero, alertaInstance } = await import("./sdrEvolution");
         const n = alertaNumero(), ai = alertaInstance();
-        if (n && ai) await enviarTexto(ai, n, `📩 *${msg.push_name || "Contato"}* (+${msg.phone}) escreveu pelo site e não está no CRM com este número:\n"${msg.body.slice(0, 200)}"\nProvavelmente preencheu o formulário com outro telefone. Responda pelo celular do atendimento.`).catch(() => undefined);
-        return { ok: true, summary: "veio do site, não achei o lead: alerta ao Kaue" };
+        const t0 = Date.parse(msg.at) || now;
+        const { data: novos } = await supabase.from("crm_leads").select("id, name, phone_key, phone_masked").gte("created_at", new Date(t0 - 20 * 60_000).toISOString()).lte("created_at", new Date(t0 + 60_000).toISOString());
+        const semConversa: any[] = [];
+        for (const l of (novos || []) as any[]) { const { count } = await supabase.from("sdr_wa_messages").select("id", { count: "exact", head: true }).eq("lead_id", l.id).eq("from_me", false); if (!count) semConversa.push(l); }
+        const al = await readCfg<Record<string, string>>(ALIAS_KEY, {});
+        if (semConversa.length === 1) {
+          leadId = String(semConversa[0].id);
+          await writeCfg(ALIAS_KEY, { ...al, [msg.phone_key]: leadId });
+          if (n && ai) await enviarTexto(ai, n, `📩 *${semConversa[0].name || "Lead"}* preencheu o formulário com ${semConversa[0].phone_masked || "outro número"} e escreveu de +${msg.phone} (${msg.push_name || "sem nome"}). Liguei os dois e a IA está atendendo por este número.`).catch(() => undefined);
+        } else {
+          const { dcSend } = await import("./sdrCrmWrite");
+          const novo: any = await dcSend("POST", "leads", { name: msg.push_name || `WhatsApp ${msg.phone.slice(-4)}`, phone: `+${msg.phone}` }, key).catch(() => null);
+          if (!novo?.id) {
+            if (n && ai) await enviarTexto(ai, n, `📩 *${msg.push_name || "Contato"}* (+${msg.phone}) veio pelo site e não consegui criar o lead. Responda pelo celular do atendimento.`).catch(() => undefined);
+            return { ok: true, summary: "veio do site, não criou o lead: alerta ao Kaue" };
+          }
+          leadId = String(novo.id);
+          await supabase.from("crm_leads").upsert({ id: leadId, name: novo.name || msg.push_name, created_at: novo.createdAt || new Date(now).toISOString(), source: "whatsapp-site", phone_key: msg.phone_key, phone_masked: `•••• ${msg.phone_key.slice(-4)}` }, { onConflict: "id" });
+          if (n && ai) await enviarTexto(ai, n, `📩 *${msg.push_name || "Contato"}* (+${msg.phone}) veio pelo site${semConversa.length > 1 ? " (mais de um formulário recente, não deu para saber qual é)" : " sem formulário com este número"}. Criei o lead e a IA está atendendo.`).catch(() => undefined);
+        }
       } else return { ok: true, summary: "telefone não é lead: mensagem descartada" };
     }
   }
