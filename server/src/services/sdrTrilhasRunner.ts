@@ -506,6 +506,9 @@ export async function rodarTrilhas(now = Date.now()): Promise<{ ok: boolean; sum
   // 02/12: fechamento do dia no WhatsApp do dono (só leitura; não mexe no atendimento).
   const fech = await import("./sdrRelatorioDono").then((m) => m.fechamentoDoDia(now)).catch((e) => `fechamento: erro ${String(e?.message || e).slice(0, 60)}`);
   if (!/fora da hora|desligado/.test(fech)) console.log("[SDR-FECHAMENTO]", fech);
+  // 06/12: assistente do Kaue manda o bom dia e a checagem da tarde (só quando tem algo útil).
+  const ass = await import("./sdrAssistente").then((m) => m.assistenteProativo(now)).catch((e) => `assistente: erro ${String(e?.message || e).slice(0, 60)}`);
+  if (ass) console.log("[SDR-ASSISTENTE]", ass);
   const cfg = await trilhasCfg();
   if (!cfg.ativa) return { ok: true, summary: "trilhas desligadas" };
   const { data, error } = await supabase.from("sdr_trilhas").select("*").is("saiu_em", null).order("entrou_em", { ascending: true }).limit(2000);

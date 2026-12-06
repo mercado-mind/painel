@@ -87,3 +87,11 @@ export async function moverEvento(id: string, inicio: number, duracao: number, f
 export async function cancelarEvento(id: string, fetcher: typeof fetch = fetch): Promise<boolean> {
   try { await chamar({ action: "cancelar", id }, fetcher); limparCacheAgenda(); return true; } catch { return false; }
 }
+
+export type EventoAgenda = { titulo: string; inicio: string; fim: string; criador: string; convidados: string[]; meet: string };
+/** 06/12: eventos da agenda do Kaue (precisa da ação "eventos" no Apps Script; sem ela, devolve null). */
+export async function eventosDaAgenda(desde: number, ate: number, fetcher: typeof fetch = fetch): Promise<EventoAgenda[] | null> {
+  if (!agendaGoogleAtiva()) return null;
+  try { const r = await chamar<{ eventos: EventoAgenda[] }>({ action: "eventos", desde: new Date(desde).toISOString(), ate: new Date(ate).toISOString() }, fetcher); return r.eventos || []; }
+  catch { return null; }
+}

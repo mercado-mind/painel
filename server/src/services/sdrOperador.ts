@@ -12,7 +12,7 @@ import { extrairJson, cleanIaCfg, SDR_IA_CFG_KEY, IA_CFG_PADRAO, type IaCfg } fr
 const finais8 = (s: string | null | undefined) => String(s || "").replace(/\D/g, "").slice(-8);
 
 type AlertaRow = { lead_id: string; lead_name: string | null; revenue: string | null; codigo: string | null; sent_at: string | null; created_at: string };
-async function alertasRecentes(now: number): Promise<AlertaRow[]> {
+export async function alertasRecentes(now: number): Promise<AlertaRow[]> {
   const numero = alertaNumero();
   const { data } = await supabase.from("sdr_alertas_ligacao").select("lead_id, lead_name, revenue, codigo, sent_at, created_at").eq("alerta", true).not("sent_at", "is", null).gte("sent_at", new Date(now - 2 * 86_400_000).toISOString()).order("sent_at", { ascending: false }).limit(8);
   const rows = (data || []) as AlertaRow[];
@@ -70,7 +70,7 @@ export async function responderOperador(body: string, now = Date.now(), itens: {
     const o = await enviarTexto(inst, numero, rel);
     return { ok: o.ok, summary: o.ok ? "operador: relatório enviado" : `operador: relatório não enviado (${o.error})` };
   }
-  return conversarComDono(body, now, numero, inst, apiKey);
+  return (await import("./sdrAssistente")).conversarComDono(body, now, numero, inst, apiKey);
 
 }
 
@@ -121,7 +121,7 @@ export async function leadsCitados(textos: string[], now: number): Promise<any[]
   return [...achados.values()].slice(0, 4);
 }
 
-async function fichaCompleta(l: any, now: number): Promise<string> {
+export async function fichaCompleta(l: any, now: number): Promise<string> {
   const [msgs, trilha, agenda, notas] = await Promise.all([
     supabase.from("sdr_wa_messages").select("from_me, source, body, at").eq("phone_key", l.phone_key).order("at", { ascending: false }).limit(18),
     supabase.from("sdr_trilhas").select("trilha, enviados, saiu_em, motivo_saida, pausado_em, proximo_cod, proximo_em").eq("lead_id", l.id).maybeSingle(),

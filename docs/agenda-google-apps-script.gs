@@ -18,6 +18,7 @@ function doPost(e) {
     if (b.action === 'convidar') return out(convidar(b));
     if (b.action === 'mover') return out(mover(b));
     if (b.action === 'cancelar') return out(cancelar(b));
+    if (b.action === 'eventos') return out(eventos(b));
     return out({ ok: false, erro: 'acao' });
   } catch (err) { return out({ ok: false, erro: String(err).slice(0, 200) }); }
 }
@@ -111,3 +112,14 @@ function cancelar(b) {
 
 /** Rode uma vez pelo editor (botão Executar) para autorizar a agenda e conferir os horários livres no log. */
 function testar() { Logger.log(JSON.stringify(livres({ desde: new Date().toISOString(), dias: 3 }))); }
+
+/** 06/12: eventos da agenda num período (para o assistente do Kaue ver conflitos e o dia). Só leitura. */
+function eventos(b) {
+  const desde = new Date(b.desde || Date.now()), ate = new Date(b.ate || (desde.getTime() + 2 * 86400000));
+  const r = Calendar.Events.list(CAL, { timeMin: desde.toISOString(), timeMax: ate.toISOString(), singleEvents: true, orderBy: 'startTime', maxResults: 100 });
+  const lista = (r.items || []).filter(function (x) { return x.status !== 'cancelled'; }).map(function (x) {
+    return { titulo: x.summary || '(sem título)', inicio: (x.start && (x.start.dateTime || x.start.date)) || '', fim: (x.end && (x.end.dateTime || x.end.date)) || '',
+      criador: (x.creator && x.creator.email) || '', convidados: (x.attendees || []).map(function (a) { return a.email + ':' + a.responseStatus; }).slice(0, 10), meet: x.hangoutLink || '' };
+  });
+  return { ok: true, eventos: lista };
+}
