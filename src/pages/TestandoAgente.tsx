@@ -42,6 +42,23 @@ export default function TestandoAgente() {
   const [pecas, setPecas] = useState<PromptPeca[]>([]);
   const [imagens, setImagens] = useState<Record<string, ImgStatus>>({});
 
+  // Re-disparar Fase 2 (copy + publicação) de uma tarefa já processada, reaproveitando as imagens.
+  const [rdTaskId, setRdTaskId] = useState("");
+  const [rdLoading, setRdLoading] = useState(false);
+  const [rdMsg, setRdMsg] = useState<string | null>(null);
+  const redisparar = async () => {
+    if (!rdTaskId.trim()) return;
+    setRdLoading(true); setRdMsg(null);
+    try {
+      const r = (await apiPost("/api/test-agente/anuncio/redispatch", { taskId: rdTaskId.trim() })) as { conta?: string; imagens?: number; traceId?: string };
+      setRdMsg(`✅ Re-disparado: ${r.conta} · ${r.imagens} imagens · trace ${String(r.traceId || "").slice(0, 8)}. Acompanhe o status da tarefa no ClickUp.`);
+    } catch (e) {
+      setRdMsg(`❌ ${e instanceof Error ? e.message : "Falha ao re-disparar"}`);
+    } finally {
+      setRdLoading(false);
+    }
+  };
+
   useEffect(() => {
     apiGet("/api/test-agente/imagens/status").then((c) => setImgCfg(c as ImgConfig)).catch(() => {});
   }, []);
@@ -152,6 +169,25 @@ export default function TestandoAgente() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-900">Testando Agente · Criação de Anúncio</h1>
         <p className="text-sm text-slate-500">Ambiente de homologação. Os campos de produto (título, ficha, descrição) valem para as duas frentes — preencha uma vez e use no texto e nas imagens.</p>
+      </div>
+
+      {/* ============ RE-DISPARAR FASE 2 ============ */}
+      <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+        <div className="mb-1 text-sm font-bold text-slate-900">Re-disparar Fase 2 (copy + publicação)</div>
+        <p className="mb-3 text-xs text-slate-500">Reaproveita as imagens já geradas da tarefa e roda de novo só a copy + publicação (para re-testar o prompt sem refazer imagens).</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={rdTaskId}
+            onChange={(e) => setRdTaskId(e.target.value)}
+            placeholder="ID da tarefa no ClickUp (ex.: 17tqamfdk70)"
+            className="flex-1 min-w-[220px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+          <button onClick={redisparar} disabled={rdLoading || !rdTaskId.trim()}
+            className="rounded-lg bg-amber-600 px-5 py-2 text-sm font-bold text-white disabled:opacity-50">
+            {rdLoading ? "Re-disparando..." : "Re-disparar"}
+          </button>
+        </div>
+        {rdMsg && <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">{rdMsg}</div>}
       </div>
 
       {/* ============ TEXTO ============ */}

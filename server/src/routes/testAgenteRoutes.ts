@@ -8,6 +8,9 @@ import { gerarCopy, hasApiKey } from "../services/adCopyAgent";
 import { gerarPrompts, gerarImagem, imagemConfig, TipoPeca } from "../services/adImageAgent";
 import { supabase } from "../config/supabase";
 import { randomUUID } from "crypto";
+import { ClickUpService } from "../services/clickupService";
+import { contaPorLista } from "../services/anuncioContas";
+import { AnuncioPublishJobService } from "../services/anuncioPublishJobService";
 
 const router = express.Router();
 router.use(authenticateUser);
@@ -164,5 +167,41 @@ async function registrarRun(
     console.error("[test-agente] registrarRun (exceção):", e?.message);
   }
 }
+
+/**
+ * Re-disparar a Fase 2 (copy + publicação) de uma tarefa já processada,
+ * reaproveitando as imagens já geradas no bucket (test-agente-imagens/<taskId>/).
+ * Útil para re-testar o agente de copy sem refazer as imagens. Autenticado.
+ */
+router.post("/anuncio/redispatch", async (req: AuthenticatedRequest, res) => {
+  const { taskId } = (req.body || {}) as { taskId?: string };
+  if (!taskId?.trim()) return res.status(400).json({ error: "Informe o ID da tarefa." });
+  try {
+    const task = await ClickUpService.getTask(taskId.trim());
+    const listId = task?.list?.id ? String(task.list.id) : "";
+    const conta = contaPorLista(listId);
+    if (!conta) return res.status(400).json({ error: `A lista ${listId || "(desconhecida)"} dessa tarefa não está liberada na automação.` });
+
+    const { data: files, error: listErr } = await supabase.storage.from(BUCKET_IMAGENS).list(taskId.trim());
+    if (listErr) return res.status(500).json({ error: `Falha ao listar imagens: ${listErr.message}` });
+    const imagens = (files || [])
+      .filter((f) => /^0[1-6]-.+\.png$/i.test(f.name))
+      .map((f) => {
+        const m = f.name.match(/^0(\d)-(.+)\.png$/i);
+        const ordem = m ? Number(m[1]) : 0;
+        const tipo = m ? m[2] : f.name;
+        const { data: pub } = supabase.storage.from(BUCKET_IMAGENS).getPublicUrl(`${taskId.trim()}/${f.name}`);
+        return { tipo, ordem, url: pub.publicUrl };
+      })
+      .sort((a, b) => a.ordem - b.ordem);
+    if (!imagens.length) return res.status(400).json({ error: "Nenhuma imagem gerada (01..06) encontrada no bucket para essa tarefa." });
+
+    const traceId = randomUUID();
+    await AnuncioPublishJobService.enqueue({ taskId: taskId.trim(), traceId, ownerId: conta.ownerId, imagens });
+    return res.json({ ok: true, taskId: taskId.trim(), conta: conta.label, imagens: imagens.length, traceId });
+  } catch (e: any) {
+    return res.status(500).json({ error: e?.message || "Erro ao re-disparar a Fase 2." });
+  }
+});
 
 export default router;
