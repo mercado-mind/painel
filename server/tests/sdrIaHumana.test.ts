@@ -84,3 +84,10 @@ test("gestão completa: produto liga e desliga a investigação para reunião", 
   const off = { ...IA_CFG_PADRAO, produtos: IA_CFG_PADRAO.produtos.map((p) => p.id === "gestao-completa" ? { ...p, ativo: false } : p) };
   assert.doesNotMatch(montarSistema(off, "comunidade", 15000), /GESTÃO COMPLETA \(ligada\)/);
 });
+
+test("trava de repetição corta a reconfirmação (Giselle, 06/12)", async () => {
+  const { semRepetir } = await import("../src/services/sdrIaEvo");
+  const ant = ["Fechado, amanhã às 14h tá marcado com o Kaue 🙌", "me passa seu e-mail que eu te mando o convite"];
+  assert.deepEqual(semRepetir(["Fica marcado amanhã às 14h com o Kaue, te esperamos lá 🙌", "Beleza, sem problema"], ant), ["Beleza, sem problema"]);
+  assert.deepEqual(semRepetir(["qual o seu faturamento médio por mês hoje?"], ["o que você vende hoje no Mercado Livre?"]), ["qual o seu faturamento médio por mês hoje?"]);
+});
