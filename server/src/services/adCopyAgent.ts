@@ -24,6 +24,7 @@ export const CopySchema = z.object({
   caldas_longas: z.array(z.string()).length(3).describe("3 caudas longas de 100 a 120 caracteres cada. APENAS palavras-chave separadas por espaço (cor, tamanho, uso, variações). Sem frases completas, sem conectivos, sem pontuação."),
   descricao: z.string().describe("Descrição completa e persuasiva no PADRÃO Mercado Mind. USE títulos de seção (ex.: 'Principais Benefícios', 'Características Técnicas', 'Perguntas Frequentes'), como nos modelos. Contém, nesta ordem: (1) introdução com o benefício principal e termos de busca costurados no texto; (2) Principais Benefícios em bullets curtos; (3) Características Técnicas em lista 'Rótulo: valor' a partir da ficha (OBRIGATÓRIO sempre que houver dado técnico — NUNCA pule); (4) Modo de uso e cuidados; (5) Conteúdo da embalagem (só se informado); (6) Garantia (só se informada), ex.: 'Garantia do vendedor: X dias'; (7) 4 a 5 Perguntas Frequentes em 'P: ... R: ...'; (8) fechamento que convida à compra. PROIBIDO: o rótulo literal 'Chamada para ação' e qualquer linha/seção de 'Palavras-chave'/'Termos utilizados' — as palavras-chave vão costuradas no texto, nunca listadas. Sem HTML e sem emoji."),
   palavras_chave: z.array(z.string()).length(10).describe("As 10 palavras-chave de SEO mais buscadas para este produto no Mercado Livre."),
+  sku: z.string().describe("SKU curto no PADRÃO Mercado Mind. REGRAS DE FORMATO (obrigatórias): só letras A-Z e números 0-9, tudo MAIÚSCULA, SEM acento, SEM espaço, SEM símbolo. CONTEÚDO: comece com KIT seguido da quantidade quando for kit (ex.: KIT12, KIT2); depois o tipo do produto + a variante/tamanho que diferencia (cor, sabor, modelo, mL, g). Abrevie quando precisar (infantil→INF). Mire em ~20 caracteres (pode passar um pouco se necessário — não corte palavra importante). Exemplos reais: KIT12VELASPREMIUM, KIT8VELASROMANICA, CESTOINFCOELHO, KIT2HASTES, KIT2CARNE500G, DOGFY89G."),
 });
 export type Copy = z.infer<typeof CopySchema>;
 
@@ -46,7 +47,7 @@ NUNCA INVENTAR: afirme apenas o que está nas fontes. Proibido criar ou supor ma
 
 CONFERÊNCIA ANTES DE RESPONDER (obrigatória): releia as fontes e confira item a item cada material, medida, variação, compatibilidade e palavra-chave que você escreveu. Remova ou corrija tudo que não esteja sustentado pelas fontes ou que contradiga a Descrição da tarefa. Só então finalize.
 
-Responda exclusivamente preenchendo a estrutura pedida (titulos, caldas_longas, descricao, palavras_chave). Sem HTML e sem emoji. Respeite rigorosamente os limites de caractere.
+Responda exclusivamente preenchendo a estrutura pedida (titulos, caldas_longas, descricao, palavras_chave, sku). Sem HTML e sem emoji. Respeite rigorosamente os limites de caractere.
 
 --- INSTRUÇÕES DA SKILL "CRIAÇÃO DE ANÚNCIO" ---
 Sua tarefa é auxiliar vendedores do Mercado Livre na criação de anúncios otimizados para venda.
@@ -72,7 +73,21 @@ PROIBIÇÕES na descrição: NÃO escreva o rótulo literal "Chamada para ação
 Obrigatoriamente escolha 10 palavras-chave do produto baseado no que é mais procurado para melhorar o SEO. Escolha SOMENTE palavras-chave coerentes com o produto informado (não inclua material, variação ou característica que o produto não tem — ex.: não use "silicone" se o produto é de inox). Distribua essas palavras-chave de forma NATURAL ao longo do texto da descrição (ajuda no SEO), sem nunca listá-las nem criar uma linha ou seção de "Palavras-chave". A lista das 10 vai SOMENTE no campo palavras_chave da saída — JAMAIS dentro da descrição.
 Não adicione HTML e não use emojis.
 
-FORMATO DE SAÍDA: responda SOMENTE com um objeto JSON válido, sem crases e sem nenhum texto antes ou depois, com exatamente estas chaves: "titulos" (array de 3 strings), "caldas_longas" (array de 3 strings), "descricao" (string), "palavras_chave" (array de 10 strings). Dentro das strings, escape as aspas (") e use \\n para quebras de linha — nunca deixe uma quebra de linha literal dentro de uma string.`;
+SKU: gere 1 SKU no padrão Mercado Mind — só A-Z e 0-9, MAIÚSCULA, sem acento, sem espaço, sem símbolo. Comece com KIT{qtd} se for kit (KIT12, KIT2); depois tipo do produto + variante/tamanho que diferencia (cor, sabor, modelo, mL, g); abrevie quando precisar (infantil→INF). Mire em ~20 caracteres, sem cortar palavra importante. É UM SKU só para o produto (os anúncios que derivam dele compartilham o mesmo SKU). Exemplos reais da casa: KIT12VELASPREMIUM, KIT8VELASROMANICA, CESTOINFCOELHO, KIT2HASTES, KIT2CARNE500G, DOGFY89G.
+
+FORMATO DE SAÍDA: responda SOMENTE com um objeto JSON válido, sem crases e sem nenhum texto antes ou depois, com exatamente estas chaves: "titulos" (array de 3 strings), "caldas_longas" (array de 3 strings), "descricao" (string), "palavras_chave" (array de 10 strings), "sku" (string). Dentro das strings, escape as aspas (") e use \\n para quebras de linha — nunca deixe uma quebra de linha literal dentro de uma string.`;
+
+/**
+ * Guard NÃO-destrutivo do SKU: padroniza sem nunca encurtar nem perder letra.
+ * Só põe em MAIÚSCULA, remove acento (mantendo a letra) e tira o que não for
+ * A-Z/0-9 (espaço, símbolo). JAMAIS trunca — o tamanho fica a cargo do prompt.
+ */
+export function sanitizeSku(sku: string): string {
+  return (sku || "")
+    .normalize("NFD").replace(/[̀-ͯ]/g, "") // tira acento, mantém a letra (Â→A)
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");                        // remove espaço/símbolo (não corta palavra)
+}
 
 export type Validacao = { campo: string; ok: boolean; detalhe: string };
 
@@ -103,6 +118,10 @@ export function validar(c: Copy): { ok: boolean; itens: Validacao[] } {
   // perguntas frequentes (P:/R:). Não bloqueia publicação — só aparece na telemetria.
   const faqs = (c.descricao || "").match(/\bP\s*:/gi)?.length || 0;
   itens.push({ campo: "FAQ na descrição", ok: faqs >= 4, detalhe: `${faqs} pergunta(s) (ideal 4–5)` });
+
+  // SKU já sanitizado (A-Z/0-9, maiúsculo): só confere se veio e tem corpo mínimo.
+  const sku = c.sku || "";
+  itens.push({ campo: "SKU", ok: /^[A-Z0-9]{3,}$/.test(sku), detalhe: sku ? `${sku} (${sku.length} chars)` : "vazio" });
 
   return { ok: itens.every((i) => i.ok), itens };
 }
@@ -153,7 +172,10 @@ export async function gerarCopy(input: { titulo?: string; ficha?: string; descri
       caldas_longas: Array.isArray(obj?.caldas_longas) ? obj.caldas_longas.map(String) : [],
       descricao: typeof obj?.descricao === "string" ? obj.descricao : "",
       palavras_chave: Array.isArray(obj?.palavras_chave) ? obj.palavras_chave.map(String) : [],
+      sku: typeof obj?.sku === "string" ? obj.sku : "",
     };
+    // Guard não-destrutivo: padroniza o SKU sem nunca encurtar nem perder letra.
+    copy.sku = sanitizeSku(copy.sku);
     return { copy, validacao: validar(copy), usage, model };
   } catch (error: any) {
     // [TESTE] loga a causa real para diagnóstico (sem vazar chave).

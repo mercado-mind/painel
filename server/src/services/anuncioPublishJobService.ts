@@ -64,6 +64,9 @@ export class AnuncioPublishJobService {
         const tituloPrincipal = (titulos[0] || "Anúncio").slice(0, 60);
         const caudaPrincipal = caudas[0] || "";
         const descricaoAnuncio = copy.copy.descricao || "";
+        // SKU gerado pela IA (já sanitizado no adCopyAgent). Padrão da casa: o MESMO
+        // SKU vai nos 3 anúncios (é o mesmo produto). Vazio = deixa o ML não exigir.
+        const sku = (copy.copy.sku || "").trim();
 
         if (!ficha?.category_id) throw new Error("Tarefa sem category_id na ficha (FICHA_JSON) — não dá para publicar.");
         if (!data.imagens?.length) throw new Error("Nenhuma imagem gerada para publicar.");
@@ -73,19 +76,26 @@ export class AnuncioPublishJobService {
         //    sanitiza/remove atributos inválidos com retry, posta a descrição e persiste no banco.
         const pictures = [...data.imagens].sort((a, b) => a.ordem - b.ordem).map((i) => ({ source: i.url }));
 
-        // Atributos do item ORIGINAL (anúncio 1) + sua cauda longa no MODEL/LINE.
+        // Atributos do item ORIGINAL (anúncio 1) + sua cauda longa no MODEL/LINE + SKU.
         const attributesPrincipal = mapAtributos(ficha.attributes);
         aplicarCaudaLonga(attributesPrincipal, caudaPrincipal);
+        if (sku) {
+            const semSku = attributesPrincipal.filter((a) => a.id !== "SELLER_SKU");
+            semSku.push({ id: "SELLER_SKU", value_name: sku });
+            attributesPrincipal.length = 0;
+            attributesPrincipal.push(...semSku);
+        }
 
         // Cópias (anúncios 2..N): mesmo produto, muda só título + cauda longa.
         // createItemFromZero clona o payload, troca título/SKU, gera GTIN novo e põe a
         // cauda longa no MODEL (clonePayloadForScaling), e posta a MESMA descrição.
         const totalAnuncios = Math.max(1, Math.min(MULTIPLICAR, titulos.length || 1));
-        const copias: { title: string; long_tail: string; description_text?: string }[] = [];
+        const copias: { title: string; long_tail: string; custom_sku?: string; description_text?: string }[] = [];
         for (let i = 1; i < totalAnuncios; i++) {
             copias.push({
                 title: (titulos[i] || tituloPrincipal).slice(0, 60),
                 long_tail: caudas[i] || caudaPrincipal,
+                custom_sku: sku || undefined,   // MESMO SKU nos 3 (padrão da casa)
                 description_text: descricaoAnuncio || undefined,
             });
         }
@@ -99,6 +109,7 @@ export class AnuncioPublishJobService {
             buying_mode: "buy_it_now",
             listing_type_id: LISTING_TYPE,
             condition: "new",
+            seller_custom_field: sku || undefined,   // SKU do item original (mesmo das cópias)
             pictures,
             attributes: attributesPrincipal,
             description_text: descricaoAnuncio || undefined,
