@@ -22,7 +22,7 @@ const getClient = () => (client ??= new Anthropic({ apiKey: apiKey(), timeout: 6
 export const CopySchema = z.object({
   titulos: z.array(z.string()).length(3).describe("3 títulos otimizados para o Mercado Livre, no MÁXIMO 60 caracteres cada, com palavras-chave e diferenciais. Sem símbolos (!! && -), sem emoji, sem HTML."),
   caldas_longas: z.array(z.string()).length(3).describe("3 caudas longas de 100 a 120 caracteres cada. APENAS palavras-chave separadas por espaço (cor, tamanho, uso, variações). Sem frases completas, sem conectivos, sem pontuação."),
-  descricao: z.string().describe("Descrição completa e persuasiva em TEXTO CORRIDO. DEVE conter TODOS estes blocos de conteúdo, nesta ordem, cada um em um ou mais parágrafos: (1) introdução com o benefício principal; (2) características técnicas detalhadas — material, dimensões, funcionalidades (OBRIGATÓRIO sempre que a ficha/descrição trouxer qualquer dado técnico; NUNCA pule este bloco); (3) dicas de uso e cuidados; (4) conteúdo da embalagem (só se informado); (5) garantia (só se informada); (6) 4 a 5 perguntas frequentes no formato 'P: ... R: ...'; (7) frase final de chamada para ação. Só os blocos (4) e (5) são condicionais; os demais são obrigatórios. Sem HTML e sem emoji. SEM rótulos/títulos de seção em maiúsculas (nada de 'CHAMADA PARA AÇÃO', 'KITS', 'CARACTERÍSTICAS TÉCNICAS' ou 'Palavras-chave') — remova o RÓTULO, nunca o CONTEÚDO. As 10 palavras-chave aparecem de forma natural no texto — NUNCA como lista ou linha rotulada."),
+  descricao: z.string().describe("Descrição completa e persuasiva no PADRÃO Mercado Mind. USE títulos de seção (ex.: 'Principais Benefícios', 'Características Técnicas', 'Perguntas Frequentes'), como nos modelos. Contém, nesta ordem: (1) introdução com o benefício principal e termos de busca costurados no texto; (2) Principais Benefícios em bullets curtos; (3) Características Técnicas em lista 'Rótulo: valor' a partir da ficha (OBRIGATÓRIO sempre que houver dado técnico — NUNCA pule); (4) Modo de uso e cuidados; (5) Conteúdo da embalagem (só se informado); (6) Garantia (só se informada), ex.: 'Garantia do vendedor: X dias'; (7) 4 a 5 Perguntas Frequentes em 'P: ... R: ...'; (8) fechamento que convida à compra. PROIBIDO: o rótulo literal 'Chamada para ação' e qualquer linha/seção de 'Palavras-chave'/'Termos utilizados' — as palavras-chave vão costuradas no texto, nunca listadas. Sem HTML e sem emoji."),
   palavras_chave: z.array(z.string()).length(10).describe("As 10 palavras-chave de SEO mais buscadas para este produto no Mercado Livre."),
 });
 export type Copy = z.infer<typeof CopySchema>;
@@ -54,18 +54,21 @@ Sua tarefa é auxiliar vendedores do Mercado Livre na criação de anúncios oti
 Geração do Conteúdo do Anúncio
 - 3 títulos otimizados (máximo de 60 caracteres, com palavras-chave, diferenciais e gatilhos de venda). Varie o estilo entre as três sugestões (produto em si, público/ocasião, benefício específico). Evite símbolos como "-" ou "!" no título.
 - 3 caudas longas (100 a 120 caracteres, com palavras-chave adicionais relevantes, sem frases completas, apenas palavras separadas por espaço). Seja específico sobre variações: cores, tamanhos, estilos, usos.
-- Descrição completa e atrativa. Ela DEVE conter TODOS os blocos de conteúdo abaixo, nesta ordem. Cada bloco é um ou mais parágrafos de texto corrido:
-  1. Introdução destacando o benefício principal.
-  2. Características técnicas detalhadas (material, dimensões, funcionalidades). ESTE BLOCO É OBRIGATÓRIO sempre que houver qualquer dado técnico na Ficha técnica ou na Descrição do anúncio — descreva material, medidas, capacidade, voltagem, compatibilidade e funcionalidades que existirem nas fontes. NUNCA omita as características técnicas.
-  3. Dicas de uso e cuidados.
-  4. Conteúdo da embalagem (APENAS se informado nas fontes).
-  5. Garantia (APENAS se informada nas fontes).
-  6. Perguntas frequentes: 4 a 5 perguntas com respostas curtas, no formato "P: ... R: ...".
-  7. Chamada para ação incentivando a compra (frase final).
-Só os blocos 4 e 5 são condicionais. Os blocos 1, 2, 3, 6 e 7 são SEMPRE obrigatórios. Se faltar dado para o bloco 2, use o que houver nas fontes — mas não pule o bloco.
+- Descrição completa e atrativa, no PADRÃO Mercado Mind (siga a estrutura dos anúncios que vocês já fazem). PODE e DEVE usar títulos de seção, como nos modelos. Contém, nesta ordem (cada um em parágrafos ou bullets):
+  1. Introdução destacando o benefício principal, com os termos de busca costurados no texto ("ideal para quem busca ...").
+  2. Principais Benefícios — bullets curtos e diretos.
+  3. Características Técnicas — lista no formato "Rótulo: valor" (Marca, Linha, Modelo, Material, Volume, Peso, Dimensões, etc.) a partir da Ficha técnica. OBRIGATÓRIO sempre que houver qualquer dado técnico nas fontes; NUNCA pule este bloco.
+  4. Modo de uso e cuidados.
+  5. Conteúdo da embalagem (APENAS se informado nas fontes).
+  6. Garantia (APENAS se informada), no formato "Garantia do vendedor: X dias".
+  7. Perguntas Frequentes: 4 a 5 perguntas com respostas curtas, no formato "P: ... R: ...".
+  8. Fechamento que convida à compra.
+Só os blocos 5 e 6 são condicionais. Os demais são SEMPRE obrigatórios. Se faltar dado para as características técnicas, use o que houver nas fontes — mas não pule o bloco.
 
-Use sempre um tom acolhedor, profissional e orientado para conversões, respeitando os limites de caracteres estabelecidos.
-A descrição é um TEXTO CORRIDO e natural: NÃO escreva títulos nem rótulos de seção em maiúsculas (nada de "CHAMADA PARA AÇÃO", "KITS", "CARACTERÍSTICAS TÉCNICAS" ou "PALAVRAS-CHAVE"). Remova apenas o RÓTULO da seção — o CONTEÚDO de cada bloco continua presente. A chamada para ação é apenas a frase final que convida à compra, sem título.
+HONESTIDADE COM O NEGATIVO: quando um atributo for "Não" ou ausente (ex.: "não é antitranspirante", "sem fragrância", "sem garantia"), afirme isso com clareza — pode explicar em uma frase. NUNCA esconda o negativo nem invente o contrário.
+
+Use um tom acolhedor, profissional e orientado para conversão.
+PROIBIÇÕES na descrição: NÃO escreva o rótulo literal "Chamada para ação" — o fechamento é só o convite à compra (pode ter um título natural como "Garanta já o seu", nunca o rótulo "Chamada para ação"); NÃO crie nenhuma linha ou seção de "Palavras-chave", "Termos utilizados" ou equivalente. As 10 palavras-chave entram costuradas de forma natural no texto e vão listadas SOMENTE no campo palavras_chave da saída.
 Obrigatoriamente escolha 10 palavras-chave do produto baseado no que é mais procurado para melhorar o SEO. Escolha SOMENTE palavras-chave coerentes com o produto informado (não inclua material, variação ou característica que o produto não tem — ex.: não use "silicone" se o produto é de inox). Distribua essas palavras-chave de forma NATURAL ao longo do texto da descrição (ajuda no SEO), sem nunca listá-las nem criar uma linha ou seção de "Palavras-chave". A lista das 10 vai SOMENTE no campo palavras_chave da saída — JAMAIS dentro da descrição.
 Não adicione HTML e não use emojis.
 
